@@ -1,0 +1,11 @@
+fn parse(s: String) -> Result<Int, String> {
+    Ok(1)
+}
+
+object T: QObject {
+    signal ping()
+
+    on ping {
+        let v = parse("1")?   // error: `?` cannot propagate out of a handler
+    }
+}

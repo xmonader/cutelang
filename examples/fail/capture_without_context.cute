@@ -1,0 +1,9 @@
+object Logger: QObject {
+    fn log(s: String) { print(s) }
+}
+
+fn wire(a: QObject, l: Logger) {
+    on a.destroyed {
+        l.log("gone")   // error: closure captures borrowed `l`, which is neither the sender nor the context
+    }
+}

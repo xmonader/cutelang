@@ -1,0 +1,65 @@
+// Generated QtWidgets bindings: nested layouts, a binding on another child's
+// property, an API that hands ownership back to the caller (takeItem).
+
+import Qt.Widgets
+
+object TodoWindow: QWidget {
+    prop remaining: Int = 0
+
+    tree {
+        QVBoxLayout {
+            QHBoxLayout {
+                QLineEdit as input {
+                    placeholderText: "What needs doing?"
+                    on returnPressed { add() }
+                }
+                QPushButton as addButton {
+                    text: "Add"
+                    enabled: input.text != ""
+                    on clicked { add() }
+                }
+            }
+            QListWidget as list {
+                on itemDoubleClicked(item) { complete(item) }
+            }
+            QLabel as status {
+                text: "{remaining} left"
+            }
+        }
+    }
+
+    fn add() {
+        let t = input.text.trimmed()
+        if t.isEmpty() {
+            return
+        }
+        list.addItem(t)
+        input.clear()
+        remaining += 1
+    }
+
+    fn complete(item: QListWidgetItem) {
+        let row = list.row(item)
+        list.takeItem(row)      // returns `owned QListWidgetItem?`; discarding it deletes the item
+        remaining -= 1
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let w = TodoWindow()
+    if args.contains("--selftest") {
+        print("add enabled: {w.addButton.enabled}")
+        for t in ["buy milk", "  ", "write parser"] {
+            w.input.text = t
+            w.addButton.click()
+        }
+        print("items: {w.list.count}, status: {w.status.text}")
+        w.complete(w.list.item(0)!)
+        let first = w.list.item(0)?.text() ?? "-"
+        print("items: {w.list.count}, first: {first}, status: {w.status.text}")
+        return 0
+    }
+    w.show()
+    app.exec()
+}

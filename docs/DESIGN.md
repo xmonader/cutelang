@@ -129,7 +129,7 @@ re-evaluation, and the docs will say so.
 | `fn f(a: Int) -> String` | member or free function |
 | `enum E { A(String), B }`, `match` | `std::variant` of per-case structs, `std::visit`; `match` must be exhaustive |
 | `let` / `var` | immutable / mutable local |
-| `Int`, `Float`, `Bool`, `String` | `int`, `double`, `bool`, `QString` (literals lower to `u"..."_s`) |
+| `Int`, `Int32`, `Float`, `Bool`, `String` | `qint64`, `int`, `double`, `bool`, `QString` (literals lower to `u"..."_s`) |
 | `[T]`, `[K: V]`, `Set<T>` | `QList<T>`, `QHash<K,V>`, `QSet<T>` |
 | `T?`, `a?.b`, `a ?? b` | nullable types; non-null by default |
 | `-> Result<T, E>`, `expr?` | `cute::Result<T, E>` with early return (see Errors) |
@@ -170,8 +170,10 @@ Rules the checker enforces:
    purpose: it matches how Qt code is written.
 4. A `child` field may only be assigned from `X(parent: self)`, from a `tree`,
    or from a value transferred to `self`.
-5. Borrowed references cannot be stored in fields or captured by a lambda that
-   outlives the call, except through `weak`.
+5. Borrowed references cannot be stored in fields. A connection closure may
+   capture objects only if they are `self`, the sender, the connection context
+   (`on obj.sig in ctx`), or `weak`: Qt drops the connection when the sender or
+   context dies, so those captures cannot dangle.
 6. Generic QObject classes are rejected: moc cannot process class templates.
    Generic non-QObject classes are fine and lower to templates.
 
@@ -340,19 +342,7 @@ Each milestone ends with a command that proves it.
 M0 to M2 is the smallest version that shows the idea working. M3 is where Cute
 becomes safer than hand-written Qt, which is the reason to use it at all.
 
-## Open decisions
+## Decisions
 
-1. Ownership strictness: the rules above make ownership errors compile errors.
-   The looser alternative is annotations the compiler records but does not
-   enforce. Strict costs more checker work in M3 and some
-   friction when porting C++ code; loose costs the main safety argument.
-   Recommendation: strict.
-2. Async runtime: depend on QCoro (MIT licence, maintained, already bridges
-   QFuture, QNetworkReply and timers to coroutines) or write a minimal one.
-   Recommendation: QCoro, decided at M6.
-3. Syntax of `tree` blocks: the QML-like nesting shown above, or plain code
-   with a `parent:` argument on every constructor. Trees cost a second parser
-   mode and the attach rules in bindings, and buy readable UI code plus
-   bindings. Recommendation: trees, built in M2 after plain objects work.
-4. PySide typesystem data for ownership overrides: reference only, or import
-   with an LGPL compliance plan.
+The open questions from the first draft are settled in `PLAN.md` under
+"Decisions taken", with the milestone each one is needed by.

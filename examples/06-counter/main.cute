@@ -1,0 +1,52 @@
+// Declarative object tree, live bindings, handlers on children.
+// Run with --selftest (and QT_QPA_PLATFORM=offscreen) to drive it from code.
+
+import Qt.Widgets
+
+object CounterWindow: QWidget {
+    prop count: Int = 0
+    prop limit: Int = 3
+    signal reset()
+
+    tree {
+        QVBoxLayout {
+            QLabel as label {
+                text: "Count: {count}"
+            }
+            QPushButton as incButton {
+                text: "Increment"
+                enabled: count < limit
+                on clicked { count += 1 }
+            }
+            QPushButton as resetButton {
+                text: "Reset"
+                on clicked { reset() }
+            }
+        }
+    }
+
+    on reset {
+        count = 0
+    }
+}
+
+fn report(w: CounterWindow) {
+    print("{w.label.text} inc={w.incButton.enabled}")
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let win = CounterWindow()
+    if args.contains("--selftest") {
+        report(win)
+        for _ in 0..4 {
+            win.incButton.click()      // the 4th click hits a disabled button and does nothing
+        }
+        report(win)
+        win.resetButton.click()
+        report(win)
+        return 0
+    }
+    win.show()
+    app.exec()
+}

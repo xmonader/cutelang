@@ -1,0 +1,9 @@
+children of root: 1
+watcher alive: true
+destroyed root
+destroyed a
+destroyed b
+watcher alive: false
+lone has parent: true
+destroyed keeper
+destroyed lone

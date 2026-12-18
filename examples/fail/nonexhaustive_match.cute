@@ -1,0 +1,8 @@
+enum Dir { North, South, East, West }
+
+fn name(d: Dir) -> String {
+    match d {   // error: match is not exhaustive: missing `East`, `West`
+        North => "n"
+        South => "s"
+    }
+}

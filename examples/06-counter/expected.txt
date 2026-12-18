@@ -1,0 +1,3 @@
+Count: 0 inc=true
+Count: 3 inc=false
+Count: 0 inc=true

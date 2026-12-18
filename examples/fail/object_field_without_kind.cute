@@ -1,0 +1,3 @@
+object Holder: QObject {
+    var target: QObject? = null   // error: object-typed field needs `owned`, `child` or `weak`
+}

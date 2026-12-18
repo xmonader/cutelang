@@ -1,0 +1,59 @@
+// Core language without any QObject: structs, enums, match, ranges,
+// closures over lists, nullable values, string interpolation.
+
+struct Point {
+    x: Int
+    y: Int
+
+    fn manhattan() -> Int {
+        abs(x) + abs(y)
+    }
+}
+
+enum Shape {
+    Square(side: Float)
+    Rect(w: Float, h: Float)
+    Empty
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Square(side) => side * side
+        Rect(w, h) => w * h
+        Empty => 0.0
+    }
+}
+
+fn fib(n: Int) -> Int {
+    if n < 2 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+fn main() {
+    let p = Point(x: 3, y: -4)
+    print("manhattan = {p.manhattan()}")
+
+    var total = 0
+    for i in 1..=10 {
+        total += i
+    }
+    print("sum 1..10 = {total}")
+
+    let fibs = (0..10).map(|n| "{fib(n)}")
+    print("fibs = {fibs.join(", ")}")
+
+    let shapes = [Shape.Square(side: 3.0), Shape.Rect(w: 2.5, h: 4.0), Shape.Empty]
+    for s in shapes {
+        print("area = {area(s)}")
+    }
+
+    var nick: String? = null
+    let shown = nick ?? "anonymous"
+    print("name = {shown}")
+    nick = "cute"
+    if let n = nick {
+        print("name = {n}, {n.length()} chars")
+    }
+}

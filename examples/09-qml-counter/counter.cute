@@ -1,0 +1,19 @@
+// A Cute object registered as a QML type (QML_ELEMENT in the generated header).
+
+@qml
+object Counter: QObject {
+    prop value: Int = 0
+    prop step: Int = 1
+
+    @invokable fn increment() {
+        value += step
+    }
+
+    @invokable fn reset() {
+        value = 0
+    }
+
+    on valueChanged {
+        print("value = {value}")
+    }
+}

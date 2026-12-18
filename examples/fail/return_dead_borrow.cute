@@ -1,0 +1,4 @@
+fn make() -> QObject {
+    let o = QObject()
+    o   // error: returns a borrowed reference to `o`, which is deleted at the end of its scope
+}

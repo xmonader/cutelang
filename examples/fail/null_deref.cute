@@ -1,0 +1,4 @@
+fn main() {
+    let s: String? = null
+    print("{s.length()}")   // error: `s` may be null
+}

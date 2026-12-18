@@ -1,0 +1,53 @@
+// Errors as values: Result, enum payloads, `?` propagation, `else` fallback,
+// exhaustive match. Runs with the example directory as working directory.
+
+enum ConfigError {
+    Missing(path: String)
+    BadLine(line: Int, text: String)
+}
+
+fn parseConfig(path: String) -> Result<[String: String], ConfigError> {
+    let f = QFile(path)
+    if !f.open(QIODevice.ReadOnly | QIODevice.Text) {
+        return Err(ConfigError.Missing(path))
+    }
+    var out: [String: String] = [:]
+    var n = 0
+    for raw in String.fromUtf8(f.readAll()).split("\n") {
+        n += 1
+        let line = raw.trimmed()
+        if line.isEmpty() || line.startsWith("#") {
+            continue
+        }
+        let eq = line.indexOf("=")
+        if eq < 1 {
+            return Err(ConfigError.BadLine(line: n, text: line))
+        }
+        out[line.left(eq).trimmed()] = line.mid(eq + 1).trimmed()
+    }
+    Ok(out)
+}
+
+fn describe(path: String) -> String {
+    match parseConfig(path) {
+        Ok(cfg) => {
+            let name = cfg.value("name", "?")
+            "{path}: {cfg.size()} keys, name={name}"
+        }
+        Err(ConfigError.Missing(p)) => "{p}: missing"
+        Err(ConfigError.BadLine(n, text)) => "{path}: line {n} is not key=value: {text}"
+    }
+}
+
+fn loadName(path: String) -> Result<String, ConfigError> {
+    let cfg = parseConfig(path)?
+    Ok(cfg.value("name", "unnamed"))
+}
+
+fn main() {
+    for p in ["good.conf", "bad.conf", "nope.conf"] {
+        print(describe(p))
+    }
+    print(loadName("good.conf") else { "fallback" })
+    print(loadName("nope.conf") else { "fallback" })
+}

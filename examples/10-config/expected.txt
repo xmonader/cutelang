@@ -1,0 +1,5 @@
+good.conf: 3 keys, name=cute
+bad.conf: line 2 is not key=value: this line has no equals
+nope.conf: missing
+cute
+fallback

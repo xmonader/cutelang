@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(wordcount LANGUAGES CXX)
+find_package(Cute REQUIRED)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
+qt_standard_project_setup()
+qt_add_executable(wordcount)
+cute_target_sources(wordcount main.cute)
+target_link_libraries(wordcount PRIVATE Qt6::Core)

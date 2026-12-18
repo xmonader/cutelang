@@ -1,0 +1,29 @@
+// Ownership kinds at runtime: owned locals, parent-owned children,
+// weak references that read as null after deletion, and transfer.
+
+object Node: QObject {
+    prop name: String = ""
+
+    deinit {
+        print("destroyed {name}")
+    }
+}
+
+fn main() {
+    var watcher: weak Node? = null
+    {
+        let root = Node(name: "root")             // owned Node
+        let a = Node(name: "a", parent: root)     // borrowed: root owns it
+        let b = Node(name: "b", parent: a)        // borrowed: a owns it
+        watcher = b
+        print("children of root: {root.children().size()}")
+        print("watcher alive: {watcher != null}")
+    }                                             // root deleted here, then a, then b
+    print("watcher alive: {watcher != null}")
+
+    let lone = Node(name: "lone")                 // owned Node
+    let keeper = Node(name: "keeper")             // owned Node
+    lone.setParent(keeper)                        // @transfer: keeper now owns lone,
+                                                  // `lone` stays usable as a borrowed reference
+    print("lone has parent: {lone.parent() != null}")
+}                                                 // keeper deleted (declared last), which deletes lone

@@ -1,0 +1,7 @@
+fn check(n: Int) -> Result<Int, String> {
+    if n < 0 { Err("negative") } else { Ok(n) }
+}
+
+fn main() {
+    check(-1)   // error: unused `Result`
+}

@@ -1,0 +1,53 @@
+// Objects, properties with automatic change signals, custom signals,
+// handlers inside an object, and handlers wired from a free function.
+
+object Thermostat: QObject {
+    prop target: Float = 20.0
+    prop current: Float = 18.0
+    prop heating: Bool = false
+
+    signal reached(temp: Float)
+
+    fn tick() {
+        if current < target {
+            current += 1.0
+        }
+        if current >= target {
+            reached(current)
+        }
+    }
+
+    on currentChanged {
+        heating = current < target
+    }
+}
+
+object Logger: QObject {
+    var lines: [String] = []
+
+    fn log(s: String) {
+        lines.append(s)
+        print(s)
+    }
+}
+
+fn main() {
+    let t = Thermostat()
+    let logger = Logger()
+
+    // The closure captures `logger`, so `logger` must be the connection's
+    // context (`in logger`). Capturing the sender `t` is always allowed.
+    on t.heatingChanged in logger {
+        logger.log("heating: {t.heating}")
+    }
+    on t.reached(temp) in logger {
+        logger.log("reached {temp}")
+    }
+
+    t.tick()
+    t.tick()
+    t.target = 22.0
+    t.tick()
+    t.tick()
+    print("log has {logger.lines.size()} lines")
+}

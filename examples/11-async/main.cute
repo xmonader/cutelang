@@ -1,0 +1,32 @@
+// async/await on C++20 coroutines (QCoro underneath). `await obj.signal`
+// suspends until the signal fires. An `async fn main` gets a
+// QCoreApplication and an event loop generated for it.
+
+import Qt.Network
+
+async fn fetch(url: QUrl) -> Result<String, QNetworkReply.NetworkError> {
+    let nam = QNetworkAccessManager()
+    let reply = nam.get(QNetworkRequest(url))    // `owned QNetworkReply`, deleted with deleteLater()
+    await reply.finished
+    if reply.error() != QNetworkReply.NoError {
+        return Err(reply.error())
+    }
+    Ok(String.fromUtf8(reply.readAll()))
+}
+
+async fn show(name: String) {
+    let url = QUrl.fromLocalFile(QDir.current().absoluteFilePath(name))
+    match await fetch(url) {
+        Ok(text) => print("{name}: {text.trimmed()}")
+        Err(QNetworkReply.ContentNotFoundError) => print("{name}: not found")
+        Err(e) => print("{name}: other error")
+    }
+}
+
+async fn main() -> Int {
+    await show("hello.txt")
+    await show("missing.txt")
+    await sleep(50)
+    print("done")
+    0
+}

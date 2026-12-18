@@ -1,0 +1,3 @@
+hello.txt: hello from a file
+missing.txt: not found
+done

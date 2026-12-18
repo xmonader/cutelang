@@ -1,0 +1,15 @@
+import Qt.Widgets
+
+object W: QWidget {
+    prop count: Int = 0
+
+    tree {
+        QLabel as label {
+            text: "{count}"
+        }
+    }
+
+    fn clear() {
+        label.text = ""   // error: `label.text` is bound at line 8
+    }
+}

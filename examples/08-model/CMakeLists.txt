@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(model LANGUAGES CXX)
+find_package(Cute REQUIRED)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+qt_standard_project_setup()
+qt_add_executable(model)
+cute_target_sources(model main.cute)
+target_link_libraries(model PRIVATE Qt6::Widgets)

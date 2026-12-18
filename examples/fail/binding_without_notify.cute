@@ -1,0 +1,11 @@
+import Qt.Widgets
+
+object W: QWidget {
+    var raw: Int = 0
+
+    tree {
+        QLabel {
+            text: "{raw}"   // error: binding reads `raw`, which has no change signal
+        }
+    }
+}

@@ -1,0 +1,5 @@
+import Qt.Widgets
+
+fn make(p: QWidget?) {
+    let b = QPushButton("x", parent: p)   // error: parent may be null, so ownership is unknown
+}

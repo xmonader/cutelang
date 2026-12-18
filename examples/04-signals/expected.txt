@@ -1,0 +1,7 @@
+heating: true
+heating: false
+reached 20
+heating: true
+heating: false
+reached 22
+log has 6 lines

@@ -1,0 +1,13 @@
+// Qt containers through Cute syntax: [String: Int] is QHash<QString, qint64>.
+
+fn main() {
+    let text = "the quick brown fox jumps over the lazy dog the end"
+    var counts: [String: Int] = [:]
+    for w in text.split(" ") {
+        counts[w] = counts.value(w, 0) + 1
+    }
+    for k in counts.keys().sorted() {
+        print("{k}={counts.value(k, 0)}")
+    }
+    print("distinct = {counts.size()}")
+}

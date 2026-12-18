@@ -1,0 +1,57 @@
+// Subclassing a Qt abstract class: virtual overrides, QVariant, model signals.
+
+import Qt.Widgets
+
+struct Contact {
+    name: String
+    email: String
+}
+
+object ContactModel: QAbstractListModel {
+    var contacts: [Contact] = []
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { contacts.size() }
+    }
+
+    override fn data(index: QModelIndex, role: Int = Qt.DisplayRole) -> QVariant {
+        if !index.isValid() || index.row() >= contacts.size() {
+            return QVariant()
+        }
+        let c = contacts[index.row()]
+        match role {
+            Qt.DisplayRole => QVariant("{c.name} <{c.email}>")
+            Qt.ToolTipRole => QVariant(c.email)
+            _ => QVariant()
+        }
+    }
+
+    fn add(c: Contact) {
+        let row = contacts.size()
+        beginInsertRows(QModelIndex(), row, row)
+        contacts.append(c)
+        endInsertRows()
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let model = ContactModel()
+    on model.rowsInserted(parent, first, last) {
+        print("inserted rows {first}..{last}")
+    }
+    model.add(Contact(name: "Ada", email: "ada@cute.test"))
+    model.add(Contact(name: "Grace", email: "grace@cute.test"))
+
+    let view = QListView()
+    view.setModel(model)            // not @transfer: the view does not own the model
+    if args.contains("--selftest") {
+        print("rows: {model.rowCount()}")
+        let idx = model.index(1, 0)
+        print("row 1: {model.data(idx).toString()}")
+        print("tooltip: {model.data(idx, Qt.ToolTipRole).toString()}")
+        return 0
+    }
+    view.show()
+    app.exec()
+}

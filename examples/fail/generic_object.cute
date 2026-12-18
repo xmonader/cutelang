@@ -1,0 +1,3 @@
+object Box<T>: QObject {   // error: object types cannot be generic
+    var item: Int = 0
+}
