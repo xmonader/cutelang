@@ -1,22 +1,27 @@
-# Cute: a Vala-style language for Qt 6
+# Cute: a Qt-native language that compiles to C++
 
 Status: design draft, 2026-12-18. Nothing is implemented yet.
 
 ## Goal
 
-Vala gives GTK developers a C#-like language that compiles to plain C on top of
-the GObject type system, so signals, properties and reference counting become
-syntax instead of boilerplate. Cute does the same for Qt: a C#-like language
-that compiles to ordinary C++ on top of QObject, so `Q_OBJECT`, `Q_PROPERTY`,
-signal declarations, notify signals, connection contexts and parent/child
-ownership become syntax that the compiler checks.
+The idea taken from Vala is the delivery model only: a language built around
+one toolkit's object system, compiled to that toolkit's native language, with
+no runtime of its own. Cute's syntax and semantics are designed from Qt's
+concepts, not from Vala or C#. No compatibility with Vala is intended.
+
+Qt's core concepts are objects with properties, signals and handlers, object
+trees where the parent owns its children, and property bindings that
+re-evaluate when their inputs change. Cute makes each of those a language
+construct that the compiler checks, and lowers it to ordinary C++ with
+`Q_OBJECT`, `Q_PROPERTY`, signals and `connect` calls.
 
 What a user gets:
 
 - `.cute` files compile to `.h`/`.cpp` pairs that any Qt 6 CMake project builds.
   No runtime library beyond a small header-only support file.
-- Full access to the Qt 6 API through generated binding files (`.qapi`), the
-  way Vala uses `.vapi` files generated from GObject introspection.
+- Full access to the Qt 6 API through generated binding files (`.qapi`).
+- Declarative object trees and live property bindings in compiled code, the
+  part of QML people like, with static types and no QML engine at runtime.
 - Compile-time checks that Qt leaves to the programmer: null safety, QObject
   ownership, connections that outlive their receivers.
 
@@ -26,33 +31,54 @@ without a C++ compiler, binding arbitrary non-Qt C++ libraries automatically.
 ## A taste of the language
 
 ```cute
-using Qt.Widgets;
+import Qt.Widgets
 
-class CounterWindow : QWidget {
-    property int count { get; set; notify; } = 0;
+object CounterWindow: QWidget {
+    prop count: Int = 0
+    signal reset()
 
-    child QLabel label;          // owned by this widget through Qt's parent tree
-    child QPushButton button;
-
-    construct(QWidget? parent = null) : base(parent) {
-        label = new QLabel("0", parent: this);
-        button = new QPushButton("Increment", parent: this);
-        var layout = new QVBoxLayout(this);
-        layout.addWidget(label);
-        layout.addWidget(button);
-
-        button.clicked.connect(() => count += 1);
-        countChanged.connect(() => label.text = "$count");
+    tree {
+        QVBoxLayout {
+            QLabel as label { text: "Count: {count}" }      // live binding
+            QPushButton {
+                text: "Increment"
+                enabled: count < 10                          // live binding
+                on clicked { count += 1 }
+            }
+            QPushButton {
+                text: "Reset"
+                on clicked { reset() }
+            }
+        }
     }
+
+    on reset { count = 0 }
 }
 
-int main(string[] args) {
-    var app = new QApplication(args);
-    var win = new CounterWindow();   // no parent: type is `owned CounterWindow`
-    win.show();
-    return app.exec();
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let win = CounterWindow()        // no parent, so its type is `owned CounterWindow`
+    win.show()
+    app.exec()
 }
 ```
+
+What each construct means:
+
+- `object` declares a QObject subclass. `prop` declares a property; every
+  property gets a notify signal (`countChanged`) without asking.
+- `tree { ... }` builds child objects with `self` as the root. How a nested
+  object attaches to its container comes from the bindings: a widget inside a
+  widget gets it as parent, a widget inside a layout goes through
+  `addWidget`, an action inside a menu goes through `addAction`.
+- `as label` names a child, which makes it a field of type `child QLabel`.
+- `prop: expression` inside a tree is a binding, not an assignment. The
+  compiler finds every property the expression reads (here `count`), and
+  re-evaluates it when any of their notify signals fire.
+- `on clicked { ... }` is a handler. Its connection always uses the enclosing
+  object as context, so Qt drops it when that object dies. That is the most
+  common dangling-lambda bug in hand-written Qt code, and in Cute it cannot be
+  written.
 
 The header the compiler emits for the class (abridged):
 
@@ -66,43 +92,59 @@ public:
     void setCount(int v) { if (m_count == v) return; m_count = v; emit countChanged(); }
 Q_SIGNALS:
     void countChanged();
+    void reset();
 private:
+    void cute_build_tree();
+    void cute_eval_label_text();
     int m_count = 0;
     QLabel* label = nullptr;
-    QPushButton* button = nullptr;
 };
 ```
 
-and in the `.cpp`, each `connect` gets `this` as its context object, because the
-lambda touches `this`. Qt then drops the connection when the window dies, which
-is the most common dangling-lambda bug in hand-written Qt code.
+The `.cpp` builds the tree in the constructor, calls `cute_eval_label_text()`
+once, and connects it to `countChanged` with `this` as context.
+
+How bindings lower: Qt 6 has bindable properties (`QProperty`,
+`Q_OBJECT_BINDABLE_PROPERTY`), but most widget properties, `QLabel::text`
+included, are not bindable. So the compiler does the dependency tracking
+itself, statically, from the properties an expression reads and their notify
+signals. A binding that reads a property with no notify signal is a compile
+error, because it could never update. A bound property cannot also be
+assigned in code of the same object (compile error), so there is no question of
+which one wins. Writes from C++ outside Cute are overwritten at the next
+re-evaluation, and the docs will say so.
 
 ## Mapping from Cute to C++
 
 | Cute | C++ / Qt |
 |------|----------|
-| `class Foo : QObject` (or any QObject subclass) | `class Foo : public QObject { Q_OBJECT ... }`, heap-allocated |
-| `class Foo` with no QObject base | reference-counted class, `std::shared_ptr<Foo>` |
+| `object Foo: QObject` (or any QObject subclass) | `class Foo : public QObject { Q_OBJECT ... }`, heap-allocated |
+| `class Foo` | reference-counted, `std::shared_ptr<Foo>`; may be generic |
 | `struct Foo` | plain C++ value type, copyable |
-| `property T x { get; set; notify; }` | `Q_PROPERTY` + getter + setter with equality check + `xChanged` signal |
-| `signal void done(int code);` | declaration under `Q_SIGNALS:` |
-| `obj.sig.connect(f)` | `QObject::connect(obj, &T::sig, ctx, f)`, returns a `Connection` handle |
-| `string` | `QString` (literals lower to `u"..."_s`) |
-| `List<T>`, `Map<K,V>`, `Set<T>` | `QList<T>`, `QHash<K,V>`, `QSet<T>` |
-| `T?` | nullable; non-null by default |
-| `throws E` | `cute::Result<T, E>` return value (see Errors) |
-| `async T f()` | C++20 coroutine (phase 6) |
+| `prop x: T` | `Q_PROPERTY` + getter + setter with equality check + `xChanged` signal |
+| `signal done(code: Int)` | declaration under `Q_SIGNALS:` |
+| `on sig { ... }` / `on obj.sig(x) { ... }` | `QObject::connect(obj, &T::sig, self, lambda)` |
+| `obj.sig.connect(f)` | same, for connections made at runtime; returns a `Connection` handle |
+| `x: expr` inside `tree` | notify-driven binding (see above) |
+| `fn f(a: Int) -> String` | member or free function |
+| `enum E { A(String), B }`, `match` | `std::variant` of per-case structs, `std::visit`; `match` must be exhaustive |
+| `let` / `var` | immutable / mutable local |
+| `Int`, `Float`, `Bool`, `String` | `int`, `double`, `bool`, `QString` (literals lower to `u"..."_s`) |
+| `[T]`, `[K: V]`, `Set<T>` | `QList<T>`, `QHash<K,V>`, `QSet<T>` |
+| `T?`, `a?.b`, `a ?? b` | nullable types; non-null by default |
+| `-> Result<T, E>`, `expr?` | `cute::Result<T, E>` with early return (see Errors) |
+| `async fn` / `await` | C++20 coroutine (M6) |
 | `Qt.AlignLeft | Qt.AlignTop` | `Qt::AlignLeft | Qt::AlignTop` (QFlags) |
-| `"$count items"` | `QString` built with `QStringLiteral("%1 items").arg(count)` |
+| `"{count} items"` | `QStringLiteral("%1 items").arg(count)` |
 
-Qt names keep their C++ spelling (`addWidget`, `setText`). Vala renames GObject
-names into its own convention; Cute does not, because Qt's camelCase already
-reads like the language and renaming would make every Qt doc page harder to use.
+Qt API names keep their C++ spelling (`addWidget`, `setText`), so every Qt
+documentation page applies to Cute unchanged. For properties, Cute code uses
+the property (`label.text = "x"`), not the setter.
 
 ## Ownership model
 
-This is the part Vala does not solve for us. GObject is reference counted;
-QObject is not. Qt objects are owned by a parent, by a smart pointer, or by
+GObject-style reference counting does not apply here: QObject is not
+reference counted. Qt objects are owned by a parent, by a smart pointer, or by
 nobody (leak). Cute makes the owner part of the type.
 
 Reference kinds for QObject types:
@@ -110,23 +152,24 @@ Reference kinds for QObject types:
 | Written | Meaning | Lowers to | Allowed in |
 |---------|---------|-----------|------------|
 | `owned Foo` | sole owner, deletes on scope exit | `std::unique_ptr<Foo>` | locals, fields, returns |
-| `child Foo` | field whose object has `this` as its Qt parent | `Foo*` | fields only |
+| `child Foo` | field whose object has `self` as its Qt parent (from `tree ... as name` or `child` declarations) | `Foo*` | fields only |
 | `weak Foo?` | does not keep it alive, reads as null after deletion | `QPointer<Foo>` | locals, fields |
 | `Foo` | borrowed for the current call | `Foo*` | locals, parameters |
 
 Rules the checker enforces:
 
-1. `new Foo(...)` with no parent argument has type `owned Foo`. With a non-null
-   parent argument it has type `Foo` (borrowed): the parent owns it.
+1. Constructing an object, `Foo(...)`, with no parent argument gives
+   `owned Foo`. With a non-null `parent:` argument, or inside a `tree`, it gives
+   `Foo` (borrowed): the parent owns it.
 2. A parent argument of nullable type is an error ("parent may be null, so
    ownership is unknown"). Pass `null` explicitly or a non-null value.
-3. Passing an `owned` value to a parameter marked `[transfer]` in the bindings
+3. Passing an `owned` value to a parameter marked `@transfer` in the bindings
    (for example `QLayout.addWidget`, `QWidget.setLayout`) releases the
    `unique_ptr`. The variable keeps working as a borrowed reference afterwards,
    since the new parent keeps the object alive. This differs from a Rust move on
    purpose: it matches how Qt code is written.
-4. A `child` field may only be assigned from `new X(parent: this)` or from a
-   value transferred to `this`.
+4. A `child` field may only be assigned from `X(parent: self)`, from a `tree`,
+   or from a value transferred to `self`.
 5. Borrowed references cannot be stored in fields or captured by a lambda that
    outlives the call, except through `weak`.
 6. Generic QObject classes are rejected: moc cannot process class templates.
@@ -134,35 +177,42 @@ Rules the checker enforces:
 
 Known hole, stated up front: a borrowed local can still dangle if a call made
 through it deletes the object synchronously (for example a slot that does
-`delete sender()`). Vala has the same hole with `unowned`. A `--checked` build
+`delete sender()`). A `--checked` build
 mode will lower borrowed locals to `QPointer` with an assertion on each access,
 so debug builds catch it.
 
 ## Errors
 
 Qt documents that throwing an exception out of a slot invoked by a signal is
-undefined behaviour, so Cute does not lower `throws` to C++ exceptions.
+undefined behaviour, so Cute errors are values, not C++ exceptions.
 
 ```cute
-string readConfig(string path) throws IOError {
-    var f = new QFile(path);
-    if (!f.open(QIODevice.ReadOnly)) throw new IOError.open(f.errorString());
-    return string.fromUtf8(f.readAll());
+enum IoError { Open(String), Decode }
+
+fn readConfig(path: String) -> Result<String, IoError> {
+    let f = QFile(path)
+    if !f.open(QIODevice.ReadOnly) { return Err(IoError.Open(f.errorString())) }
+    Ok(String.fromUtf8(f.readAll()))
 }
 
-var text = try readConfig(path);            // propagates to the caller
-var text = readConfig(path) catch (e) "";   // handles locally
+let text = readConfig(path)?                 // early return on Err
+let text = readConfig(path) else { "" }      // handle locally
+match readConfig(path) {
+    Ok(t) => use(t)
+    Err(IoError.Open(msg)) => log(msg)
+    Err(IoError.Decode) => log("bad encoding")
+}
 ```
 
 Lowering: `cute::Result<T, E>` (a small header-only type in `runtime/`, since
 `std::expected` needs C++23 and the baseline is C++20). A signal handler or slot
-cannot be declared `throws`: errors must be handled before control returns to
-the event loop, and the checker enforces that.
+handler (`on ... { }`) or slot cannot return a `Result`: errors must be handled
+before control returns to the event loop, and the checker enforces that.
+An unused `Result` is a compile error.
 
 ## Bindings: how Cute sees the Qt API
 
-Vala reads GObject introspection data. Qt has no equivalent covering its whole
-API, so bindings come from two sources, merged by a tool called `cute-bindgen`:
+Qt has no introspection data covering its whole API, so bindings come from two sources, merged by a tool called `cute-bindgen`:
 
 1. Qt's installed metatypes JSON (`/usr/lib/x86_64-linux-gnu/qt6/metatypes/`).
    Checked on this machine with Qt 6.10.2: it lists properties, signals, slots,
@@ -185,14 +235,20 @@ as a reference does not.
 Output is `.qapi` files in Cute syntax:
 
 ```cute
-[cpp(header = "QtWidgets/qpushbutton.h")]
-extern class QPushButton : QAbstractButton {
-    construct(QWidget? parent = null);
-    construct(string text, QWidget? parent = null);
-    property bool flat;
-    property bool autoDefault;
-    void setMenu([transfer(none)] QMenu? menu);
-    slot void showMenu();
+@cpp(header: "QtWidgets/qpushbutton.h")
+extern object QPushButton: QAbstractButton {
+    init(@parent parent: QWidget? = null)
+    init(text: String, @parent parent: QWidget? = null)
+    prop flat: Bool
+    prop autoDefault: Bool
+    fn setMenu(menu: QMenu?)          // no @transfer: QPushButton does not own the menu
+    slot fn showMenu()
+}
+
+@cpp(header: "QtWidgets/qboxlayout.h")
+extern object QBoxLayout: QLayout {
+    @tree_child                       // how a widget nested in a tree attaches
+    fn addWidget(@transfer widget: QWidget, stretch: Int = 0, alignment: Qt.Alignment = 0)
 }
 ```
 
@@ -273,12 +329,12 @@ Each milestone ends with a command that proves it.
 | # | Scope | Done when |
 |---|-------|-----------|
 | M0 | Makefile, cargo workspace, CMake module, `hello.cute` with functions and `qDebug` | `make verify` builds `examples/hello` and its stdout matches |
-| M1 | Core language: locals, control flow, structs, string interpolation, `List`/`Map`, hand-written QtCore `.qapi` subset | `tests/run` corpus passes on GCC and Clang |
-| M2 | QObject classes: properties with notify, signals, `connect` with automatic context, constructors with parent | signal/property run tests pass; generated headers pass moc with `-Werror` |
+| M1 | Core language: `fn`, `let`/`var`, control flow, structs, enums, `match`, string interpolation, `[T]`/`[K: V]`, hand-written QtCore `.qapi` subset | `tests/run` corpus passes on GCC and Clang |
+| M2 | `object` types: `prop` with notify, signals, `on` handlers with automatic context, parents, then `tree` blocks and bindings | signal/property run tests pass; generated headers pass moc with `-Werror` |
 | M3 | Checker: null safety and the ownership rules above, diagnostics with source spans | every `tests/fail` case reports the expected error at the expected line |
 | M4 | `cute-bindgen` for QtCore, QtGui, QtWidgets plus ownership overrides | the counter example above runs offscreen and a click test passes |
-| M5 | QML: `[QmlElement]`, `qt_add_qml_module` integration | a QML app with a Cute backend object loads and updates a property |
-| M6 | Errors (`throws`, `try`, `catch`) and `async` on C++20 coroutines | error and async run tests pass, including a network fetch against a local server |
+| M5 | QML: `@qml` objects, `qt_add_qml_module` integration | a QML app with a Cute backend object loads and updates a property |
+| M6 | `Result` with `?`/`else`/`match` checks for unhandled errors, and `async` on C++20 coroutines | error and async run tests pass, including a network fetch against a local server |
 | M7 | Tooling: formatter, language server, `--checked` mode | LSP answers go-to-definition and diagnostics in an editor test |
 
 M0 to M2 is the smallest version that shows the idea working. M3 is where Cute
@@ -287,12 +343,16 @@ becomes safer than hand-written Qt, which is the reason to use it at all.
 ## Open decisions
 
 1. Ownership strictness: the rules above make ownership errors compile errors.
-   The looser alternative is Vala's approach (annotations exist but the compiler
-   trusts the programmer). Strict costs more checker work in M3 and some
+   The looser alternative is annotations the compiler records but does not
+   enforce. Strict costs more checker work in M3 and some
    friction when porting C++ code; loose costs the main safety argument.
    Recommendation: strict.
 2. Async runtime: depend on QCoro (MIT licence, maintained, already bridges
    QFuture, QNetworkReply and timers to coroutines) or write a minimal one.
    Recommendation: QCoro, decided at M6.
-3. PySide typesystem data for ownership overrides: reference only, or import
+3. Syntax of `tree` blocks: the QML-like nesting shown above, or plain code
+   with a `parent:` argument on every constructor. Trees cost a second parser
+   mode and the attach rules in bindings, and buy readable UI code plus
+   bindings. Recommendation: trees, built in M2 after plain objects work.
+4. PySide typesystem data for ownership overrides: reference only, or import
    with an LGPL compliance plan.
