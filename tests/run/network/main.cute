@@ -1,0 +1,58 @@
+// An async fetch from an HTTP server written in Cute, in one process.
+import Qt.Network
+
+object Server: QObject {
+    child var tcp: QTcpServer
+    prop served: Int = 0
+
+    init(@parent parent: QObject? = null) {
+        tcp = QTcpServer(parent: self)
+    }
+
+    fn listen() -> Int {
+        if !tcp.listen(QHostAddress(QHostAddress.LocalHost)) {
+            return 0
+        }
+        tcp.serverPort()
+    }
+
+    on tcp.newConnection {
+        if let socket = tcp.nextPendingConnection() {
+            on socket.readyRead {
+                let request = String.fromUtf8(socket.readAll())
+                let found = request.startsWith("GET /hello ")
+                let status = if found { "200 OK" } else { "404 Not Found" }
+                let body = if found { "hi from cute" } else { "nope" }
+                let head = "HTTP/1.1 {status}\r\nContent-Length: {body.length()}\r\nConnection: close\r\n\r\n"
+                socket.write((head + body).toUtf8())
+                socket.disconnectFromHost()
+            }
+            on socket.disconnected { socket.deleteLater() }
+        }
+        served += 1
+    }
+}
+
+async fn fetch(nam: QNetworkAccessManager, url: String) -> Result<String, String> {
+    let reply = nam.get(QNetworkRequest(QUrl(url)))
+    await reply.finished
+    if reply.error() != QNetworkReply.NoError {
+        let code = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute).toInt()
+        return Err("status {code}")
+    }
+    Ok(String.fromUtf8(reply.readAll()))
+}
+
+async fn main() -> Int {
+    let server = Server()
+    let port = server.listen()
+    let nam = QNetworkAccessManager()
+    for path in ["hello", "other"] {
+        match await fetch(nam, "http://127.0.0.1:{port}/{path}") {
+            Ok(text) => print("{path}: {text}")
+            Err(e) => print("{path}: {e}")
+        }
+    }
+    print("served {server.served}")
+    0
+}

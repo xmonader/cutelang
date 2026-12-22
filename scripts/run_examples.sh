@@ -65,6 +65,8 @@ for dir in "$ROOT"/tests/run/*/; do
   name="run_$(basename "$dir")"
   start "$name" "$dir" "$BUILD/tests_run/$name"
 done
+# The QML example again, with the two CMake calls in the other order.
+start qml_order "$ROOT/examples/09-qml-counter" "$BUILD/tests_run/qml_order/qml_order"
 wait
 for name in "${names[@]}"; do
   cat "$LOGS/$name.log"
