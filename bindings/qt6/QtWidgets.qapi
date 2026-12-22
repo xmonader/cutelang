@@ -2431,16 +2431,16 @@ extern object QAbstractScrollArea: QFrame {
     prop sizeAdjustPolicy: QAbstractScrollArea.SizeAdjustPolicy
     fn setVerticalScrollBarPolicy(arg1: Qt.ScrollBarPolicy)
     @const fn verticalScrollBar() -> QScrollBar
-    fn setVerticalScrollBar(scrollbar: QScrollBar?)
+    fn setVerticalScrollBar(@transfer scrollbar: QScrollBar?)
     fn setHorizontalScrollBarPolicy(arg1: Qt.ScrollBarPolicy)
     @const fn horizontalScrollBar() -> QScrollBar
-    fn setHorizontalScrollBar(scrollbar: QScrollBar?)
+    fn setHorizontalScrollBar(@transfer scrollbar: QScrollBar?)
     @const fn cornerWidget() -> QWidget?
-    fn setCornerWidget(widget: QWidget?)
-    fn addScrollBarWidget(widget: QWidget?, alignment: Qt.Alignment)
+    fn setCornerWidget(@transfer widget: QWidget?)
+    fn addScrollBarWidget(@transfer widget: QWidget?, alignment: Qt.Alignment)
     fn scrollBarWidgets(alignment: Qt.Alignment) -> [QWidget]
     @const fn viewport() -> QWidget
-    fn setViewport(widget: QWidget?)
+    fn setViewport(@transfer widget: QWidget?)
     @const fn maximumViewportSize() -> QSize
     @const @virtual fn minimumSizeHint() -> QSize
     @const @virtual fn sizeHint() -> QSize
@@ -2666,17 +2666,17 @@ extern object QBoxLayout: QLayout {
     fn setDirection(arg1: QBoxLayout.Direction)
     fn addSpacing(size: Int32)
     fn addStretch(stretch: Int32 = 0)
-    fn addSpacerItem(spacerItem: QSpacerItem?)
+    fn addSpacerItem(@transfer spacerItem: QSpacerItem?)
     @tree_child fn addWidget(@transfer arg1: QWidget?, stretch: Int32 = 0, @optional alignment: Qt.Alignment)
     @tree_child fn addLayout(@transfer layout: QLayout?, stretch: Int32 = 0)
     fn addStrut(arg1: Int32)
-    @virtual fn addItem(arg1: QLayoutItem?)
+    @virtual fn addItem(@transfer arg1: QLayoutItem?)
     fn insertSpacing(index: Int32, size: Int32)
     fn insertStretch(index: Int32, stretch: Int32 = 0)
-    fn insertSpacerItem(index: Int32, spacerItem: QSpacerItem?)
+    fn insertSpacerItem(index: Int32, @transfer spacerItem: QSpacerItem?)
     fn insertWidget(index: Int32, @transfer widget: QWidget?, stretch: Int32 = 0, @optional alignment: Qt.Alignment)
     fn insertLayout(index: Int32, @transfer layout: QLayout?, stretch: Int32 = 0)
-    fn insertItem(index: Int32, arg2: QLayoutItem?)
+    fn insertItem(index: Int32, @transfer arg2: QLayoutItem?)
     @const @virtual fn spacing() -> Int32
     @virtual fn setSpacing(spacing: Int32)
     fn setStretchFactor(w: QWidget?, stretch: Int32) -> Bool
@@ -2913,7 +2913,7 @@ extern object QComboBox: QWidget {
     fn setPlaceholderText(@ref placeholderText: String)
     @const fn isEditable() -> Bool
     fn setEditable(editable: Bool)
-    fn setLineEdit(edit: QLineEdit?)
+    fn setLineEdit(@transfer edit: QLineEdit?)
     @const fn lineEdit() -> QLineEdit?
     fn setValidator(v: QValidator?)
     fn setCompleter(c: QCompleter?)
@@ -2942,7 +2942,7 @@ extern object QComboBox: QWidget {
     fn setItemIcon(index: Int32, @ref icon: QIcon)
     fn setItemData(index: Int32, @ref value: QVariant, @optional role: Int32)
     @const fn view() -> QAbstractItemView?
-    fn setView(itemView: QAbstractItemView?)
+    fn setView(@transfer itemView: QAbstractItemView?)
     @const @virtual fn sizeHint() -> QSize
     @const @virtual fn minimumSizeHint() -> QSize
     @virtual fn showPopup()
@@ -3256,7 +3256,7 @@ extern object QDockWidget: QWidget {
     fn setFloating(floating: Bool)
     @const fn isFloating() -> Bool
     fn setAllowedAreas(areas: Qt.DockWidgetAreas)
-    fn setTitleBarWidget(widget: QWidget?)
+    fn setTitleBarWidget(@transfer widget: QWidget?)
     @const fn titleBarWidget() -> QWidget?
     fn setDockLocation(area: Qt.DockWidgetArea)
     @const fn isAreaAllowed(area: Qt.DockWidgetArea) -> Bool
@@ -3461,21 +3461,21 @@ extern object QFormLayout: QLayout {
     @tree_child fn addRow(@ref labelText: String, @transfer field: QLayout?)
     @tree_child fn addRow(@transfer widget: QWidget?)
     @tree_child fn addRow(@transfer layout: QLayout?)
-    fn insertRow(row: Int32, label: QWidget?, field: QWidget?)
-    fn insertRow(row: Int32, label: QWidget?, field: QLayout?)
-    fn insertRow(row: Int32, @ref labelText: String, field: QWidget?)
-    fn insertRow(row: Int32, @ref labelText: String, field: QLayout?)
-    fn insertRow(row: Int32, widget: QWidget?)
-    fn insertRow(row: Int32, layout: QLayout?)
+    fn insertRow(row: Int32, @transfer label: QWidget?, @transfer field: QWidget?)
+    fn insertRow(row: Int32, @transfer label: QWidget?, @transfer field: QLayout?)
+    fn insertRow(row: Int32, @ref labelText: String, @transfer field: QWidget?)
+    fn insertRow(row: Int32, @ref labelText: String, @transfer field: QLayout?)
+    fn insertRow(row: Int32, @transfer widget: QWidget?)
+    fn insertRow(row: Int32, @transfer layout: QLayout?)
     fn removeRow(row: Int32)
     fn removeRow(widget: QWidget?)
     fn removeRow(layout: QLayout?)
     fn takeRow(row: Int32) -> QFormLayout.TakeRowResult
     fn takeRow(widget: QWidget?) -> QFormLayout.TakeRowResult
     fn takeRow(layout: QLayout?) -> QFormLayout.TakeRowResult
-    fn setItem(row: Int32, role: QFormLayout.ItemRole, item: QLayoutItem?)
-    fn setWidget(row: Int32, role: QFormLayout.ItemRole, widget: QWidget?)
-    fn setLayout(row: Int32, role: QFormLayout.ItemRole, layout: QLayout?)
+    fn setItem(row: Int32, role: QFormLayout.ItemRole, @transfer item: QLayoutItem?)
+    fn setWidget(row: Int32, role: QFormLayout.ItemRole, @transfer widget: QWidget?)
+    fn setLayout(row: Int32, role: QFormLayout.ItemRole, @transfer layout: QLayout?)
     fn setRowVisible(row: Int32, on: Bool)
     fn setRowVisible(widget: QWidget?, on: Bool)
     fn setRowVisible(layout: QLayout?, on: Bool)
@@ -3485,7 +3485,7 @@ extern object QFormLayout: QLayout {
     @const fn itemAt(row: Int32, role: QFormLayout.ItemRole) -> QLayoutItem?
     @const fn labelForField(field: QWidget?) -> QWidget?
     @const fn labelForField(field: QLayout?) -> QWidget?
-    @virtual fn addItem(item: QLayoutItem?)
+    @virtual fn addItem(@transfer item: QLayoutItem?)
     @const @virtual fn itemAt(index: Int32) -> QLayoutItem?
     @virtual fn takeAt(index: Int32) -> QLayoutItem?
     @virtual fn setGeometry(@ref rect: QRect)
@@ -3572,7 +3572,7 @@ extern object QGestureRecognizer {
     @virtual fn create(target: QObject?) -> QGesture?
     @virtual @pure fn recognize(state: QGesture?, watched: QObject?, event: QEvent) -> QGestureRecognizer.Result
     @virtual fn reset(state: QGesture?)
-    @static fn registerRecognizer(recognizer: QGestureRecognizer?) -> Qt.GestureType
+    @static fn registerRecognizer(@transfer recognizer: QGestureRecognizer?) -> Qt.GestureType
     @static fn unregisterRecognizer(type: Qt.GestureType)
 }
 
@@ -3588,7 +3588,7 @@ extern object QGraphicsAnchor: QObject {
 @cpp(header: "QtWidgets/QGraphicsAnchorLayout")
 extern object QGraphicsAnchorLayout: QGraphicsLayout {
     @implicit init(parent: QGraphicsLayoutItem? = null)
-    fn addAnchor(firstItem: QGraphicsLayoutItem?, firstEdge: Qt.AnchorPoint, secondItem: QGraphicsLayoutItem?, secondEdge: Qt.AnchorPoint) -> QGraphicsAnchor?
+    fn addAnchor(@transfer firstItem: QGraphicsLayoutItem?, firstEdge: Qt.AnchorPoint, @transfer secondItem: QGraphicsLayoutItem?, secondEdge: Qt.AnchorPoint) -> QGraphicsAnchor?
     fn anchor(firstItem: QGraphicsLayoutItem?, firstEdge: Qt.AnchorPoint, secondItem: QGraphicsLayoutItem?, secondEdge: Qt.AnchorPoint) -> QGraphicsAnchor?
     fn addCornerAnchors(firstItem: QGraphicsLayoutItem?, firstCorner: Qt.Corner, secondItem: QGraphicsLayoutItem?, secondCorner: Qt.Corner)
     fn addAnchors(firstItem: QGraphicsLayoutItem?, secondItem: QGraphicsLayoutItem?, @optional orientations: Qt.Orientations)
@@ -3695,8 +3695,8 @@ extern object QGraphicsEllipseItem: QAbstractGraphicsShapeItem {
 @cpp(header: "QtWidgets/QGraphicsGridLayout")
 extern object QGraphicsGridLayout: QGraphicsLayout {
     @implicit init(parent: QGraphicsLayoutItem? = null)
-    fn addItem(item: QGraphicsLayoutItem?, row: Int32, column: Int32, rowSpan: Int32, columnSpan: Int32, @optional alignment: Qt.Alignment)
-    fn addItem(item: QGraphicsLayoutItem?, row: Int32, column: Int32, @optional alignment: Qt.Alignment)
+    fn addItem(@transfer item: QGraphicsLayoutItem?, row: Int32, column: Int32, rowSpan: Int32, columnSpan: Int32, @optional alignment: Qt.Alignment)
+    fn addItem(@transfer item: QGraphicsLayoutItem?, row: Int32, column: Int32, @optional alignment: Qt.Alignment)
     fn setHorizontalSpacing(spacing: Float)
     @const fn horizontalSpacing() -> Float
     fn setVerticalSpacing(spacing: Float)
@@ -3753,7 +3753,7 @@ extern object QGraphicsItem {
     @const fn topLevelWidget() -> QGraphicsWidget?
     @const fn window() -> QGraphicsWidget?
     @const fn panel() -> QGraphicsItem?
-    fn setParentItem(parent: QGraphicsItem?)
+    @transfer_self fn setParentItem(parent: QGraphicsItem?)
     @const fn childItems() -> [QGraphicsItem]
     @const fn isWidget() -> Bool
     @const fn isWindow() -> Bool
@@ -3790,7 +3790,7 @@ extern object QGraphicsItem {
     @const fn effectiveOpacity() -> Float
     fn setOpacity(opacity: Float)
     @const fn graphicsEffect() -> QGraphicsEffect?
-    fn setGraphicsEffect(effect: QGraphicsEffect?)
+    fn setGraphicsEffect(@transfer effect: QGraphicsEffect?)
     @const fn acceptedMouseButtons() -> Qt.MouseButtons
     fn setAcceptedMouseButtons(buttons: Qt.MouseButtons)
     @const fn acceptHoverEvents() -> Bool
@@ -4074,9 +4074,9 @@ extern object QGraphicsLinearLayout: QGraphicsLayout {
     @implicit init(orientation: Qt.Orientation, parent: QGraphicsLayoutItem? = null)
     fn setOrientation(orientation: Qt.Orientation)
     @const fn orientation() -> Qt.Orientation
-    fn addItem(item: QGraphicsLayoutItem?)
+    fn addItem(@transfer item: QGraphicsLayoutItem?)
     fn addStretch(stretch: Int32 = 1)
-    fn insertItem(index: Int32, item: QGraphicsLayoutItem?)
+    fn insertItem(index: Int32, @transfer item: QGraphicsLayoutItem?)
     fn insertStretch(index: Int32, stretch: Int32 = 1)
     fn removeItem(item: QGraphicsLayoutItem?)
     @virtual fn removeAt(index: Int32)
@@ -4199,7 +4199,7 @@ extern object QGraphicsPolygonItem: QAbstractGraphicsShapeItem {
 @cpp(header: "QtWidgets/QGraphicsProxyWidget")
 extern object QGraphicsProxyWidget: QGraphicsWidget {
     @implicit init(@parent parent: QGraphicsItem? = null, @optional wFlags: Qt.WindowFlags)
-    fn setWidget(widget: QWidget?)
+    fn setWidget(@transfer widget: QWidget?)
     @const fn widget() -> QWidget?
     @const fn subWidgetRect(widget: QWidget?) -> QRectF
     @virtual fn setGeometry(@ref rect: QRectF)
@@ -4327,21 +4327,21 @@ extern object QGraphicsScene: QObject {
     @const fn selectionArea() -> QPainterPath
     fn setSelectionArea(@ref path: QPainterPath, @ref deviceTransform: QTransform)
     fn setSelectionArea(@ref path: QPainterPath, @optional selectionOperation: Qt.ItemSelectionOperation, @optional mode: Qt.ItemSelectionMode, @optional @ref deviceTransform: QTransform)
-    fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup?
+    fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
     fn destroyItemGroup(group: QGraphicsItemGroup?)
     fn addItem(@transfer item: QGraphicsItem?)
-    fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem?
-    fn addLine(@ref line: QLineF, @optional @ref pen: QPen) -> QGraphicsLineItem?
-    fn addPath(@ref path: QPainterPath, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPathItem?
-    fn addPixmap(@ref pixmap: QPixmap) -> QGraphicsPixmapItem?
-    fn addPolygon(@ref polygon: QPolygonF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPolygonItem?
-    fn addRect(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem?
-    fn addText(@ref text: String, @optional @ref font: QFont) -> QGraphicsTextItem?
-    fn addSimpleText(@ref text: String, @optional @ref font: QFont) -> QGraphicsSimpleTextItem?
-    fn addWidget(widget: QWidget?, @optional wFlags: Qt.WindowFlags) -> QGraphicsProxyWidget?
-    fn addEllipse(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem?
-    fn addLine(x1: Float, y1: Float, x2: Float, y2: Float, @optional @ref pen: QPen) -> QGraphicsLineItem?
-    fn addRect(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem?
+    fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
+    fn addLine(@ref line: QLineF, @optional @ref pen: QPen) -> QGraphicsLineItem
+    fn addPath(@ref path: QPainterPath, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPathItem
+    fn addPixmap(@ref pixmap: QPixmap) -> QGraphicsPixmapItem
+    fn addPolygon(@ref polygon: QPolygonF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPolygonItem
+    fn addRect(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
+    fn addText(@ref text: String, @optional @ref font: QFont) -> QGraphicsTextItem
+    fn addSimpleText(@ref text: String, @optional @ref font: QFont) -> QGraphicsSimpleTextItem
+    fn addWidget(@transfer widget: QWidget?, @optional wFlags: Qt.WindowFlags) -> QGraphicsProxyWidget?
+    fn addEllipse(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
+    fn addLine(x1: Float, y1: Float, x2: Float, y2: Float, @optional @ref pen: QPen) -> QGraphicsLineItem
+    fn addRect(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
     fn removeItem(item: QGraphicsItem)
     @const fn focusItem() -> QGraphicsItem?
     fn setFocusItem(item: QGraphicsItem?, @optional focusReason: Qt.FocusReason)
@@ -4757,7 +4757,7 @@ extern object QGraphicsWidget: QGraphicsObject {
     @notify(layoutChanged) prop layout: QGraphicsLayout?
     signal geometryChanged()
     signal layoutChanged()
-    fn setLayout(layout: QGraphicsLayout?)
+    fn setLayout(@transfer layout: QGraphicsLayout?)
     fn adjustSize()
     fn setLayoutDirection(direction: Qt.LayoutDirection)
     fn unsetLayoutDirection()
@@ -4868,9 +4868,9 @@ extern object QGridLayout: QLayout {
     @virtual fn takeAt(index: Int32) -> QLayoutItem?
     @const @virtual fn count() -> Int32
     @virtual fn setGeometry(@ref arg1: QRect)
-    fn addItem(item: QLayoutItem?, row: Int32, column: Int32, rowSpan: Int32 = 1, columnSpan: Int32 = 1, @optional arg6: Qt.Alignment)
+    fn addItem(@transfer item: QLayoutItem?, row: Int32, column: Int32, rowSpan: Int32 = 1, columnSpan: Int32 = 1, @optional arg6: Qt.Alignment)
     fn setDefaultPositioning(n: Int32, orient: Qt.Orientation)
-    @virtual @protected fn addItem(arg1: QLayoutItem?)
+    @virtual @protected fn addItem(@transfer arg1: QLayoutItem?)
 }
 
 @cpp(header: "QtWidgets/QGroupBox")
@@ -5273,7 +5273,7 @@ extern object QLayout: QObject {
     fn activate() -> Bool
     fn update()
     fn addWidget(@transfer w: QWidget?)
-    @virtual @pure fn addItem(arg1: QLayoutItem?)
+    @virtual @pure fn addItem(@transfer arg1: QLayoutItem?)
     fn removeWidget(w: QWidget?)
     fn removeItem(arg1: QLayoutItem?)
     @const @virtual fn expandingDirections() -> Qt.Orientations
@@ -5281,13 +5281,13 @@ extern object QLayout: QObject {
     @const @virtual fn maximumSize() -> QSize
     @virtual fn setGeometry(@ref arg1: QRect)
     @const @virtual @pure fn itemAt(index: Int32) -> QLayoutItem?
-    @virtual @pure fn takeAt(index: Int32) -> QLayoutItem?
+    @virtual @pure @owned fn takeAt(index: Int32) -> QLayoutItem?
     @const fn indexOf(arg1: QWidget?) -> Int32
     @const fn indexOf(arg1: QLayoutItem?) -> Int32
     @const @virtual @pure fn count() -> Int32
     @const @virtual fn isEmpty() -> Bool
     @const @virtual fn controlTypes() -> QSizePolicy.ControlTypes
-    @virtual fn replaceWidget(from: QWidget?, to: QWidget?, @optional options: Qt.FindChildOptions) -> QLayoutItem?
+    @virtual @owned fn replaceWidget(from: QWidget?, @transfer to: QWidget?, @optional options: Qt.FindChildOptions) -> QLayoutItem?
     @const fn totalMinimumHeightForWidth(w: Int32) -> Int32
     @const fn totalHeightForWidth(w: Int32) -> Int32
     @const fn totalMinimumSize() -> QSize
@@ -5414,7 +5414,7 @@ extern object QLineEdit: QWidget {
     fn paste()
     fn deselect()
     fn insert(@ref arg1: String)
-    fn createStandardContextMenu() -> QMenu?
+    @owned fn createStandardContextMenu() -> QMenu?
     @virtual @protected fn mousePressEvent(arg1: QMouseEvent)
     @virtual @protected fn mouseMoveEvent(arg1: QMouseEvent)
     @virtual @protected fn mouseReleaseEvent(arg1: QMouseEvent)
@@ -5641,7 +5641,7 @@ extern object QMainWindow: QWidget {
     @const fn menuBar() -> QMenuBar
     @tree_child fn setMenuBar(@transfer menubar: QMenuBar?)
     @const fn menuWidget() -> QWidget?
-    fn setMenuWidget(menubar: QWidget?)
+    fn setMenuWidget(@transfer menubar: QWidget?)
     @const fn statusBar() -> QStatusBar
     @tree_child fn setStatusBar(@transfer statusbar: QStatusBar?)
     @const fn centralWidget() -> QWidget?
@@ -5654,7 +5654,7 @@ extern object QMainWindow: QWidget {
     @tree_child fn addToolBar(area: Qt.ToolBarArea, @transfer toolbar: QToolBar?)
     @tree_child fn addToolBar(@transfer toolbar: QToolBar?)
     @tree_child fn addToolBar(@ref title: String) -> QToolBar
-    fn insertToolBar(before: QToolBar?, toolbar: QToolBar?)
+    fn insertToolBar(before: QToolBar?, @transfer toolbar: QToolBar?)
     fn removeToolBar(toolbar: QToolBar?)
     fn removeToolBarBreak(before: QToolBar?)
     @const fn toolBarArea(toolbar: QToolBar?) -> Qt.ToolBarArea
@@ -5670,7 +5670,7 @@ extern object QMainWindow: QWidget {
     fn resizeDocks(@ref docks: [QDockWidget], @ref sizes: [Int32], orientation: Qt.Orientation)
     @const fn saveState(version: Int32 = 0) -> QByteArray
     fn restoreState(@ref state: QByteArray, version: Int32 = 0) -> Bool
-    @virtual fn createPopupMenu() -> QMenu?
+    @virtual @owned fn createPopupMenu() -> QMenu?
     fn setAnimated(enabled: Bool)
     fn setDockNestingEnabled(enabled: Bool)
     fn setUnifiedTitleAndToolBarOnMac(set: Bool)
@@ -5735,7 +5735,7 @@ extern object QMdiSubWindow: QWidget {
     signal aboutToActivate()
     @const @virtual fn sizeHint() -> QSize
     @const @virtual fn minimumSizeHint() -> QSize
-    fn setWidget(widget: QWidget?)
+    fn setWidget(@transfer widget: QWidget?)
     @const fn widget() -> QWidget?
     @const fn maximizedButtonsWidget() -> QWidget?
     @const fn maximizedSystemMenuIconWidget() -> QWidget?
@@ -5870,7 +5870,7 @@ extern object QMenuBar: QWidget {
     @const @virtual fn heightForWidth(arg1: Int32) -> Int32
     @const fn actionGeometry(arg1: QAction?) -> QRect
     @const fn actionAt(@ref arg1: QPoint) -> QAction?
-    fn setCornerWidget(w: QWidget?, @optional corner: Qt.Corner)
+    fn setCornerWidget(@transfer w: QWidget?, @optional corner: Qt.Corner)
     @const fn cornerWidget(@optional corner: Qt.Corner) -> QWidget?
     @const fn isNativeMenuBar() -> Bool
     fn setNativeMenuBar(nativeMenuBar: Bool)
@@ -6063,8 +6063,8 @@ extern object QPlainTextEdit: QAbstractScrollArea {
     @const fn toPlainText() -> String
     fn ensureCursorVisible()
     @virtual fn loadResource(type: Int32, @ref name: QUrl) -> QVariant
-    fn createStandardContextMenu() -> QMenu?
-    fn createStandardContextMenu(@ref position: QPoint) -> QMenu?
+    @owned fn createStandardContextMenu() -> QMenu?
+    @owned fn createStandardContextMenu(@ref position: QPoint) -> QMenu?
     @const fn cursorForPosition(@ref pos: QPoint) -> QTextCursor
     @const fn cursorRect(@ref cursor: QTextCursor) -> QRect
     @const fn cursorRect() -> QRect
@@ -6510,7 +6510,7 @@ extern object QSplitter: QFrame {
     signal splitterMoved(pos: Int32, index: Int32)
     @tree_child fn addWidget(@transfer widget: QWidget?)
     fn insertWidget(index: Int32, @transfer widget: QWidget?)
-    fn replaceWidget(index: Int32, widget: QWidget?) -> QWidget?
+    fn replaceWidget(index: Int32, @transfer widget: QWidget?) -> QWidget?
     fn setOrientation(arg1: Qt.Orientation)
     fn setChildrenCollapsible(arg1: Bool)
     fn setCollapsible(index: Int32, arg2: Bool)
@@ -6568,13 +6568,13 @@ extern object QStackedLayout: QLayout {
     signal currentChanged(index: Int32)
     signal widgetAdded(index: Int32)
     @tree_child fn addWidget(@transfer w: QWidget?) -> Int32
-    fn insertWidget(index: Int32, w: QWidget?) -> Int32
+    fn insertWidget(index: Int32, @transfer w: QWidget?) -> Int32
     @const fn currentWidget() -> QWidget?
     @const @virtual fn widget() -> QWidget?
     @const fn widget(arg1: Int32) -> QWidget?
     @const @virtual fn count() -> Int32
     fn setStackingMode(stackingMode: QStackedLayout.StackingMode)
-    @virtual fn addItem(item: QLayoutItem?)
+    @virtual fn addItem(@transfer item: QLayoutItem?)
     @const @virtual fn sizeHint() -> QSize
     @const @virtual fn minimumSize() -> QSize
     @const @virtual fn itemAt(arg1: Int32) -> QLayoutItem?
@@ -6611,9 +6611,9 @@ extern object QStatusBar: QWidget {
     @getter(isSizeGripEnabled) prop sizeGripEnabled: Bool
     signal messageChanged(@ref text: String)
     @tree_child fn addWidget(@transfer widget: QWidget?, stretch: Int32 = 0)
-    fn insertWidget(index: Int32, widget: QWidget?, stretch: Int32 = 0) -> Int32
+    fn insertWidget(index: Int32, @transfer widget: QWidget?, stretch: Int32 = 0) -> Int32
     fn addPermanentWidget(@transfer widget: QWidget?, stretch: Int32 = 0)
-    fn insertPermanentWidget(index: Int32, widget: QWidget?, stretch: Int32 = 0) -> Int32
+    fn insertPermanentWidget(index: Int32, @transfer widget: QWidget?, stretch: Int32 = 0) -> Int32
     fn removeWidget(widget: QWidget?)
     fn setSizeGripEnabled(arg1: Bool)
     @const fn isSizeGripEnabled() -> Bool
@@ -7179,7 +7179,7 @@ extern object QTabWidget: QWidget {
     @const @virtual fn minimumSizeHint() -> QSize
     @const @virtual fn heightForWidth(width: Int32) -> Int32
     @const @virtual fn hasHeightForWidth() -> Bool
-    fn setCornerWidget(w: QWidget?, @optional corner: Qt.Corner)
+    fn setCornerWidget(@transfer w: QWidget?, @optional corner: Qt.Corner)
     @const fn cornerWidget(@optional corner: Qt.Corner) -> QWidget?
     fn setElideMode(mode: Qt.TextElideMode)
     fn setIconSize(@ref size: QSize)
@@ -7215,8 +7215,8 @@ extern object QTableView: QAbstractItemView {
     @virtual fn doItemsLayout()
     @const fn horizontalHeader() -> QHeaderView
     @const fn verticalHeader() -> QHeaderView
-    fn setHorizontalHeader(header: QHeaderView?)
-    fn setVerticalHeader(header: QHeaderView?)
+    fn setHorizontalHeader(@transfer header: QHeaderView?)
+    fn setVerticalHeader(@transfer header: QHeaderView?)
     @const fn rowViewportPosition(row: Int32) -> Int32
     @const fn rowAt(y: Int32) -> Int32
     fn setRowHeight(row: Int32, height: Int32)
@@ -7314,10 +7314,10 @@ extern object QTableWidget: QTableView {
     @const fn itemFromIndex(@ref index: QModelIndex) -> QTableWidgetItem?
     @const fn verticalHeaderItem(row: Int32) -> QTableWidgetItem?
     fn setVerticalHeaderItem(row: Int32, @transfer item: QTableWidgetItem?)
-    fn takeVerticalHeaderItem(row: Int32) -> QTableWidgetItem?
+    @owned fn takeVerticalHeaderItem(row: Int32) -> QTableWidgetItem?
     @const fn horizontalHeaderItem(column: Int32) -> QTableWidgetItem?
     fn setHorizontalHeaderItem(column: Int32, @transfer item: QTableWidgetItem?)
-    fn takeHorizontalHeaderItem(column: Int32) -> QTableWidgetItem?
+    @owned fn takeHorizontalHeaderItem(column: Int32) -> QTableWidgetItem?
     fn setVerticalHeaderLabels(@ref labels: [String])
     fn setHorizontalHeaderLabels(@ref labels: [String])
     @const fn currentRow() -> Int32
@@ -7347,7 +7347,7 @@ extern object QTableWidget: QTableView {
     @const fn itemAt(@ref p: QPoint) -> QTableWidgetItem?
     @const fn itemAt(x: Int32, y: Int32) -> QTableWidgetItem?
     @const fn visualItemRect(item: QTableWidgetItem?) -> QRect
-    fn setItemPrototype(item: QTableWidgetItem?)
+    fn setItemPrototype(@transfer item: QTableWidgetItem?)
     fn setSupportedDragActions(actions: Qt.DropActions)
     fn scrollToItem(item: QTableWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
     fn insertRow(row: Int32)
@@ -7537,8 +7537,8 @@ extern object QTextEdit: QAbstractScrollArea {
     @const fn toMarkdown(@optional features: QTextDocument.MarkdownFeatures) -> String
     fn ensureCursorVisible()
     @virtual fn loadResource(type: Int32, @ref name: QUrl) -> QVariant
-    fn createStandardContextMenu() -> QMenu?
-    fn createStandardContextMenu(@ref position: QPoint) -> QMenu?
+    @owned fn createStandardContextMenu() -> QMenu?
+    @owned fn createStandardContextMenu(@ref position: QPoint) -> QMenu?
     @const fn cursorForPosition(@ref pos: QPoint) -> QTextCursor
     @const fn cursorRect(@ref cursor: QTextCursor) -> QRect
     @const fn cursorRect() -> QRect
@@ -7665,7 +7665,7 @@ extern object QToolBar: QWidget {
     fn addSeparator() -> QAction
     fn insertSeparator(before: QAction?) -> QAction?
     @tree_child fn addWidget(@transfer widget: QWidget?) -> QAction
-    fn insertWidget(before: QAction?, widget: QWidget?) -> QAction?
+    fn insertWidget(before: QAction?, @transfer widget: QWidget?) -> QAction
     @const fn actionGeometry(action: QAction?) -> QRect
     @const fn actionAt(@ref p: QPoint) -> QAction?
     @const fn actionAt(x: Int32, y: Int32) -> QAction?
@@ -7778,7 +7778,7 @@ extern object QTreeView: QAbstractItemView {
     @virtual fn setRootIndex(@ref index: QModelIndex)
     @virtual fn setSelectionModel(selectionModel: QItemSelectionModel?)
     @const fn header() -> QHeaderView
-    fn setHeader(header: QHeaderView?)
+    fn setHeader(@transfer header: QHeaderView?)
     fn setAutoExpandDelay(delay: Int32)
     fn setIndentation(i: Int32)
     fn resetIndentation()
@@ -8174,7 +8174,7 @@ extern object QWidget: QObject {
     fn render(painter: QPainter, @optional @ref targetOffset: QPoint, @optional @ref sourceRegion: QRegion, @optional renderFlags: QWidget.RenderFlags)
     fn grab(@optional @ref rectangle: QRect) -> QPixmap
     @const fn graphicsEffect() -> QGraphicsEffect?
-    fn setGraphicsEffect(effect: QGraphicsEffect?)
+    fn setGraphicsEffect(@transfer effect: QGraphicsEffect?)
     fn grabGesture(type: Qt.GestureType, @optional flags: Qt.GestureFlags)
     fn ungrabGesture(type: Qt.GestureType)
     fn setWindowTitle(@ref arg1: String)
@@ -8356,7 +8356,7 @@ extern object QWidget: QObject {
 @cpp(header: "QtWidgets/QWidgetAction")
 extern object QWidgetAction: QAction {
     init(@parent parent: QObject?)
-    fn setDefaultWidget(w: QWidget?)
+    fn setDefaultWidget(@transfer w: QWidget?)
     @const fn defaultWidget() -> QWidget?
     fn requestWidget(parent: QWidget?) -> QWidget?
     fn releaseWidget(widget: QWidget?)
@@ -8456,7 +8456,7 @@ extern object QWizard: QDialog {
     fn setSubTitleFormat(format: Qt.TextFormat)
     fn setPixmap(which: QWizard.WizardPixmap, @ref pixmap: QPixmap)
     @const fn pixmap(which: QWizard.WizardPixmap) -> QPixmap
-    fn setSideWidget(widget: QWidget?)
+    fn setSideWidget(@transfer widget: QWidget?)
     @const fn sideWidget() -> QWidget?
     @virtual fn setVisible(visible: Bool)
     @const @virtual fn sizeHint() -> QSize

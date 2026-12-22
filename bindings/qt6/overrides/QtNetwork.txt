@@ -12,3 +12,5 @@ QNetworkAccessManager.deleteResource.return @nonnull
 QNetworkAccessManager.sendCustomRequest @owned(deleteLater)
 QNetworkAccessManager.sendCustomRequest.return @nonnull
 QNetworkAccessManager.finished.reply @nonnull
+QNetworkAccessManager.setCache.cache @transfer
+QNetworkAccessManager.setCookieJar.cookieJar @transfer

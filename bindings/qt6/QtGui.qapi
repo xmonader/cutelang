@@ -5842,7 +5842,7 @@ extern object QStandardItemModel: QAbstractItemModel {
     fn takeColumn(column: Int32) -> [QStandardItem]
     @owned fn takeHorizontalHeaderItem(column: Int32) -> QStandardItem?
     @owned fn takeVerticalHeaderItem(row: Int32) -> QStandardItem?
-    fn setItemPrototype(item: QStandardItem?)
+    fn setItemPrototype(@transfer item: QStandardItem?)
     @const fn findItems(@ref text: String, @optional flags: Qt.MatchFlags, column: Int32 = 0) -> [QStandardItem]
     fn setSortRole(role: Int32)
     @const @virtual fn mimeTypes() -> [String]
@@ -6037,7 +6037,7 @@ extern struct QTextBlock {
     @const fn textFormats() -> [QTextLayout.FormatRange]
     @const fn textList() -> QTextList?
     @const fn userData() -> QTextBlockUserData?
-    fn setUserData(data: QTextBlockUserData?)
+    fn setUserData(@transfer data: QTextBlockUserData?)
     @const fn userState() -> Int32
     fn setUserState(state: Int32)
     @const fn revision() -> Int32
@@ -6294,7 +6294,7 @@ extern object QTextDocument: QObject {
     @const fn availableUndoSteps() -> Int32
     @const fn availableRedoSteps() -> Int32
     @const fn revision() -> Int32
-    fn setDocumentLayout(layout: QAbstractTextDocumentLayout?)
+    fn setDocumentLayout(@transfer layout: QAbstractTextDocumentLayout?)
     @const fn documentLayout() -> QAbstractTextDocumentLayout?
     fn setMetaInformation(info: QTextDocument.MetaInformation, @ref arg2: String)
     @const fn metaInformation(info: QTextDocument.MetaInformation) -> String

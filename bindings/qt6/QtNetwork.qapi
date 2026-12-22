@@ -1390,9 +1390,9 @@ extern object QNetworkAccessManager: QObject {
     @const fn proxyFactory() -> QNetworkProxyFactory?
     fn setProxyFactory(factory: QNetworkProxyFactory?)
     @const fn cache() -> QAbstractNetworkCache?
-    fn setCache(cache: QAbstractNetworkCache?)
+    fn setCache(@transfer cache: QAbstractNetworkCache?)
     @const fn cookieJar() -> QNetworkCookieJar?
-    fn setCookieJar(cookieJar: QNetworkCookieJar?)
+    fn setCookieJar(@transfer cookieJar: QNetworkCookieJar?)
     fn setStrictTransportSecurityEnabled(enabled: Bool)
     @const fn isStrictTransportSecurityEnabled() -> Bool
     fn enableStrictTransportSecurityStore(enabled: Bool, @ref storeDir: String = "")

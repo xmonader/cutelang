@@ -1,0 +1,7 @@
+rows 1
+gone field
+gone corner
+took true, left 1
+menu 1 true
+true 1
+items 2

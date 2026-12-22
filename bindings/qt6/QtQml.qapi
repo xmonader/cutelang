@@ -394,7 +394,7 @@ extern object QQmlComponent: QObject {
     @const fn errors() -> [QQmlError]
     @const fn errorString() -> String
     @virtual @owned fn create(context: QQmlContext? = null) -> QObject?
-    @virtual fn beginCreate(arg1: QQmlContext?) -> QObject?
+    @virtual @owned fn beginCreate(arg1: QQmlContext?) -> QObject?
     @virtual fn completeCreate()
     @const fn creationContext() -> QQmlContext?
     @const fn engine() -> QQmlEngine?

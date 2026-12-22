@@ -126,6 +126,8 @@ pub struct Ctx {
     pub type_params: Vec<String>,
     /// `None` while the return type of a closure is still being inferred.
     pub ret: Option<Ty>,
+    /// The C++ function returns the owned object as a plain pointer.
+    pub releases_ret: bool,
     pub is_async: bool,
     pub in_handler: bool,
     pub in_closure: bool,
@@ -969,6 +971,11 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 let val = self.coerce(val, &ty, e.span);
+                if self.ctx.releases_ret && !self.ctx.in_closure {
+                    let ty = self.cpp(&ty);
+                    self.emit(format!("return {ty}({}).release();", val.code));
+                    return true;
+                }
                 // Returning a local moves it already.
                 let moved = val.code.strip_prefix("std::move(").and_then(|c| c.strip_suffix(')'));
                 let is_name = |c: &&str| c.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');

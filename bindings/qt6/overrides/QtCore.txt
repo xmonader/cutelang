@@ -10,3 +10,4 @@ QObject.thread.return @nonnull
 QThread.currentThread.return @nonnull
 QCoreApplication.sendEvent.receiver @nonnull
 QObject.disconnect @skip
+QThreadPool.start.runnable @transfer

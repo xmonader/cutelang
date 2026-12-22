@@ -6,6 +6,26 @@ QTreeWidgetItem.init.treeview @parent
 
 # ----- layouts -----
 QLayout.addWidget.w @transfer
+QLayout.addItem.arg1 @transfer
+QLayout.takeAt @owned
+QLayout.replaceWidget.to @transfer
+QLayout.replaceWidget @owned
+QBoxLayout.addItem.arg1 @transfer
+QBoxLayout.insertItem.arg2 @transfer
+QBoxLayout.addSpacerItem.spacerItem @transfer
+QBoxLayout.insertSpacerItem.spacerItem @transfer
+QGridLayout.addItem.item @transfer
+QGridLayout.addItem.arg1 @transfer
+QFormLayout.addItem.item @transfer
+QFormLayout.setItem.item @transfer
+QFormLayout.setWidget.widget @transfer
+QFormLayout.setLayout.layout @transfer
+QFormLayout.insertRow.label @transfer
+QFormLayout.insertRow.field @transfer
+QFormLayout.insertRow.widget @transfer
+QFormLayout.insertRow.layout @transfer
+QStackedLayout.addItem.item @transfer
+QStackedLayout.insertWidget.w @transfer
 QBoxLayout.addWidget @tree_child
 QBoxLayout.addLayout @tree_child
 QBoxLayout.addWidget.arg1 @transfer
@@ -68,6 +88,27 @@ QMdiArea.addSubWindow.widget @transfer
 QMdiArea.addSubWindow.return @nonnull
 QDialogButtonBox.addButton.button @transfer
 QMessageBox.addButton.button @transfer
+QMainWindow.setMenuWidget.menubar @transfer
+QMainWindow.insertToolBar.toolbar @transfer
+QMainWindow.createPopupMenu @owned
+QAbstractScrollArea.setVerticalScrollBar.scrollbar @transfer
+QAbstractScrollArea.setHorizontalScrollBar.scrollbar @transfer
+QAbstractScrollArea.setCornerWidget.widget @transfer
+QAbstractScrollArea.addScrollBarWidget.widget @transfer
+QAbstractScrollArea.setViewport.widget @transfer
+QDockWidget.setTitleBarWidget.widget @transfer
+QMdiSubWindow.setWidget.widget @transfer
+QSplitter.replaceWidget.widget @transfer
+QStatusBar.insertWidget.widget @transfer
+QStatusBar.insertPermanentWidget.widget @transfer
+QTabWidget.setCornerWidget.w @transfer
+QToolBar.insertWidget.widget @transfer
+QToolBar.insertWidget.return @nonnull
+QWizard.setSideWidget.widget @transfer
+QComboBox.setLineEdit.edit @transfer
+QComboBox.setView.itemView @transfer
+QWidget.setGraphicsEffect.effect @transfer
+QGestureRecognizer.registerRecognizer.recognizer @transfer
 
 # ----- menus and actions -----
 QWidget.addAction.return @nonnull
@@ -79,6 +120,11 @@ QMenu.addSeparator.return @nonnull
 QMenu.addSection.return @nonnull
 QMenuBar.addMenu.return @nonnull
 QMenuBar.addSeparator.return @nonnull
+QMenuBar.setCornerWidget.w @transfer
+QWidgetAction.setDefaultWidget.w @transfer
+QLineEdit.createStandardContextMenu @owned
+QTextEdit.createStandardContextMenu @owned
+QPlainTextEdit.createStandardContextMenu @owned
 
 # ----- item widgets -----
 QListWidget.addItem.item @transfer
@@ -115,6 +161,12 @@ QTableWidget.setItem.item @transfer
 QTableWidget.takeItem @owned
 QTableWidget.setHorizontalHeaderItem.item @transfer
 QTableWidget.setVerticalHeaderItem.item @transfer
+QTableWidget.takeHorizontalHeaderItem @owned
+QTableWidget.takeVerticalHeaderItem @owned
+QTableWidget.setItemPrototype.item @transfer
+QTreeView.setHeader.header @transfer
+QTableView.setHorizontalHeader.header @transfer
+QTableView.setVerticalHeader.header @transfer
 QTableWidget.setCellWidget.widget @transfer
 QTableWidget.itemClicked.item @nonnull
 QTableWidget.itemDoubleClicked.item @nonnull
@@ -131,6 +183,25 @@ QTableView.verticalHeader.return @nonnull
 # ----- graphics view -----
 QGraphicsScene.addItem.item @transfer
 QGraphicsScene.removeItem.item @nonnull
+QGraphicsScene.addEllipse.return @nonnull
+QGraphicsScene.addLine.return @nonnull
+QGraphicsScene.addPath.return @nonnull
+QGraphicsScene.addPixmap.return @nonnull
+QGraphicsScene.addPolygon.return @nonnull
+QGraphicsScene.addRect.return @nonnull
+QGraphicsScene.addText.return @nonnull
+QGraphicsScene.addSimpleText.return @nonnull
+QGraphicsScene.createItemGroup.return @nonnull
+QGraphicsScene.addWidget.widget @transfer
+QGraphicsItem.setParentItem @transfer_self
+QGraphicsItem.setGraphicsEffect.effect @transfer
+QGraphicsProxyWidget.setWidget.widget @transfer
+QGraphicsWidget.setLayout.layout @transfer
+QGraphicsLinearLayout.addItem.item @transfer
+QGraphicsLinearLayout.insertItem.item @transfer
+QGraphicsGridLayout.addItem.item @transfer
+QGraphicsAnchorLayout.addAnchor.firstItem @transfer
+QGraphicsAnchorLayout.addAnchor.secondItem @transfer
 
 # ----- never null -----
 QWidget.style.return @nonnull

@@ -8885,7 +8885,7 @@ extern object QThreadPool: QObject {
     prop stackSize: UInt32
     prop threadPriority: QThread.Priority
     @static fn globalInstance() -> QThreadPool
-    fn start(runnable: QRunnable?, priority: Int32 = 0)
+    fn start(@transfer runnable: QRunnable?, priority: Int32 = 0)
     fn tryStart(runnable: QRunnable?) -> Bool
     fn startOnReservedThread(runnable: QRunnable?)
     fn setExpiryTimeout(expiryTimeout: Int32)

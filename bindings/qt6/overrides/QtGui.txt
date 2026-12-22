@@ -20,3 +20,6 @@ QClipboard.setMimeData.data @transfer
 QTextDocument.clone @owned
 QDrag.init.dragSource @parent
 QDrag.setMimeData.data @transfer
+QStandardItemModel.setItemPrototype.item @transfer
+QTextDocument.setDocumentLayout.layout @transfer
+QTextBlock.setUserData.data @transfer

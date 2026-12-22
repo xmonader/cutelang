@@ -737,11 +737,17 @@ impl<'a> Emitter<'a> {
             );
             return None;
         };
-        if !same_shape(&base.ret, &info.ret) || base.is_async != info.is_async {
+        let gives_away = base.ret_ownership != Ownership::Borrowed;
+        if !same_shape(&base.ret, &info.ret)
+            || base.is_async != info.is_async
+            || gives_away != (info.ret_ownership != Ownership::Borrowed)
+        {
             self.lw.error(
                 format!(
-                    "`{}` must return `{}` like the method it overrides",
-                    m.name.text, base.ret
+                    "`{}` must return `{}{}` like the method it overrides",
+                    m.name.text,
+                    if gives_away { "owned " } else { "" },
+                    base.ret
                 ),
                 m.name.span,
             );
@@ -806,7 +812,11 @@ impl<'a> Emitter<'a> {
             let message = "a slot cannot return a `Result`: handle the error inside";
             self.lw.error(message, m.name.span);
         }
-        let (body, mut plist) = self.function_body(&m.params, &params, &ret, info.is_async, body, m.name.span);
+        let releases = info.ret_ownership != Ownership::Borrowed;
+        let body_ret = if releases { Ty::Owned(Box::new(ret.clone())) } else { ret.clone() };
+        self.lw.ctx.releases_ret = releases;
+        let (body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
+        self.lw.ctx.releases_ret = false;
         for ((text, param), by_ref) in plist.iter_mut().zip(&params).zip(by_ref) {
             if by_ref {
                 let ty = self.lw.cpp(&param.ty);

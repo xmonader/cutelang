@@ -1,0 +1,58 @@
+// Qt methods that take or give ownership, and overrides that give it away.
+import Qt.Widgets
+
+object Tag: QLabel {
+    deinit { print("gone {text}") }
+}
+
+object Window: QMainWindow {
+    var menus: Int = 0
+
+    override fn createPopupMenu() -> owned QMenu? {
+        menus += 1
+        if menus > 1 {
+            return null
+        }
+        let menu = QMenu()
+        menu.title = "menu {menus}"
+        menu
+    }
+}
+
+object One: QLayout {
+    override fn addItem(item: QLayoutItem?) { print("add {item != null}") }
+    override fn count() -> Int { 0 }
+    override fn itemAt(index: Int) -> QLayoutItem? { null }
+    override fn takeAt(index: Int) -> owned QLayoutItem? { null }
+    override fn sizeHint() -> QSize { QSize(1, 1) }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    {
+        let page = QWidget()
+        let form = QFormLayout(parent: page)
+        form.setWidget(0, QFormLayout.FieldRole, Tag(text: "field"))
+        let tabs = QTabWidget(parent: page)
+        tabs.setCornerWidget(Tag(text: "corner"))
+        print("rows {form.rowCount()}")
+    }
+    {
+        let box = QHBoxLayout()
+        box.addItem(QSpacerItem(5, 5))
+        box.addSpacerItem(QSpacerItem(5, 5))
+        let got = box.takeAt(0)
+        print("took {got != null}, left {box.count()}")
+    }
+    let window = Window()
+    let menu = window.createPopupMenu()
+    print("{menu!.title} {window.createPopupMenu() == null}")
+    let one = One()
+    print("{one.takeAt(0) == null} {one.sizeHint().width()}")
+
+    let scene = QGraphicsScene()
+    let rect = scene.addRect(0.0, 0.0, 5.0, 5.0)
+    let inner = QGraphicsRectItem()
+    inner.setParentItem(rect)
+    print("items {scene.items().size()}")
+}

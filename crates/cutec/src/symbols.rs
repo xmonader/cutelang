@@ -763,6 +763,37 @@ impl Symbols {
         })
     }
 
+    /// Qt returns an owned object as a plain pointer, and so must an override
+    /// that Cute declares as `-> owned T`. Calls to it then wrap the pointer
+    /// again, as they do for Qt's own method.
+    pub fn adapt_owned_overrides(&mut self) {
+        let mut found = Vec::new();
+        for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+            for m in t.methods.values().flatten() {
+                let from_qt = |a: &&TypeInfo| {
+                    let base = a.methods.get(&m.name).into_iter().flatten();
+                    a.is_extern && base.into_iter().any(|b| b.is_virtual && b.ret_ownership != Ownership::Borrowed)
+                };
+                if matches!(m.ret, Ty::Owned(_)) && self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a)) {
+                    found.push((name.clone(), m.name.clone()));
+                }
+            }
+        }
+        for (owner, method) in found {
+            let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
+                continue;
+            };
+            for m in own {
+                let mut adapted = (**m).clone();
+                if let Ty::Owned(inner) = &adapted.ret {
+                    adapted.ret = (**inner).clone();
+                    adapted.ret_ownership = Ownership::Owned;
+                }
+                *m = Rc::new(adapted);
+            }
+        }
+    }
+
     /// Marks struct methods that leave the struct unchanged as `const`. A method
     /// changes it when it assigns to a field, calls a changing method on a
     /// field, or calls another method that does.
