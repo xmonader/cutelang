@@ -1,0 +1,72 @@
+// Hand-written QtCore subset for Cute.
+
+extern enum Qt {
+    DisplayRole
+    ToolTipRole
+    AlignLeft
+    AlignTop
+}
+
+extern enum QIODevice.OpenMode {
+    ReadOnly
+    WriteOnly
+    ReadWrite
+    Append
+    Truncate
+    Text
+    Unbuffered
+}
+
+extern struct QVariant {
+    init()
+    init(value: String)
+    fn toString() -> String
+}
+
+extern struct QModelIndex {
+    init()
+    fn isValid() -> Bool
+    fn row() -> Int32
+}
+
+extern struct QUrl {
+    init()
+    @static fn fromLocalFile(path: String) -> QUrl
+}
+
+extern struct QDir {
+    @static fn current() -> QDir
+    fn absoluteFilePath(name: String) -> String
+}
+
+extern struct QByteArray {
+}
+
+extern object QObject {
+    init(@parent parent: QObject? = null)
+    @transfer_self fn setParent(parent: QObject)
+    fn children() -> [QObject]
+    fn parent() -> QObject?
+    signal destroyed(obj: QObject? = null)
+}
+
+extern object QFile: QObject {
+    init(path: String)
+    fn open(mode: QIODevice.OpenMode) -> Bool
+    fn close() -> Bool
+    fn errorString() -> String
+    fn readAll() -> QByteArray
+}
+
+extern object QAbstractItemModel: QObject {
+    @const fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32
+    @const fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant
+    fn index(row: Int32, column: Int32) -> QModelIndex
+    fn beginInsertRows(parent: QModelIndex, first: Int32, last: Int32)
+    fn endInsertRows()
+    signal rowsInserted(parent: QModelIndex, first: Int32, last: Int32)
+}
+
+extern object QAbstractListModel: QAbstractItemModel {
+    init(@parent parent: QObject? = null)
+}

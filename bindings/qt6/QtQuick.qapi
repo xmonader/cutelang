@@ -1,0 +1,11 @@
+// Hand-written QtQuick/QtQml subset for Cute.
+
+extern object QGuiApplication: QObject {
+    init(args: [String])
+    fn exec() -> Int32
+}
+
+extern object QQmlApplicationEngine: QObject {
+    init()
+    fn loadFromModule(uri: String, typeName: String)
+}

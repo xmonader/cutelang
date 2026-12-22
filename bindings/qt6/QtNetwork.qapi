@@ -1,0 +1,31 @@
+// Hand-written QtNetwork subset for Cute.
+
+extern struct QNetworkRequest {
+    init()
+    init(url: QUrl)
+}
+
+extern enum QNetworkReply.NetworkError {
+    NoError
+    ConnectionRefusedError
+    RemoteHostClosedError
+    HostNotFoundError
+    TimeoutError
+    OperationCanceledError
+    ContentNotFoundError
+    AuthenticationRequiredError
+    ProtocolUnknownError
+    UnknownNetworkError
+}
+
+extern object QNetworkReply: QObject {
+    @const fn error() -> QNetworkReply.NetworkError
+    fn readAll() -> QByteArray
+    fn abort()
+    signal finished()
+}
+
+extern object QNetworkAccessManager: QObject {
+    init(@parent parent: QObject? = null)
+    @owned(deleteLater) fn get(request: QNetworkRequest) -> QNetworkReply
+}

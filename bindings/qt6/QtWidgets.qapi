@@ -1,0 +1,79 @@
+// Hand-written QtWidgets subset for Cute.
+
+extern object QGuiApplication: QObject {
+    init(args: [String])
+    fn exec() -> Int32
+}
+
+extern object QApplication: QGuiApplication {
+    init(args: [String])
+}
+
+extern object QListWidgetItem {
+    init(text: String = "")
+    fn text() -> String
+}
+
+extern object QWidget: QObject {
+    init(@parent parent: QWidget? = null)
+    @getter(isEnabled) prop enabled: Bool
+    fn show()
+    @transfer fn setLayout(layout: QLayout)
+}
+
+extern object QAbstractButton: QWidget {
+    prop text: String
+    signal clicked(checked: Bool = false)
+    fn click()
+}
+
+extern object QPushButton: QAbstractButton {
+    init(@parent parent: QWidget? = null)
+    init(text: String, @parent parent: QWidget? = null)
+}
+
+extern object QLabel: QWidget {
+    init(@parent parent: QWidget? = null)
+    prop text: String
+}
+
+extern object QLineEdit: QWidget {
+    init(@parent parent: QWidget? = null)
+    prop placeholderText: String
+    @notify(textChanged) prop text: String
+    signal textChanged(text: String)
+    signal returnPressed()
+}
+
+extern object QListWidget: QWidget {
+    init(@parent parent: QWidget? = null)
+    @getter(count) prop count: Int32
+    fn addItem(text: String)
+    fn item(row: Int32) -> QListWidgetItem?
+    @owned fn takeItem(row: Int32) -> QListWidgetItem?
+    fn row(item: QListWidgetItem) -> Int32
+    signal itemDoubleClicked(item: QListWidgetItem)
+}
+
+extern object QLayout: QObject {
+    init(@parent parent: QWidget? = null)
+}
+
+extern object QBoxLayout: QLayout {
+    init(@parent parent: QWidget? = null)
+    @tree_child fn addWidget(@transfer widget: QWidget, stretch: Int32 = 0)
+    @tree_child fn addLayout(@transfer layout: QLayout, stretch: Int32 = 0)
+}
+
+extern object QVBoxLayout: QBoxLayout {
+    init(@parent parent: QWidget? = null)
+}
+
+extern object QHBoxLayout: QBoxLayout {
+    init(@parent parent: QWidget? = null)
+}
+
+extern object QListView: QWidget {
+    init(@parent parent: QWidget? = null)
+    fn setModel(model: QAbstractItemModel)
+}

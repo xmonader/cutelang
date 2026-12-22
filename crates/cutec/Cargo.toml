@@ -1,0 +1,8 @@
+[package]
+name = "cutec"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "cutec"
+path = "src/main.rs"
