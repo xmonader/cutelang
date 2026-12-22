@@ -813,7 +813,11 @@ impl<'a> Emitter<'a> {
             self.lw.error(message, m.name.span);
         }
         let releases = info.ret_ownership != Ownership::Borrowed;
-        let body_ret = if releases { Ty::Owned(Box::new(ret.clone())) } else { ret.clone() };
+        let body_ret = if releases {
+            Ty::Owned(Box::new(ret.clone()))
+        } else {
+            ret.clone()
+        };
         self.lw.ctx.releases_ret = releases;
         let (body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.releases_ret = false;

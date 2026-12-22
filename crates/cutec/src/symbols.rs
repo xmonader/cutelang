@@ -772,7 +772,10 @@ impl Symbols {
             for m in t.methods.values().flatten() {
                 let from_qt = |a: &&TypeInfo| {
                     let base = a.methods.get(&m.name).into_iter().flatten();
-                    a.is_extern && base.into_iter().any(|b| b.is_virtual && b.ret_ownership != Ownership::Borrowed)
+                    a.is_extern
+                        && base
+                            .into_iter()
+                            .any(|b| b.is_virtual && b.ret_ownership != Ownership::Borrowed)
                 };
                 if matches!(m.ret, Ty::Owned(_)) && self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a)) {
                     found.push((name.clone(), m.name.clone()));
