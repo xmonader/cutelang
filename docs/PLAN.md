@@ -5,7 +5,17 @@ The programs in `examples/` are the acceptance tests: a milestone is done when
 its examples build and match `expected.txt`, and every earlier example still
 does.
 
-## Decisions taken (change them here before the milestone that needs them)
+Status (2026-12-22): M0 to M7 are done. `make verify` runs every check named
+below.
+
+| Milestone | Where its check lives |
+|-----------|-----------------------|
+| M0 to M2, M5, M6 | `scripts/run_examples.sh` on `examples/`, `tests/run/`, `tests/cmake/` |
+| M3 | `scripts/test.sh` on `examples/fail/`, `tests/fail/`, `tests/check/` |
+| M4 | the same examples, and `scripts/check_bindings.sh` |
+| M7 | `scripts/test_debug.sh` (gdb), `scripts/test_lsp.py`, `make variants` (`--checked`, Clang), `formatting_changes_nothing` in `crates/cutec/src/golden.rs` |
+
+## Decisions taken
 
 | Decision | Choice | Needed by |
 |----------|--------|-----------|
@@ -20,19 +30,21 @@ does.
 
 ## Test layers
 
-All run from `make test` except the last, which `make examples` runs.
+Layers 1 to 3 run from `make test`; `make examples` and `make variants` run the
+other two.
 
 1. Lexer and parser: `tests/parse/*.cute` with a golden AST dump (`.ast`).
 2. Checker: `examples/fail/*.cute` must fail with the annotated diagnostic;
    every `examples/*/` program must pass the checker.
 3. Emitter: `tests/emit/*.cute` with golden `.h`/`.cpp`. Goldens are reviewed
-   by hand when they change, never regenerated blindly.
+   by hand when they change, never regenerated blindly
+   (`CUTE_BLESS=1 cargo test` writes them).
 4. C++ hygiene: generated code for every example compiles with
    `-Wall -Wextra -Werror` under GCC 15 and Clang 21.
 5. End to end: `make examples` builds and runs each example (see
    `examples/README.md`).
 
-`make verify` = `make test` + `make examples`.
+`make verify` runs all of them and `make check-bindings`.
 
 ## M0: pipeline skeleton
 

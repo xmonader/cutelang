@@ -1,10 +1,9 @@
-# Target examples
+# Examples
 
-These programs define what Cute must do. None of them compiles yet. Each
-milestone in `docs/PLAN.md` is done when its examples build and their output
-matches `expected.txt` exactly.
+These programs define what Cute must do. `make examples` builds and runs all of
+them and compares their output with `expected.txt` exactly.
 
-How the example runner (`make examples`, built in M0) treats a directory:
+How the example runner treats a directory:
 
 1. Configure and build it with CMake (each directory has its own
    `CMakeLists.txt` using `cute_target_sources`, which is also the build
@@ -20,7 +19,7 @@ How the example runner (`make examples`, built in M0) treats a directory:
 | `03-wordcount` | M1 | `[K: V]` as `QHash`, `QString` methods (`split`), `sorted()` |
 | `04-signals` | M2 | `object`, `prop` with automatic notify, `signal`, `on` inside an object, `on x.sig in ctx` from a free function |
 | `05-ownership` | M2 | `owned` locals, `parent:` construction, `weak`, `deinit`, destruction order, `@transfer` (`setParent`) |
-| `06-counter` | M2 | `tree` blocks, `as name` children, live bindings, handlers on children, QtWidgets from hand-written bindings |
+| `06-counter` | M2 | `tree` blocks, `as name` children, live bindings, handlers on children, QtWidgets |
 | `07-todo` | M4 | generated QtWidgets bindings, nested layouts, binding on another child's property, owned return (`takeItem`), `!` |
 | `08-model` | M4 | `override fn` on a Qt abstract class, `QVariant`, model signals with arguments, non-transfer pointer parameter (`setModel`) |
 | `09-qml-counter` | M5 | `@qml`, `@invokable`, `qt_add_qml_module`, a QML file driving a Cute object |
@@ -36,9 +35,8 @@ and contain `<text>`. The texts are the agreed wording of the diagnostics.
 
 ## Qt behaviour these outputs assume
 
-The expected outputs rely on Qt behaviour that has not been checked yet by
-running C++ against Qt 6.10. Each is confirmed (or the example fixed) when its
-milestone starts:
+The expected outputs rely on this Qt behaviour, confirmed by the examples
+passing with Qt 6.10.2:
 
 - `QAbstractButton::click()` does nothing on a disabled button (06).
 - `QListWidget` exposes `count` as a property (07).

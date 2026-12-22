@@ -12,11 +12,21 @@ rules they follow so the parser and checker have one place to look.
 - Integer literals: `42`, `0x2A`, `1_000`. Float literals need a digit on both
   sides of the point: `1.0`, `2.5e3`.
 - Strings: `"..."` with escapes `\n \t \\ \" \{ \u{1F600}`. `{expr}` inside a
-  string interpolates; `\{` is a literal brace. Interpolated expressions
-  cannot contain string literals (bind a `let` first).
-- Keywords: `fn let var if else for in while break continue return match
-  struct enum class object prop signal on tree as import extern init deinit
-  override slot async await owned child weak true false null self`.
+  string interpolates; `\{` is a literal brace. An interpolated expression may
+  contain string literals: `"{m["a"] ?? 1}"`.
+- Reserved words: `fn let var if else for in while break continue return match
+  struct enum class object import extern async await true false null self
+  super`. The words that introduce members (`prop signal on tree init deinit
+  slot override owned child weak private as`) keep that meaning only where a
+  member or `as` can stand, and are ordinary names elsewhere.
+
+## Modules
+
+All files of one `cute_target_sources` call (or one `cutec` command) form one
+module and see each other's declarations in any order, without `import`.
+`import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The
+modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
+`Qt.Quick`; each brings the modules it builds on.
 
 ## Types
 
@@ -76,11 +86,14 @@ reassignable.
 
 ## Statements and expressions
 
+- A `let` and a parameter cannot be reassigned, and a value they hold (struct,
+  list, map) cannot be changed in place. An object behind a `let` can: the name
+  is fixed, the object is not.
 - `let x = e`, `var x: T = e`, `x = e`, `x += e` (on a `prop`, this calls the
   setter, which emits the change signal when the value differs).
 - `if c { } else if c { } else { }`, `if let x = optional { }`.
 - `for x in iterable { }`, `for i in a..b` (exclusive), `a..=b` (inclusive),
-  `while c { }`, `break`, `continue`, `return e`.
+  `while c { }`. A map is iterated through `.keys()` or `.values()`. `break`, `continue`, `return e`.
 - Blocks are expressions: the last expression without a trailing statement is
   the value. `if` and `match` are expressions.
 - `match e { Pattern => expr  _ => expr }`. Patterns: literals, enum cases
@@ -93,6 +106,11 @@ reassignable.
   when null).
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`.
 - Closures: `|a, b| expr` or `|a| { stmts }`.
+- `super.method(args)` in an override calls the base class.
+- Operands and arguments are evaluated left to right. The generated C++ stores
+  intermediate values where C++ would leave the order open.
+- `a[i]` outside a list, `a!` on null and an integer division by zero end the
+  program with a message that names the `.cute` line.
 - `await e` inside `async fn`; `await obj.signal` waits for one emission.
 - Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.`),
   unary (`-` `!`), `* / %`, `+ -`, `..` `..=`, `< <= > >=`, `== !=`, `&&`,
@@ -106,8 +124,8 @@ reassignable.
 - A connection closure may capture objects only if they are `self`, the
   sender, the context, or `weak`. Plain values are captured by copy. Mutable
   locals cannot be captured.
-- `obj.sig.connect(closure)` returns a `Connection` value for connections that
-  must be disconnected by hand.
+- `obj.sig.connect(closure)` returns a `Connection`; `link.disconnect()` ends
+  it and returns whether it was still connected.
 
 ## Trees
 
@@ -133,10 +151,13 @@ assignment.
 `@parent` (constructor parameter that sets the Qt parent), `@transfer`
 (parameter takes ownership), `@owned` (return value is owned by the caller),
 `@owned(deleteLater)` (owned, deleted with `deleteLater()`), `@tree_child`,
-`@cpp(header: "...", name: "...")`, `@qml`, `@invokable`.
+`@cpp(header: "...", name: "...")`, `@qml`, `@invokable`. The attributes that
+occur only in generated bindings are described in `crates/cute-bindgen`.
 
 ## Built-ins
 
 `print(String)` writes a line to stdout. `abs`, `min`, `max`. On `[T]` and ranges:
 `map`, `filter`, `sorted`, `contains`, and every `QList` method. `[String]`
 also has every `QStringList` method (`join`). `sleep(ms)` inside `async fn`.
+An empty set is written `[]` where a `Set<T>` is expected. The methods of the
+built-in types are declared in `bindings/qt6/Cute.qapi`.

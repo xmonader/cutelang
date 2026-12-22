@@ -1,6 +1,7 @@
 # Cute: a Qt-native language that compiles to C++
 
-Status: design draft, 2026-12-18. Nothing is implemented yet.
+Status: implemented, milestones M0 to M7 (2026-12-22). `PLAN.md` lists the check
+behind each milestone.
 
 ## Goal
 
@@ -80,7 +81,8 @@ What each construct means:
   common dangling-lambda bug in hand-written Qt code, and in Cute it cannot be
   written.
 
-The header the compiler emits for the class (abridged):
+The shape of the header the compiler emits for the class (abridged; the real
+output for a similar class is in `tests/emit/object.h`):
 
 ```cpp
 class CounterWindow : public QWidget {
@@ -94,15 +96,13 @@ Q_SIGNALS:
     void countChanged();
     void reset();
 private:
-    void cute_build_tree();
-    void cute_eval_label_text();
     int m_count = 0;
     QLabel* label = nullptr;
 };
 ```
 
-The `.cpp` builds the tree in the constructor, calls `cute_eval_label_text()`
-once, and connects it to `countChanged` with `this` as context.
+The constructor in the `.cpp` builds the tree. Each binding becomes a lambda
+that is called once and connected to `countChanged` with `this` as context.
 
 How bindings lower: Qt 6 has bindable properties (`QProperty`,
 `Q_OBJECT_BINDABLE_PROPERTY`), but most widget properties, `QLabel::text`
@@ -112,7 +112,8 @@ signals. A binding that reads a property with no notify signal is a compile
 error, because it could never update. A bound property cannot also be
 assigned in code of the same object (compile error), so there is no question of
 which one wins. Writes from C++ outside Cute are overwritten at the next
-re-evaluation, and the docs will say so.
+re-evaluation. A tree property whose value reads no property is assigned once,
+before the `init` body runs, so `init` can change it.
 
 ## Mapping from Cute to C++
 
@@ -179,9 +180,8 @@ Rules the checker enforces:
 
 Known hole, stated up front: a borrowed local can still dangle if a call made
 through it deletes the object synchronously (for example a slot that does
-`delete sender()`). A `--checked` build
-mode will lower borrowed locals to `QPointer` with an assertion on each access,
-so debug builds catch it.
+`delete sender()`). A `--checked` build (`-DCUTE_CHECKED=ON` in CMake) lowers
+borrowed locals to `QPointer` with an assertion on each access and stops there.
 
 ## Errors
 
@@ -221,6 +221,7 @@ Qt has no introspection data covering its whole API, so bindings come from two s
    invokables and enums for QObject classes. It does not list ordinary methods
    (for `QPushButton` the `methods` list is empty) and has no entry at all for
    value types such as `QString`.
+   Properties are taken from here.
 2. libclang over the Qt headers, for everything else: plain methods,
    constructors, overloads, default arguments, value types, templates, enums
    in namespaces. libclang 21 is installed at `/usr/lib/llvm-21/lib/libclang.so`.
@@ -234,27 +235,23 @@ are a good reference while writing overrides. They are LGPL-licensed, so
 copying their data into this repository needs a licence decision; reading them
 as a reference does not.
 
-Output is `.qapi` files in Cute syntax:
+Output is `.qapi` files in Cute syntax (shortened here):
 
 ```cute
-@cpp(header: "QtWidgets/qpushbutton.h")
-extern object QPushButton: QAbstractButton {
-    init(@parent parent: QWidget? = null)
-    init(text: String, @parent parent: QWidget? = null)
-    prop flat: Bool
-    prop autoDefault: Bool
-    fn setMenu(menu: QMenu?)          // no @transfer: QPushButton does not own the menu
-    slot fn showMenu()
-}
-
-@cpp(header: "QtWidgets/qboxlayout.h")
+@cpp(header: "QtWidgets/QBoxLayout")
 extern object QBoxLayout: QLayout {
-    @tree_child                       // how a widget nested in a tree attaches
-    fn addWidget(@transfer widget: QWidget, stretch: Int = 0, alignment: Qt.Alignment = 0)
+    init(arg1: QBoxLayout.Direction, @parent parent: QWidget? = null)
+    fn addStretch(stretch: Int32 = 0)
+    // how a widget nested in a tree attaches
+    @tree_child fn addWidget(@transfer arg1: QWidget?, stretch: Int32 = 0, @optional alignment: Qt.Alignment)
 }
 ```
 
 The generated `.qapi` files are committed, so users of Cute do not need libclang.
+`make bindings` regenerates them and `make check-bindings` compares them with the
+installed Qt. A function is left out when Cute cannot spell one of its required
+parameters or its result (raw buffers, function pointers, templates). An
+override rule that matches nothing is an error, so rules cannot go stale.
 
 ## Compiler architecture
 
@@ -308,7 +305,7 @@ Makefile                 build, test, lint, verify
 Cargo.toml               workspace
 crates/cutec/            compiler
 crates/cute-bindgen/     .qapi generator (libclang + metatypes JSON)
-runtime/cute/            header-only support: result.h, interpolation helpers
+runtime/cute/            header-only support: runtime.h, async.h (QCoro)
 bindings/qt6/            generated .qapi files + overrides/
 cmake/                   CuteConfig.cmake
 tests/parse/             parser golden tests
@@ -316,6 +313,7 @@ tests/check/             programs that must type-check
 tests/fail/              programs that must fail, with expected diagnostics
 tests/emit/              golden C++ output
 tests/run/               compile, build with CMake, run, compare stdout
+tests/cmake/             other ways to write the CMake file
 examples/
 ```
 
