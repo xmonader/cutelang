@@ -1,0 +1,9 @@
+total 105
+first goes
+mirror 8
+derived 3 3 9 true
+plain plain true
+waiting started
+waiting goes
+watching 1 1
+counted 3

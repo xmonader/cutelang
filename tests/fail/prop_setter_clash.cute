@@ -1,0 +1,4 @@
+object A: QObject {
+    prop n: Int = 1
+    fn setN(v: Int) { n = v }   // error: `setN` is already declared
+}

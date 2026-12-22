@@ -176,6 +176,13 @@ pub struct Symbols {
     /// Every first half of a key in `constants`.
     scopes: HashSet<String>,
     pub functions: HashMap<String, Rc<Method>>,
+    /// Names that mean something else inside some class: nested Qt types and
+    /// members of the module's own types.
+    hidden: HashSet<String>,
+    /// All members are declared, so `is_hashable` can look at them.
+    complete: bool,
+    /// Key types met before that.
+    keys: std::cell::RefCell<Vec<(Ty, Span)>>,
     pub errors: Vec<Diagnostic>,
 }
 
@@ -301,6 +308,18 @@ pub fn cpp_name(name: &str) -> String {
         "and_eq",
         "or_eq",
         "xor_eq",
+        "EOF",
+        "BUFSIZ",
+        "RAND_MAX",
+        "EXIT_SUCCESS",
+        "EXIT_FAILURE",
+        "SEEK_SET",
+        "SEEK_CUR",
+        "SEEK_END",
+        "INT_MAX",
+        "INT_MIN",
+        "M_PI",
+        "M_E",
     ];
     if RESERVED.contains(&name) {
         format!("{name}_")
@@ -344,7 +363,14 @@ impl Symbols {
         for program in programs.iter().chain(&externs) {
             sym.declare_members(program);
         }
+        sym.complete = true;
+        for (ty, span) in sym.keys.take() {
+            if let Err(d) = sym.check_key(&ty, span) {
+                sym.errors.push(d);
+            }
+        }
         sym.check_hierarchy();
+        sym.find_hidden(programs);
         Ok(sym)
     }
 
@@ -362,15 +388,24 @@ impl Symbols {
             match item {
                 Item::Fn(_) => {}
                 Item::Type(t) => {
+                    if !t.is_extern {
+                        self.check_type_name(&t.name);
+                    }
                     if let Some(old) = self.types.get(&t.name.text) {
                         // Prelude types extend the generated ones.
-                        if !(old.is_extern && t.is_extern) {
+                        if t.is_extern && !old.is_extern {
+                            self.built_in(&t.name.text, old.def);
+                        } else if !t.is_extern {
                             self.duplicate(&t.name);
                         }
                         continue;
                     }
-                    if self.enums.contains_key(&t.name.text) {
-                        self.duplicate(&t.name);
+                    if let Some(old) = self.enums.get(&t.name.text).map(|e| e.def) {
+                        if t.is_extern {
+                            self.built_in(&t.name.text, old);
+                        } else {
+                            self.duplicate(&t.name);
+                        }
                         continue;
                     }
                     let name = t.name.text.clone();
@@ -411,8 +446,16 @@ impl Symbols {
                 }
                 Item::Enum(e) => {
                     let name = e.name.text.clone();
-                    if self.types.contains_key(&name) || self.enums.contains_key(&name) {
-                        self.duplicate(&e.name);
+                    if !e.is_extern {
+                        self.check_type_name(&e.name);
+                    }
+                    let old = self.types.get(&name).map(|t| t.def);
+                    if let Some(old) = old.or_else(|| self.enums.get(&name).map(|e| e.def)) {
+                        if e.is_extern {
+                            self.built_in(&name, old);
+                        } else {
+                            self.duplicate(&e.name);
+                        }
                         continue;
                     }
                     let flags = attr_value(&e.attrs, "flags", "");
@@ -447,6 +490,50 @@ impl Symbols {
                 }
             }
         }
+    }
+
+    fn find_hidden(&mut self, programs: &[Program]) {
+        let nested = self.types.keys().chain(self.enums.keys()).chain(self.flags.keys());
+        let nested = nested
+            .filter_map(|n| n.rsplit_once('.'))
+            .map(|(_, last)| last.to_string());
+        self.hidden = nested.collect();
+        for item in programs.iter().flat_map(|p| &p.items) {
+            let Item::Type(t) = item else { continue };
+            let Some(info) = self.types.get(&t.name.text) else {
+                continue;
+            };
+            self.hidden.extend(info.fields.iter().map(|f| f.getter.clone()));
+            self.hidden.extend(info.methods.keys().cloned());
+            self.hidden.extend(info.signals.keys().cloned());
+        }
+    }
+
+    /// C++ name of a type or enum of the module that works inside any class.
+    pub fn global_name(&self, name: &str) -> String {
+        let scope = if self.hidden.contains(name) { "::" } else { "" };
+        format!("{scope}{}", cpp_name(name))
+    }
+
+    /// Type names that would clash with Qt's headers or never be found.
+    fn check_type_name(&mut self, name: &Name) {
+        const BUILT_IN: &[&str] = &[
+            "Int", "Int32", "Float", "Float32", "Bool", "String", "Unit", "Set", "Result",
+        ];
+        if BUILT_IN.contains(&name.text.as_str()) {
+            self.built_in(&name.text, name.span);
+        }
+        let mut chars = name.text.chars();
+        if chars.next() == Some('Q') && chars.next().is_some_and(|c| c.is_ascii_uppercase() || c == 't') {
+            let message = format!("`{}`: names starting with `Q` belong to Qt", name.text);
+            self.errors.push(Diagnostic::new(message, name.span));
+        }
+    }
+
+    /// `at` is the declaration in the module: the user can only change that one.
+    fn built_in(&mut self, name: &str, at: Span) {
+        self.errors
+            .push(Diagnostic::new(format!("`{name}` is a built-in type"), at));
     }
 
     fn duplicate(&mut self, name: &Name) {
@@ -513,7 +600,8 @@ impl Symbols {
                 .push(Diagnostic::new("structs cannot be generic; use a `class`", t.name.span));
             return;
         }
-        let mut seen: HashSet<String> = HashSet::new();
+        // C++ reserves the name of a class for its constructor.
+        let mut seen: HashSet<String> = HashSet::from([owner.clone()]);
         let mut fields = Vec::new();
         for f in &t.fields {
             self.unique(&mut seen, &f.name, t.is_extern);
@@ -540,6 +628,15 @@ impl Symbols {
         }
         for f in &t.fields {
             if f.kind == FieldKind::Prop && !t.is_extern {
+                if cpp_name(&f.name.text) != f.name.text {
+                    let message = format!("`{}` is a reserved word in C++ and cannot name a `prop`", f.name.text);
+                    self.errors.push(Diagnostic::new(message, f.name.span));
+                }
+                for text in [format!("set{}", capitalize(&f.name.text)), format!("m_{}", f.name.text)] {
+                    // The property generates these.
+                    let span = f.name.span;
+                    self.unique(&mut seen, &Name { text, span }, false);
+                }
                 let notify = Name {
                     text: format!("{}Changed", f.name.text),
                     span: f.name.span,
@@ -912,7 +1009,13 @@ impl Symbols {
         let inner = |t: &TypeRef| self.resolve(t, type_params).map(Box::new);
         let fail = |message: String| Err(Diagnostic::new(message, tr.span));
         let base = match &tr.base {
-            TypeBase::List(t) => Ty::List(inner(t)?),
+            TypeBase::List(t) => {
+                let elem = inner(t)?;
+                if *elem == Ty::Unit {
+                    return fail("a list of `Unit` holds nothing".into());
+                }
+                Ty::List(elem)
+            }
             TypeBase::Map(k, v) => {
                 let key = inner(k)?;
                 self.check_key(&key, k.span)?;
@@ -954,14 +1057,58 @@ impl Symbols {
         }
     }
 
-    /// Keys and set elements need a hash.
-    fn check_key(&self, ty: &Ty, span: Span) -> Result<(), Diagnostic> {
-        let hashable = match ty {
-            Ty::Int | Ty::IntN(_) | Ty::Bool | Ty::String | Ty::QtEnum(_) | Ty::Param(_) | Ty::Object(_) => true,
-            Ty::Enum(_) => true,
-            Ty::Struct(n) => self.types.get(n).is_some_and(|t| t.ops.hash),
+    /// Whether the generated or bound C++ type has a `qHash`.
+    pub fn is_hashable(&self, ty: &Ty, open: &mut HashSet<String>) -> bool {
+        match ty {
+            Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool | Ty::String => true,
+            Ty::QtEnum(_) | Ty::Param(_) | Ty::Object(_) => true,
+            Ty::List(t) => self.is_hashable(t, open),
+            Ty::Struct(n) => self.types.get(n).is_some_and(|t| {
+                // A list of the struct itself is as hashable as the rest of it.
+                let seen = !open.insert(n.clone());
+                t.ops.hash || !t.is_extern && (seen || t.fields.iter().all(|f| self.is_hashable(&f.ty, open)))
+            }),
+            Ty::Enum(n) => self.enums.get(n).is_some_and(|e| {
+                let seen = !open.insert(n.clone());
+                let mut fields = e.cases.iter().flat_map(|c| &c.fields);
+                seen || fields.all(|(_, t)| self.is_hashable(t, open))
+            }),
             _ => false,
+        }
+    }
+
+    /// Positions of the type parameters of a class that it uses as keys.
+    pub fn key_params(&self, class: &str) -> Vec<usize> {
+        fn keys<'t>(ty: &'t Ty, out: &mut Vec<&'t Ty>) {
+            match ty {
+                Ty::Set(t) => out.push(t),
+                Ty::Map(k, v) => {
+                    out.push(k);
+                    keys(v, out);
+                }
+                Ty::List(t) | Ty::Optional(t) => keys(t, out),
+                _ => {}
+            }
+        }
+        let Some(info) = self.types.get(class) else {
+            return Vec::new();
         };
+        let mut found = Vec::new();
+        for f in &info.fields {
+            keys(&f.ty, &mut found);
+        }
+        let is_key = |p: &String| found.iter().any(|t| matches!(t, Ty::Param(n) if n == p));
+        let params = info.type_params.iter().enumerate();
+        params.filter(|(_, p)| is_key(p)).map(|(i, _)| i).collect()
+    }
+
+    /// Keys and set elements need a hash.
+    pub fn check_key(&self, ty: &Ty, span: Span) -> Result<(), Diagnostic> {
+        if !self.complete {
+            self.keys.borrow_mut().push((ty.clone(), span));
+            return Ok(());
+        }
+        let hashable = !ty.is_float() && self.is_hashable(ty, &mut HashSet::new());
         if hashable {
             Ok(())
         } else {

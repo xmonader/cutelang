@@ -1,0 +1,58 @@
+// References that are valid, although a simpler rule would reject them.
+
+object N: QObject {
+    prop v: Int = 3
+}
+
+class Keep<T> {
+    var x: T
+    init(x: T) { self.x = x }
+    fn set(y: T) { x = y }
+}
+
+fn eat(n: owned N) { print("ate {n.v}") }
+fn pick(a: N, b: N) -> N { if a.v > b.v { a } else { b } }
+fn family(a: N) -> [N] {
+    let c = N(parent: a)
+    [a, c]
+}
+fn make() -> Result<owned N, String> { Ok(N()) }
+
+fn main() {
+    var n = N()
+    eat(n)
+    n = N()
+    n.v = 4
+    print("again {n.v}")
+    if n.v > 1 { eat(n) } else { eat(n) }
+
+    let root = N()
+    let child = N(parent: root)
+    var xs: [N] = []
+    xs.append(child)
+    for x in xs { print("child {x.v}") }
+    let keep = Keep(x: child)
+    root.v = 8
+    keep.set(root)
+    print("kept {keep.x.v}")
+
+    let other = N()
+    print("{pick(root, other).v} {family(root).size()} {pick(other, N()).v}")
+
+    let once = N()
+    while true {
+        eat(once)
+        break
+    }
+    let maybe: owned N? = N()
+    match maybe {
+        null => print("no")
+        x => print("some {x!.v}")
+    }
+    let made = match make() {
+        Ok(m) => m
+        Err(_) => N()
+    }
+    print("made {made.v}")
+    eat(make() else { N() })
+}

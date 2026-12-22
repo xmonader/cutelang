@@ -102,6 +102,22 @@ impl Ty {
             Ty::Object(_) | Ty::Owned(_) => true,
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => t.holds_object(),
             Ty::Map(k, v) | Ty::Result(k, v) => k.holds_object() || v.holds_object(),
+            Ty::Class(_, args) => args.iter().any(Ty::holds_object),
+            _ => false,
+        }
+    }
+
+    /// Can depend on an object that somebody else owns.
+    pub fn borrows(&self) -> bool {
+        self.holds_object() || matches!(self, Ty::Fn(..) | Ty::Task(_))
+    }
+
+    /// Cannot be copied in C++, only moved.
+    pub fn is_unique(&self) -> bool {
+        match self {
+            Ty::Owned(_) | Ty::Task(_) => true,
+            Ty::Optional(t) => t.is_unique(),
+            Ty::Result(t, e) => t.is_unique() || e.is_unique(),
             _ => false,
         }
     }

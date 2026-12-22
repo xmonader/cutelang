@@ -1,0 +1,10 @@
+false 3 4
+true 9 9 9
+false 2
+true 1 1
+ok 7, err bad job
+circle 1 2 3
+77
+node 4
+node 5
+42 -1

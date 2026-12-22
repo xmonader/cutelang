@@ -53,14 +53,15 @@ pub fn format(text: &str) -> PResult<String> {
     let kinds = |list: &[(Tok, Span)]| list.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>();
     match tokens(&out) {
         Ok((again, kept)) if kinds(&again) == kinds(&toks) && kept.len() == comments.len() => Ok(out),
-        _ => Err(Diagnostic::new(
+        // A syntax error is the usual reason, and the better message.
+        _ => Err(crate::parser::parse(text, 0).err().unwrap_or(Diagnostic::new(
             "formatting this file would change its meaning; it was left as it is",
             Span {
                 file: 0,
                 start: 0,
                 end: 0,
             },
-        )),
+        ))),
     }
 }
 

@@ -1,0 +1,11 @@
+object A: QObject {
+    let n: Int
+    init(n: Int) { self.n = n }
+}
+
+object C: A {
+    init() {
+        print("x")
+        super.init(1)   // error: must be the first statement
+    }
+}

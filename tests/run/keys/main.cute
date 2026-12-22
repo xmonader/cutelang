@@ -1,0 +1,51 @@
+// Structs and enums with payloads as map keys and set elements.
+
+struct Point {
+    var x: Int
+    var tag: String
+}
+
+enum Place { Nowhere, At(point: Point), Named(name: String, weight: Float) }
+
+class Seen<T> {
+    var all: Set<T> = []
+    fn add(t: T) -> Bool {
+        if all.contains(t) { return false }
+        all.insert(t)
+        true
+    }
+}
+
+object Root: QObject {
+    let limit: Int
+    init(limit: Int = 7) { self.limit = limit }
+}
+
+object Leaf: Root {}
+
+fn take(ok: Bool) -> owned Leaf? {
+    let made: Result<owned Leaf, String> = if ok { Ok(Leaf()) } else { Err("no") }
+    match made {
+        Ok(leaf) => leaf
+        Err(_) => null
+    }
+}
+
+fn main() {
+    var ages: [Point: Int] = [:]
+    ages[Point(x: 1, tag: "a")] = 5
+    ages[Point(x: 1, tag: "a")] = 6
+    ages[Point(x: 1, tag: "b")] = 7
+    print("{ages.size()} {ages[Point(x: 1, tag: "a")] ?? 0}")
+
+    let places: Set<Place> = [
+        Place.Nowhere, Place.Named("n", 1.5), Place.At(Point(x: 2, tag: "c")), Place.Named("n", 1.5), Place.Nowhere,
+    ]
+    print("{places.size()} {places.contains(Place.At(Point(x: 2, tag: "c")))}")
+
+    let seen = Seen<Point>()
+    print("{seen.add(Point(x: 1, tag: "z"))} {seen.add(Point(x: 1, tag: "z"))}")
+    print("{take(true)?.limit ?? -1} {take(false)?.limit ?? -1}")
+    let root = Root(3)
+    print("{Leaf(parent: root).parent() == root}")
+}

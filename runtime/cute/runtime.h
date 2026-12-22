@@ -73,6 +73,13 @@ template <class T>
 QString str(T v) {
     return QString::number(v);
 }
+/// Reached from a generic class only; elsewhere `cutec` checks the type.
+template <class T>
+    requires(!std::is_arithmetic_v<T>)
+QString str(const T &) {
+    static_assert(!sizeof(T), "a value of this type cannot be put into a string");
+    return {};
+}
 
 inline std::optional<qint64> to_int(const QString &text) {
     bool ok = false;
@@ -122,46 +129,66 @@ template <class T> bool same(const T &a, const T &b) {
     }
 }
 
+/// `a == id(a)`: compares a value with itself without a compiler warning.
+template <class T> const T &id(const T &v) { return v; }
+
 // ----- object ownership -----
 
 /// Sole owner of an object. After `release()` it keeps pointing at the object
 /// without owning it. A QObject that has got a Qt parent belongs to that
 /// parent, and one that is already gone is not deleted again.
+/// `T` only has to be complete where an object is put in, so a class can own
+/// an object of a type defined later.
 template <class T> class Owned {
-    static constexpr bool is_qobject = std::is_base_of_v<QObject, T>;
-    using Pointer = std::conditional_t<is_qobject, QPointer<T>, T *>;
-
 public:
     Owned() = default;
     Owned(std::nullptr_t) {}
-    explicit Owned(T *object, bool delete_later = false) : object_(object), owns_(true), later_(delete_later) {}
+    explicit Owned(T *object, bool delete_later = false) : object_(object), whole_(object), later_(delete_later) {
+        owns_ = object != nullptr;
+        if constexpr (std::is_base_of_v<QObject, T>) {
+            guard_ = object;
+            guarded_ = owns_;
+        }
+        drop_ = [](void *whole, bool later) {
+            T *object = static_cast<T *>(whole);
+            if constexpr (std::is_base_of_v<QObject, T>) {
+                if (object->parent() != nullptr) return;
+                if (later) {
+                    object->deleteLater();
+                    return;
+                }
+            }
+            delete object;
+        };
+    }
     template <class U>
         requires std::is_convertible_v<U *, T *>
-    Owned(Owned<U> &&other) : later_(other.later_) {
-        owns_ = std::exchange(other.owns_, false);
-        object_ = other.get();
-    }
-    Owned(Owned &&other) noexcept : object_(other.object_), owns_(std::exchange(other.owns_, false)), later_(other.later_) {}
+    Owned(Owned<U> &&other)
+        : object_(other.get()), whole_(other.whole_), drop_(other.drop_), guard_(other.guard_),
+          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {}
+    Owned(Owned &&other) noexcept
+        : object_(other.object_), whole_(other.whole_), drop_(other.drop_), guard_(other.guard_),
+          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {}
     Owned &operator=(Owned &&other) noexcept {
         if (this != &other) {
-            destroy();
+            Owned old(std::move(*this));
             object_ = other.object_;
+            whole_ = other.whole_;
+            drop_ = other.drop_;
+            guard_ = other.guard_;
             owns_ = std::exchange(other.owns_, false);
             later_ = other.later_;
+            guarded_ = other.guarded_;
         }
         return *this;
     }
     Owned(const Owned &) = delete;
     Owned &operator=(const Owned &) = delete;
-    ~Owned() { destroy(); }
-
-    T *get() const {
-        if constexpr (is_qobject) {
-            return object_.data();
-        } else {
-            return object_;
-        }
+    ~Owned() {
+        if (std::exchange(owns_, false) && get() != nullptr) drop_(whole_, later_);
     }
+
+    T *get() const { return guarded_ && guard_.isNull() ? nullptr : object_; }
     T *operator->() const {
         if (get() == nullptr) fail("used an object that was already deleted");
         return get();
@@ -175,24 +202,78 @@ public:
 
 private:
     template <class U> friend class Owned;
-    void destroy() {
-        T *object = get();
-        if (!std::exchange(owns_, false) || object == nullptr) return;
-        if constexpr (is_qobject) {
-            if (object->parent() != nullptr) return;
-            if (later_) {
-                object->deleteLater();
-                return;
-            }
-        }
-        delete object;
-    }
-    Pointer object_{};
+    T *object_ = nullptr;
+    /// The object as the type it was created with, for `drop_`.
+    void *whole_ = nullptr;
+    void (*drop_)(void *, bool) = nullptr;
+    QPointer<QObject> guard_;
     bool owns_ = false;
     bool later_ = false;
+    bool guarded_ = false;
 };
 
 template <class T> Owned<T> own(T *object) { return Owned<T>(object); }
+
+/// A `child` field. It notices when the object was deleted, which can happen
+/// after somebody gave the child another parent.
+template <class T> class Child {
+public:
+    Child() = default;
+    Child(std::nullptr_t) {}
+    template <class U>
+        requires std::is_convertible_v<U *, T *>
+    Child(U *object) : object_(object) {
+        if constexpr (std::is_base_of_v<QObject, U>) {
+            guard_ = object;
+            guarded_ = object != nullptr;
+        }
+    }
+    /// Null when the object is gone.
+    T *data() const { return guarded_ && guard_.isNull() ? nullptr : object_; }
+    T *get() const {
+        if (guarded_ && guard_.isNull()) fail("used a child object that was already deleted");
+        if (object_ == nullptr) fail("used a child object before `init` created it");
+        return object_;
+    }
+    T *operator->() const { return get(); }
+
+private:
+    T *object_ = nullptr;
+    QPointer<const QObject> guard_;
+    bool guarded_ = false;
+};
+
+/// Connections that run code of an object. As its last member this is destroyed
+/// first, so no handler runs while the other fields are going away: `~QWidget`
+/// deletes the children, which emits signals, long after the fields are gone.
+class Links {
+public:
+    Links() = default;
+    Links(const Links &) = delete;
+    Links &operator=(const Links &) = delete;
+    ~Links() {
+        for (const auto &link : std::as_const(links_)) QObject::disconnect(link);
+    }
+    QMetaObject::Connection add(QMetaObject::Connection link) {
+        if (links_.size() >= limit_) {
+            links_.removeIf([](const QMetaObject::Connection &old) { return !old; });
+            limit_ = std::max<qsizetype>(32, links_.size() * 2);
+        }
+        links_.append(link);
+        return link;
+    }
+
+private:
+    QList<QMetaObject::Connection> links_;
+    qsizetype limit_ = 32;
+};
+
+/// `self` of a `class` as a value.
+template <class T> std::shared_ptr<T> self(T *object) {
+    auto shared = object->weak_from_this().lock();
+    if (shared == nullptr) fail("`self` of a class was used as a value before `init` finished or in `deinit`");
+    return std::static_pointer_cast<T>(shared);
+}
 
 /// Borrowed object in `--checked` builds: every use asserts it is alive.
 template <class T> class Checked {
@@ -244,17 +325,21 @@ template <class E> Err(E) -> Err<E>;
 
 template <class T, class E> class [[nodiscard]] Result {
 public:
-    template <class U> Result(Ok<U> ok) : data_(std::in_place_index<0>, std::move(ok.value)) {}
-    template <class U> Result(Err<U> err) : data_(std::in_place_index<1>, std::move(err.error)) {}
-    bool isOk() const { return data_.index() == 0; }
-    bool isErr() const { return data_.index() == 1; }
-    T &&value() && { return std::get<0>(std::move(data_)); }
-    const T &value() const & { return std::get<0>(data_); }
-    E &&error() && { return std::get<1>(std::move(data_)); }
-    const E &error() const & { return std::get<1>(data_); }
+    /// A field before `init` sets it; neither ok nor an error.
+    Result() = default;
+    template <class U> Result(Ok<U> ok) : data_(std::in_place_index<1>, std::move(ok.value)) {}
+    template <class U> Result(Err<U> err) : data_(std::in_place_index<2>, std::move(err.error)) {}
+    bool isOk() const { return data_.index() == 1; }
+    bool isErr() const { return data_.index() == 2; }
+    T &&value() && { return std::get<1>(std::move(data_)); }
+    T &value() & { return std::get<1>(data_); }
+    const T &value() const & { return std::get<1>(data_); }
+    E &&error() && { return std::get<2>(std::move(data_)); }
+    E &error() & { return std::get<2>(data_); }
+    const E &error() const & { return std::get<2>(data_); }
 
 private:
-    std::variant<T, E> data_;
+    std::variant<std::monostate, T, E> data_;
 };
 
 // ----- ranges and containers -----
@@ -325,6 +410,11 @@ template <class T> struct Nullable<std::optional<T>> {
     using type = std::optional<T>;
 };
 template <class T> using nullable = typename Nullable<T>::type;
+
+/// The value inside a non-null `T?`, for code generic in `T`.
+template <class T> T *held(T *v) { return v; }
+template <class T> const std::shared_ptr<T> &held(const std::shared_ptr<T> &v) { return v; }
+template <class T> const T &held(const std::optional<T> &v) { return *v; }
 
 template <class K, class V> nullable<V> lookup(const QHash<K, V> &map, const std::type_identity_t<K> &key) {
     const auto it = map.constFind(key);

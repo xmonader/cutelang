@@ -1,0 +1,10 @@
+class B { var n: Int = 1 }
+
+class A {
+    var b: B
+    var m: Int
+    init() {
+        m = b.n   // error: `b` is read before `init` sets it
+        b = B()
+    }
+}

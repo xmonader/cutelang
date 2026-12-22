@@ -1,0 +1,8 @@
+class Seen<T> {
+    var all: Set<T> = []
+}
+
+fn main() {
+    let s = Seen<Float>()   // error: `Float` cannot be a map key or set element
+    print("{s.all.size()}")
+}

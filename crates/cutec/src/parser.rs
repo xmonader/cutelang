@@ -16,7 +16,15 @@ pub struct Parser<'a> {
     file: usize,
     tokens: Vec<Token>,
     pos: usize,
+    /// Open expressions, blocks, types and patterns.
+    depth: usize,
 }
+
+/// Deeper nesting is refused: every later pass is recursive, in `cutec` and in
+/// the C++ compiler.
+const MAX_DEPTH: usize = 200;
+/// Longest chain such as `a + b + ...` or `a.b().c()...`, for the same reason.
+const MAX_CHAIN: usize = 2000;
 
 pub fn parse(src: &str, file: usize) -> PResult<Program> {
     let tokens = Lexer::new(src, file).tokenize()?;
@@ -25,6 +33,7 @@ pub fn parse(src: &str, file: usize) -> PResult<Program> {
         file,
         tokens,
         pos: 0,
+        depth: 0,
     };
     parser.program()
 }
@@ -107,6 +116,10 @@ impl<'a> Parser<'a> {
 
     fn name(&mut self, what: &str) -> PResult<Name> {
         match self.tok() {
+            Tok::Ident(s) if s.starts_with("cute_") => Err(Diagnostic::new(
+                "names starting with `cute_` are used by the generated C++",
+                self.span(),
+            )),
             Tok::Ident(s) if !RESERVED.contains(&s.as_str()) => {
                 let text = s.clone();
                 Ok(Name {
@@ -320,9 +333,9 @@ impl<'a> Parser<'a> {
             RefKind::Plain
         };
         let base = if self.eat("[") {
-            let key = self.type_ref()?;
+            let key = self.nested(Self::type_ref)?;
             if self.eat(":") {
-                let value = self.type_ref()?;
+                let value = self.nested(Self::type_ref)?;
                 self.expect("]")?;
                 TypeBase::Map(Box::new(key), Box::new(value))
             } else {
@@ -332,7 +345,7 @@ impl<'a> Parser<'a> {
         } else {
             let name = self.dotted_name("a type")?;
             let args = if self.eat("<") {
-                self.list(">", Self::type_ref)?
+                self.list(">", |p| p.nested(Self::type_ref))?
             } else {
                 Vec::new()
             };
@@ -650,7 +663,7 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
-                node.children.push(self.tree_body(ty, name)?);
+                node.children.push(self.nested(|p| p.tree_body(ty, name))?);
             }
             self.end_of_statement()?;
             self.skip_separators();
@@ -666,7 +679,7 @@ impl<'a> Parser<'a> {
         let mut stmts = Vec::new();
         self.skip_separators();
         while !self.at("}") {
-            stmts.push(self.stmt()?);
+            stmts.push(self.nested(Self::stmt)?);
             self.end_of_statement()?;
             self.skip_separators();
         }
@@ -753,8 +766,25 @@ impl<'a> Parser<'a> {
 
     // ----- expressions -----
 
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Diagnostic::new("this is nested too deeply", self.span()));
+        }
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn check_chain(&self, length: usize) -> PResult<()> {
+        if length > MAX_CHAIN {
+            return Err(Diagnostic::new("this expression is too long; split it", self.span()));
+        }
+        Ok(())
+    }
+
     pub fn expr(&mut self) -> PResult<Expr> {
-        let expr = self.binary(0)?;
+        let expr = self.nested(|p| p.binary(0))?;
         if self.eat_word("else") {
             let block = self.block()?;
             let span = expr.span.to(block.span);
@@ -785,8 +815,11 @@ impl<'a> Parser<'a> {
 
     fn binary(&mut self, min: u8) -> PResult<Expr> {
         let mut lhs = self.unary()?;
+        let mut length = 0;
         while let Some((level, op)) = self.binary_op().filter(|(level, _)| *level >= min) {
             self.bump();
+            length += 1;
+            self.check_chain(length)?;
             let rhs = self.binary(level + 1)?;
             let span = lhs.span.to(rhs.span);
             let (l, r) = (Box::new(lhs), Box::new(rhs));
@@ -815,7 +848,7 @@ impl<'a> Parser<'a> {
         } else {
             return self.postfix();
         };
-        let inner = self.unary()?;
+        let inner = self.nested(Self::unary)?;
         let span = start.to(inner.span);
         Ok(Expr {
             kind: wrap(Box::new(inner)),
@@ -825,7 +858,8 @@ impl<'a> Parser<'a> {
 
     fn postfix(&mut self) -> PResult<Expr> {
         let mut expr = self.primary()?;
-        loop {
+        for length in 0.. {
+            self.check_chain(length)?;
             let start = expr.span;
             let kind = if self.at(".") || self.at("?.") {
                 let optional = self.at("?.");
@@ -863,6 +897,7 @@ impl<'a> Parser<'a> {
                 span: start.to(self.prev_span()),
             };
         }
+        Ok(expr)
     }
 
     /// `Stack<Int>(...)`: only a type argument list directly followed by `(`.
@@ -1016,7 +1051,7 @@ impl<'a> Parser<'a> {
         let kind = match self.tok().clone() {
             Tok::Int(v) => {
                 self.bump();
-                PatternKind::Int(sign * v)
+                PatternKind::Int(v.wrapping_mul(sign))
             }
             Tok::Float(v) => {
                 self.bump();
@@ -1046,7 +1081,7 @@ impl<'a> Parser<'a> {
             Tok::Ident(_) => {
                 let name = self.dotted_name("a pattern")?;
                 let args = if self.eat("(") {
-                    Some(self.list(")", Self::pattern)?)
+                    Some(self.list(")", |p| p.nested(Self::pattern))?)
                 } else {
                     None
                 };
@@ -1217,6 +1252,7 @@ impl<'a> Parser<'a> {
             file: self.file,
             tokens,
             pos: 0,
+            depth: self.depth + 1,
         };
         let expr = sub.expr()?;
         if !matches!(sub.tok(), Tok::Eof) {

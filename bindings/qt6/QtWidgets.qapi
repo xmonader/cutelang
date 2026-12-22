@@ -2255,7 +2255,7 @@ extern object QAbstractButton: QWidget {
 
 @cpp(header: "QtWidgets/QAbstractGraphicsShapeItem") @abstract @unmapped_pure("paint")
 extern object QAbstractGraphicsShapeItem: QGraphicsItem {
-    init(parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
     @const fn pen() -> QPen
     fn setPen(@ref pen: QPen)
     @const fn brush() -> QBrush
@@ -3587,7 +3587,7 @@ extern object QGraphicsAnchor: QObject {
 
 @cpp(header: "QtWidgets/QGraphicsAnchorLayout")
 extern object QGraphicsAnchorLayout: QGraphicsLayout {
-    @implicit init(parent: QGraphicsLayoutItem? = null)
+    @implicit init(@parent parent: QGraphicsLayoutItem? = null)
     fn addAnchor(@transfer firstItem: QGraphicsLayoutItem?, firstEdge: Qt.AnchorPoint, @transfer secondItem: QGraphicsLayoutItem?, secondEdge: Qt.AnchorPoint) -> QGraphicsAnchor?
     fn anchor(firstItem: QGraphicsLayoutItem?, firstEdge: Qt.AnchorPoint, secondItem: QGraphicsLayoutItem?, secondEdge: Qt.AnchorPoint) -> QGraphicsAnchor?
     fn addCornerAnchors(firstItem: QGraphicsLayoutItem?, firstCorner: Qt.Corner, secondItem: QGraphicsLayoutItem?, secondCorner: Qt.Corner)
@@ -3673,9 +3673,9 @@ extern object QGraphicsEffect: QObject {
 
 @cpp(header: "QtWidgets/QGraphicsEllipseItem")
 extern object QGraphicsEllipseItem: QAbstractGraphicsShapeItem {
-    init(parent: QGraphicsItem? = null)
-    init(@ref rect: QRectF, parent: QGraphicsItem? = null)
-    init(x: Float, y: Float, w: Float, h: Float, parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
+    init(@ref rect: QRectF, @parent parent: QGraphicsItem? = null)
+    init(x: Float, y: Float, w: Float, h: Float, @parent parent: QGraphicsItem? = null)
     @const fn rect() -> QRectF
     fn setRect(@ref rect: QRectF)
     fn setRect(x: Float, y: Float, w: Float, h: Float)
@@ -3694,7 +3694,7 @@ extern object QGraphicsEllipseItem: QAbstractGraphicsShapeItem {
 
 @cpp(header: "QtWidgets/QGraphicsGridLayout")
 extern object QGraphicsGridLayout: QGraphicsLayout {
-    @implicit init(parent: QGraphicsLayoutItem? = null)
+    @implicit init(@parent parent: QGraphicsLayoutItem? = null)
     fn addItem(@transfer item: QGraphicsLayoutItem?, row: Int32, column: Int32, rowSpan: Int32, columnSpan: Int32, @optional alignment: Qt.Alignment)
     fn addItem(@transfer item: QGraphicsLayoutItem?, row: Int32, column: Int32, @optional alignment: Qt.Alignment)
     fn setHorizontalSpacing(spacing: Float)
@@ -3980,8 +3980,8 @@ extern object QGraphicsItemAnimation: QObject {
 
 @cpp(header: "QtWidgets/QGraphicsItemGroup")
 extern object QGraphicsItemGroup: QGraphicsItem {
-    init(parent: QGraphicsItem? = null)
-    fn addToGroup(item: QGraphicsItem?)
+    init(@parent parent: QGraphicsItem? = null)
+    fn addToGroup(@transfer item: QGraphicsItem?)
     fn removeFromGroup(item: QGraphicsItem?)
     @const @virtual fn boundingRect() -> QRectF
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
@@ -3991,7 +3991,7 @@ extern object QGraphicsItemGroup: QGraphicsItem {
 
 @cpp(header: "QtWidgets/QGraphicsLayout") @abstract
 extern object QGraphicsLayout: QGraphicsLayoutItem {
-    @implicit init(parent: QGraphicsLayoutItem? = null)
+    @implicit init(@parent parent: QGraphicsLayoutItem? = null)
     fn setContentsMargins(left: Float, top: Float, right: Float, bottom: Float)
     fn activate()
     @const fn isActivated() -> Bool
@@ -4051,9 +4051,9 @@ extern object QGraphicsLayoutItem {
 
 @cpp(header: "QtWidgets/QGraphicsLineItem")
 extern object QGraphicsLineItem: QGraphicsItem {
-    init(parent: QGraphicsItem? = null)
-    init(@ref line: QLineF, parent: QGraphicsItem? = null)
-    init(x1: Float, y1: Float, x2: Float, y2: Float, parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
+    init(@ref line: QLineF, @parent parent: QGraphicsItem? = null)
+    init(x1: Float, y1: Float, x2: Float, y2: Float, @parent parent: QGraphicsItem? = null)
     @const fn pen() -> QPen
     fn setPen(@ref pen: QPen)
     @const fn line() -> QLineF
@@ -4070,8 +4070,8 @@ extern object QGraphicsLineItem: QGraphicsItem {
 
 @cpp(header: "QtWidgets/QGraphicsLinearLayout")
 extern object QGraphicsLinearLayout: QGraphicsLayout {
-    @implicit init(parent: QGraphicsLayoutItem? = null)
-    @implicit init(orientation: Qt.Orientation, parent: QGraphicsLayoutItem? = null)
+    @implicit init(@parent parent: QGraphicsLayoutItem? = null)
+    @implicit init(orientation: Qt.Orientation, @parent parent: QGraphicsLayoutItem? = null)
     fn setOrientation(orientation: Qt.Orientation)
     @const fn orientation() -> Qt.Orientation
     fn addItem(@transfer item: QGraphicsLayoutItem?)
@@ -4144,8 +4144,8 @@ extern object QGraphicsOpacityEffect: QGraphicsEffect {
 
 @cpp(header: "QtWidgets/QGraphicsPathItem")
 extern object QGraphicsPathItem: QAbstractGraphicsShapeItem {
-    init(parent: QGraphicsItem? = null)
-    init(@ref path: QPainterPath, parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
+    init(@ref path: QPainterPath, @parent parent: QGraphicsItem? = null)
     @const fn path() -> QPainterPath
     fn setPath(@ref path: QPainterPath)
     @const @virtual fn boundingRect() -> QRectF
@@ -4159,8 +4159,8 @@ extern object QGraphicsPathItem: QAbstractGraphicsShapeItem {
 
 @cpp(header: "QtWidgets/QGraphicsPixmapItem")
 extern object QGraphicsPixmapItem: QGraphicsItem {
-    init(parent: QGraphicsItem? = null)
-    init(@ref pixmap: QPixmap, parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
+    init(@ref pixmap: QPixmap, @parent parent: QGraphicsItem? = null)
     @const fn pixmap() -> QPixmap
     fn setPixmap(@ref pixmap: QPixmap)
     @const fn transformationMode() -> Qt.TransformationMode
@@ -4181,8 +4181,8 @@ extern object QGraphicsPixmapItem: QGraphicsItem {
 
 @cpp(header: "QtWidgets/QGraphicsPolygonItem")
 extern object QGraphicsPolygonItem: QAbstractGraphicsShapeItem {
-    init(parent: QGraphicsItem? = null)
-    init(@ref polygon: QPolygonF, parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
+    init(@ref polygon: QPolygonF, @parent parent: QGraphicsItem? = null)
     @const fn polygon() -> QPolygonF
     fn setPolygon(@ref polygon: QPolygonF)
     @const fn fillRule() -> Qt.FillRule
@@ -4239,9 +4239,9 @@ extern object QGraphicsProxyWidget: QGraphicsWidget {
 
 @cpp(header: "QtWidgets/QGraphicsRectItem")
 extern object QGraphicsRectItem: QAbstractGraphicsShapeItem {
-    init(parent: QGraphicsItem? = null)
-    init(@ref rect: QRectF, parent: QGraphicsItem? = null)
-    init(x: Float, y: Float, w: Float, h: Float, parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
+    init(@ref rect: QRectF, @parent parent: QGraphicsItem? = null)
+    init(x: Float, y: Float, w: Float, h: Float, @parent parent: QGraphicsItem? = null)
     @const fn rect() -> QRectF
     fn setRect(@ref rect: QRectF)
     fn setRect(x: Float, y: Float, w: Float, h: Float)
@@ -4551,8 +4551,8 @@ extern object QGraphicsSceneWheelEvent: QGraphicsSceneEvent {
 
 @cpp(header: "QtWidgets/QGraphicsSimpleTextItem")
 extern object QGraphicsSimpleTextItem: QAbstractGraphicsShapeItem {
-    init(parent: QGraphicsItem? = null)
-    init(@ref text: String, parent: QGraphicsItem? = null)
+    init(@parent parent: QGraphicsItem? = null)
+    init(@ref text: String, @parent parent: QGraphicsItem? = null)
     fn setText(@ref text: String)
     @const fn text() -> String
     fn setFont(@ref font: QFont)
@@ -7889,8 +7889,8 @@ extern object QTreeWidget: QTreeView {
     fn addTopLevelItem(@transfer item: QTreeWidgetItem?)
     @owned fn takeTopLevelItem(index: Int32) -> QTreeWidgetItem?
     @const fn indexOfTopLevelItem(item: QTreeWidgetItem?) -> Int32
-    fn insertTopLevelItems(index: Int32, @ref items: [QTreeWidgetItem])
-    fn addTopLevelItems(@ref items: [QTreeWidgetItem])
+    fn insertTopLevelItems(index: Int32, @ref @transfer items: [QTreeWidgetItem])
+    fn addTopLevelItems(@ref @transfer items: [QTreeWidgetItem])
     @const fn headerItem() -> QTreeWidgetItem?
     fn setHeaderItem(@transfer item: QTreeWidgetItem?)
     fn setHeaderLabels(@ref labels: [String])
@@ -7993,8 +7993,8 @@ extern object QTreeWidgetItem {
     fn insertChild(index: Int32, @transfer child: QTreeWidgetItem?)
     fn removeChild(child: QTreeWidgetItem?)
     @owned fn takeChild(index: Int32) -> QTreeWidgetItem?
-    fn addChildren(@ref children: [QTreeWidgetItem])
-    fn insertChildren(index: Int32, @ref children: [QTreeWidgetItem])
+    fn addChildren(@ref @transfer children: [QTreeWidgetItem])
+    fn insertChildren(index: Int32, @ref @transfer children: [QTreeWidgetItem])
     fn takeChildren() -> [QTreeWidgetItem]
     @const fn type() -> Int32
     fn sortChildren(column: Int32, order: Qt.SortOrder)

@@ -1,0 +1,8 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+async fn f(xs: [N]) {   // error: cannot borrow `xs`
+    await sleep(1)
+    print("{xs.size()}")
+}

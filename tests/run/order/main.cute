@@ -1,0 +1,67 @@
+// Operands and arguments are evaluated once, from left to right.
+class Counter {
+    var n: Int = 0
+    var xs: [String] = ["a long enough string", "b"]
+    var ns: [Int] = [10, 20, 30]
+
+    fn next() -> Int {
+        n += 1
+        n - 1
+    }
+
+    fn wipe() -> String {
+        xs = []
+        "wiped"
+    }
+
+    fn me() -> Counter { self }
+}
+
+fn two(a: Int, b: Int) -> String { "{a},{b}" }
+
+fn both(a: String, b: String) -> String { "{a} {b}" }
+
+fn main() {
+    let c = Counter()
+    print(two(c.next(), c.n))
+    print(two(c.n, c.next()))
+    print("{c.next() * 100 / (c.n + 1)}")
+    print(both(c.xs[0], c.wipe()))
+
+    var i = 1
+    let r = i + {
+        i = 5
+        i
+    }
+    print("{r}")
+
+    let d = Counter()
+    d.ns[d.next()] += 1
+    d.ns[d.next()] += 1
+    d.me().n += 1
+    print("{d.ns[0]} {d.ns[1]} {d.ns[2]} {d.n}")
+
+    var at = 0
+    d.ns[at] = {
+        at = 2
+        7
+    }
+    print("{d.ns[0]} {d.ns[2]}")
+
+    var xs = [1, 2, 3]
+    print("{xs.takeAt(0)} {xs.size()}")
+    var text = "abc"
+    let cut = text.left({
+        text = "xyz"
+        2
+    })
+    print(cut)
+
+    let big = 1_000_000 * 1_000_000
+    print("{big} {2147483647 + 1} {-9223372036854775808}")
+
+    var unused = 0
+    unused = 5
+    print("really??! {c == c} {xs.map(|x| 2)[0]}")
+    print("{"  a ".trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed().trimmed()}")
+}

@@ -1,0 +1,8 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn main() {
+    let n: N = N()   // error: deleted at the end of its statement
+    print("{n.v}")
+}

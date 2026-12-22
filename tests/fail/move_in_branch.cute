@@ -1,0 +1,11 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn eat(n: owned N) { print("{n.v}") }
+
+fn main() {
+    let n = N()
+    if n.v > 1 { eat(n) }
+    print("{n.v}")   // error: `n` was moved
+}

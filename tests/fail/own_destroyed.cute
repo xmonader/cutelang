@@ -1,0 +1,4 @@
+object O: QObject {
+    prop n: Int = 0
+    on destroyed { print("{n}") }   // error: use `deinit`
+}

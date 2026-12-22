@@ -1,0 +1,10 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+class L {
+    var n: Int = 0
+    fn hook(o: N) {
+        on o.vChanged { n += 1 }   // error: closure captures `self`
+    }
+}

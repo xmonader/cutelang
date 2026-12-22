@@ -23,6 +23,8 @@ Q_SIGNALS:
 private:
     qint64 m_value{0};
     qint64 m_doubled{0};
+public:
+    cute::Links cute_links;
 };
 
 #endif // CUTE_GEN_OBJECT_H

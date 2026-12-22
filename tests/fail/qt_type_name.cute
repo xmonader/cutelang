@@ -1,0 +1,3 @@
+struct QThing {   // error: belong to Qt
+    var n: Int
+}

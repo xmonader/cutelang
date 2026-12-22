@@ -1,0 +1,34 @@
+// Names that also mean something in Qt, C or C++.
+import Qt.Widgets
+
+struct Shape { var data: Int }
+enum Shadow { Plain, Raised }
+enum Token { data(value: Int), End }
+
+object Card: QFrame {
+    prop shape2: Shape = Shape(data: 3)
+    prop shadow2: Shadow = Shadow.Raised
+    fn double() -> Int { shape2.data * 2 }
+    fn hours() -> String { "{clock()} {tr()} {time(1)}" }
+}
+
+fn mark(m: Mark) -> String {
+    match m {
+        EOF => "eof"
+        int => "int"
+        default => "default"
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let card = Card()
+    print("{card.double()} {card.hours()} {card.shadow2 == Shadow.Raised}")
+    card.shape2 = Shape(data: 5)
+    print("{card.double()}")
+    for m in [Mark.EOF, Mark.int, Mark.default] { print(mark(m)) }
+    match Token.data(value: 6) {
+        data(v) => print("data {v}")
+        End => print("end")
+    }
+}

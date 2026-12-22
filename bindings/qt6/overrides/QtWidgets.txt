@@ -212,3 +212,10 @@ QAbstractScrollArea.horizontalScrollBar.return @nonnull
 QAbstractScrollArea.verticalScrollBar.return @nonnull
 QTextEdit.document @nonnull
 QPlainTextEdit.document.return @nonnull
+
+# ----- lists of items -----
+QTreeWidget.addTopLevelItems.items @transfer
+QTreeWidget.insertTopLevelItems.items @transfer
+QTreeWidgetItem.addChildren.children @transfer
+QTreeWidgetItem.insertChildren.children @transfer
+QGraphicsItemGroup.addToGroup.item @transfer

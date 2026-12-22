@@ -1,0 +1,10 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn mk() -> N {
+    let root = N()
+    N(parent: root)   // error: returns a borrowed reference to `root`
+}
+
+fn main() { print("{mk().v}") }

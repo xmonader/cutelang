@@ -1,0 +1,6 @@
+6 12 tr 2 true
+10
+eof
+int
+default
+data 6

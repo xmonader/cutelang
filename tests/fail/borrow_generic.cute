@@ -1,0 +1,19 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+class Keep<T> {
+    var x: T
+    init(x: T) { self.x = x }
+    fn set(y: T) { x = y }
+}
+
+fn main() {
+    let k = N()
+    let q = Keep(x: k)
+    if true {
+        let n = N()
+        q.set(n)   // error: `q` would refer to `n`
+    }
+    print("{q.x.v}")
+}

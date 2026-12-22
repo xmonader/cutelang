@@ -1,0 +1,3 @@
+struct S {
+    var S: Int = 3   // error: `S` is already declared
+}

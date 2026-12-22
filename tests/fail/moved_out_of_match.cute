@@ -1,0 +1,17 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn eat(n: owned N) { print("{n.v}") }
+
+fn main() {
+    let made: Result<owned N, String> = Ok(N())
+    match made {
+        Ok(n) => eat(n)
+        Err(e) => print(e)
+    }
+    match made {   // error: `made` was moved
+        Ok(n) => print("{n.v}")
+        Err(e) => print(e)
+    }
+}

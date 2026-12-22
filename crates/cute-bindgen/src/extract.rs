@@ -110,7 +110,7 @@ impl Extractor<'_> {
         let classes = &self.classes;
         let mut source = format!("{TRAITS}enum CuteTraits : long {{\n");
         for (i, (cpp, cursor)) in classes.iter().enumerate() {
-            let traits = if self.derives_from_qobject(*cursor) {
+            let traits = if self.derives_from(*cursor, "QObject") {
                 "cute_object_traits"
             } else {
                 "cute_traits"
@@ -440,7 +440,7 @@ impl Extractor<'_> {
         Some(out)
     }
 
-    fn constructor(&self, c: Cursor, class: &str, is_qobject: bool) -> Option<Func> {
+    fn constructor(&self, c: Cursor, at: Cursor, is_qobject: bool) -> Option<Func> {
         if c.is_copy_or_move() || c.is_deprecated() || c.is_deleted() {
             return None;
         }
@@ -463,8 +463,9 @@ impl Extractor<'_> {
         let (mut out, _) = self.callable(c)?;
         out.name = "init".into();
         for p in &mut out.params {
-            let same = p.ty.trim_end_matches('?') == class;
-            if p.name == "parent" && p.ty.ends_with('?') && (is_qobject || same) {
+            // An item class such as `QGraphicsRectItem` takes its own kind.
+            let parent = p.ty.trim_end_matches('?').replace('.', "::");
+            if p.name == "parent" && p.ty.ends_with('?') && (is_qobject || self.derives_from(at, &parent)) {
                 p.attrs.push("parent".into());
             }
         }
@@ -487,7 +488,7 @@ impl Extractor<'_> {
             .filter(|b| self.classes.contains_key(b))
             .map(|b| dotted(&b))
             .collect();
-        let is_qobject = self.derives_from_qobject(c);
+        let is_qobject = self.derives_from(c, "QObject");
         let mut out = Class {
             header: self.header_for(cpp, location),
             cpp: cpp.to_string(),
@@ -541,7 +542,7 @@ impl Extractor<'_> {
                 CXCursor_Constructor => {
                     declares_init = true;
                     public_init |= m.is_public() && !m.is_copy_or_move();
-                    if let Some(init) = self.constructor(m, &name, is_qobject) {
+                    if let Some(init) = self.constructor(m, c, is_qobject) {
                         if !out.inits.iter().any(|i| i.key() == init.key()) {
                             out.inits.push(init);
                         }
@@ -594,13 +595,13 @@ impl Extractor<'_> {
         self.api.classes.insert(name, out);
     }
 
-    fn derives_from_qobject(&self, c: Cursor) -> bool {
-        c.name() == "QObject"
+    fn derives_from(&self, c: Cursor, base: &str) -> bool {
+        c.qualified() == base
             || c.children()
                 .into_iter()
                 .filter(|b| b.kind() == CXCursor_CXXBaseSpecifier)
                 .filter_map(|b| self.classes.get(&b.ty().canonical().declaration().qualified()))
-                .any(|b| self.derives_from_qobject(*b))
+                .any(|b| self.derives_from(*b, base))
     }
 
     /// Adds Q_PROPERTY entries; their types come from the getters.

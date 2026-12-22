@@ -1,0 +1,9 @@
+struct P {
+    var when: Int?
+}
+
+fn main() {
+    var m: [P: Int] = [:]   // error: `P` cannot be a map key or set element
+    m[P(when: 1)] = 2
+    print("{m.size()}")
+}

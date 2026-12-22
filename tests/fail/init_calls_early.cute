@@ -1,0 +1,10 @@
+class B { var n: Int = 1 }
+
+class A {
+    var b: B
+    init() {
+        show()   // error: `show` is called before `init` sets `b`
+        b = B()
+    }
+    fn show() { print("{b.n}") }
+}

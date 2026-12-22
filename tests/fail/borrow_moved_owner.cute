@@ -1,0 +1,12 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn eat(n: owned N) { print("{n.v}") }
+
+fn main() {
+    let n = N()
+    let b = n
+    eat(n)
+    print("{b.v}")   // error: which has been replaced or moved
+}

@@ -1,0 +1,10 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn mk() -> [N] {
+    let n = N()
+    [n]   // error: returns a borrowed reference to `n`
+}
+
+fn main() { print("{mk().size()}") }

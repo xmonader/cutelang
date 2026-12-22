@@ -1,0 +1,9 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn main() {
+    var xs: [N] = []
+    xs.append(N())   // error: deleted at the end of its statement
+    print("{xs.size()}")
+}

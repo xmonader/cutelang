@@ -18,7 +18,7 @@ construct that the compiler checks, and lowers it to ordinary C++ with
 
 What a user gets:
 
-- `.cute` files compile to `.h`/`.cpp` pairs that any Qt 6 CMake project builds.
+- `name.cute` compiles to `name.cute.h` and `name.cute.cpp`, which any Qt 6 CMake project builds.
   No runtime library beyond a small header-only support file.
 - Full access to the Qt 6 API through generated binding files (`.qapi`).
 - Declarative object trees and live property bindings in compiled code, the
@@ -127,7 +127,7 @@ before the `init` body runs, so `init` can change it.
 | `on sig { ... }` / `on obj.sig(x) { ... }` | `QObject::connect(obj, &T::sig, self, lambda)` |
 | `obj.sig.connect(f)` | same, for connections made at runtime; returns a `Connection` handle |
 | `x: expr` inside `tree` | notify-driven binding (see above) |
-| `fn f(a: Int) -> String` | member or free function |
+| `fn f(a: Int) -> String` | member function, or free function in the namespace `cute_fn` |
 | `enum E { A(String), B }`, `match` | `std::variant` of per-case structs, `std::visit`; `match` must be exhaustive |
 | `let` / `var` | immutable / mutable local |
 | `Int`, `Int32`, `Float`, `Bool`, `String` | `qint64`, `int`, `double`, `bool`, `QString` (literals lower to `u"..."_s`) |
@@ -152,8 +152,8 @@ Reference kinds for QObject types:
 
 | Written | Meaning | Lowers to | Allowed in |
 |---------|---------|-----------|------------|
-| `owned Foo` | sole owner, deletes on scope exit | `std::unique_ptr<Foo>` | locals, fields, returns |
-| `child Foo` | field whose object has `self` as its Qt parent (from `tree ... as name` or `child` declarations) | `Foo*` | fields only |
+| `owned Foo` | sole owner, deletes on scope exit | `cute::Owned<Foo>` | locals, fields, returns |
+| `child Foo` | field whose object has `self` as its Qt parent (from `tree ... as name` or `child` declarations) | `cute::Child<Foo>`: aborts with a message when the object is gone | fields only |
 | `weak Foo?` | does not keep it alive, reads as null after deletion | `QPointer<Foo>` | locals, fields |
 | `Foo` | borrowed for the current call | `Foo*` | locals, parameters |
 
@@ -166,16 +166,24 @@ Rules the checker enforces:
    ownership is unknown"). Pass `null` explicitly or a non-null value.
 3. Passing an `owned` value to a parameter marked `@transfer` in the bindings
    (for example `QLayout.addWidget`, `QWidget.setLayout`) releases the
-   `unique_ptr`. The variable keeps working as a borrowed reference afterwards,
+   object. The variable keeps working as a borrowed reference afterwards,
    since the new parent keeps the object alive. This differs from a Rust move on
    purpose: it matches how Qt code is written.
 4. A `child` field may only be assigned from `X(parent: self)`, from a `tree`,
    or from a value transferred to `self`.
-5. Borrowed references cannot be stored in fields. A connection closure may
+5. A borrowed reference cannot outlive its owner. The compiler follows each
+   reference to the variable, field or temporary object that owns it, through
+   lists, generic classes, `if`, `match` and function results, and refuses to
+   store it in a variable of an outer scope or to return it. A new object
+   without a parent has to be kept in a `let` before something refers to it.
+   When the owner is moved or gets a new object, the references to the old one
+   can no longer be used. A function call is assumed to return something that
+   depends on every object passed to it.
+6. Borrowed references cannot be stored in fields. A connection closure may
    capture objects only if they are `self`, the sender, the connection context
    (`on obj.sig in ctx`), or `weak`: Qt drops the connection when the sender or
    context dies, so those captures cannot dangle.
-6. Generic QObject classes are rejected: moc cannot process class templates.
+7. Generic QObject classes are rejected: moc cannot process class templates.
    Generic non-QObject classes are fine and lower to templates.
 
 Known hole, stated up front: a borrowed local can still dangle if a call made

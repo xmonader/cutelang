@@ -4,18 +4,26 @@
 # `exitcode`, default 0; `expected.err` holds text stderr must contain). 01-hello is also built on its own, the way a user
 # would, to check that an example directory is a complete project.
 # CUTE_CXX picks the C++ compiler, CUTE_JOBS the number of parallel jobs,
-# CUTE_CHECKED=1 builds with `cutec --checked`.
+# CUTE_CHECKED=1 builds with `cutec --checked`, CUTE_SANITIZE=1 with the address
+# and undefined-behaviour sanitizers (without `null`, which Qt's own headers trip).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECKED="${CUTE_CHECKED:-0}"
 VARIANT="$(basename "${CUTE_CXX:-default}")"
 [ "$CHECKED" = 1 ] && VARIANT="$VARIANT-checked"
+CXXFLAGS="-Wall -Wextra -Werror"
+if [ "${CUTE_SANITIZE:-0}" = 1 ]; then
+  VARIANT="$VARIANT-sanitize"
+  CXXFLAGS="$CXXFLAGS -g1 -fsanitize=address,undefined -fno-sanitize=null -fno-sanitize-recover=undefined"
+  # Qt itself keeps memory until exit.
+  export ASAN_OPTIONS=detect_leaks=0
+fi
 BUILD="$ROOT/build/examples-$VARIANT"
 JOBS="${CUTE_JOBS:-8}"
 LOGS="$(mktemp -d)"
 trap 'rm -rf "$LOGS"' EXIT
 
-flags=(-G Ninja -DCMAKE_PREFIX_PATH="$ROOT/cmake" -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror" -DCUTE_CHECKED="$CHECKED")
+flags=(-G Ninja -DCMAKE_PREFIX_PATH="$ROOT/cmake" -DCMAKE_CXX_FLAGS="$CXXFLAGS" -DCUTE_CHECKED="$CHECKED")
 [ -n "${CUTE_CXX:-}" ] && flags+=(-DCMAKE_CXX_COMPILER="$CUTE_CXX")
 
 build() { # source-dir build-dir jobs log

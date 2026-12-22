@@ -88,9 +88,11 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
                 }
             }
             Some(name) => {
-                for p in f.params.iter_mut().filter(|p| p.name == name && p.ty.ends_with('?')) {
+                // Pointers, or lists of them.
+                let is_pointer = |p: &&mut Param| p.ty.ends_with('?') || p.ty.starts_with('[');
+                for p in f.params.iter_mut().filter(|p| p.name == name).filter(is_pointer) {
                     used = true;
-                    if attrs.contains(&"nonnull") {
+                    if attrs.contains(&"nonnull") && p.ty.ends_with('?') {
                         p.ty.pop();
                         if p.default.is_some() {
                             p.default = Some(None);

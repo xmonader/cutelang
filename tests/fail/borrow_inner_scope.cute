@@ -1,0 +1,12 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn main() {
+    var b: N? = null
+    if true {
+        let n = N()
+        b = n   // error: `b` would refer to `n`
+    }
+    print("{b!.v}")
+}

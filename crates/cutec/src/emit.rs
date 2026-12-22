@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
-use crate::lower::{case_name, quote, Lowerer, LINE_MARK};
+use crate::lower::{case_name, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
 use crate::symbols::*;
 use crate::types::Ty;
 
@@ -60,9 +60,6 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
                 },
             ));
         }
-    }
-    if !programs.iter().any(|p| !p.items.is_empty()) {
-        // An empty file still gets its (empty) outputs so CMake finds them.
     }
     let includes = header_order(sym, programs, &mut out.errors);
     for (i, program) in programs.iter().enumerate() {
@@ -283,7 +280,7 @@ fn render_file(
     if em.lw.uses_async {
         h.push("#include \"cute/async.h\"".into());
     }
-    h.extend(includes.iter().map(|i| format!("#include \"{}.h\"", stems[*i])));
+    h.extend(includes.iter().map(|i| format!("#include \"{}.cute.h\"", stems[*i])));
     h.push(String::new());
     // Pointers and shared pointers only need the names.
     for program in programs {
@@ -310,9 +307,9 @@ fn render_file(
         h.push("#endif".into());
     }
 
-    let mut c = vec![note, format!("#include \"{stem}.h\"")];
+    let mut c = vec![note, format!("#include \"{stem}.cute.h\"")];
     let others = stems.iter().enumerate().filter(|(i, _)| *i != index);
-    c.extend(others.map(|(_, s)| format!("#include \"{s}.h\"")));
+    c.extend(others.map(|(_, s)| format!("#include \"{s}.cute.h\"")));
     c.extend(
         em.lw
             .headers
@@ -333,14 +330,14 @@ fn render_file(
         .collect();
     if !generic_files.is_empty() {
         c.push("#define CUTE_TEMPLATE_BODIES".into());
-        c.extend(generic_files.iter().map(|s| format!("#include \"{s}.h\"")));
+        c.extend(generic_files.iter().map(|s| format!("#include \"{s}.cute.h\"")));
     }
     c.push(String::new());
     c.extend(em.defs);
     Output {
         stem: stem.clone(),
-        header: print_lines(sym, index, &h, &format!("{stem}.h")),
-        source: print_lines(sym, index, &c, &format!("{stem}.cpp")),
+        header: print_lines(sym, index, &h, &format!("{stem}.cute.h")),
+        source: print_lines(sym, index, &c, &format!("{stem}.cute.cpp")),
     }
 }
 
@@ -583,24 +580,49 @@ impl<'a> Emitter<'a> {
         self.decls.push(format!("struct {name} {{"));
         for case in &info.cases {
             let fields: Vec<(String, Ty)> = case.fields.iter().map(|(n, t)| (cpp_name(n), t.clone())).collect();
-            self.value_struct(&case_name(&info.name, &case.name), &fields, &[]);
+            self.value_struct(&case_name(&info.name, &case.name), &fields, &[], "");
         }
         let names: Vec<String> = info.cases.iter().map(|c| case_name(&info.name, &c.name)).collect();
-        self.decls.push(format!("std::variant<{}> data;", names.join(", ")));
+        self.decls
+            .push(format!("std::variant<{}> cute_data;", names.join(", ")));
         self.decls.push(format!(
-            "friend bool operator==(const {name} &a, const {name} &b) {{ return a.data == b.data; }}"
+            "friend bool operator==(const {name} &a, const {name} &b) {{ return a.cute_data == b.cute_data; }}"
         ));
+        if self.sym.is_hashable(&Ty::Enum(info.name.clone()), &mut HashSet::new()) {
+            self.decls
+                .push(format!("friend size_t qHash(const {name} &v, size_t seed = 0) {{"));
+            self.decls
+                .push("const auto one = [seed](const auto &c) { return qHash(c, seed); };".into());
+            self.decls
+                .push("return qHashMulti(seed, v.cute_data.index(), std::visit(one, v.cute_data));".into());
+            self.decls.push("}".into());
+        }
         self.decls.push("};".into());
         self.decls.push(String::new());
     }
 
-    fn value_struct(&mut self, name: &str, fields: &[(String, Ty)], methods: &[String]) {
+    /// `zero` is the initialiser of the fields. The case structs of an enum have
+    /// none: Clang cannot use it before the end of the enclosing class, and
+    /// `std::variant` clears its first alternative anyway.
+    fn value_struct(&mut self, name: &str, fields: &[(String, Ty)], methods: &[String], zero: &str) {
         self.decls.push(format!("struct {name} {{"));
         for (field, ty) in fields {
             let cpp = self.lw.cpp(ty);
-            self.decls.push(format!("{cpp} {field}{{}};"));
+            self.decls.push(format!("{cpp} {field}{zero};"));
         }
         self.decls.extend_from_slice(methods);
+        let has_hash = |t: &Ty| self.sym.is_hashable(t, &mut HashSet::new());
+        if fields.is_empty() {
+            self.decls.push(format!(
+                "friend size_t qHash(const {name} &, size_t seed = 0) {{ return seed; }}"
+            ));
+        } else if fields.iter().all(|(_, t)| has_hash(t)) {
+            let list: Vec<String> = fields.iter().map(|(f, _)| format!("v.{f}")).collect();
+            self.decls.push(format!(
+                "friend size_t qHash(const {name} &v, size_t seed = 0) {{ return qHashMulti(seed, {}); }}",
+                list.join(", ")
+            ));
+        }
         if fields.is_empty() {
             self.decls.push(format!(
                 "friend bool operator==(const {name} &, const {name} &) {{ return true; }}"
@@ -624,7 +646,7 @@ impl<'a> Emitter<'a> {
         };
         let fields: Vec<(String, Ty)> = info.fields.iter().map(|f| (f.getter.clone(), f.ty.clone())).collect();
         let methods: Vec<String> = t.methods.iter().map(|m| self.prototype(t, m)).collect();
-        self.value_struct(&cpp_name(&t.name.text), &fields, &methods);
+        self.value_struct(&cpp_name(&t.name.text), &fields, &methods, "{}");
         self.decls.push(String::new());
     }
 
@@ -866,11 +888,57 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.is_async = is_async;
         self.lw.push_scope();
         self.lw.declare_params(params, infos);
-        let lines = self.lw.body(body, end);
+        let guards = if is_async {
+            self.guards(params, infos, end)
+        } else {
+            Vec::new()
+        };
+        let mut lines = self.lw.body(body, end);
+        self.lw.ctx.guarded = false;
+        lines.splice(0..0, guards);
         let params = self.lw.finish_params();
         self.lw.ctx.ret = None;
         self.lw.ctx.is_async = false;
         (lines, params)
+    }
+
+    /// First lines of a coroutine: they keep what it works on alive, or stop it
+    /// when that is gone.
+    fn guards(&mut self, params: &[Param], infos: &[ParamInfo], at: Span) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut watched = Vec::new();
+        let kind = self.lw.ctx.self_ty.as_ref().map(|t| self.sym.types[t].kind);
+        match kind {
+            Some(TypeKind::Struct) => {
+                let message = "an `async fn` cannot be in a struct, which can move while it waits; use a `class`";
+                self.lw.error(message, at);
+            }
+            Some(TypeKind::Class) => {
+                lines.push("[[maybe_unused]] const auto cute_self = cute::self(this);".into());
+            }
+            Some(TypeKind::Object) => watched.push("this".to_string()),
+            None => {}
+        }
+        for (p, info) in params.iter().zip(infos) {
+            let is_owned = matches!(&info.ty, Ty::Owned(_));
+            match info.ty.object() {
+                _ if is_owned => {}
+                Some(object) if self.sym.is_qobject(object) => watched.push(self.lw.use_var(&p.name.text)),
+                None if !info.ty.holds_object() => {}
+                _ => {
+                    let message = format!(
+                        "an `async fn` cannot borrow `{}`: it may be deleted while the function waits",
+                        p.name.text
+                    );
+                    self.lw.error(message, p.name.span);
+                }
+            }
+        }
+        if !watched.is_empty() {
+            self.lw.ctx.guarded = true;
+            lines.push(format!("const cute::Guard cute_guard{{{}}};", watched.join(", ")));
+        }
+        lines
     }
 
     fn free_function(&mut self, f: &FnDecl) {
@@ -882,8 +950,11 @@ impl<'a> Emitter<'a> {
         }
         let sig = self.signature(&info);
         let name = cpp_name(&f.name.text);
-        self.decls
-            .push(format!("{} {name}({});", sig.ret, sig.params.join(", ")));
+        self.decls.push(format!(
+            "namespace {FUNCTIONS} {{ {} {name}({}); }}",
+            sig.ret,
+            sig.params.join(", ")
+        ));
     }
 
     fn free_function_body(&mut self, f: &FnDecl) {
@@ -897,7 +968,7 @@ impl<'a> Emitter<'a> {
         let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
         let sig = self.signature(&info);
         self.defs.push(format!(
-            "{} {}({}) {{",
+            "{} {FUNCTIONS}::{}({}) {{",
             sig.ret,
             cpp_name(&f.name.text),
             params.join(", ")
@@ -983,7 +1054,10 @@ impl<'a> Emitter<'a> {
         } else {
             f.ty.clone()
         };
-        let cpp = self.lw.cpp(&ty);
+        let cpp = match f.ty.object() {
+            Some(object) if f.ref_kind == RefKind::Child => format!("cute::Child<{}>", self.lw.use_type(object)),
+            _ => self.lw.cpp(&ty),
+        };
         let name = if f.kind == FieldKind::Prop {
             format!("m_{}", f.name)
         } else {
@@ -995,7 +1069,7 @@ impl<'a> Emitter<'a> {
                 let (_, val) = self.lw.capture(|lw| lw.expr_as(e, &ty));
                 // Reported again, with context, when the constructor is built.
                 self.lw.errors.truncate(errors);
-                val.code
+                plain_literal(&val.code).to_string()
             }
             _ => String::new(),
         };
@@ -1031,8 +1105,9 @@ impl<'a> Emitter<'a> {
                     } else {
                         f.getter.clone()
                     };
-                    lw.emit(format!("this->{name} = {};", val.code));
+                    lw.emit(format!("this->{name} = {};", plain_literal(&val.code)));
                 }
+                lw.field_is_set(&f.name);
             }
         });
         // Marks alone would only add noise.
@@ -1040,35 +1115,6 @@ impl<'a> Emitter<'a> {
             Vec::new()
         } else {
             lines
-        }
-    }
-
-    /// Fields without a default or a zero value must be set by `init`.
-    fn check_initialized(&mut self, t: &TypeDecl) {
-        let Some(info) = self.sym.types.get(&t.name.text) else {
-            return;
-        };
-        let mut assigned = HashSet::new();
-        if let Some(body) = t.inits.first().and_then(|i| i.body.as_ref()) {
-            walk_block(body, &mut |node| {
-                if let Node::Assign(target) = node {
-                    match &target.kind {
-                        ExprKind::Ident(name, _) => {
-                            assigned.insert(name.clone());
-                        }
-                        ExprKind::Member { obj, name, .. } if matches!(obj.kind, ExprKind::SelfExpr) => {
-                            assigned.insert(name.text.clone());
-                        }
-                        _ => {}
-                    }
-                }
-            });
-        }
-        for f in info.fields.clone() {
-            if !f.in_tree && self.lw.needs_value(&f) && !assigned.contains(&f.name) {
-                let message = format!("`{}` has no default and `init` does not set it", f.name);
-                self.lw.error(message, f.def);
-            }
         }
     }
 
@@ -1109,6 +1155,8 @@ impl<'a> Emitter<'a> {
             return (Vec::new(), Vec::new());
         };
         self.lw.ctx.in_init = true;
+        self.lw.base_args = None;
+        self.lw.super_init_at = t.inits.first().and_then(super_init);
         let result = match t.inits.first() {
             Some(decl) => {
                 let empty = Block {
@@ -1121,12 +1169,15 @@ impl<'a> Emitter<'a> {
             None => (Vec::new(), self.init_params(t)),
         };
         self.lw.ctx.in_init = false;
+        self.lw.super_init_at = None;
+        self.lw.finish_fields();
         result
     }
 
     fn class_bodies(&mut self, t: &TypeDecl) {
         self.enter(t);
-        self.check_initialized(t);
+        let fields = self.sym.types[&t.name.text].fields.clone();
+        self.lw.track_fields(&fields);
         let mut lines = self.field_defaults(t);
         let (body, params) = self.init_body(t);
         lines.extend(body);
@@ -1140,7 +1191,9 @@ impl<'a> Emitter<'a> {
 
     fn deinit(&mut self, t: &TypeDecl) {
         if let Some(block) = &t.deinit {
+            self.lw.ctx.in_deinit = true;
             let (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
+            self.lw.ctx.in_deinit = false;
             let name = cpp_name(&t.name.text);
             self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
         }
@@ -1179,7 +1232,7 @@ impl<'a> Emitter<'a> {
                 p.notify.clone().unwrap_or_default()
             ));
         }
-        lines.extend(moc_includes.iter().map(|s| format!("Q_MOC_INCLUDE(\"{s}.h\")")));
+        lines.extend(moc_includes.iter().map(|s| format!("Q_MOC_INCLUDE(\"{s}.cute.h\")")));
         lines.push("public:".into());
         let params = self.init_params(t).join(", ");
         lines.push(format!("explicit {name}({params});"));
@@ -1237,6 +1290,9 @@ impl<'a> Emitter<'a> {
             let decl = self.field_decl(p);
             lines.push(decl);
         }
+        // Last, so it goes first.
+        lines.push("public:".into());
+        lines.push("cute::Links cute_links;".into());
         lines.push("};".into());
         lines.push(String::new());
         self.decls.extend(lines);
@@ -1255,7 +1311,8 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.enter(t);
-        self.check_initialized(t);
+        let fields = self.sym.types[&t.name.text].fields.clone();
+        self.lw.track_fields(&fields);
         self.check_abstract(t);
         let name = cpp_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
@@ -1278,7 +1335,7 @@ impl<'a> Emitter<'a> {
             for (h, child) in &parts.handlers {
                 lw.emit(format!("{LINE_MARK}{}", h.span.start));
                 let code = match child {
-                    Some((var, class)) => lw.child_handler(h, var, class),
+                    Some((var, class)) => lw.child_handler(h, &pointer(var), class),
                     None => lw.handler(h),
                 };
                 if let Some(code) = code {
@@ -1309,6 +1366,14 @@ impl<'a> Emitter<'a> {
             base_args = p.rsplit(' ').next().unwrap_or_default().to_string();
             *p = p.trim_start_matches("[[maybe_unused]] ").to_string();
         }
+        let base_inits = info.base.as_deref().map(|b| self.lw.inits_of(b)).unwrap_or_default();
+        let parent_unused = !base_inits.iter().flat_map(|i| &i.params).any(|p| p.parent);
+        if !base_args.is_empty() && parent_unused {
+            lines.insert(0, format!("this->setParent({base_args});"));
+        }
+        if let Some(args) = self.base_arguments(t, info, &base_args) {
+            base_args = args;
+        }
         self.define(
             t,
             format!("{name}::{name}({}) : {base}({base_args}) {{", params.join(", ")),
@@ -1336,6 +1401,47 @@ impl<'a> Emitter<'a> {
             self.method_body(t, m);
         }
         self.leave();
+    }
+
+    /// What the constructor hands to the base type; `parent` is the C++ name of
+    /// its own parent parameter, if it has one.
+    fn base_arguments(&mut self, t: &TypeDecl, info: &TypeInfo, parent: &str) -> Option<String> {
+        if let Some(args) = self.lw.base_args.take() {
+            return Some(args);
+        }
+        if t.inits.first().and_then(super_init).is_some() {
+            return None;
+        }
+        let base = info.base.as_deref()?;
+        let inits = self.lw.inits_of(base);
+        if inits.iter().any(|i| i.argv) {
+            return Some("cute::argc(), cute::argv()".into());
+        }
+        let Some(init) = inits.iter().find(|i| i.params.iter().all(|p| p.optional || p.parent)) else {
+            if !self
+                .sym
+                .types
+                .get(base)
+                .is_none_or(|b| b.is_abstract || b.is_extern && b.inits.is_empty())
+            {
+                let at = t.inits.first().map_or(t.name.span, |i| i.span);
+                let message = format!("`{base}` needs arguments: start `init` with `super.init(...)`");
+                self.lw.error(message, at);
+            }
+            return None;
+        };
+        if self.sym.types[base].is_extern {
+            return None;
+        }
+        let mut args: Vec<String> = Vec::new();
+        for p in init.params.clone() {
+            match &p.default {
+                _ if p.parent && !parent.is_empty() => args.push(parent.to_string()),
+                Some(e) => args.push(self.lw.default_value(e, &p.ty).code),
+                None => return None,
+            }
+        }
+        Some(args.join(", "))
     }
 
     /// An object must implement what its Qt base leaves pure virtual.
@@ -1422,6 +1528,11 @@ impl<'a> Emitter<'a> {
         let (mut lines, val) = self.lw.capture(|lw| lw.expr_as(value, &field.ty));
         let deps = self.lw.deps.take().unwrap_or_default();
         lines.push(format!("{var}->{setter}({});", val.code));
+        let context = if var != "this" && self.sym.is_qobject(class) {
+            pointer(var)
+        } else {
+            "this".to_string()
+        };
         let mark = format!("{LINE_MARK}{}", value.span.start);
         if deps.is_empty() {
             // Nothing it reads can change: a plain assignment. A constant comes
@@ -1467,7 +1578,7 @@ impl<'a> Emitter<'a> {
         parts.bindings.push("};".into());
         for dep in deps {
             parts.bindings.push(format!(
-                "QObject::connect({}, {}, this, {name});",
+                "this->cute_links.add(QObject::connect({}, {}, {context}, {name}));",
                 dep.sender, dep.signal
             ));
         }
@@ -1533,7 +1644,7 @@ fn build_child<'t>(
     };
     let argument = match &attach {
         Some(_) if accepts_parent(None) => String::new(),
-        None if accepts_parent(Some(container_class)) => container.to_string(),
+        None if accepts_parent(Some(container_class)) => pointer(container),
         _ => {
             lw.error(
                 format!("`{class}` cannot be placed inside `{container_class}`"),
@@ -1563,9 +1674,34 @@ fn build_child<'t>(
         build_child(lw, child, &var, &class, nodes, parts);
     }
     if let Some((_, method)) = attach {
-        lw.emit(format!("{container}->{method}({var});"));
+        lw.emit(format!("{container}->{method}({});", pointer(&var)));
     } else if node.name.is_none() && node.children.is_empty() && node.bindings.is_empty() && node.handlers.is_empty() {
         lw.emit(format!("(void){var};"));
+    }
+}
+
+/// The object behind a tree variable; named ones are `cute::Child` fields.
+fn pointer(var: &str) -> String {
+    if var.starts_with("this->") {
+        format!("{var}.get()")
+    } else {
+        var.to_string()
+    }
+}
+
+/// The `super.init(...)` call that starts this `init`.
+fn super_init(init: &InitDecl) -> Option<Span> {
+    let StmtKind::Expr(e) = &init.body.as_ref()?.stmts.first()?.kind else {
+        return None;
+    };
+    let ExprKind::Call(callee, _) = &e.kind else {
+        return None;
+    };
+    match &callee.kind {
+        ExprKind::Member { obj, name, .. } if matches!(obj.kind, ExprKind::Super) && name.text == "init" => {
+            Some(e.span)
+        }
+        _ => None,
     }
 }
 

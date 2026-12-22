@@ -1,0 +1,6 @@
+class A {
+    var n: Int = 1
+    deinit { keep(self) }   // error: it is being deleted
+}
+
+fn keep(a: A) { print("{a.n}") }

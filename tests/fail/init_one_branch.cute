@@ -1,0 +1,8 @@
+class A {
+    var n: N2   // error: `init` does not set it
+    init(ok: Bool) {
+        if ok { n = N2.One }
+    }
+}
+
+enum N2 { One, Two }

@@ -1,0 +1,10 @@
+ate 3
+again 4
+ate 4
+child 3
+kept 8
+8 2 3
+ate 3
+some 3
+made 3
+ate 3

@@ -1,0 +1,4 @@
+fn main() {
+    let xs = [|x: Int| x + 1]   // error: a list cannot hold closures
+    print("{xs.size()}")
+}

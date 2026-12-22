@@ -1,0 +1,101 @@
+//! Which owner a borrowed object depends on, and what happened to owners on
+//! the paths that lead to a statement.
+
+/// Deleted at the end of the statement that creates it.
+pub const TEMPORARY: usize = usize::MAX;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Owner {
+    /// C++ code of the owning variable or field; empty for a temporary.
+    pub code: String,
+    /// For messages: `` `name` `` or `a new object`.
+    pub text: String,
+    /// Number of scopes open where the owner lives, 0 when it outlives the
+    /// function.
+    pub depth: usize,
+}
+
+/// Everything that must stay alive for a value to stay valid.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Borrow {
+    pub owners: Vec<Owner>,
+}
+
+impl Borrow {
+    pub fn of(code: &str, text: String, depth: usize) -> Borrow {
+        Borrow {
+            owners: vec![Owner {
+                code: code.to_string(),
+                text,
+                depth,
+            }],
+        }
+    }
+
+    pub fn temporary() -> Borrow {
+        Borrow::of("", "a new object".into(), TEMPORARY)
+    }
+
+    pub fn depth(&self) -> usize {
+        self.owners.iter().map(|o| o.depth).max().unwrap_or(0)
+    }
+
+    pub fn add(&mut self, other: &Borrow) {
+        for owner in &other.owners {
+            if !self.owners.contains(owner) {
+                self.owners.push(owner.clone());
+            }
+        }
+    }
+
+    /// The first owner that dies before a scope of this depth ends.
+    pub fn outlived_by(&self, depth: usize) -> Option<&Owner> {
+        self.owners.iter().filter(|o| o.depth > depth).max_by_key(|o| o.depth)
+    }
+
+    pub fn depends_on(&self, code: &str) -> bool {
+        self.owners.iter().any(|o| o.code == code)
+    }
+}
+
+/// What is known about one variable at one point of the function.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub moved: bool,
+    /// A field that `init` still has to set.
+    pub unset: bool,
+    /// The owner it referred to has been replaced or given away.
+    pub stale: Option<String>,
+    /// An owned object that a new parent keeps alive; `borrow` names it.
+    pub kept: bool,
+    pub borrow: Borrow,
+}
+
+impl State {
+    pub fn join(&mut self, other: &State) {
+        self.moved |= other.moved;
+        self.kept &= other.kept;
+        self.unset |= other.unset;
+        if self.stale.is_none() {
+            self.stale.clone_from(&other.stale);
+        }
+        self.borrow.add(&other.borrow);
+    }
+}
+
+/// The states of all variables in scope, by scope.
+pub type Flow = Vec<Vec<State>>;
+
+/// Combines two paths; `None` is a path that never gets here.
+pub fn join(a: Option<Flow>, b: Option<Flow>) -> Option<Flow> {
+    let (mut a, b) = match (a, b) {
+        (Some(a), Some(b)) => (a, b),
+        (a, b) => return a.or(b),
+    };
+    for (left, right) in a.iter_mut().zip(&b) {
+        for (l, r) in left.iter_mut().zip(right) {
+            l.join(r);
+        }
+    }
+    Some(a)
+}

@@ -9,11 +9,44 @@
 #include <QtCore/QTimer>
 
 #include <chrono>
+#include <coroutine>
+#include <initializer_list>
 #include <memory>
 
 #include "cute/runtime.h"
 
+// GCC takes code after a `#line` of a `.cute` file for header code, and warns
+// that a closure stored in a coroutine has no linkage.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wsubobject-linkage"
+#endif
+
 namespace cute {
+
+/// The objects an `async fn` works on. When one of them was deleted while the
+/// function waited, the function never continues: `co_await guard.alive()`
+/// suspends for good instead of returning.
+class Guard {
+public:
+    Guard(std::initializer_list<const QObject *> objects) {
+        for (const QObject *object : objects) {
+            if (object != nullptr) objects_.append(object);
+        }
+    }
+    struct Alive {
+        bool ready;
+        bool await_ready() const noexcept { return ready; }
+        void await_suspend(std::coroutine_handle<>) const noexcept {}
+        void await_resume() const noexcept {}
+    };
+    Alive alive() const {
+        const auto gone = [](const QPointer<const QObject> &object) { return object.isNull(); };
+        return {std::none_of(objects_.begin(), objects_.end(), gone)};
+    }
+
+private:
+    QList<QPointer<const QObject>> objects_;
+};
 
 /// Awaits one emission of a signal.
 template <class T, class Signal> auto wait(T *sender, Signal signal) { return qCoro(sender, signal); }

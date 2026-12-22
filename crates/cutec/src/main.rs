@@ -1,4 +1,5 @@
 mod ast;
+mod borrow;
 mod diag;
 mod emit;
 mod fmt;
@@ -129,8 +130,8 @@ fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
     if let Some(dir) = out_dir {
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         for out in &result.outputs {
-            write_if_changed(&dir.join(format!("{}.h", out.stem)), &out.header)?;
-            write_if_changed(&dir.join(format!("{}.cpp", out.stem)), &out.source)?;
+            write_if_changed(&dir.join(format!("{}.cute.h", out.stem)), &out.header)?;
+            write_if_changed(&dir.join(format!("{}.cute.cpp", out.stem)), &out.source)?;
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -173,7 +174,23 @@ fn language_server(args: &[String]) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Every pass walks the syntax tree recursively.
+const STACK_BYTES: usize = 256 << 20;
+
 fn main() -> ExitCode {
+    let worker = std::thread::Builder::new().stack_size(STACK_BYTES).spawn(run);
+    match worker.map(std::thread::JoinHandle::join) {
+        Ok(Ok(code)) => code,
+        // The panic has printed its message.
+        Ok(Err(_)) => ExitCode::from(101),
+        Err(e) => {
+            eprintln!("cutec: cannot start a thread: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("compile") => build(&args[1..], true),

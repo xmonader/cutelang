@@ -1,0 +1,8 @@
+object A: QObject {
+    let n: Int
+    init(n: Int) { self.n = n }
+}
+
+object C: A {
+    init() { print("x") }   // error: `A` needs arguments
+}

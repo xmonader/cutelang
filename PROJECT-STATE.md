@@ -3,14 +3,17 @@ Milestones M0 to M7 of docs/PLAN.md are implemented on `master`. `make verify` i
 full check: unit, golden and diagnostics tests, LSP session, bindings comparison, all
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
+An independent review found 25 problems. Fixes with regression tests are in for them.
+Next: a full `make verify`, then a second independent review.
+
 ## Map
 - `crates/cutec/src`: `lexer`, `parser`, `ast`, `symbols` (declarations and .qapi),
-  `lower` (type check + lowering of bodies), `emit` (classes, trees, `#line`), `fmt`,
+  `lower` (type check + lowering of bodies), `borrow` (owners and moves per path), `emit` (classes, trees, `#line`), `fmt`,
   `lsp`, `golden` (tests).
 - `crates/cute-bindgen/src`: `clang` (libclang wrapper), `extract`, `overrides`, `render`.
 - `bindings/qt6`: `Cute.qapi` is hand-written, `Qt*.qapi` are generated, `overrides/` holds
   ownership rules.
-- `scripts/run_examples.sh` honours CUTE_CXX, CUTE_CHECKED, CUTE_JOBS.
+- `scripts/run_examples.sh` honours CUTE_CXX, CUTE_CHECKED, CUTE_SANITIZE, CUTE_JOBS.
 
 ## Key Decisions
 - docs/PLAN.md "Decisions taken". Syntax is Qt-native, not Vala-like (user, 2026-12-18).
@@ -19,6 +22,12 @@ examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 - All files of one `cutec` call form one module.
 - An override rule that matches nothing is an error. Trailing parameters that Cute cannot
   spell are dropped when they have defaults.
+
+- A borrow records its owners and how many scopes are open where they live. Values are checked
+  where they are stored: `let`, assignment, containers, block results, `return`.
+- Fields that `init` must set are tracked as hidden variables of the same flow analysis.
+- Every connection of an object goes through its `cute_links` member, destroyed first.
+- Known limit: a field cannot hold a list of owned or borrowed objects.
 
 ## Environment Notes
 - Qt 6.10.2. `moc` on PATH is Qt 5; Qt 6 moc is /usr/lib/qt6/libexec/moc.

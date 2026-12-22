@@ -1,0 +1,5 @@
+// The generated header of this file must not replace the C library's.
+fn clock() -> Int { 12 }
+fn tr() -> String { "tr" }
+fn time(v: Int) -> Int { v + 1 }
+enum Mark { EOF, int, default }

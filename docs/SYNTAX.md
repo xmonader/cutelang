@@ -19,6 +19,9 @@ rules they follow so the parser and checker have one place to look.
   super`. The words that introduce members (`prop signal on tree init deinit
   slot override owned child weak private as`) keep that meaning only where a
   member or `as` can stand, and are ordinary names elsewhere.
+- A name cannot start with `cute_`, which the generated C++ uses. A type name
+  cannot start with `Q` and another capital, which is Qt's own style, and a
+  `prop` cannot be named after a C++ keyword.
 
 ## Modules
 
@@ -84,6 +87,27 @@ Members are public by default; `private` restricts to the declaring type.
 Children named with `as` in a tree are readable from outside, not
 reassignable.
 
+### Initialisation
+
+- A field whose type has no zero value (a class, a struct, an enum, a `Result`,
+  an object) and no default must be set by `init` on every path. Until then it
+  cannot be read, and methods of the type's own cannot be called.
+- A constructor starts with the field defaults and the constant properties of
+  the `tree`, then runs `init`, then starts the bindings and handlers.
+- `super.init(args)`, as the first statement of an object's `init`, passes
+  arguments to the base type. It is required when the base type cannot be
+  created without arguments. The parent is passed on by itself. The arguments
+  can use the parameters of `init`, not `self`.
+
+### Async functions
+
+- An `async fn` of an `object`, or one with a borrowed QObject parameter, stops
+  for good at an `await` when that object has been deleted in the meantime: the
+  code after the `await` does not run, and neither does a caller that awaits it.
+- An `async fn` of a `class` keeps its object alive while it runs.
+- A `struct` cannot have an `async fn`, and an `async fn` cannot borrow a list of
+  objects or an object that is not a QObject.
+
 ## Statements and expressions
 
 - A `let` and a parameter cannot be reassigned, and a value they hold (struct,
@@ -118,6 +142,10 @@ reassignable.
 
 ## Connections
 
+- A handler or binding of an object never runs once that object's own fields are
+  being destroyed. `on destroyed` for `self` is therefore an error; use `deinit`.
+- In a method of a `class` or `struct`, a handler cannot use `self`: nothing would
+  disconnect it when `self` goes away.
 - `on sig { }` and `on sig(a, b) { }` inside an object: context is `self`.
 - `on obj.sig { }` in a free function: context is `obj`.
 - `on obj.sig in ctx { }`: context is `ctx`.

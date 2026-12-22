@@ -8,22 +8,29 @@ struct Shape;
 struct Named;
 struct Shape {
     struct Square {
-        double side{};
+        double side;
+        friend size_t qHash(const Square &v, size_t seed = 0) { return qHashMulti(seed, v.side); }
         friend bool operator==(const Square &a, const Square &b) { return cute::same(a.side, b.side); }
     };
     struct Empty {
+        friend size_t qHash(const Empty &, size_t seed = 0) { return seed; }
         friend bool operator==(const Empty &, const Empty &) { return true; }
     };
-    std::variant<Square, Empty> data;
-    friend bool operator==(const Shape &a, const Shape &b) { return a.data == b.data; }
+    std::variant<Square, Empty> cute_data;
+    friend bool operator==(const Shape &a, const Shape &b) { return a.cute_data == b.cute_data; }
+    friend size_t qHash(const Shape &v, size_t seed = 0) {
+        const auto one = [seed](const auto &c) { return qHash(c, seed); };
+        return qHashMulti(seed, v.cute_data.index(), std::visit(one, v.cute_data));
+    }
 };
 
 struct Named {
     QString name{};
     Shape shape{};
+    friend size_t qHash(const Named &v, size_t seed = 0) { return qHashMulti(seed, v.name, v.shape); }
     friend bool operator==(const Named &a, const Named &b) { return cute::same(a.name, b.name) && cute::same(a.shape, b.shape); }
 };
 
-cute::Result<double, QString> area(Named n);
-cute::Result<double, QString> total(QList<Named> items);
+namespace cute_fn { cute::Result<double, QString> area(Named n); }
+namespace cute_fn { cute::Result<double, QString> total(QList<Named> items); }
 #endif // CUTE_GEN_VALUES_H

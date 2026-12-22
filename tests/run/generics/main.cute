@@ -1,0 +1,85 @@
+// Generic classes, results and enums as values and fields.
+
+object Node: QObject {
+    prop id: Int = 0
+    init(id: Int = 0, @parent parent: QObject? = null) { self.id = id }
+}
+
+struct Point { var x: Int
+    var y: Int }
+
+enum Shape { Dot, Circle(center: Point, radius: Int), Named(name: String) }
+
+class Slot<T> {
+    var value: T? = null
+
+    fn put(v: T) { value = v }
+    fn take(fallback: T) -> T {
+        if let v = value { return v }
+        fallback
+    }
+    fn first(other: T) -> T { value ?? other }
+    fn isSet() -> Bool { value != null }
+    fn forced() -> T { value! }
+}
+
+class Job {
+    var state: Result<Int, String>
+    var shape: Shape = Shape.Dot
+    init(ok: Bool) {
+        if ok { state = Ok(7) } else { state = Err("bad job") }
+    }
+    fn text() -> String {
+        match state {
+            Ok(n) => "ok {n}"
+            Err(e) => "err {e}"
+        }
+    }
+}
+
+class Tree {
+    owned let root: Later
+    init() { root = Later() }
+}
+
+fn make(ok: Bool) -> Result<owned Node, String> {
+    if ok { Ok(Node(id: 4)) } else { Err("no node") }
+}
+
+fn must(v: Int?) -> Int {
+    let n = v ?? { return -1 }
+    n * 2
+}
+
+fn main() {
+    let ints: Slot<Int> = Slot()
+    print("{ints.isSet()} {ints.take(3)} {ints.first(4)}")
+    ints.put(9)
+    print("{ints.isSet()} {ints.take(3)} {ints.first(4)} {ints.forced()}")
+
+    let a = Node(id: 1)
+    let b = Node(id: 2)
+    let nodes: Slot<Node> = Slot()
+    print("{nodes.isSet()} {nodes.first(b).id}")
+    nodes.put(a)
+    print("{nodes.isSet()} {nodes.first(b).id} {nodes.forced().id}")
+
+    print("{Job(true).text()}, {Job(false).text()}")
+    let j = Job(true)
+    j.shape = Shape.Circle(Point(x: 1, y: 2), 3)
+    match j.shape {
+        Circle(c, r) => print("circle {c.x} {c.y} {r}")
+        _ => print("other")
+    }
+    print("{Tree().root.id}")
+
+    for ok in [true, false] {
+        let n = make(ok) else { Node(id: 5) }
+        print("node {n.id}")
+    }
+    print("{must(21)} {must(null)}")
+}
+
+object Later: QObject {
+    prop id: Int = 77
+}

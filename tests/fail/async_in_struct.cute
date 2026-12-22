@@ -1,0 +1,4 @@
+struct S {
+    var n: Int
+    async fn f() { await sleep(1) }   // error: cannot be in a struct
+}

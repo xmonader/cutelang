@@ -1,0 +1,10 @@
+object N: QObject {
+    prop v: Int = 3
+}
+
+fn main() {
+    var o = N()
+    let b = o
+    o = N()
+    print("{b.v}")   // error: which has been replaced or moved
+}

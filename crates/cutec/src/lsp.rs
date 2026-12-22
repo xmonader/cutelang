@@ -30,6 +30,11 @@ pub fn serve(bindings: PathBuf) -> Result<(), String> {
     let mut input = stdin.lock();
     let mut shutdown = false;
     while let Some(message) = read_message(&mut input)? {
+        if let Some(reason) = message.get("invalid") {
+            let error = json!({ "code": -32700, "message": format!("invalid JSON: {reason}") });
+            send(&json!({ "jsonrpc": "2.0", "id": null, "error": error }))?;
+            continue;
+        }
         let id = message.get("id").cloned();
         let method = message["method"].as_str().unwrap_or_default();
         let params = &message["params"];
@@ -115,9 +120,10 @@ fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {
         .take(length)
         .read_to_end(&mut body)
         .map_err(|e| format!("cannot read stdin: {e}"))?;
-    serde_json::from_slice(&body)
-        .map(Some)
-        .map_err(|e| format!("invalid JSON: {e}"))
+    // The length was right, so the next message can still be read.
+    Ok(Some(
+        serde_json::from_slice(&body).unwrap_or_else(|e| json!({ "invalid": e.to_string() })),
+    ))
 }
 
 fn send(message: &Value) -> Result<(), String> {

@@ -57,7 +57,9 @@ pub struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     pub fn new(src: &'a str, file: usize) -> Lexer<'a> {
-        Lexer::range(src, file, 0, src.len())
+        // Some editors start a file with a byte order mark.
+        let start = if src.starts_with('\u{feff}') { 3 } else { 0 };
+        Lexer::range(src, file, start, src.len())
     }
 
     /// Lexes `src[start..end]` with offsets relative to the whole file.
@@ -243,9 +245,13 @@ impl<'a> Lexer<'a> {
                 _ => Err(Diagnostic::new("number does not fit in `Float`", self.span(start))),
             }
         } else {
-            text.parse()
-                .map(Tok::Int)
-                .map_err(|_| Diagnostic::new("number does not fit in `Int`", self.span(start)))
+            // One more than the largest `Int` is only valid after a minus sign;
+            // it wraps to the smallest one, which the parser's users check.
+            text.parse::<u64>()
+                .ok()
+                .filter(|v| *v <= 1 << 63)
+                .map(|v| Tok::Int(v as i64))
+                .ok_or_else(|| Diagnostic::new("number does not fit in `Int`", self.span(start)))
         }
     }
 

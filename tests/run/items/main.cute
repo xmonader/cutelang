@@ -1,0 +1,29 @@
+// Items that are not QObjects: a list hands over all its new objects, and a
+// graphics item can belong to another one.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+
+    let model = QStandardItemModel()
+    model.appendRow([QStandardItem("a"), QStandardItem("b")])
+    let kept = QStandardItem("c")
+    model.appendRow([kept, QStandardItem("d")])
+    model.appendRow(QStandardItem("e"))
+    kept.setText("C")
+    for row in 0..model.rowCount() {
+        print("{model.item(row, 0)?.text() ?? "?"} {model.item(row, 1)?.text() ?? "-"}")
+    }
+
+    let tree = QTreeWidget()
+    tree.addTopLevelItems([QTreeWidgetItem(["one"]), QTreeWidgetItem(["two"])])
+    let third = QTreeWidgetItem(tree, ["three"])
+    third.addChildren([QTreeWidgetItem(["child"])])
+    print("{tree.topLevelItemCount} {third.childCount()} {third.text(0)}")
+
+    let scene = QGraphicsScene()
+    let frame = QGraphicsRectItem(0.0, 0.0, 10.0, 10.0)
+    let dot = QGraphicsEllipseItem(1.0, 1.0, 2.0, 2.0, parent: frame)
+    scene.addItem(frame)
+    print("{scene.items().size()} {dot.parentItem() == frame}")
+}
