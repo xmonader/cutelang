@@ -153,6 +153,7 @@ extern object QJSEngine: QObject {
     @notify(uiLanguageChanged) prop uiLanguage: String
     signal uiLanguageChanged()
     @const fn globalObject() -> QJSValue
+    fn evaluate(@ref program: String, @ref fileName: String = "", lineNumber: Int32 = 1) -> QJSValue
     fn importModule(@ref fileName: String) -> QJSValue
     fn registerModule(@ref moduleName: String, @ref value: QJSValue) -> Bool
     fn newObject() -> QJSValue
@@ -401,6 +402,7 @@ extern object QQmlComponent: QObject {
     fn loadUrl(@ref url: QUrl, mode: QQmlComponent.CompilationMode)
     fn loadFromModule(uri: String, typeName: String, @optional mode: QQmlComponent.CompilationMode)
     fn setData(@ref arg1: QByteArray, @ref baseUrl: QUrl)
+    @protected fn createObject(parent: QObject? = null) -> QObject?
 }
 
 @cpp(header: "QtQml/QQmlContext")
@@ -535,6 +537,7 @@ extern object QQmlExpression: QObject {
     @const fn hasError() -> Bool
     fn clearError()
     @const fn error() -> QQmlError
+    fn evaluate() -> QVariant
 }
 
 @cpp(header: "QtQml/QQmlExtensionInterface") @abstract @unmapped_pure("initializeEngine") @unmapped_pure("registerTypes")

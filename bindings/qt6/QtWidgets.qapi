@@ -2626,8 +2626,10 @@ extern object QApplication: QGuiApplication {
     @static fn setStyle(@ref arg1: String) -> QStyle?
     @static fn palette() -> QPalette
     @static fn palette(arg1: QWidget?) -> QPalette
+    @static fn setPalette(@ref arg1: QPalette)
     @static fn font() -> QFont
     @static fn font(arg1: QWidget?) -> QFont
+    @static fn setFont(@ref arg1: QFont)
     @static fn allWidgets() -> [QWidget]
     @static fn topLevelWidgets() -> [QWidget]
     @static fn activePopupWidget() -> QWidget?
@@ -2987,6 +2989,11 @@ extern object QCommandLinkButton: QPushButton {
 @cpp(header: "QtWidgets/QCommonStyle")
 extern object QCommonStyle: QStyle {
     init()
+    @const fn pixelMetric(m: QStyle.PixelMetric) -> Int32
+    @const fn styleHint(sh: QStyle.StyleHint) -> Int32
+    @const fn standardIcon(standardIcon: QStyle.StandardPixmap) -> QIcon
+    @const fn standardPixmap(sp: QStyle.StandardPixmap) -> QPixmap
+    @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation) -> Int32
     @virtual fn polish(app: QApplication?)
     @virtual fn polish(widget: QWidget?)
     @virtual fn unpolish(widget: QWidget?)
@@ -3360,8 +3367,14 @@ extern object QFileDialog: QDialog {
     fn setOptions(options: QFileDialog.Options)
     @virtual fn open()
     @virtual fn setVisible(visible: Bool)
+    @static fn getOpenFileName(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "") -> String
+    @static fn getOpenFileUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "") -> QUrl
+    @static fn getSaveFileName(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "") -> String
+    @static fn getSaveFileUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "") -> QUrl
     @static fn getExistingDirectory(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @optional options: QFileDialog.Options) -> String
     @static fn getExistingDirectoryUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @optional options: QFileDialog.Options, @optional @ref supportedSchemes: [String]) -> QUrl
+    @static fn getOpenFileNames(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "") -> [String]
+    @static fn getOpenFileUrls(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "") -> [QUrl]
     @static fn saveFileContent(@ref fileContent: QByteArray, @ref fileNameHint: String, parent: QWidget? = null)
     @virtual @protected fn done(result: Int32)
     @virtual @protected fn accept()
@@ -3655,6 +3668,7 @@ extern object QGraphicsEffect: QObject {
     @const @protected fn sourceIsPixmap() -> Bool
     @const @protected fn sourceBoundingRect(@optional system: Qt.CoordinateSystem) -> QRectF
     @protected fn drawSource(painter: QPainter)
+    @const @protected fn sourcePixmap(@optional system: Qt.CoordinateSystem) -> QPixmap
 }
 
 @cpp(header: "QtWidgets/QGraphicsEllipseItem")
@@ -3754,6 +3768,7 @@ extern object QGraphicsItem {
     fn setCacheMode(mode: QGraphicsItem.CacheMode, @optional @ref cacheSize: QSize)
     @const fn panelModality() -> QGraphicsItem.PanelModality
     fn setPanelModality(panelModality: QGraphicsItem.PanelModality)
+    @const fn isBlockedByModalPanel() -> Bool
     @const fn toolTip() -> String
     fn setToolTip(@ref toolTip: String)
     @const fn cursor() -> QCursor
@@ -3813,6 +3828,7 @@ extern object QGraphicsItem {
     @const fn transform() -> QTransform
     @const fn sceneTransform() -> QTransform
     @const fn deviceTransform(@ref viewportTransform: QTransform) -> QTransform
+    @const fn itemTransform(other: QGraphicsItem?) -> QTransform
     fn setTransform(@ref matrix: QTransform, combine: Bool = false)
     fn resetTransform()
     fn setRotation(angle: Float)
@@ -5063,6 +5079,11 @@ extern object QInputDialog: QDialog {
     @const @virtual fn minimumSizeHint() -> QSize
     @const @virtual fn sizeHint() -> QSize
     @virtual fn setVisible(visible: Bool)
+    @static fn getText(parent: QWidget?, @ref title: String, @ref label: String, @optional echo: QLineEdit.EchoMode, @ref text: String = "") -> String
+    @static fn getMultiLineText(parent: QWidget?, @ref title: String, @ref label: String, @ref text: String = "") -> String
+    @static fn getItem(parent: QWidget?, @ref title: String, @ref label: String, @ref items: [String], current: Int32 = 0, editable: Bool = true) -> String
+    @static fn getInt(parent: QWidget?, @ref title: String, @ref label: String, value: Int32 = 0, minValue: Int32 = -2147483647, maxValue: Int32 = 2147483647, step: Int32 = 1) -> Int32
+    @static fn getDouble(parent: QWidget?, @ref title: String, @ref label: String, @optional value: Float, @optional minValue: Float, @optional maxValue: Float, decimals: Int32 = 1) -> Float
     fn setDoubleStep(step: Float)
     @const fn doubleStep() -> Float
     @virtual fn done(result: Int32)
@@ -6187,6 +6208,10 @@ extern object QProxyStyle: QCommonStyle {
     @const @virtual fn drawItemPixmap(painter: QPainter, @ref rect: QRect, alignment: Int32, @ref pixmap: QPixmap)
     @const @virtual fn itemTextRect(@ref fm: QFontMetrics, @ref r: QRect, flags: Int32, enabled: Bool, @ref text: String) -> QRect
     @const @virtual fn itemPixmapRect(@ref r: QRect, flags: Int32, @ref pixmap: QPixmap) -> QRect
+    @const fn styleHint(hint: QStyle.StyleHint) -> Int32
+    @const fn pixelMetric(metric: QStyle.PixelMetric) -> Int32
+    @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation) -> Int32
+    @const fn standardIcon(standardIcon: QStyle.StandardPixmap) -> QIcon
     @const @virtual fn standardPalette() -> QPalette
     @virtual fn polish(widget: QWidget?)
     @virtual fn polish(app: QApplication?)
@@ -6622,6 +6647,7 @@ extern object QStyle: QObject {
     @static fn sliderValueFromPosition(min: Int32, max: Int32, pos: Int32, space: Int32, upsideDown: Bool = false) -> Int32
     @static fn visualAlignment(direction: Qt.LayoutDirection, alignment: Qt.Alignment) -> Qt.Alignment
     @static fn alignedRect(direction: Qt.LayoutDirection, alignment: Qt.Alignment, @ref size: QSize, @ref rectangle: QRect) -> QRect
+    @const fn combinedLayoutSpacing(controls1: QSizePolicy.ControlTypes, controls2: QSizePolicy.ControlTypes, orientation: Qt.Orientation) -> Int32
 }
 
 @cpp(header: "QtWidgets/QStyleFactory")
@@ -8469,5 +8495,6 @@ extern object QWizardPage: QWidget {
     @const @virtual fn nextId() -> Int32
     @protected fn setField(@ref name: String, @ref value: QVariant)
     @const @protected fn field(@ref name: String) -> QVariant
+    @protected fn registerField(@ref name: String, widget: QWidget?)
     @const @protected fn wizard() -> QWizard?
 }

@@ -373,7 +373,9 @@ impl Extractor<'_> {
 
     // ----- members -----
 
-    fn callable(&self, c: Cursor) -> Option<Func> {
+    /// Parameters after the first one Cute cannot spell are left out when they
+    /// have defaults, such as `bool *ok = nullptr`. The flag says so.
+    fn callable(&self, c: Cursor) -> Option<(Func, bool)> {
         if c.is_deprecated() || c.is_deleted() || c.is_variadic() {
             return None;
         }
@@ -386,9 +388,13 @@ impl Extractor<'_> {
                 out.attrs.push("private".into());
                 continue;
             }
-            out.params.push(self.param(p, i)?);
+            match self.param(p, i) {
+                Some(param) => out.params.push(param),
+                None if self.unit.tokens(p).iter().any(|t| t == "=") => return Some((out, true)),
+                None => return None,
+            }
         }
-        Some(out)
+        Some((out, false))
     }
 
     fn method(&self, c: Cursor, owner: Cursor) -> Option<Func> {
@@ -401,7 +407,10 @@ impl Extractor<'_> {
         {
             return None;
         }
-        let mut out = self.callable(c)?;
+        let (mut out, shortened) = self.callable(c)?;
+        if shortened && c.is_pure() {
+            return None;
+        }
         out.attrs.clear();
         let result = c.result().canonical();
         let returns_self = result.kind() == CXType_LValueReference
@@ -420,7 +429,7 @@ impl Extractor<'_> {
         for (name, on) in [
             ("static", c.is_static()),
             ("const", c.is_const()),
-            ("virtual", c.is_virtual() && !is_final && !const_pointer),
+            ("virtual", c.is_virtual() && !is_final && !const_pointer && !shortened),
             ("pure", c.is_pure() && !const_pointer),
             ("protected", c.is_protected()),
         ] {
@@ -451,7 +460,7 @@ impl Extractor<'_> {
                 ret: None,
             });
         }
-        let mut out = self.callable(c)?;
+        let (mut out, _) = self.callable(c)?;
         out.name = "init".into();
         for p in &mut out.params {
             let same = p.ty.trim_end_matches('?') == class;
@@ -539,7 +548,7 @@ impl Extractor<'_> {
                     }
                 }
                 CXCursor_CXXMethod if m.has_annotation("qt_signal") => {
-                    if let Some(signal) = self.callable(m) {
+                    if let Some((signal, false)) = self.callable(m) {
                         if !out.signals.iter().any(|s| s.key() == signal.key()) {
                             out.signals.push(signal);
                         }

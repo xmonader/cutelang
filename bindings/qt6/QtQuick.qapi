@@ -777,6 +777,7 @@ extern object QQuickRenderControl: QObject {
     fn polishItems()
     fn sync() -> Bool
     fn render()
+    @static fn renderWindowFor(win: QQuickWindow?) -> QWindow?
     @const fn window() -> QQuickWindow?
 }
 
@@ -1396,6 +1397,7 @@ extern object QSGTexture: QObject {
     @const @virtual @pure fn hasMipmaps() -> Bool
     @const @virtual fn normalizedTextureSubRect() -> QRectF
     @const @virtual fn isAtlasTexture() -> Bool
+    @const fn removedFromAtlas() -> QSGTexture?
     fn setMipmapFiltering(filter: QSGTexture.Filtering)
     @const fn mipmapFiltering() -> QSGTexture.Filtering
     fn setFiltering(filter: QSGTexture.Filtering)

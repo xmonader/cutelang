@@ -2807,6 +2807,7 @@ extern struct QBitmap: QPixmap {
     init()
     init(w: Int32, h: Int32)
     init(@ref arg1: QSize)
+    init(@ref fileName: String)
     fn clear()
     @static fn fromImage(@ref image: QImage, @optional flags: Qt.ImageConversionFlags) -> QBitmap
     @static fn fromPixmap(@ref pixmap: QPixmap) -> QBitmap
@@ -3467,6 +3468,9 @@ extern struct QFontMetrics {
     @const fn boundingRect(arg1: QChar) -> QRect
     @const fn boundingRect(@ref text: String) -> QRect
     @const fn boundingRect(@ref text: String, @ref textOption: QTextOption) -> QRect
+    @const fn boundingRect(@ref r: QRect, flags: Int32, @ref text: String, tabstops: Int32 = 0) -> QRect
+    @const fn boundingRect(x: Int32, y: Int32, w: Int32, h: Int32, flags: Int32, @ref text: String, tabstops: Int32 = 0) -> QRect
+    @const fn size(flags: Int32, @ref str: String, tabstops: Int32 = 0) -> QSize
     @const fn tightBoundingRect(@ref text: String) -> QRect
     @const fn tightBoundingRect(@ref text: String, @ref textOption: QTextOption) -> QRect
     @const fn elidedText(@ref text: String, mode: Qt.TextElideMode, width: Int32, flags: Int32 = 0) -> String
@@ -3503,6 +3507,8 @@ extern struct QFontMetricsF {
     @const fn boundingRect(@ref string: String) -> QRectF
     @const fn boundingRect(@ref text: String, @ref textOption: QTextOption) -> QRectF
     @const fn boundingRect(arg1: QChar) -> QRectF
+    @const fn boundingRect(@ref r: QRectF, flags: Int32, @ref string: String, tabstops: Int32 = 0) -> QRectF
+    @const fn size(flags: Int32, @ref str: String, tabstops: Int32 = 0) -> QSizeF
     @const fn tightBoundingRect(@ref text: String) -> QRectF
     @const fn tightBoundingRect(@ref text: String, @ref textOption: QTextOption) -> QRectF
     @const fn elidedText(@ref text: String, mode: Qt.TextElideMode, width: Float, flags: Int32 = 0) -> String
@@ -3757,6 +3763,7 @@ extern struct QImage {
     init()
     init(@ref size: QSize, format: QImage.Format)
     init(width: Int32, height: Int32, format: QImage.Format)
+    init(@ref fileName: String)
     @const fn isNull() -> Bool
     @const @virtual fn devType() -> Int32
     @const fn copy(@optional @ref rect: QRect) -> QImage
@@ -3827,6 +3834,11 @@ extern struct QImage {
     @const fn colorTransformed(@ref transform: QColorTransform, format: QImage.Format, @optional flags: Qt.ImageConversionFlags) -> QImage
     fn applyColorTransform(@ref transform: QColorTransform)
     fn applyColorTransform(@ref transform: QColorTransform, format: QImage.Format, @optional flags: Qt.ImageConversionFlags)
+    fn load(@ref fileName: String) -> Bool
+    fn loadFromData(data: QByteArray) -> Bool
+    @const fn save(@ref fileName: String) -> Bool
+    @const fn save(device: QIODevice?) -> Bool
+    @static fn fromData(data: QByteArray) -> QImage
     @const fn cacheKey() -> Int
     @const @virtual fn paintEngine() -> QPaintEngine?
     @const fn dotsPerMeterX() -> Int32
@@ -4140,6 +4152,7 @@ extern struct QMatrix4x4 {
     fn setToIdentity()
     fn fill(value: Float32)
     @const fn determinant() -> Float
+    @const fn inverted() -> QMatrix4x4
     @const fn transposed() -> QMatrix4x4
     fn scale(@ref vector: QVector3D)
     fn translate(@ref vector: QVector3D)
@@ -4861,6 +4874,9 @@ extern object QPainter {
     fn drawText(@ref p: QPoint, @ref s: String)
     fn drawText(x: Int32, y: Int32, @ref s: String)
     fn drawText(@ref p: QPointF, @ref str: String, tf: Int32, justificationPadding: Int32)
+    fn drawText(@ref r: QRectF, flags: Int32, @ref text: String)
+    fn drawText(@ref r: QRect, flags: Int32, @ref text: String)
+    fn drawText(x: Int32, y: Int32, w: Int32, h: Int32, flags: Int32, @ref text: String)
     fn drawText(@ref r: QRectF, @ref text: String, @optional @ref o: QTextOption)
     fn boundingRect(@ref rect: QRectF, flags: Int32, @ref text: String) -> QRectF
     fn boundingRect(@ref rect: QRect, flags: Int32, @ref text: String) -> QRect
@@ -5192,6 +5208,7 @@ extern struct QPixmap {
     init()
     init(w: Int32, h: Int32)
     init(@ref arg1: QSize)
+    @implicit init(@ref fileName: String)
     @const fn isNull() -> Bool
     @const @virtual fn devType() -> Int32
     @const fn width() -> Int32
@@ -5219,9 +5236,15 @@ extern struct QPixmap {
     @const fn toImage() -> QImage
     @static fn fromImage(@ref image: QImage, @optional flags: Qt.ImageConversionFlags) -> QPixmap
     @static fn fromImageReader(imageReader: QImageReader?, @optional flags: Qt.ImageConversionFlags) -> QPixmap
+    fn load(@ref fileName: String) -> Bool
+    fn loadFromData(@ref data: QByteArray) -> Bool
+    @const fn save(@ref fileName: String) -> Bool
+    @const fn save(device: QIODevice?) -> Bool
     fn convertFromImage(@ref img: QImage, @optional flags: Qt.ImageConversionFlags) -> Bool
     @const fn copy(x: Int32, y: Int32, width: Int32, height: Int32) -> QPixmap
     @const fn copy(@optional @ref rect: QRect) -> QPixmap
+    fn scroll(dx: Int32, dy: Int32, x: Int32, y: Int32, width: Int32, height: Int32)
+    fn scroll(dx: Int32, dy: Int32, @ref rect: QRect)
     @const fn cacheKey() -> Int
     @const fn isQBitmap() -> Bool
     @const @virtual fn paintEngine() -> QPaintEngine?
@@ -5620,6 +5643,8 @@ extern object QSessionManager: QObject {
 @cpp(header: "QtGui/QShortcut")
 extern object QShortcut: QObject {
     init(@parent parent: QObject?)
+    init(@ref key: QKeySequence, @parent parent: QObject?)
+    init(key: QKeySequence.StandardKey, @parent parent: QObject?)
     prop key: QKeySequence
     @getter(isEnabled) prop enabled: Bool
     prop autoRepeat: Bool
@@ -6871,6 +6896,7 @@ extern struct QTransform {
     @const fn dx() -> Float
     @const fn dy() -> Float
     fn setMatrix(m11: Float, m12: Float, m13: Float, m21: Float, m22: Float, m23: Float, m31: Float, m32: Float, m33: Float)
+    @const fn inverted() -> QTransform
     @const fn adjoint() -> QTransform
     @const fn transposed() -> QTransform
     fn translate(dx: Float, dy: Float)

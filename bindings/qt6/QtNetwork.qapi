@@ -1175,6 +1175,7 @@ extern struct QHostAddress {
     fn setAddress(@ref address: String) -> Bool
     fn setAddress(address: QHostAddress.SpecialAddress)
     @const fn protocol() -> QAbstractSocket.NetworkLayerProtocol
+    @const fn toIPv4Address() -> UInt32
     @const fn toIPv6Address() -> QIPv6Address
     @const fn toString() -> String
     @const fn scopeId() -> String
@@ -1329,6 +1330,7 @@ extern object QLocalServer: QObject {
     @static fn removeServer(@ref name: String) -> Bool
     @const fn serverError() -> QAbstractSocket.SocketError
     fn setMaxPendingConnections(numConnections: Int32)
+    fn waitForNewConnection(msec: Int32 = 0) -> Bool
     fn setListenBacklogSize(size: Int32)
     @const fn listenBacklogSize() -> Int32
     fn setSocketOptions(options: QLocalServer.SocketOptions)
@@ -1420,6 +1422,7 @@ extern object QNetworkAccessManager: QObject {
     fn setAutoDeleteReplies(autoDelete: Bool)
     @const fn transferTimeout() -> Int32
     fn setTransferTimeout(timeout: Int32)
+    fn setTransferTimeout()
     @virtual @protected fn createRequest(op: QNetworkAccessManager.Operation, @ref request: QNetworkRequest, outgoingData: QIODevice? = null) -> QNetworkReply?
     @const @protected fn supportedSchemesImplementation() -> [String]
 }
@@ -1729,6 +1732,7 @@ extern struct QNetworkRequest {
     fn setDecompressedSafetyCheckThreshold(threshold: Int)
     @const fn transferTimeout() -> Int32
     fn setTransferTimeout(timeout: Int32)
+    fn setTransferTimeout()
 }
 
 @cpp(header: "QtNetwork/QNetworkRequestFactory")
@@ -1806,6 +1810,7 @@ extern object QRestAccessManager: QObject {
 extern object QRestReply {
     init(reply: QNetworkReply?)
     @const fn networkReply() -> QNetworkReply?
+    fn readJson() -> QJsonDocument?
     fn readBody() -> QByteArray
     fn readText() -> String
     @const fn isSuccess() -> Bool
@@ -1940,6 +1945,7 @@ extern struct QSslConfiguration {
     @const fn diffieHellmanParameters() -> QSslDiffieHellmanParameters
     fn setDiffieHellmanParameters(@ref dhparams: QSslDiffieHellmanParameters)
     fn setBackendConfigurationOption(@ref name: QByteArray, @ref value: QVariant)
+    fn setBackendConfiguration()
     @static fn defaultConfiguration() -> QSslConfiguration
     @static fn setDefaultConfiguration(@ref configuration: QSslConfiguration)
     @const fn dtlsCookieVerificationEnabled() -> Bool
@@ -2131,6 +2137,7 @@ extern object QTcpServer: QObject {
     @const fn serverAddress() -> QHostAddress
     @const fn socketDescriptor() -> Int
     fn setSocketDescriptor(socketDescriptor: Int) -> Bool
+    fn waitForNewConnection(msec: Int32 = 0) -> Bool
     @const @virtual fn hasPendingConnections() -> Bool
     @virtual fn nextPendingConnection() -> QTcpSocket?
     @const fn serverError() -> QAbstractSocket.SocketError
