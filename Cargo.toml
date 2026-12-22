@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/cutec"]
+members = ["crates/cutec", "crates/cute-bindgen"]
 
+# cutec runs for milliseconds per build; fast rebuilds matter more than speed.
 [profile.release]
-opt-level = 2
+opt-level = 1
+incremental = true
+codegen-units = 256

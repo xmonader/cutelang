@@ -1,0 +1,2 @@
+QQmlEngine.rootContext.return @nonnull
+QQmlComponent.create @owned

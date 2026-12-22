@@ -1,0 +1,9 @@
+[package]
+name = "cute-bindgen"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# `runtime` loads libclang when the tool starts, so nothing links against it.
+clang-sys = { version = "1.9.1", features = ["runtime", "clang_17_0"] }
+serde_json = "1"

@@ -1,0 +1,14 @@
+# A reply is deleted with deleteLater(), as the Qt documentation asks.
+QNetworkAccessManager.get @owned(deleteLater)
+QNetworkAccessManager.get.return @nonnull
+QNetworkAccessManager.head @owned(deleteLater)
+QNetworkAccessManager.head.return @nonnull
+QNetworkAccessManager.post @owned(deleteLater)
+QNetworkAccessManager.post.return @nonnull
+QNetworkAccessManager.put @owned(deleteLater)
+QNetworkAccessManager.put.return @nonnull
+QNetworkAccessManager.deleteResource @owned(deleteLater)
+QNetworkAccessManager.deleteResource.return @nonnull
+QNetworkAccessManager.sendCustomRequest @owned(deleteLater)
+QNetworkAccessManager.sendCustomRequest.return @nonnull
+QNetworkAccessManager.finished.reply @nonnull

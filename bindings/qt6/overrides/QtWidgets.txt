@@ -1,0 +1,143 @@
+# ----- parents -----
+QWidget.setParent @transfer_self
+QWidget.setLayout.arg1 @transfer
+QListWidgetItem.init.listview @parent
+QTreeWidgetItem.init.treeview @parent
+
+# ----- layouts -----
+QLayout.addWidget.w @transfer
+QBoxLayout.addWidget @tree_child
+QBoxLayout.addLayout @tree_child
+QBoxLayout.addWidget.arg1 @transfer
+QBoxLayout.addLayout.layout @transfer
+QBoxLayout.insertWidget.widget @transfer
+QBoxLayout.insertLayout.layout @transfer
+QGridLayout.addWidget @tree_child
+QGridLayout.addWidget.w @transfer
+QGridLayout.addWidget.arg1 @transfer
+QGridLayout.addLayout.arg1 @transfer
+QFormLayout.addRow @tree_child
+QFormLayout.addRow.label @transfer
+QFormLayout.addRow.field @transfer
+QFormLayout.addRow.widget @transfer
+QFormLayout.addRow.layout @transfer
+QStackedLayout.addWidget @tree_child
+QStackedLayout.addWidget.w @transfer
+
+# ----- containers -----
+QMainWindow.setCentralWidget @tree_child
+QMainWindow.setCentralWidget.widget @transfer
+QMainWindow.takeCentralWidget @owned
+QMainWindow.setMenuBar @tree_child
+QMainWindow.setMenuBar.menubar @transfer
+QMainWindow.setStatusBar @tree_child
+QMainWindow.setStatusBar.statusbar @transfer
+QMainWindow.addToolBar @tree_child
+QMainWindow.addToolBar.toolbar @transfer
+QMainWindow.addToolBar.return @nonnull
+QMainWindow.addDockWidget.dockwidget @transfer
+QMainWindow.menuBar.return @nonnull
+QMainWindow.statusBar.return @nonnull
+QScrollArea.setWidget @tree_child
+QScrollArea.setWidget.widget @transfer
+QScrollArea.takeWidget @owned
+QDockWidget.setWidget @tree_child
+QDockWidget.setWidget.widget @transfer
+QSplitter.addWidget @tree_child
+QSplitter.addWidget.widget @transfer
+QSplitter.insertWidget.widget @transfer
+QStackedWidget.addWidget @tree_child
+QStackedWidget.addWidget.w @transfer
+QStackedWidget.insertWidget.w @transfer
+QTabWidget.addTab.widget @transfer
+QTabWidget.insertTab.widget @transfer
+QToolBox.addItem.widget @transfer
+QToolBox.insertItem.widget @transfer
+QToolBar.addWidget @tree_child
+QToolBar.addWidget.widget @transfer
+QToolBar.addWidget.return @nonnull
+QToolBar.addSeparator.return @nonnull
+QStatusBar.addWidget @tree_child
+QStatusBar.addWidget.widget @transfer
+QStatusBar.addPermanentWidget.widget @transfer
+QWizard.addPage @tree_child
+QWizard.addPage.page @transfer
+QWizard.setPage.page @transfer
+QMdiArea.addSubWindow @tree_child
+QMdiArea.addSubWindow.widget @transfer
+QMdiArea.addSubWindow.return @nonnull
+QDialogButtonBox.addButton.button @transfer
+QMessageBox.addButton.button @transfer
+
+# ----- menus and actions -----
+QWidget.addAction.return @nonnull
+QMenu.addAction.return @nonnull
+QMenuBar.addAction.return @nonnull
+QToolBar.addAction.return @nonnull
+QMenu.addMenu.return @nonnull
+QMenu.addSeparator.return @nonnull
+QMenu.addSection.return @nonnull
+QMenuBar.addMenu.return @nonnull
+QMenuBar.addSeparator.return @nonnull
+
+# ----- item widgets -----
+QListWidget.addItem.item @transfer
+QListWidget.insertItem.item @transfer
+QListWidget.takeItem @owned
+QListWidget.setItemWidget.widget @transfer
+QListWidget.row.item @nonnull
+QListWidget.itemClicked.item @nonnull
+QListWidget.itemDoubleClicked.item @nonnull
+QListWidget.itemActivated.item @nonnull
+QListWidget.itemPressed.item @nonnull
+QListWidget.itemEntered.item @nonnull
+QListWidget.itemChanged.item @nonnull
+QListWidgetItem.clone @owned
+QTreeWidget.addTopLevelItem.item @transfer
+QTreeWidget.insertTopLevelItem.item @transfer
+QTreeWidget.takeTopLevelItem @owned
+QTreeWidget.setHeaderItem.item @transfer
+QTreeWidget.setItemWidget.widget @transfer
+QTreeWidget.invisibleRootItem.return @nonnull
+QTreeWidget.itemClicked.item @nonnull
+QTreeWidget.itemDoubleClicked.item @nonnull
+QTreeWidget.itemActivated.item @nonnull
+QTreeWidget.itemPressed.item @nonnull
+QTreeWidget.itemEntered.item @nonnull
+QTreeWidget.itemChanged.item @nonnull
+QTreeWidget.itemExpanded.item @nonnull
+QTreeWidget.itemCollapsed.item @nonnull
+QTreeWidgetItem.addChild.child @transfer
+QTreeWidgetItem.insertChild.child @transfer
+QTreeWidgetItem.takeChild @owned
+QTreeWidgetItem.clone @owned
+QTableWidget.setItem.item @transfer
+QTableWidget.takeItem @owned
+QTableWidget.setHorizontalHeaderItem.item @transfer
+QTableWidget.setVerticalHeaderItem.item @transfer
+QTableWidget.setCellWidget.widget @transfer
+QTableWidget.itemClicked.item @nonnull
+QTableWidget.itemDoubleClicked.item @nonnull
+QTableWidget.itemActivated.item @nonnull
+QTableWidget.itemPressed.item @nonnull
+QTableWidget.itemEntered.item @nonnull
+QTableWidget.itemChanged.item @nonnull
+QTableWidgetItem.clone @owned
+QAbstractItemView.setIndexWidget.widget @transfer
+QTreeView.header.return @nonnull
+QTableView.horizontalHeader.return @nonnull
+QTableView.verticalHeader.return @nonnull
+
+# ----- graphics view -----
+QGraphicsScene.addItem.item @transfer
+QGraphicsScene.removeItem.item @nonnull
+
+# ----- never null -----
+QWidget.style.return @nonnull
+QApplication.style.return @nonnull
+QApplication.setStyle.arg1 @transfer
+QAbstractScrollArea.viewport.return @nonnull
+QAbstractScrollArea.horizontalScrollBar.return @nonnull
+QAbstractScrollArea.verticalScrollBar.return @nonnull
+QTextEdit.document @nonnull
+QPlainTextEdit.document.return @nonnull

@@ -1,0 +1,12 @@
+# Ownership and nullability facts the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+QObject.setParent @transfer_self
+QAnimationGroup.addAnimation.animation @transfer
+QAnimationGroup.insertAnimation.animation @transfer
+QAnimationGroup.takeAnimation @owned
+QThreadPool.globalInstance.return @nonnull
+QObject.eventFilter.watched @nonnull
+QObject.thread.return @nonnull
+QThread.currentThread.return @nonnull
+QCoreApplication.sendEvent.receiver @nonnull
+QObject.disconnect @skip
