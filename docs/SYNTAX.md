@@ -120,7 +120,7 @@ reassignable.
   `while c { }`. A map is iterated through `.keys()` or `.values()`. `break`, `continue`, `return e`.
 - Blocks are expressions: the last expression without a trailing statement is
   the value. `if` and `match` are expressions.
-- `match e { Pattern => expr  _ => expr }`. Patterns: literals, enum cases
+- `match e { ... }` with one `Pattern => expr` per line. Patterns: literals, enum cases
   with bindings (`Rect(w, h)`), nested (`Err(ConfigError.Missing(p))`), `_`.
   Must be exhaustive.
 - Construction: `Type(args)`. Named arguments matching `init` parameters go to
@@ -131,6 +131,8 @@ reassignable.
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`.
 - Closures: `|a, b| expr` or `|a| { stmts }`.
 - `super.method(args)` in an override calls the base class.
+- `Int` arithmetic wraps around on overflow.
+- `a!.b = v` and `m[k]!.b = v` change the value in place.
 - Operands and arguments are evaluated left to right. The generated C++ stores
   intermediate values where C++ would leave the order open.
 - `a[i]` outside a list, `a!` on null and an integer division by zero end the

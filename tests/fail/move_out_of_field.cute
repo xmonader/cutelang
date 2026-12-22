@@ -1,0 +1,8 @@
+object N: QObject {
+    prop v: Int = 1
+}
+
+object H: QObject {
+    owned let part: N = N()
+    fn give() -> owned N { part }   // error: cannot be moved out of its field
+}

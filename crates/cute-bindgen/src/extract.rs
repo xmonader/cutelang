@@ -400,11 +400,7 @@ impl Extractor<'_> {
     fn method(&self, c: Cursor, owner: Cursor) -> Option<Func> {
         let name = c.name();
         const INTERNAL: &[&str] = &["metaObject", "tr", "d_func", "detach", "isDetached", "data_ptr"];
-        if name.starts_with("operator")
-            || name.starts_with("qt_")
-            || KEYWORDS.contains(&name.as_str())
-            || INTERNAL.contains(&name.as_str())
-        {
+        if name.starts_with("operator") || name.starts_with("qt_") || INTERNAL.contains(&name.as_str()) {
             return None;
         }
         let (mut out, shortened) = self.callable(c)?;

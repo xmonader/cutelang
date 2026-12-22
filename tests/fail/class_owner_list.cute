@@ -1,0 +1,16 @@
+object N: QObject {
+    prop v: Int = 1
+}
+
+class Holder {
+    owned var a: N
+    init(v: Int) { a = N(v: v) }
+    fn get() -> N { a }
+}
+
+fn main() {
+    var hs = [Holder(4)]
+    let n = hs[0].a
+    hs.clear()
+    print("{n.v}")   // error: which has been replaced or moved
+}

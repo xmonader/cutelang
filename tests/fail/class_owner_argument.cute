@@ -1,0 +1,16 @@
+object N: QObject {
+    prop v: Int = 1
+}
+
+class Holder {
+    owned var a: N
+    init(v: Int) { a = N(v: v) }
+    fn get() -> N { a }
+}
+
+fn of(h: Holder) -> N { h.a }
+
+fn main() {
+    let n = of(Holder(4))   // error: deleted at the end of its statement
+    print("{n.v}")
+}

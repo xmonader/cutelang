@@ -4662,6 +4662,7 @@ extern object QAbstractItemModel: QObject {
     @const @virtual fn flags(@ref index: QModelIndex) -> Qt.ItemFlags
     @virtual fn sort(column: Int32, @optional order: Qt.SortOrder)
     @const @virtual fn buddy(@ref index: QModelIndex) -> QModelIndex
+    @const @virtual fn match(@ref start: QModelIndex, role: Int32, @ref value: QVariant, hits: Int32 = 1, @optional flags: Qt.MatchFlags) -> [QModelIndex]
     @const @virtual fn span(@ref index: QModelIndex) -> QSize
     @const @virtual fn roleNames() -> [Int32: QByteArray]
     @const fn parent() -> QObject?
@@ -5984,6 +5985,8 @@ extern struct QDir {
     @static fn rootPath() -> String
     @static fn temp() -> QDir
     @static fn tempPath() -> String
+    @static fn match(@ref filters: [String], @ref fileName: String) -> Bool
+    @static fn match(@ref filter: String, @ref fileName: String) -> Bool
     @static fn cleanPath(@ref path: String) -> String
     @const fn refresh()
 }
@@ -6492,6 +6495,7 @@ extern object QIdentityProxyModel: QAbstractProxyModel {
     @const @virtual fn sibling(row: Int32, column: Int32, @ref idx: QModelIndex) -> QModelIndex
     @const @virtual fn mapSelectionFromSource(@ref selection: QItemSelection) -> QItemSelection
     @const @virtual fn mapSelectionToSource(@ref selection: QItemSelection) -> QItemSelection
+    @const @virtual fn match(@ref start: QModelIndex, role: Int32, @ref value: QVariant, hits: Int32 = 1, @optional flags: Qt.MatchFlags) -> [QModelIndex]
     @virtual fn setSourceModel(sourceModel: QAbstractItemModel?)
     @virtual fn insertColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
     @virtual fn insertRows(row: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
@@ -6641,6 +6645,7 @@ extern struct QJsonDocument {
     @const fn isEmpty() -> Bool
     @const fn isArray() -> Bool
     @const fn isObject() -> Bool
+    @const fn object() -> QJsonObject
     @const fn array() -> QJsonArray
     fn setObject(@ref object_: QJsonObject)
     fn setArray(@ref array: QJsonArray)
@@ -7906,6 +7911,7 @@ extern object QRangeModel: QAbstractItemModel {
     fn dropMimeData(data: QMimeData?, action: Qt.DropAction, row: Int32, column: Int32, @ref parent: QModelIndex) -> Bool
     @const @virtual fn mimeData(@ref indexes: [QModelIndex]) -> QMimeData?
     @const @virtual fn mimeTypes() -> [String]
+    @const @virtual fn match(@ref start: QModelIndex, role: Int32, @ref value: QVariant, hits: Int32, flags: Qt.MatchFlags) -> [QModelIndex]
     @const @virtual fn multiData(@ref index: QModelIndex, roleDataSpan: QModelRoleDataSpan)
     @virtual fn sort(column: Int32, @optional order: Qt.SortOrder)
     @const @virtual fn span(@ref index: QModelIndex) -> QSize
@@ -8139,6 +8145,7 @@ extern struct QRegularExpression {
     @const fn errorString() -> String
     @const fn captureCount() -> Int32
     @const fn namedCaptureGroups() -> [String]
+    @const fn match(@ref subject: String, offset: Int = 0, @optional matchType: QRegularExpression.MatchType, @optional matchOptions: QRegularExpression.MatchOptions) -> QRegularExpressionMatch
     @const fn matchView(subjectView: String, offset: Int = 0, @optional matchType: QRegularExpression.MatchType, @optional matchOptions: QRegularExpression.MatchOptions) -> QRegularExpressionMatch
     @const fn globalMatch(@ref subject: String, offset: Int = 0, @optional matchType: QRegularExpression.MatchType, @optional matchOptions: QRegularExpression.MatchOptions) -> QRegularExpressionMatchIterator
     @const fn globalMatchView(subjectView: String, offset: Int = 0, @optional matchType: QRegularExpression.MatchType, @optional matchOptions: QRegularExpression.MatchOptions) -> QRegularExpressionMatchIterator
@@ -8523,6 +8530,7 @@ extern object QSortFilterProxyModel: QAbstractProxyModel {
     @const @virtual fn canFetchMore(@ref parent: QModelIndex) -> Bool
     @const @virtual fn flags(@ref index: QModelIndex) -> Qt.ItemFlags
     @const @virtual fn buddy(@ref index: QModelIndex) -> QModelIndex
+    @const @virtual fn match(@ref start: QModelIndex, role: Int32, @ref value: QVariant, hits: Int32 = 1, @optional flags: Qt.MatchFlags) -> [QModelIndex]
     @const @virtual fn span(@ref index: QModelIndex) -> QSize
     @virtual fn sort(column: Int32, @optional order: Qt.SortOrder)
     @const @virtual fn mimeTypes() -> [String]

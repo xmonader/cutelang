@@ -165,14 +165,18 @@ public:
         requires std::is_convertible_v<U *, T *>
     Owned(Owned<U> &&other)
         : object_(other.get()), whole_(other.whole_), drop_(other.drop_), guard_(other.guard_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {}
+          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {
+        other.object_ = nullptr;
+    }
     Owned(Owned &&other) noexcept
         : object_(other.object_), whole_(other.whole_), drop_(other.drop_), guard_(other.guard_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {}
+          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {
+        other.object_ = nullptr;
+    }
     Owned &operator=(Owned &&other) noexcept {
         if (this != &other) {
             Owned old(std::move(*this));
-            object_ = other.object_;
+            object_ = std::exchange(other.object_, nullptr);
             whole_ = other.whole_;
             drop_ = other.drop_;
             guard_ = other.guard_;
@@ -297,13 +301,32 @@ template <class T> std::shared_ptr<T> unwrap(std::shared_ptr<T> v, const char *w
     if (v == nullptr) fail(what);
     return v;
 }
-template <class T> T unwrap(std::optional<T> v, const char *what) {
+template <class T> T unwrap(std::optional<T> &&v, const char *what) {
     if (!v.has_value()) fail(what);
     return *std::move(v);
+}
+template <class T> const T &unwrap(const std::optional<T> &v, const char *what) {
+    if (!v.has_value()) fail(what);
+    return *v;
 }
 template <class T> Owned<T> unwrap(Owned<T> &&v, const char *what) {
     if (!v) fail(what);
     return std::move(v);
+}
+template <class T> Owned<T> &unwrap(Owned<T> &v, const char *what) {
+    if (!v) fail(what);
+    return v;
+}
+/// The value inside a variable, to change it in place.
+template <class T> T &unwrap(std::optional<T> &v, const char *what) {
+    if (!v.has_value()) fail(what);
+    return *v;
+}
+/// The value of an existing map entry, to change it in place.
+template <class K, class V> V &entry(QHash<K, V> &map, const std::type_identity_t<K> &key, const char *what) {
+    const auto it = map.find(key);
+    if (it == map.end()) fail(what);
+    return *it;
 }
 template <class T> const Owned<T> &unwrap(const Owned<T> &v, const char *what) {
     if (!v) fail(what);

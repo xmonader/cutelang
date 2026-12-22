@@ -1,0 +1,14 @@
+object N: QObject {
+    prop v: Int = 1
+}
+
+fn main() {
+    var r: Result<owned N, String> = Ok(N())
+    match r {
+        Ok(n) => {
+            r = Err("replaced")
+            print("{n.v}")   // error: which has been replaced or moved
+        }
+        Err(e) => print(e)
+    }
+}

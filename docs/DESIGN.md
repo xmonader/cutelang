@@ -178,7 +178,11 @@ Rules the checker enforces:
    without a parent has to be kept in a `let` before something refers to it.
    When the owner is moved or gets a new object, the references to the old one
    can no longer be used. A function call is assumed to return something that
-   depends on every object passed to it.
+   depends on every object passed to it. An object owned by a `class` instance
+   depends on the variable that holds the instance. Calling a function of the
+   module that may replace an `owned` field ends the references to that field.
+   Only an `owned var` field with a nullable type can be moved out of; it is
+   null afterwards.
 6. Borrowed references cannot be stored in fields. A connection closure may
    capture objects only if they are `self`, the sender, the connection context
    (`on obj.sig in ctx`), or `weak`: Qt drops the connection when the sender or

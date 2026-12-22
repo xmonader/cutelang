@@ -1311,8 +1311,6 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.enter(t);
-        let fields = self.sym.types[&t.name.text].fields.clone();
-        self.lw.track_fields(&fields);
         self.check_abstract(t);
         let name = cpp_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
@@ -1324,6 +1322,8 @@ impl<'a> Emitter<'a> {
         }
         self.lw.bound = parts.bound.clone();
 
+        let fields = self.sym.types[&t.name.text].fields.clone();
+        self.lw.track_fields(&fields);
         let mut lines = self.field_defaults(t);
         lines.extend(parts.build);
         let (init, params) = self.init_body(t);

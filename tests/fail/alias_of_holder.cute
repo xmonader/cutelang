@@ -1,0 +1,22 @@
+object N: QObject {
+    prop v: Int = 1
+}
+
+class Keep<T> {
+    var x: T
+    init(x: T) { self.x = x }
+    fn set(y: T) { x = y }
+}
+
+fn same(k: Keep<N>) -> Keep<N> { k }
+fn eat(n: owned N) { print("{n.v}") }
+
+fn main() {
+    let a = N()
+    let b = N()
+    let k = Keep(x: a)
+    let k2 = same(k)
+    k2.set(b)
+    eat(b)
+    print("{k.x.v}")   // error: which has been replaced or moved
+}

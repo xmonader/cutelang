@@ -50,6 +50,9 @@ private:
 
 /// Awaits one emission of a signal.
 template <class T, class Signal> auto wait(T *sender, Signal signal) { return qCoro(sender, signal); }
+template <class T, class Signal> auto wait(const Checked<T> &sender, Signal signal) {
+    return qCoro(static_cast<T *>(sender), signal);
+}
 
 inline QCoro::Task<void> sleep(qint64 ms) {
     if (ms < 0) ms = 0;

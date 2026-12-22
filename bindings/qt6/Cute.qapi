@@ -78,5 +78,5 @@ extern struct Flags {
 
 @cpp(name: "QMetaObject::Connection")
 extern struct Connection {
-    @call("cute::disconnect") @const fn disconnect() -> Bool
+    @call("cute::disconnect") @const @acts fn disconnect() -> Bool
 }

@@ -3,8 +3,8 @@ Milestones M0 to M7 of docs/PLAN.md are implemented on `master`. `make verify` i
 full check: unit, golden and diagnostics tests, LSP session, bindings comparison, all
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
-An independent review found 25 problems. Fixes with regression tests are in for them.
-Next: a full `make verify`, then a second independent review.
+Two independent reviews ran (36 problems); their fixes have regression tests in tests/run and
+tests/fail.
 
 ## Map
 - `crates/cutec/src`: `lexer`, `parser`, `ast`, `symbols` (declarations and .qapi),

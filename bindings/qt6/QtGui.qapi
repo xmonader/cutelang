@@ -2462,6 +2462,7 @@ extern object QAccessibleEvent {
     init(obj: QObject?, typ: QAccessible.Event)
     init(iface: QAccessibleInterface?, typ: QAccessible.Event)
     @const fn type() -> QAccessible.Event
+    @const fn object() -> QObject?
     @const fn uniqueId() -> UInt32
     fn setChild(chld: Int32)
     @const fn child() -> Int32
@@ -2484,9 +2485,10 @@ extern object QAccessibleImageInterface {
     @const @virtual @pure fn imagePosition() -> QPoint
 }
 
-@cpp(header: "QtGui/QAccessibleInterface") @abstract @unmapped_pure("indexOfChild") @unmapped_pure("object")
+@cpp(header: "QtGui/QAccessibleInterface") @abstract @unmapped_pure("indexOfChild")
 extern object QAccessibleInterface {
     @const @virtual @pure fn isValid() -> Bool
+    @const @virtual @pure fn object() -> QObject?
     @const @virtual fn window() -> QWindow?
     @const @virtual fn focusChild() -> QAccessibleInterface?
     @const @virtual @pure fn childAt(x: Int32, y: Int32) -> QAccessibleInterface?
@@ -2517,6 +2519,7 @@ extern object QAccessibleInterface {
 extern object QAccessibleObject: QAccessibleInterface {
     init(object_: QObject?)
     @const @virtual fn isValid() -> Bool
+    @const @virtual fn object() -> QObject?
     @const @virtual fn rect() -> QRect
     @virtual fn setText(t: QAccessible.Text, @ref text: String)
     @const @virtual fn childAt(x: Int32, y: Int32) -> QAccessibleInterface?
@@ -6312,6 +6315,7 @@ extern object QTextDocument: QObject {
     @const fn find(@ref expr: QRegularExpression, @ref cursor: QTextCursor, @optional options: QTextDocument.FindFlags) -> QTextCursor
     @const fn frameAt(pos: Int32) -> QTextFrame?
     @const fn rootFrame() -> QTextFrame?
+    @const fn object(objectIndex: Int32) -> QTextObject?
     @const fn objectForFormat(@ref arg1: QTextFormat) -> QTextObject?
     @const fn findBlock(pos: Int32) -> QTextBlock
     @const fn findBlockByNumber(blockNumber: Int32) -> QTextBlock

@@ -3,11 +3,11 @@
 
 cute::Result<double, QString> cute_fn::area(Named n) {
 #line 13 "values.cute"
-    [[maybe_unused]] const auto cute_t1 = n.shape;
+    [[maybe_unused]] const auto cute_t2 = n.shape;
 #line 13 "values.cute"
-    if (std::holds_alternative<Shape::Square>(cute_t1.cute_data)) {
+    if (std::holds_alternative<Shape::Square>(cute_t2.cute_data)) {
 #line 13 "values.cute"
-        const auto & s = std::get<Shape::Square>(cute_t1.cute_data).side;
+        const auto & s = std::get<Shape::Square>(cute_t2.cute_data).side;
         return cute::Result<double, QString>(cute::Ok{s * s});
 #line 14 "values.cute"
     } else {
@@ -20,16 +20,16 @@ cute::Result<double, QString> cute_fn::area(Named n) {
 cute::Result<double, QString> cute_fn::total(QList<Named> items) {
 #line 20 "values.cute"
     double sum = 0.0;
-    const auto cute_t2 = items;
+    const auto cute_t6 = items;
 #line 21 "values.cute"
-    for (const auto &i : cute_t2) {
-        auto cute_t4 = sum;
+    for (const auto &i : cute_t6) {
+        auto cute_t9 = sum;
 #line 22 "values.cute"
-        auto cute_t3 = cute_fn::area(i);
+        auto cute_t8 = cute_fn::area(i);
 #line 22 "values.cute"
-        if (cute_t3.isErr()) return cute::Err{std::move(cute_t3).error()};
+        if (cute_t8.isErr()) return cute::Err{std::move(cute_t8).error()};
 #line 22 "values.cute"
-        sum = cute_t4 + std::move(cute_t3).value();
+        sum = cute_t9 + std::move(cute_t8).value();
 #line 22 "values.cute"
     }
 #line 24 "values.cute"

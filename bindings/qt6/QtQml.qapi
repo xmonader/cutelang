@@ -511,6 +511,7 @@ extern struct QQmlError {
     fn setLine(arg1: Int32)
     @const fn column() -> Int32
     fn setColumn(arg1: Int32)
+    @const fn object() -> QObject?
     fn setObject(arg1: QObject?)
     @const fn messageType() -> QtMsgType
     fn setMessageType(messageType: QtMsgType)
@@ -613,6 +614,7 @@ extern object QQmlIncubator {
     @const fn errors() -> [QQmlError]
     @const fn incubationMode() -> QQmlIncubator.IncubationMode
     @const fn status() -> QQmlIncubator.Status
+    @const fn object() -> QObject?
     @virtual @protected fn statusChanged(arg1: QQmlIncubator.Status)
     @virtual @protected fn setInitialState(arg1: QObject?)
 }
@@ -626,6 +628,7 @@ extern struct QQmlListReference {
     init()
     init(@ref variant: QVariant)
     @const fn isValid() -> Bool
+    @const fn object() -> QObject?
     @const fn canAppend() -> Bool
     @const fn canAt() -> Bool
     @const fn canClear() -> Bool
@@ -692,6 +695,7 @@ extern struct QQmlProperty {
     @const fn isBindable() -> Bool
     @const fn isDesignable() -> Bool
     @const fn isResettable() -> Bool
+    @const fn object() -> QObject?
     @const fn index() -> Int32
     @const fn property() -> QMetaProperty
     @const fn method() -> QMetaMethod

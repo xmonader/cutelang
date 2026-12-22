@@ -48,4 +48,6 @@ function(cute_target_sources target)
   target_sources(${target} PRIVATE ${_generated})
   target_include_directories(${target} PRIVATE "${_gen_dir}" "${CUTE_RUNTIME_DIR}")
   target_compile_features(${target} PUBLIC cxx_std_20)
+  # `Int` arithmetic wraps around instead of being undefined.
+  target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fwrapv>)
 endfunction()

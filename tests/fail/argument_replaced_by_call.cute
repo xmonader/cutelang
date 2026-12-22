@@ -1,0 +1,17 @@
+object N: QObject {
+    prop v: Int = 1
+}
+
+class Holder {
+    owned var a: N = N()
+}
+
+fn swap(n: N, h: Holder) -> Int {
+    h.a = N()
+    n.v
+}
+
+fn main() {
+    let h = Holder()
+    print("{swap(h.a, h)}")   // error: `swap` may replace `a`
+}

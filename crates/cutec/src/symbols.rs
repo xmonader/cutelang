@@ -54,6 +54,8 @@ pub struct Method {
     pub is_async: bool,
     pub is_static: bool,
     pub is_const: bool,
+    /// Changes something other than its receiver.
+    pub acts: bool,
     pub is_virtual: bool,
     pub is_pure: bool,
     pub is_protected: bool,
@@ -179,6 +181,11 @@ pub struct Symbols {
     /// Names that mean something else inside some class: nested Qt types and
     /// members of the module's own types.
     hidden: HashSet<String>,
+    /// Classes that own objects, directly or through another class.
+    owning: HashSet<String>,
+    /// Functions of the module, by name, and the fields that calling them may
+    /// replace or give away.
+    pub replaces: HashMap<String, HashSet<String>>,
     /// All members are declared, so `is_hashable` can look at them.
     complete: bool,
     /// Key types met before that.
@@ -371,6 +378,8 @@ impl Symbols {
         }
         sym.check_hierarchy();
         sym.find_hidden(programs);
+        sym.find_owning();
+        sym.find_replaced(programs);
         Ok(sym)
     }
 
@@ -506,6 +515,112 @@ impl Symbols {
             self.hidden.extend(info.fields.iter().map(|f| f.getter.clone()));
             self.hidden.extend(info.methods.keys().cloned());
             self.hidden.extend(info.signals.keys().cloned());
+        }
+    }
+
+    /// Whether a value of this type keeps `class` objects alive that own others.
+    pub fn owns(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Class(n, args) => self.owning.contains(n) || args.iter().any(|a| self.owns(a)),
+            Ty::Struct(n) | Ty::Enum(n) => self.owning.contains(n),
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.owns(t),
+            Ty::Map(k, v) | Ty::Result(k, v) => self.owns(k) || self.owns(v),
+            _ => false,
+        }
+    }
+
+    fn find_owning(&mut self) {
+        loop {
+            let before = self.owning.len();
+            let mut found = Vec::new();
+            for t in self
+                .types
+                .values()
+                .filter(|t| !t.is_extern && t.kind != TypeKind::Object)
+            {
+                if t.fields
+                    .iter()
+                    .any(|f| f.ref_kind == RefKind::Owned || self.owns(&f.ty))
+                {
+                    found.push(t.name.clone());
+                }
+            }
+            for e in self.enums.values().filter(|e| !e.is_extern) {
+                if e.cases.iter().flat_map(|c| &c.fields).any(|(_, t)| self.owns(t)) {
+                    found.push(e.name.clone());
+                }
+            }
+            self.owning.extend(found);
+            if self.owning.len() == before {
+                return;
+            }
+        }
+    }
+
+    fn find_replaced(&mut self, programs: &[Program]) {
+        let mut bodies: Vec<&FnDecl> = Vec::new();
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Fn(f) => bodies.push(f),
+                Item::Type(t) => bodies.extend(&t.methods),
+                Item::Enum(_) => {}
+            }
+        }
+        let is_taker = |f: &&&FnDecl| f.params.iter().any(|p| p.ty.kind == RefKind::Owned);
+        let takers: HashSet<&str> = bodies.iter().filter(is_taker).map(|f| f.name.text.as_str()).collect();
+        fn name_of(e: &Expr) -> Option<&str> {
+            match &e.kind {
+                ExprKind::Ident(n, _) => Some(n),
+                ExprKind::Member { name, .. } => Some(&name.text),
+                ExprKind::Index(e, _) | ExprKind::Force(e) => name_of(e),
+                _ => None,
+            }
+        }
+        let mut calls: Vec<(String, String)> = Vec::new();
+        for f in bodies {
+            let Some(body) = &f.body else { continue };
+            let gives = f.ret.as_ref().is_some_and(|r| r.kind == RefKind::Owned);
+            let mut fields = HashSet::new();
+            walk_block(body, &mut |node| match node {
+                Node::Assign(target) => fields.extend(name_of(target).map(str::to_string)),
+                Node::Expr(e) => {
+                    if gives {
+                        fields.extend(name_of(e).map(str::to_string));
+                    }
+                    let ExprKind::Call(callee, args) = &e.kind else { return };
+                    let Some(name) = name_of(callee) else { return };
+                    calls.push((f.name.text.clone(), name.to_string()));
+                    if let ExprKind::Member { obj, .. } = &callee.kind {
+                        // `parts.clear()` empties a container.
+                        fields.extend(name_of(obj).filter(|_| name != "append").map(str::to_string));
+                    }
+                    if takers.contains(name) {
+                        fields.extend(args.iter().filter_map(|a| name_of(&a.value)).map(str::to_string));
+                    }
+                }
+            });
+            let mut owning = HashSet::new();
+            for t in self.types.values().filter(|t| !t.is_extern) {
+                for x in t.fields.iter().filter(|x| fields.contains(&x.name)) {
+                    if x.ref_kind == RefKind::Owned || self.owns(&x.ty) {
+                        owning.insert(x.name.clone());
+                    }
+                }
+            }
+            self.replaces.entry(f.name.text.clone()).or_default().extend(owning);
+        }
+        loop {
+            let mut changed = false;
+            for (caller, callee) in &calls {
+                let more = self.replaces.get(callee).cloned().unwrap_or_default();
+                let known = self.replaces.entry(caller.clone()).or_default();
+                let before = known.len();
+                known.extend(more);
+                changed |= known.len() != before;
+            }
+            if !changed {
+                return;
+            }
         }
     }
 
@@ -849,6 +964,7 @@ impl Symbols {
             is_async: f.is_async,
             is_static: has("static"),
             is_const: has("const"),
+            acts: has("acts"),
             is_virtual: has("virtual"),
             is_pure: has("pure"),
             is_protected: has("protected"),

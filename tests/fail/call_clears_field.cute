@@ -1,0 +1,13 @@
+object N: QObject {
+    prop v: Int = 1
+}
+
+object H: QObject {
+    owned var part: N? = N()
+    fn clear() { part = null }
+    fn go() {
+        let p = part!
+        clear()
+        print("{p.v}")   // error: which has been replaced or moved
+    }
+}

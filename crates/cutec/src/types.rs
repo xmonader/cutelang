@@ -107,6 +107,16 @@ impl Ty {
         }
     }
 
+    /// Contains a generic object that can hold on to borrowed objects.
+    pub fn holds_generic(&self) -> bool {
+        match self {
+            Ty::Class(..) => self.holds_object(),
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => t.holds_generic(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.holds_generic() || v.holds_generic(),
+            _ => false,
+        }
+    }
+
     /// Can depend on an object that somebody else owns.
     pub fn borrows(&self) -> bool {
         self.holds_object() || matches!(self, Ty::Fn(..) | Ty::Task(_))

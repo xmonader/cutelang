@@ -1,0 +1,98 @@
+// Changing values in place, moving owned objects around, chained calls and
+// bindings on value properties.
+import Qt.Widgets
+
+struct Point { var x: Int }
+enum Mode { Light, Dark }
+
+object Item: QObject {
+    prop v: Int = 1
+}
+
+object Shelf: QObject {
+    owned var row: QListWidgetItem? = null
+    fn put(text: String) { row = QListWidgetItem(text) }
+    fn take() -> owned QListWidgetItem? { row }
+    fn text() -> String { row?.text() ?? "empty" }
+}
+
+object View: QObject {
+    prop mode: Mode = Mode.Light
+    prop at: Point = Point(x: 2)
+
+    tree {
+        Item as bright { v: if mode == Mode.Light { 1 } else { 0 } }
+        Item as twice { v: at.x * 2 }
+    }
+}
+
+class Log {
+    var n: Int = 0
+    var lines: [String] = []
+    fn next() -> Int {
+        n += 1
+        n
+    }
+    fn add(a: Int, b: Int) -> Log {
+        lines.append("{a}/{b}")
+        self
+    }
+}
+
+fn item(v: Int) -> owned Item { Item(v: v) }
+fn maybe(v: Int) -> owned Item? { if v > 0 { item(v) } else { null } }
+fn eat(i: owned Item) -> Int { i.v }
+fn pass(r: Result<owned Item, String>) -> Result<owned Item, String> {
+    let i = r?
+    i.v += 1
+    Ok(i)
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+
+    var p: Point? = Point(x: 1)
+    p!.x += 1
+    var xs: [Int]? = [1]
+    xs!.append(2)
+    var m: [String: [Int]] = ["a": [1]]
+    m["a"]!.append(5)
+    print("{p!.x} {xs!.size()} {m["a"]!.size()}")
+
+    let shelf = Shelf()
+    shelf.put("book")
+    if true {
+        let taken = shelf.take()
+        print("{taken?.text() ?? "none"}")
+    }
+    print(shelf.text())
+
+    let o = maybe(3)
+    print("{eat(o!)}")
+    let left = maybe(4)
+    print("{eat(left ?? item(9))} {eat(maybe(0) ?? item(9))}")
+    match maybe(0) {
+        null => print("nothing")
+        i => print("{i!.v}")
+    }
+    match pass(Ok(item(6))) {
+        Ok(i) => print("{i.v}")
+        Err(e) => print(e)
+    }
+
+    let log = Log()
+    log.add(log.next(), log.next()).add(log.next(), log.next())
+    print(log.lines.join(" "))
+
+    let view = View()
+    view.mode = Mode.Dark
+    view.at = Point(x: 5)
+    print("{view.bright.v} {view.twice.v}")
+
+    let window = QMainWindow()
+    print(window.menuBar().addMenu("File").title)
+    let QString = 9223372036854775807
+    print("{QString + 1}")
+    let doc = QJsonDocument.fromJson("\{\"k\": 7\}".toUtf8())
+    print("{doc.object().value("k").toInt()} {QRegularExpression("b+").match("abbc").captured(0)}")
+}
