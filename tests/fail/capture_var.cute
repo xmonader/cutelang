@@ -1,0 +1,10 @@
+object Src: QObject {
+    signal hit()
+}
+
+fn main() {
+    let s = Src()
+    var n = 0
+    on s.hit { print("{n}") }   // error: closure captures `n`, which is a `var`
+    n = 1
+}

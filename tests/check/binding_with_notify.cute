@@ -1,0 +1,16 @@
+// Fixes examples/fail/binding_without_notify.cute: `raw` is a property.
+import Qt.Widgets
+
+object W: QWidget {
+    prop raw: Int = 0
+
+    tree {
+        QLabel as label {
+            text: "{raw}"
+        }
+    }
+
+    fn bump() {
+        raw += 1
+    }
+}

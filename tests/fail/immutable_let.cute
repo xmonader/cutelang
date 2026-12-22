@@ -1,0 +1,4 @@
+fn main() {
+    let n = 1
+    n = 2   // error: cannot change `n`: it is not declared with `var`
+}

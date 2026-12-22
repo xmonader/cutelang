@@ -1,0 +1,9 @@
+fn a() -> Result<Int, String> { Ok(1) }
+
+fn b() -> Result<Int, Int> {
+    Ok(a()?)   // error: expected `Int`, found `String`
+}
+
+fn main() {
+    print("{b() else { 0 }}")
+}

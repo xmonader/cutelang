@@ -1,0 +1,1567 @@
+//! Declarations: turns each `.cute` file of a module into a header and a
+//! source file. Function bodies come from `lower`.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use crate::ast::*;
+use crate::diag::Diagnostic;
+use crate::lower::{case_name, quote, Lowerer, LINE_MARK};
+use crate::symbols::*;
+use crate::types::Ty;
+
+pub struct Output {
+    pub stem: String,
+    pub header: String,
+    pub source: String,
+}
+
+pub struct Checked {
+    pub outputs: Vec<Output>,
+    pub errors: Vec<Diagnostic>,
+    /// Use site to definition site.
+    pub refs: Vec<(Span, Span)>,
+}
+
+/// Ends a stretch of lines that map to a `.cute` file.
+const LINE_RESET: &str = "\u{2}";
+
+struct Emitter<'a> {
+    lw: Lowerer<'a>,
+    sym: &'a Symbols,
+    /// User methods that some `override fn` replaces: `(owner, name)`.
+    virtuals: HashSet<(String, String)>,
+    decls: Vec<String>,
+    templates: Vec<String>,
+    defs: Vec<String>,
+}
+
+/// Checks and emits the module. `programs[i]` was parsed from `sym.files[i]`.
+pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checked {
+    let mut out = Checked {
+        outputs: Vec::new(),
+        errors: sym.errors.clone(),
+        refs: Vec::new(),
+    };
+    let virtuals = find_virtuals(sym, programs);
+    let stems: Vec<String> = programs
+        .iter()
+        .enumerate()
+        .map(|(i, _)| stem(&sym.files[i].path))
+        .collect();
+    for (i, s) in stems.iter().enumerate() {
+        if stems[..i].contains(s) {
+            let message = format!("two files are named `{s}.cute`; their generated files would collide");
+            out.errors.push(Diagnostic::new(
+                message,
+                Span {
+                    file: i,
+                    start: 0,
+                    end: 0,
+                },
+            ));
+        }
+    }
+    if !programs.iter().any(|p| !p.items.is_empty()) {
+        // An empty file still gets its (empty) outputs so CMake finds them.
+    }
+    let includes = header_order(sym, programs, &mut out.errors);
+    for (i, program) in programs.iter().enumerate() {
+        let mut em = Emitter {
+            lw: Lowerer::new(sym, checked),
+            sym,
+            virtuals: virtuals.clone(),
+            decls: Vec::new(),
+            templates: Vec::new(),
+            defs: Vec::new(),
+        };
+        let (decl_headers, has_qml) = em.program(program);
+        out.errors.append(&mut em.lw.errors);
+        out.refs.append(&mut em.lw.refs);
+        out.outputs.push(render_file(
+            sym,
+            programs,
+            i,
+            &stems,
+            &includes[i],
+            em,
+            decl_headers,
+            has_qml,
+        ));
+    }
+    // One mistake can be reported by the symbol table and by a body.
+    out.errors.sort_by_key(|d| (d.span.file, d.span.start));
+    out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
+    out
+}
+
+fn stem(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_stem()
+        .map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned())
+}
+
+fn find_virtuals(sym: &Symbols, programs: &[Program]) -> HashSet<(String, String)> {
+    let mut out = HashSet::new();
+    for item in programs.iter().flat_map(|p| &p.items) {
+        let Item::Type(t) = item else { continue };
+        for m in t.methods.iter().filter(|m| m.is_override) {
+            for ancestor in sym.ancestors(&t.name.text).iter().skip(1).filter(|a| !a.is_extern) {
+                if ancestor.methods.contains_key(&m.name.text) {
+                    out.insert((ancestor.name.clone(), m.name.text.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Types a value of `ty` stores inline, which C++ must see defined first.
+fn inline_types(ty: &Ty, out: &mut Vec<String>) {
+    match ty {
+        Ty::Struct(n) | Ty::Enum(n) => out.push(n.clone()),
+        Ty::Optional(t) => inline_types(t, out),
+        Ty::Result(t, e) => {
+            inline_types(t, out);
+            inline_types(e, out);
+        }
+        _ => {}
+    }
+}
+
+/// Types mentioned inside containers, which must be defined but may recurse.
+fn element_types(ty: &Ty, out: &mut Vec<String>) {
+    match ty {
+        Ty::List(t) | Ty::Set(t) => {
+            inline_types(t, out);
+            element_types(t, out);
+        }
+        Ty::Map(k, v) => {
+            for t in [k, v] {
+                inline_types(t, out);
+                element_types(t, out);
+            }
+        }
+        Ty::Optional(t) => element_types(t, out),
+        Ty::Result(t, e) => {
+            element_types(t, out);
+            element_types(e, out);
+        }
+        Ty::Class(_, args) => {
+            for t in args {
+                inline_types(t, out);
+                element_types(t, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn stored_types(sym: &Symbols, name: &str) -> Vec<Ty> {
+    if let Some(t) = sym.types.get(name) {
+        return t.fields.iter().map(|f| f.ty.clone()).collect();
+    }
+    let cases = sym.enums.get(name).map(|e| e.cases.clone()).unwrap_or_default();
+    cases.into_iter().flat_map(|c| c.fields).map(|(_, t)| t).collect()
+}
+
+/// Files each header must include, and an error for value-type cycles.
+fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic>) -> Vec<BTreeSet<usize>> {
+    let mut includes: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); programs.len()];
+    let def_of = |name: &str| {
+        let def = sym
+            .types
+            .get(name)
+            .map(|t| t.def)
+            .or_else(|| sym.enums.get(name).map(|e| e.def));
+        def.filter(|d| d.file < programs.len())
+    };
+    for (i, program) in programs.iter().enumerate() {
+        for item in &program.items {
+            let mut needed = Vec::new();
+            let mut types: Vec<Ty> = Vec::new();
+            match item {
+                Item::Fn(f) => {
+                    if let Some(m) = sym.functions.get(&f.name.text) {
+                        types.extend(m.params.iter().map(|p| p.ty.clone()));
+                        types.push(m.ret.clone());
+                    }
+                }
+                Item::Enum(e) => types.extend(stored_types(sym, &e.name.text)),
+                Item::Type(t) => {
+                    types.extend(stored_types(sym, &t.name.text));
+                    if let Some(info) = sym.types.get(&t.name.text) {
+                        needed.extend(info.base.clone());
+                        for m in info.methods.values().flatten() {
+                            types.extend(m.params.iter().map(|p| p.ty.clone()));
+                            types.push(m.ret.clone());
+                        }
+                        for s in info.signals.values().flatten() {
+                            types.extend(s.params.iter().map(|p| p.ty.clone()));
+                        }
+                        for init in &info.inits {
+                            types.extend(init.params.iter().map(|p| p.ty.clone()));
+                        }
+                    }
+                }
+            }
+            for ty in &types {
+                inline_types(ty, &mut needed);
+                element_types(ty, &mut needed);
+            }
+            includes[i].extend(
+                needed
+                    .iter()
+                    .filter_map(|n| def_of(n))
+                    .map(|d| d.file)
+                    .filter(|f| *f != i),
+            );
+        }
+    }
+    for start in 0..programs.len() {
+        let mut stack: Vec<usize> = includes[start].iter().copied().collect();
+        let mut seen = HashSet::new();
+        while let Some(f) = stack.pop() {
+            if f == start {
+                let names: Vec<String> = includes[start].iter().map(|f| stem(&sym.files[*f].path)).collect();
+                errors.push(Diagnostic::new(
+                    format!(
+                        "this file and `{}` use each other's value types; move the shared types into one file",
+                        names.join("`, `")
+                    ),
+                    Span {
+                        file: start,
+                        start: 0,
+                        end: 0,
+                    },
+                ));
+                break;
+            }
+            if seen.insert(f) {
+                stack.extend(&includes[f]);
+            }
+        }
+    }
+    includes
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_file(
+    sym: &Symbols,
+    programs: &[Program],
+    index: usize,
+    stems: &[String],
+    includes: &BTreeSet<usize>,
+    em: Emitter,
+    decl_headers: BTreeSet<String>,
+    has_qml: bool,
+) -> Output {
+    let stem = &stems[index];
+    let source_name = std::path::Path::new(&sym.files[index].path)
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let guard: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let note = format!("// Generated by cutec from {source_name}. Do not edit.");
+    let mut h = vec![
+        note.clone(),
+        format!("#ifndef CUTE_GEN_{guard}_H"),
+        format!("#define CUTE_GEN_{guard}_H"),
+        "#include \"cute/runtime.h\"".into(),
+    ];
+    h.extend(decl_headers.iter().map(|p| format!("#include <{p}>")));
+    if has_qml {
+        h.push("#include <QtQml/qqmlregistration.h>".into());
+    }
+    if em.lw.uses_async {
+        h.push("#include \"cute/async.h\"".into());
+    }
+    h.extend(includes.iter().map(|i| format!("#include \"{}.h\"", stems[*i])));
+    h.push(String::new());
+    // Pointers and shared pointers only need the names.
+    for program in programs {
+        for item in &program.items {
+            let Item::Type(t) = item else { continue };
+            let name = cpp_name(&t.name.text);
+            match t.kind {
+                TypeKind::Object => h.push(format!("class {name};")),
+                TypeKind::Class if t.type_params.is_empty() => h.push(format!("class {name};")),
+                TypeKind::Class => h.push(format!("{} class {name};", template_head(&t.type_params))),
+                TypeKind::Struct => {}
+            }
+        }
+    }
+    h.push(String::new());
+    h.extend(em.decls);
+    h.push(format!("#endif // CUTE_GEN_{guard}_H"));
+    if !em.templates.is_empty() {
+        h.push(format!(
+            "#if defined(CUTE_TEMPLATE_BODIES) && !defined(CUTE_GEN_{guard}_BODIES)"
+        ));
+        h.push(format!("#define CUTE_GEN_{guard}_BODIES"));
+        h.extend(em.templates);
+        h.push("#endif".into());
+    }
+
+    let mut c = vec![note, format!("#include \"{stem}.h\"")];
+    let others = stems.iter().enumerate().filter(|(i, _)| *i != index);
+    c.extend(others.map(|(_, s)| format!("#include \"{s}.h\"")));
+    c.extend(
+        em.lw
+            .headers
+            .iter()
+            .filter(|h| !decl_headers.contains(*h))
+            .map(|p| format!("#include <{p}>")),
+    );
+    // Template bodies need every class of the module to be complete.
+    let generic_files: Vec<&String> = programs
+        .iter()
+        .zip(stems)
+        .filter(|(p, _)| {
+            p.items
+                .iter()
+                .any(|i| matches!(i, Item::Type(t) if !t.type_params.is_empty()))
+        })
+        .map(|(_, s)| s)
+        .collect();
+    if !generic_files.is_empty() {
+        c.push("#define CUTE_TEMPLATE_BODIES".into());
+        c.extend(generic_files.iter().map(|s| format!("#include \"{s}.h\"")));
+    }
+    c.push(String::new());
+    c.extend(em.defs);
+    Output {
+        stem: stem.clone(),
+        header: print_lines(sym, index, &h, &format!("{stem}.h")),
+        source: print_lines(sym, index, &c, &format!("{stem}.cpp")),
+    }
+}
+
+/// Indents by brace depth and turns source marks into `#line` directives.
+fn print_lines(sym: &Symbols, file: usize, lines: &[String], out_name: &str) -> String {
+    let file = &sym.files[file];
+    let path = quote(&file.path);
+    let mut out = String::new();
+    let mut physical = 1usize;
+    let mut depth = 0usize;
+    // Wanted `.cute` line, and the line the compiler would assume.
+    let mut wanted: Option<usize> = None;
+    let mut assumed = 0usize;
+    for line in lines.iter().flat_map(|l| l.split('\n')) {
+        if let Some(offset) = line.strip_prefix(LINE_MARK) {
+            wanted = offset.parse().ok().map(|o: usize| file.line(o));
+            continue;
+        }
+        if line == LINE_RESET {
+            if wanted.take().is_some() {
+                out.push_str(&format!("#line {} {}\n", physical + 1, quote(out_name)));
+                physical += 1;
+            }
+            continue;
+        }
+        if let Some(want) = wanted {
+            if assumed != want {
+                out.push_str(&format!("#line {want} {path}\n"));
+                physical += 1;
+                assumed = want;
+            }
+            assumed += 1;
+        } else {
+            assumed = 0;
+        }
+        let (opens, closes, leading) = braces(line);
+        let indent = depth.saturating_sub(leading);
+        let is_label = line.ends_with(':') && !line.contains(' ') || line.ends_with("Q_SLOTS:");
+        if !line.is_empty() && !line.starts_with('#') {
+            out.push_str(&"    ".repeat(if is_label { indent.saturating_sub(1) } else { indent }));
+        }
+        out.push_str(line);
+        out.push('\n');
+        physical += 1;
+        depth = (depth + opens).saturating_sub(closes);
+    }
+    out
+}
+
+/// Counts `{`, `}` and leading `}` outside string literals.
+fn braces(line: &str) -> (usize, usize, usize) {
+    let (mut opens, mut closes, mut leading) = (0, 0, 0);
+    let mut in_string = false;
+    let mut chars = line.chars();
+    let mut at_start = true;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if in_string => {
+                chars.next();
+            }
+            '"' => in_string = !in_string,
+            '{' if !in_string => opens += 1,
+            '}' if !in_string => {
+                closes += 1;
+                if at_start {
+                    leading += 1;
+                }
+            }
+            _ => {}
+        }
+        if c != '}' {
+            at_start = false;
+        }
+    }
+    (opens, closes, leading)
+}
+
+fn template_head(params: &[Name]) -> String {
+    let params: Vec<String> = params.iter().map(|p| format!("class {}", p.text)).collect();
+    format!("template <{}>", params.join(", "))
+}
+
+/// Defaults that can sit in the class body: no names, no statements.
+fn is_constant(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Null => true,
+        ExprKind::Str(parts) => matches!(parts.as_slice(), [] | [StringPart::Lit(_)]),
+        ExprKind::Neg(e) => is_constant(e),
+        ExprKind::Array(items) => items.is_empty(),
+        ExprKind::Map(items) => items.is_empty(),
+        _ => false,
+    }
+}
+
+struct Signature {
+    ret: String,
+    params: Vec<String>,
+    suffix: &'static str,
+}
+
+impl<'a> Emitter<'a> {
+    /// Returns the Qt headers the declarations need, and whether QML is used.
+    fn program(&mut self, program: &Program) -> (BTreeSet<String>, bool) {
+        let mut values: Vec<(&str, &Item)> = Vec::new();
+        let mut objects: Vec<&TypeDecl> = Vec::new();
+        let mut classes: Vec<&TypeDecl> = Vec::new();
+        let mut functions: Vec<&FnDecl> = Vec::new();
+        for item in &program.items {
+            match item {
+                Item::Fn(f) => functions.push(f),
+                Item::Enum(e) => values.push((&e.name.text, item)),
+                Item::Type(t) => match t.kind {
+                    TypeKind::Struct => values.push((&t.name.text, item)),
+                    TypeKind::Class => classes.push(t),
+                    TypeKind::Object => objects.push(t),
+                },
+            }
+        }
+        for name in self.value_order(&values) {
+            match values.iter().find(|(n, _)| *n == name).map(|(_, i)| *i) {
+                Some(Item::Enum(e)) => self.enum_decl(e),
+                Some(Item::Type(t)) => self.struct_decl(t),
+                _ => {}
+            }
+        }
+        for t in &classes {
+            self.class_decl(t);
+        }
+        objects.sort_by_key(|t| (self.sym.ancestors(&t.name.text).len(), t.name.span.start));
+        for t in &objects {
+            self.object_decl(t);
+        }
+        let mut main = None;
+        for f in &functions {
+            if f.name.text == "main" {
+                main = Some(*f);
+            } else {
+                self.free_function(f);
+            }
+        }
+        // Everything so far that declarations mention belongs in the header;
+        // bodies are lowered below and only affect the source file.
+        let decl_headers = std::mem::take(&mut self.lw.headers);
+        for (_, item) in &values {
+            if let Item::Type(t) = item {
+                self.methods(t);
+            }
+        }
+        for t in &classes {
+            self.class_bodies(t);
+        }
+        for t in &objects {
+            self.object_bodies(t);
+        }
+        for f in functions.iter().filter(|f| f.name.text != "main") {
+            self.free_function_body(f);
+        }
+        if let Some(f) = main {
+            self.main_function(f);
+        }
+        let has_qml = objects.iter().any(|t| attr(&t.attrs, "qml").is_some());
+        (decl_headers, has_qml)
+    }
+
+    /// Definition order for structs and enums that contain each other.
+    fn value_order(&mut self, values: &[(&str, &Item)]) -> Vec<String> {
+        fn visit(
+            em: &mut Emitter,
+            name: &str,
+            local: &HashSet<&str>,
+            state: &mut HashMap<String, bool>,
+            path: &mut Vec<String>,
+            out: &mut Vec<String>,
+        ) {
+            match state.get(name) {
+                Some(true) => return,
+                Some(false) => {
+                    let def = em
+                        .sym
+                        .types
+                        .get(name)
+                        .map(|t| t.def)
+                        .or_else(|| em.sym.enums.get(name).map(|e| e.def));
+                    if let Some(def) = def {
+                        let message = format!("`{name}` contains itself; use a `class` or a list to break the cycle");
+                        em.lw.error(message, def);
+                    }
+                    return;
+                }
+                None => {}
+            }
+            state.insert(name.to_string(), false);
+            path.push(name.to_string());
+            let (mut inline, mut elements) = (Vec::new(), Vec::new());
+            for ty in stored_types(em.sym, name) {
+                inline_types(&ty, &mut inline);
+                element_types(&ty, &mut elements);
+            }
+            for dep in inline.iter().filter(|d| local.contains(d.as_str())) {
+                visit(em, dep, local, state, path, out);
+            }
+            for dep in elements.iter().filter(|d| local.contains(d.as_str())) {
+                // A list of itself is fine; only visit what is not open yet.
+                if !state.contains_key(dep.as_str()) {
+                    visit(em, dep, local, state, path, out);
+                }
+            }
+            path.pop();
+            state.insert(name.to_string(), true);
+            out.push(name.to_string());
+        }
+        let local: HashSet<&str> = values.iter().map(|(n, _)| *n).collect();
+        let mut state = HashMap::new();
+        let mut out = Vec::new();
+        for (name, _) in values {
+            visit(self, name, &local, &mut state, &mut Vec::new(), &mut out);
+        }
+        // Mutual recursion through lists needs the names up front.
+        for name in &out {
+            let is_struct = self.sym.types.contains_key(name);
+            if is_struct || self.sym.enums.get(name).is_some_and(|e| !e.is_plain()) {
+                self.decls.push(format!("struct {};", cpp_name(name)));
+            }
+        }
+        out
+    }
+
+    fn enum_decl(&mut self, e: &EnumDecl) {
+        let Some(info) = self.sym.enums.get(&e.name.text) else {
+            return;
+        };
+        let name = cpp_name(&info.name);
+        if info.is_plain() {
+            let cases: Vec<String> = info.cases.iter().map(|c| cpp_name(&c.name)).collect();
+            self.decls
+                .push(format!("enum class {name} {{ {} }};", cases.join(", ")));
+            self.decls.push(String::new());
+            return;
+        }
+        self.decls.push(format!("struct {name} {{"));
+        for case in &info.cases {
+            let fields: Vec<(String, Ty)> = case.fields.iter().map(|(n, t)| (cpp_name(n), t.clone())).collect();
+            self.value_struct(&case_name(&info.name, &case.name), &fields, &[]);
+        }
+        let names: Vec<String> = info.cases.iter().map(|c| case_name(&info.name, &c.name)).collect();
+        self.decls.push(format!("std::variant<{}> data;", names.join(", ")));
+        self.decls.push(format!(
+            "friend bool operator==(const {name} &a, const {name} &b) {{ return a.data == b.data; }}"
+        ));
+        self.decls.push("};".into());
+        self.decls.push(String::new());
+    }
+
+    fn value_struct(&mut self, name: &str, fields: &[(String, Ty)], methods: &[String]) {
+        self.decls.push(format!("struct {name} {{"));
+        for (field, ty) in fields {
+            let cpp = self.lw.cpp(ty);
+            self.decls.push(format!("{cpp} {field}{{}};"));
+        }
+        self.decls.extend_from_slice(methods);
+        if fields.is_empty() {
+            self.decls.push(format!(
+                "friend bool operator==(const {name} &, const {name} &) {{ return true; }}"
+            ));
+        } else {
+            let tests: Vec<String> = fields
+                .iter()
+                .map(|(f, _)| format!("cute::same(a.{f}, b.{f})"))
+                .collect();
+            self.decls.push(format!(
+                "friend bool operator==(const {name} &a, const {name} &b) {{ return {}; }}",
+                tests.join(" && ")
+            ));
+        }
+        self.decls.push("};".into());
+    }
+
+    fn struct_decl(&mut self, t: &TypeDecl) {
+        let Some(info) = self.sym.types.get(&t.name.text) else {
+            return;
+        };
+        let fields: Vec<(String, Ty)> = info.fields.iter().map(|f| (f.getter.clone(), f.ty.clone())).collect();
+        let methods: Vec<String> = t.methods.iter().map(|m| self.prototype(t, m)).collect();
+        self.value_struct(&cpp_name(&t.name.text), &fields, &methods);
+        self.decls.push(String::new());
+    }
+
+    fn enter(&mut self, t: &TypeDecl) {
+        self.lw.ctx.self_ty = Some(t.name.text.clone());
+        self.lw.ctx.type_params = t.type_params.iter().map(|p| p.text.clone()).collect();
+    }
+
+    fn leave(&mut self) {
+        self.lw.ctx = Default::default();
+        self.lw.bound.clear();
+    }
+
+    fn method_info(&self, t: &TypeDecl, m: &FnDecl) -> Option<Method> {
+        let own = self.sym.types.get(&t.name.text)?.methods.get(&m.name.text)?;
+        own.first().map(|m| (**m).clone())
+    }
+
+    fn signature(&mut self, info: &Method) -> Signature {
+        let ret = self.lw.cpp(&info.ret);
+        Signature {
+            ret: if info.is_async {
+                format!("QCoro::Task<{ret}>")
+            } else {
+                ret
+            },
+            params: info
+                .params
+                .iter()
+                .map(|p| {
+                    let ty = self.lw.cpp_local(&p.ty);
+                    format!("{ty} {}", cpp_name(&p.name))
+                })
+                .collect(),
+            suffix: if info.is_const { " const" } else { "" },
+        }
+    }
+
+    fn prototype(&mut self, t: &TypeDecl, m: &FnDecl) -> String {
+        let Some(info) = self.method_info(t, m) else {
+            return String::new();
+        };
+        if info.is_async {
+            self.lw.uses_async = true;
+        }
+        if m.is_override {
+            if let Some((base, params)) = self.override_target(t, m, &info) {
+                let ret = self.lw.cpp(&base.ret);
+                let suffix = if base.is_const { " const" } else { "" };
+                return format!(
+                    "{ret} {}({}){suffix} override;",
+                    cpp_name(&info.name),
+                    params.join(", ")
+                );
+            }
+            return String::new();
+        }
+        let sig = self.signature(&info);
+        let is_virtual = self.virtuals.contains(&(t.name.text.clone(), info.name.clone()));
+        format!(
+            "{}{}{} {}({}){};",
+            if attr(&m.attrs, "invokable").is_some() {
+                "Q_INVOKABLE "
+            } else {
+                ""
+            },
+            if is_virtual { "virtual " } else { "" },
+            sig.ret,
+            cpp_name(&info.name),
+            sig.params.join(", "),
+            sig.suffix
+        )
+    }
+
+    /// The method an `override fn` replaces and its exact C++ parameters.
+    /// `None` when there is none, or when the types differ; both are reported.
+    fn override_target(&mut self, t: &TypeDecl, m: &FnDecl, info: &Method) -> Option<(Method, Vec<String>)> {
+        let bases: Vec<Method> = self
+            .sym
+            .ancestors(&t.name.text)
+            .iter()
+            .skip(1)
+            .flat_map(|a| a.methods.get(&m.name.text).cloned().unwrap_or_default())
+            .map(|m| (*m).clone())
+            .filter(|b| b.is_virtual || !b.is_extern)
+            .collect();
+        if bases.is_empty() {
+            let message = format!("`{}` does not override anything in the base types", m.name.text);
+            self.lw.error(message, m.name.span);
+            return None;
+        }
+        let matching = bases.iter().find(|b| {
+            b.params.len() == info.params.len()
+                && b.params
+                    .iter()
+                    .zip(&info.params)
+                    .all(|(b, own)| same_shape(&b.ty, &own.ty))
+        });
+        let Some(base) = matching.cloned() else {
+            let list: Vec<String> = bases[0].params.iter().map(|p| p.ty.to_string()).collect();
+            self.lw.error(
+                format!(
+                    "`{}` must take ({}) to override `{}.{}`",
+                    m.name.text,
+                    list.join(", "),
+                    bases[0].owner,
+                    m.name.text
+                ),
+                m.name.span,
+            );
+            return None;
+        };
+        if !same_shape(&base.ret, &info.ret) || base.is_async != info.is_async {
+            self.lw.error(
+                format!(
+                    "`{}` must return `{}` like the method it overrides",
+                    m.name.text, base.ret
+                ),
+                m.name.span,
+            );
+            return None;
+        }
+        let params = base
+            .params
+            .iter()
+            .zip(&info.params)
+            .map(|(b, own)| {
+                let ty = self.lw.cpp(&b.ty);
+                if b.by_ref {
+                    format!("const {ty} &{}", cpp_name(&own.name))
+                } else {
+                    format!("{ty} {}", cpp_name(&own.name))
+                }
+            })
+            .collect();
+        Some((base, params))
+    }
+
+    // ----- bodies -----
+
+    /// Emits the bodies of a struct's or class's methods.
+    fn methods(&mut self, t: &TypeDecl) {
+        self.enter(t);
+        for m in &t.methods {
+            self.method_body(t, m);
+        }
+        self.leave();
+    }
+
+    fn method_body(&mut self, t: &TypeDecl, m: &FnDecl) {
+        let Some(info) = self.method_info(t, m) else { return };
+        let Some(body) = &m.body else {
+            self.lw.error(format!("`{}` needs a body", m.name.text), m.name.span);
+            return;
+        };
+        let mut params = info.params.clone();
+        let mut ret = info.ret.clone();
+        let mut suffix = if info.is_const { " const" } else { "" };
+        let mut by_ref = vec![false; params.len()];
+        if m.is_override {
+            let errors = self.lw.errors.len();
+            let target = self.override_target(t, m, &info);
+            // The declaration already reported any mismatch.
+            self.lw.errors.truncate(errors);
+            if let Some((base, _)) = target {
+                for ((own, base), by_ref) in params.iter_mut().zip(&base.params).zip(&mut by_ref) {
+                    if own.ty.is_int() || own.ty.is_float() {
+                        own.ty = base.ty.clone();
+                    }
+                    *by_ref = base.by_ref;
+                }
+                if ret.is_int() || ret.is_float() {
+                    ret = base.ret.clone();
+                }
+                suffix = if base.is_const { " const" } else { "" };
+            }
+        }
+        if m.is_slot && matches!(ret, Ty::Result(..)) {
+            let message = "a slot cannot return a `Result`: handle the error inside";
+            self.lw.error(message, m.name.span);
+        }
+        let (body, mut plist) = self.function_body(&m.params, &params, &ret, info.is_async, body, m.name.span);
+        for ((text, param), by_ref) in plist.iter_mut().zip(&params).zip(by_ref) {
+            if by_ref {
+                let ty = self.lw.cpp(&param.ty);
+                *text = text.replacen(&format!("{ty} "), &format!("const {ty} &"), 1);
+            }
+        }
+        let mut cpp_ret = self.lw.cpp(&ret);
+        if info.is_async {
+            cpp_ret = format!("QCoro::Task<{cpp_ret}>");
+        }
+        let class = qualified(t);
+        let head = format!(
+            "{cpp_ret} {class}::{}({}){suffix} {{",
+            cpp_name(&m.name.text),
+            plist.join(", ")
+        );
+        self.define(t, head, body);
+    }
+
+    fn define(&mut self, t: &TypeDecl, head: String, body: Vec<String>) {
+        let generic = !t.type_params.is_empty();
+        let out = if generic { &mut self.templates } else { &mut self.defs };
+        if generic {
+            out.push(template_head(&t.type_params));
+        }
+        out.push(head);
+        out.extend(body);
+        out.push(LINE_RESET.into());
+        out.push("}".into());
+        out.push(String::new());
+    }
+
+    fn function_body(
+        &mut self,
+        params: &[Param],
+        infos: &[ParamInfo],
+        ret: &Ty,
+        is_async: bool,
+        body: &Block,
+        end: Span,
+    ) -> (Vec<String>, Vec<String>) {
+        self.lw.ctx.ret = Some(ret.clone());
+        self.lw.ctx.is_async = is_async;
+        self.lw.push_scope();
+        self.lw.declare_params(params, infos);
+        let lines = self.lw.body(body, end);
+        let params = self.lw.finish_params();
+        self.lw.ctx.ret = None;
+        self.lw.ctx.is_async = false;
+        (lines, params)
+    }
+
+    fn free_function(&mut self, f: &FnDecl) {
+        let Some(info) = self.sym.functions.get(&f.name.text).cloned() else {
+            return;
+        };
+        if info.is_async {
+            self.lw.uses_async = true;
+        }
+        let sig = self.signature(&info);
+        let name = cpp_name(&f.name.text);
+        self.decls
+            .push(format!("{} {name}({});", sig.ret, sig.params.join(", ")));
+    }
+
+    fn free_function_body(&mut self, f: &FnDecl) {
+        let Some(info) = self.sym.functions.get(&f.name.text).cloned() else {
+            return;
+        };
+        let Some(body) = &f.body else {
+            self.lw.error(format!("`{}` needs a body", f.name.text), f.name.span);
+            return;
+        };
+        let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
+        let sig = self.signature(&info);
+        self.defs.push(format!(
+            "{} {}({}) {{",
+            sig.ret,
+            cpp_name(&f.name.text),
+            params.join(", ")
+        ));
+        self.defs.extend(lines);
+        self.defs.push(LINE_RESET.into());
+        self.defs.push("}".into());
+        self.defs.push(String::new());
+    }
+
+    fn main_function(&mut self, f: &FnDecl) {
+        let Some(info) = self.sym.functions.get("main").cloned() else {
+            return;
+        };
+        let takes_args = match info.params.as_slice() {
+            [] => false,
+            [only] if only.ty == Ty::List(Box::new(Ty::String)) => true,
+            _ => {
+                self.lw.error("`main` takes nothing or `args: [String]`", f.name.span);
+                return;
+            }
+        };
+        if !matches!(info.ret, Ty::Unit | Ty::Int) {
+            self.lw.error("`main` returns nothing or `Int`", f.name.span);
+            return;
+        }
+        let Some(body) = &f.body else {
+            self.lw.error("`main` needs a body", f.name.span);
+            return;
+        };
+        let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
+        let mut ret = self.lw.cpp(&info.ret);
+        if info.is_async {
+            ret = format!("QCoro::Task<{ret}>");
+        }
+        self.defs
+            .push(format!("static {ret} cute_main({}) {{", params.join(", ")));
+        self.defs.extend(lines);
+        self.defs.push(LINE_RESET.into());
+        self.defs.push("}".into());
+        self.defs.push(String::new());
+        self.defs.push("int main(int argc, char **argv) {".into());
+        self.defs.push("cute::init_args(argc, argv);".into());
+        let call = format!("cute_main({})", if takes_args { "cute::args()" } else { "" });
+        match (info.is_async, &info.ret) {
+            (true, _) => self
+                .defs
+                .push(format!("return cute::run_async(+[] {{ return {call}; }});")),
+            (false, Ty::Int) => self.defs.push(format!("return static_cast<int>({call});")),
+            _ => {
+                self.defs.push(format!("{call};"));
+                self.defs.push("return 0;".into());
+            }
+        }
+        self.defs.push("}".into());
+    }
+
+    // ----- classes and objects -----
+
+    /// `init` parameters as C++, with the parent's default for C++ callers.
+    fn init_params(&mut self, t: &TypeDecl) -> Vec<String> {
+        let Some(init) = self.lw.inits_of(&t.name.text).first().cloned() else {
+            return Vec::new();
+        };
+        let last = init.params.len();
+        init.params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let default = if p.parent && p.optional && i + 1 == last {
+                    " = nullptr"
+                } else {
+                    ""
+                };
+                format!("{} {}{default}", self.lw.cpp_local(&p.ty), cpp_name(&p.name))
+            })
+            .collect()
+    }
+
+    fn field_decl(&mut self, f: &Field) -> String {
+        let ty = if f.ref_kind == RefKind::Owned {
+            Ty::Owned(Box::new(f.ty.clone()))
+        } else {
+            f.ty.clone()
+        };
+        let cpp = self.lw.cpp(&ty);
+        let name = if f.kind == FieldKind::Prop {
+            format!("m_{}", f.name)
+        } else {
+            f.getter.clone()
+        };
+        let init = match &f.default {
+            Some(e) if is_constant(e) => {
+                let errors = self.lw.errors.len();
+                let (_, val) = self.lw.capture(|lw| lw.expr_as(e, &ty));
+                // Reported again, with context, when the constructor is built.
+                self.lw.errors.truncate(errors);
+                val.code
+            }
+            _ => String::new(),
+        };
+        format!("{cpp} {name}{{{init}}};")
+    }
+
+    /// Statements that give fields their non-constant defaults.
+    fn field_defaults(&mut self, t: &TypeDecl) -> Vec<String> {
+        let Some(info) = self.sym.types.get(&t.name.text) else {
+            return Vec::new();
+        };
+        let fields = info.fields.clone();
+        let (lines, _) = self.lw.capture(|lw| {
+            for f in fields {
+                let Some(default) = &f.default else { continue };
+                let ty = if f.ref_kind == RefKind::Owned {
+                    Ty::Owned(Box::new(f.ty.clone()))
+                } else {
+                    f.ty.clone()
+                };
+                lw.emit(format!("{LINE_MARK}{}", default.span.start));
+                let val = lw.expr_as(default, &ty);
+                let is_null = matches!(default.kind, ExprKind::Null);
+                if f.ref_kind == RefKind::Child && !is_null && !val.child_of_self && val.ty != Ty::Error {
+                    lw.error(
+                        "a `child` field can only hold an object created with `parent: self`",
+                        default.span,
+                    );
+                }
+                if !is_constant(default) {
+                    let name = if f.kind == FieldKind::Prop {
+                        format!("m_{}", f.name)
+                    } else {
+                        f.getter.clone()
+                    };
+                    lw.emit(format!("this->{name} = {};", val.code));
+                }
+            }
+        });
+        // Marks alone would only add noise.
+        if lines.iter().all(|l| l.starts_with(LINE_MARK)) {
+            Vec::new()
+        } else {
+            lines
+        }
+    }
+
+    /// Fields without a default or a zero value must be set by `init`.
+    fn check_initialized(&mut self, t: &TypeDecl) {
+        let Some(info) = self.sym.types.get(&t.name.text) else {
+            return;
+        };
+        let mut assigned = HashSet::new();
+        if let Some(body) = t.inits.first().and_then(|i| i.body.as_ref()) {
+            walk_block(body, &mut |node| {
+                if let Node::Assign(target) = node {
+                    match &target.kind {
+                        ExprKind::Ident(name, _) => {
+                            assigned.insert(name.clone());
+                        }
+                        ExprKind::Member { obj, name, .. } if matches!(obj.kind, ExprKind::SelfExpr) => {
+                            assigned.insert(name.text.clone());
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+        for f in info.fields.clone() {
+            if !f.in_tree && self.lw.needs_value(&f) && !assigned.contains(&f.name) {
+                let message = format!("`{}` has no default and `init` does not set it", f.name);
+                self.lw.error(message, f.def);
+            }
+        }
+    }
+
+    fn class_decl(&mut self, t: &TypeDecl) {
+        let Some(info) = self.sym.types.get(&t.name.text) else {
+            return;
+        };
+        self.enter(t);
+        let name = cpp_name(&t.name.text);
+        if !t.type_params.is_empty() {
+            self.decls.push(template_head(&t.type_params));
+        }
+        self.decls.push(format!(
+            "class {name} : public std::enable_shared_from_this<{}> {{",
+            qualified(t)
+        ));
+        self.decls.push("public:".into());
+        let params = self.init_params(t).join(", ");
+        self.decls.push(format!("explicit {name}({params});"));
+        if t.deinit.is_some() {
+            self.decls.push(format!("~{name}();"));
+        }
+        for f in &info.fields {
+            let decl = self.field_decl(f);
+            self.decls.push(decl);
+        }
+        for m in &t.methods {
+            let line = self.prototype(t, m);
+            self.decls.push(line);
+        }
+        self.decls.push("};".into());
+        self.decls.push(String::new());
+        self.leave();
+    }
+
+    fn init_body(&mut self, t: &TypeDecl) -> (Vec<String>, Vec<String>) {
+        let Some(init) = self.lw.inits_of(&t.name.text).first().cloned() else {
+            return (Vec::new(), Vec::new());
+        };
+        self.lw.ctx.in_init = true;
+        let result = match t.inits.first() {
+            Some(decl) => {
+                let empty = Block {
+                    stmts: Vec::new(),
+                    span: decl.span,
+                };
+                let body = decl.body.as_ref().unwrap_or(&empty);
+                self.function_body(&decl.params, &init.params, &Ty::Unit, false, body, decl.span)
+            }
+            None => (Vec::new(), self.init_params(t)),
+        };
+        self.lw.ctx.in_init = false;
+        result
+    }
+
+    fn class_bodies(&mut self, t: &TypeDecl) {
+        self.enter(t);
+        self.check_initialized(t);
+        let mut lines = self.field_defaults(t);
+        let (body, params) = self.init_body(t);
+        lines.extend(body);
+        let class = qualified(t);
+        let name = cpp_name(&t.name.text);
+        self.define(t, format!("{class}::{name}({}) {{", params.join(", ")), lines);
+        self.deinit(t);
+        self.leave();
+        self.methods(t);
+    }
+
+    fn deinit(&mut self, t: &TypeDecl) {
+        if let Some(block) = &t.deinit {
+            let (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
+            let name = cpp_name(&t.name.text);
+            self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
+        }
+    }
+
+    fn object_decl(&mut self, t: &TypeDecl) {
+        let Some(info) = self.sym.types.get(&t.name.text) else {
+            return;
+        };
+        self.enter(t);
+        let name = cpp_name(&t.name.text);
+        let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
+        let mut lines = vec![format!("class {name} : public {base} {{"), "Q_OBJECT".into()];
+        if attr(&t.attrs, "qml").is_some() {
+            lines.push("QML_ELEMENT".into());
+        }
+        let props: Vec<_> = info
+            .fields
+            .iter()
+            .filter(|f| f.kind == FieldKind::Prop)
+            .cloned()
+            .collect();
+        let mut moc_includes = BTreeSet::new();
+        for p in &props {
+            let ty = self.property_type(&p.ty);
+            if let Some(other) = p.ty.object().and_then(|o| self.sym.types.get(o)) {
+                if !other.is_extern && other.def.file != t.name.span.file {
+                    moc_includes.insert(stem(&self.sym.files[other.def.file].path));
+                }
+            }
+            lines.push(format!(
+                "Q_PROPERTY({ty} {} READ {} WRITE {} NOTIFY {})",
+                p.name,
+                p.getter,
+                p.setter.clone().unwrap_or_default(),
+                p.notify.clone().unwrap_or_default()
+            ));
+        }
+        lines.extend(moc_includes.iter().map(|s| format!("Q_MOC_INCLUDE(\"{s}.h\")")));
+        lines.push("public:".into());
+        let params = self.init_params(t).join(", ");
+        lines.push(format!("explicit {name}({params});"));
+        if t.deinit.is_some() {
+            lines.push(format!("~{name}() override;"));
+        }
+        let mut private = Vec::new();
+        for p in &props {
+            let ty = self.property_type(&p.ty);
+            let setter = p.setter.clone().unwrap_or_default();
+            let read = if matches!(p.ty, Ty::Weak(_)) { ".data()" } else { "" };
+            let out = if p.is_private { &mut private } else { &mut lines };
+            out.push(format!("{ty} {}() const {{ return m_{}{read}; }}", p.getter, p.name));
+            out.push(format!("void {setter}({ty} value);"));
+        }
+        let mut slots = Vec::new();
+        for m in &t.methods {
+            let line = self.prototype(t, m);
+            if m.is_slot {
+                slots.push(line);
+            } else if m.is_private {
+                private.push(line);
+            } else {
+                lines.push(line);
+            }
+        }
+        for f in info.fields.iter().filter(|f| f.kind != FieldKind::Prop) {
+            let decl = self.field_decl(f);
+            if f.is_private {
+                private.push(decl);
+            } else {
+                lines.push(decl);
+            }
+        }
+        if !slots.is_empty() {
+            lines.push("public Q_SLOTS:".into());
+            lines.extend(slots);
+        }
+        let mut signals: Vec<_> = info.signals.values().flatten().cloned().collect();
+        signals.sort_by_key(|s| s.def.start);
+        if !signals.is_empty() {
+            lines.push("Q_SIGNALS:".into());
+            for s in signals {
+                let params: Vec<String> = s
+                    .params
+                    .iter()
+                    .map(|p| format!("{} {}", self.lw.cpp(&p.ty), cpp_name(&p.name)))
+                    .collect();
+                lines.push(format!("void {}({});", cpp_name(&s.name), params.join(", ")));
+            }
+        }
+        lines.push("private:".into());
+        lines.extend(private);
+        for p in &props {
+            let decl = self.field_decl(p);
+            lines.push(decl);
+        }
+        lines.push("};".into());
+        lines.push(String::new());
+        self.decls.extend(lines);
+        self.leave();
+    }
+
+    fn property_type(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::Weak(n) => format!("{}*", self.lw.use_type(n)),
+            _ => self.lw.cpp(ty),
+        }
+    }
+
+    fn object_bodies(&mut self, t: &TypeDecl) {
+        let Some(info) = self.sym.types.get(&t.name.text) else {
+            return;
+        };
+        self.enter(t);
+        self.check_initialized(t);
+        self.check_abstract(t);
+        let name = cpp_name(&t.name.text);
+        let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
+
+        // Bindings first: methods must know which properties are bound.
+        let mut parts = TreeParts::default();
+        if let Some(tree) = &t.tree {
+            self.tree(tree, &t.name.text, &mut parts);
+        }
+        self.lw.bound = parts.bound.clone();
+
+        let mut lines = self.field_defaults(t);
+        lines.extend(parts.build);
+        let (init, params) = self.init_body(t);
+        lines.extend(init);
+        lines.extend(parts.bindings);
+        self.lw.ctx.ret = Some(Ty::Unit);
+        let (connections, _) = self.lw.capture(|lw| {
+            lw.push_scope();
+            for (h, child) in &parts.handlers {
+                lw.emit(format!("{LINE_MARK}{}", h.span.start));
+                let code = match child {
+                    Some((var, class)) => lw.child_handler(h, var, class),
+                    None => lw.handler(h),
+                };
+                if let Some(code) = code {
+                    lw.emit(format!("{code};"));
+                }
+            }
+            for h in &t.handlers {
+                lw.emit(format!("{LINE_MARK}{}", h.span.start));
+                if let Some(code) = lw.handler(h) {
+                    lw.emit(format!("{code};"));
+                }
+            }
+            lw.pop_scope();
+        });
+        self.lw.ctx.ret = None;
+        lines.extend(connections);
+
+        let inits = self.lw.inits_of(&t.name.text);
+        let parent = inits.first().and_then(|i| i.params.iter().position(|p| p.parent));
+        // The base class takes the parent even when the body ignores it. Its
+        // C++ name can differ: `parent` is also a method of QObject.
+        let mut base_args = String::new();
+        let mut params: Vec<String> = params
+            .into_iter()
+            .map(|p| p.trim_end_matches(" = nullptr").to_string())
+            .collect();
+        if let Some(p) = parent.and_then(|at| params.get_mut(at)) {
+            base_args = p.rsplit(' ').next().unwrap_or_default().to_string();
+            *p = p.trim_start_matches("[[maybe_unused]] ").to_string();
+        }
+        self.define(
+            t,
+            format!("{name}::{name}({}) : {base}({base_args}) {{", params.join(", ")),
+            lines,
+        );
+        self.deinit(t);
+        for p in info.fields.iter().filter(|f| f.kind == FieldKind::Prop) {
+            let ty = self.property_type(&p.ty);
+            let value = if matches!(p.ty, Ty::Weak(_)) {
+                format!("m_{}.data()", p.name)
+            } else {
+                format!("m_{}", p.name)
+            };
+            self.define(
+                t,
+                format!("void {name}::{}({ty} value) {{", p.setter.clone().unwrap_or_default()),
+                vec![
+                    format!("if (cute::same({value}, value)) return;"),
+                    format!("m_{} = std::move(value);", p.name),
+                    format!("Q_EMIT {}();", p.notify.clone().unwrap_or_default()),
+                ],
+            );
+        }
+        for m in &t.methods {
+            self.method_body(t, m);
+        }
+        self.leave();
+    }
+
+    /// An object must implement what its Qt base leaves pure virtual.
+    fn check_abstract(&mut self, t: &TypeDecl) {
+        let chain = self.sym.ancestors(&t.name.text);
+        let mut missing = BTreeSet::new();
+        for (i, ancestor) in chain.iter().enumerate() {
+            for m in ancestor.methods.values().flatten().filter(|m| m.is_pure) {
+                let implemented = chain[..i].iter().any(|d| {
+                    if d.implements.contains(&m.name) {
+                        return true;
+                    }
+                    let own = d.methods.get(&m.name);
+                    own.is_some_and(|ms| ms.iter().any(|o| !o.is_pure && o.params.len() == m.params.len()))
+                });
+                if !implemented {
+                    missing.insert(m.name.clone());
+                }
+            }
+        }
+        // Look only at the nearest Qt base: a subclass may already implement it.
+        let nearest = chain.iter().find(|a| a.is_extern);
+        if let Some(base) = nearest.filter(|b| !b.unmapped_pure.is_empty()) {
+            let message = format!(
+                "`{}` cannot be a base type: its `{}` has no Cute spelling, so it cannot be overridden",
+                base.name,
+                base.unmapped_pure.join("`, `")
+            );
+            self.lw.error(message, t.name.span);
+        }
+        if !missing.is_empty() {
+            let list: Vec<String> = missing.iter().map(|m| format!("`{m}`")).collect();
+            let message = format!("`{}` must override {}", t.name.text, list.join(", "));
+            self.lw.error(message, t.name.span);
+        }
+    }
+
+    // ----- trees -----
+
+    fn tree<'t>(&mut self, root: &'t TreeNode, object: &str, parts: &mut TreeParts<'t>) {
+        self.lw.push_scope();
+        let mut nodes: Vec<(&'t TreeNode, String)> = Vec::new();
+        let (build, _) = self.lw.capture(|lw| {
+            for child in &root.children {
+                build_child(lw, child, "this", object, &mut nodes, parts);
+            }
+        });
+        parts.build = build;
+        let root_node = (root, "this".to_string());
+        for (node, var) in std::iter::once(&root_node).chain(&nodes) {
+            let class = if var == "this" { object } else { &node.ty.text };
+            for (prop, value) in &node.bindings {
+                self.binding(node, var, class, prop, value, parts);
+            }
+            for h in &node.handlers {
+                let child = if var == "this" {
+                    None
+                } else {
+                    Some((var.clone(), class.to_string()))
+                };
+                parts.handlers.push((h, child));
+            }
+        }
+        self.lw.pop_scope();
+    }
+
+    fn binding(&mut self, node: &TreeNode, var: &str, class: &str, prop: &Name, value: &Expr, parts: &mut TreeParts) {
+        let Some(field) = self
+            .sym
+            .field_of(class, &prop.text)
+            .filter(|f| f.kind == FieldKind::Prop)
+        else {
+            let message = format!("`{class}` has no property `{}`", prop.text);
+            self.lw.error(message, prop.span);
+            return;
+        };
+        self.lw.refs.push((prop.span, field.def));
+        let Some(setter) = field.setter.clone() else {
+            let message = format!("property `{}` is read-only", prop.text);
+            self.lw.error(message, prop.span);
+            return;
+        };
+        self.lw.deps = Some(Vec::new());
+        let (mut lines, val) = self.lw.capture(|lw| lw.expr_as(value, &field.ty));
+        let deps = self.lw.deps.take().unwrap_or_default();
+        lines.push(format!("{var}->{setter}({});", val.code));
+        let mark = format!("{LINE_MARK}{}", value.span.start);
+        if deps.is_empty() {
+            // Nothing it reads can change: a plain assignment.
+            parts.bindings.push(mark);
+            parts.bindings.push("{".into());
+            parts.bindings.extend(lines);
+            parts.bindings.push("}".into());
+            return;
+        }
+        let path = match &node.name {
+            Some(name) => Some(format!("{}.{}", name.text, prop.text)),
+            None if var == "this" => Some(prop.text.clone()),
+            None => None,
+        };
+        if let Some(path) = path {
+            parts.bound.insert(path, prop.span);
+        }
+        parts.count += 1;
+        let name = format!("cute_eval{}", parts.count);
+        let is_field = var.starts_with("this->") || var == "this";
+        let captures = if is_field {
+            "this".to_string()
+        } else {
+            format!("this, {var}")
+        };
+        parts.bindings.push(mark);
+        parts.bindings.push(format!("const auto {name} = [{captures}]() {{"));
+        // `this` is captured even when only the child is touched.
+        if !lines.iter().any(|l| l.contains("this->")) {
+            parts.bindings.push("(void)this;".into());
+        }
+        parts.bindings.extend(lines);
+        parts.bindings.push("};".into());
+        for dep in deps {
+            parts.bindings.push(format!(
+                "QObject::connect({}, {}, this, {name});",
+                dep.sender, dep.signal
+            ));
+        }
+        parts.bindings.push(format!("{name}();"));
+    }
+}
+
+#[derive(Default)]
+struct TreeParts<'t> {
+    build: Vec<String>,
+    bindings: Vec<String>,
+    handlers: Vec<(&'t Handler, Option<(String, String)>)>,
+    bound: HashMap<String, Span>,
+    count: usize,
+}
+
+/// Creates one tree object, its children, and attaches it to its container.
+fn build_child<'t>(
+    lw: &mut Lowerer,
+    node: &'t TreeNode,
+    container: &str,
+    container_class: &str,
+    nodes: &mut Vec<(&'t TreeNode, String)>,
+    parts: &mut TreeParts<'t>,
+) {
+    let class = node.ty.text.clone();
+    let sym = lw.sym;
+    let Some(info) = sym.types.get(&class).filter(|t| t.kind == TypeKind::Object) else {
+        lw.error(format!("unknown object type `{class}`"), node.ty.span);
+        return;
+    };
+    lw.refs.push((node.ty.span, info.def));
+    let object = Ty::Object(class.clone());
+    // The most specific `@tree_child` method of the container wins.
+    let attach = sym
+        .ancestors(container_class)
+        .iter()
+        .flat_map(|t| t.methods.values().flatten())
+        .filter(|m| m.tree_child && m.params.iter().skip(1).all(|p| p.optional))
+        .filter_map(|m| {
+            let target = m.params.first()?.ty.object()?.to_string();
+            Some((sym.upcast_distance(&class, &target)?, m.name.clone()))
+        })
+        .min();
+    let inits = if info.is_abstract {
+        Vec::new()
+    } else {
+        lw.inits_of(&class)
+    };
+    let accepts_parent = |parent: Option<&str>| {
+        inits.iter().any(|i| {
+            i.params.iter().all(|p| p.optional || p.parent && parent.is_some())
+                && parent.is_none_or(|c| {
+                    let ty = i
+                        .params
+                        .iter()
+                        .find(|p| p.parent)
+                        .and_then(|p| p.ty.object().map(str::to_string));
+                    ty.is_some_and(|t| sym.upcast_distance(c, &t).is_some())
+                        && i.params.iter().take_while(|p| !p.parent).count() == 0
+                })
+        })
+    };
+    let argument = match &attach {
+        Some(_) if accepts_parent(None) => String::new(),
+        None if accepts_parent(Some(container_class)) => container.to_string(),
+        _ => {
+            lw.error(
+                format!("`{class}` cannot be placed inside `{container_class}`"),
+                node.ty.span,
+            );
+            return;
+        }
+    };
+    lw.emit(format!("{LINE_MARK}{}", node.ty.span.start));
+    let cpp = lw.use_type(&class);
+    let var = match &node.name {
+        Some(name) => {
+            let var = format!("this->{}", cpp_name(&name.text));
+            lw.emit(format!("{var} = new {cpp}({argument});"));
+            var
+        }
+        None => {
+            parts.count += 1;
+            let var = format!("cute_node{}", parts.count);
+            lw.emit(format!("auto *{var} = new {cpp}({argument});"));
+            var
+        }
+    };
+    debug_assert!(object.object().is_some());
+    nodes.push((node, var.clone()));
+    for child in &node.children {
+        build_child(lw, child, &var, &class, nodes, parts);
+    }
+    if let Some((_, method)) = attach {
+        lw.emit(format!("{container}->{method}({var});"));
+    } else if node.name.is_none() && node.children.is_empty() && node.bindings.is_empty() && node.handlers.is_empty() {
+        lw.emit(format!("(void){var};"));
+    }
+}
+
+fn qualified(t: &TypeDecl) -> String {
+    let name = cpp_name(&t.name.text);
+    if t.type_params.is_empty() {
+        name
+    } else {
+        let params: Vec<&str> = t.type_params.iter().map(|p| p.text.as_str()).collect();
+        format!("{name}<{}>", params.join(", "))
+    }
+}
+
+/// Whether an override may spell `base` as `own`: integer widths and
+/// nullability of pointers are not part of the C++ signature's meaning.
+fn same_shape(base: &Ty, own: &Ty) -> bool {
+    let strip = |t: &Ty| match t {
+        Ty::Optional(t) if t.is_pointer() => (**t).clone(),
+        t => t.clone(),
+    };
+    let (base, own) = (strip(base), strip(own));
+    base == own || base.is_int() && own.is_int() || base.is_float() && own.is_float()
+}

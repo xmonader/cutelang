@@ -1,0 +1,82 @@
+// Built-in types, hand-written. Loaded before every generated file; a method
+// here replaces all generated overloads of the same name. `@call` names a C++
+// function that receives the value as its first argument.
+
+@cpp(name: "QString") @eq
+extern struct String {
+    @const fn length() -> Int
+    @const fn size() -> Int
+    @call("cute::to_int") @const fn toInt() -> Int?
+    @call("cute::to_float") @const fn toFloat() -> Float?
+    @call("cute::count_text") @const fn count(text: String) -> Int
+}
+
+extern struct List<T> {
+    @const fn size() -> Int
+    @const fn length() -> Int
+    @const fn count() -> Int
+    @const fn isEmpty() -> Bool
+    @const fn contains(value: T) -> Bool
+    @const fn indexOf(value: T, from: Int = 0) -> Int
+    @const fn lastIndexOf(value: T) -> Int
+    @const fn startsWith(value: T) -> Bool
+    @const fn endsWith(value: T) -> Bool
+    @const fn mid(pos: Int, len: Int = -1) -> [T]
+    @call("cute::at") @const fn at(index: Int) -> T
+    @call("cute::first") @const fn first() -> T?
+    @call("cute::last") @const fn last() -> T?
+    @call("cute::reversed") @const fn reversed() -> [T]
+    fn append(value: T)
+    fn append(values: [T])
+    fn prepend(value: T)
+    @call("cute::insert") fn insert(index: Int, value: T)
+    fn removeAll(value: T) -> Int
+    fn removeOne(value: T) -> Bool
+    @call("cute::remove_at") fn removeAt(index: Int)
+    @call("cute::take_at") fn takeAt(index: Int) -> T
+    @call("cute::take_first") fn takeFirst() -> T?
+    @call("cute::take_last") fn takeLast() -> T?
+    @call("cute::swap_at") fn swapItemsAt(i: Int, j: Int)
+    fn clear()
+    fn reserve(size: Int)
+}
+
+extern struct Set<T> {
+    @const fn size() -> Int
+    @const fn count() -> Int
+    @const fn isEmpty() -> Bool
+    @const fn contains(value: T) -> Bool
+    @const fn values() -> [T]
+    @call("cute::insert") fn insert(value: T)
+    fn remove(value: T) -> Bool
+    fn unite(other: Set<T>)
+    fn intersect(other: Set<T>)
+    fn subtract(other: Set<T>)
+    fn clear()
+}
+
+extern struct Map<K, V> {
+    @const fn size() -> Int
+    @const fn count() -> Int
+    @const fn isEmpty() -> Bool
+    @const fn contains(key: K) -> Bool
+    @const fn value(key: K, default: V) -> V
+    @const fn keys() -> [K]
+    @const fn values() -> [V]
+    @call("cute::insert") fn insert(key: K, value: V)
+    fn remove(key: K) -> Bool
+    fn clear()
+}
+
+extern struct Range {
+    @const fn contains(value: Int) -> Bool
+    @const fn size() -> Int
+}
+
+extern struct Flags {
+}
+
+@cpp(name: "QMetaObject::Connection")
+extern struct Connection {
+    @call("cute::disconnect") @const fn disconnect() -> Bool
+}

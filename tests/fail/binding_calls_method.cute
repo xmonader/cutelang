@@ -1,0 +1,16 @@
+object Src: QObject {
+    fn n() -> Int { 1 }
+}
+
+object Dst: QObject {
+    prop v: Int = 0
+
+    tree {
+        v: src.n()   // error: a binding cannot call `n`
+        Src as src {}
+    }
+}
+
+fn main() {
+    let d = Dst()
+}

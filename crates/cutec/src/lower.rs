@@ -1,0 +1,3929 @@
+//! Checks and lowers function bodies in one pass. Every expression yields a
+//! `Val`: its Cute type and the C++ expression that computes it. Constructs
+//! that need statements (`match`, `?`, `await`, blocks as values) append them
+//! to the current buffer first, so `return` and `co_await` never end up inside
+//! a helper lambda.
+
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+use crate::ast::*;
+use crate::diag::Diagnostic;
+use crate::symbols::*;
+use crate::types::{Ty, SIZED_INTS};
+
+/// Prefix of buffer lines that carry a source offset instead of C++.
+pub const LINE_MARK: char = '\u{1}';
+
+#[derive(Clone, Debug)]
+pub struct Val {
+    pub code: String,
+    pub ty: Ty,
+    /// Safe to follow with `.` or an operator without parentheses.
+    pub atom: bool,
+    /// Names storage that lives on; reading an owned lvalue only borrows it.
+    pub lvalue: bool,
+    /// An object known to have `self` as its Qt parent.
+    pub child_of_self: bool,
+}
+
+impl Val {
+    pub fn new(code: impl Into<String>, ty: Ty) -> Val {
+        Val {
+            code: code.into(),
+            ty,
+            atom: true,
+            lvalue: false,
+            child_of_self: false,
+        }
+    }
+
+    fn compound(code: impl Into<String>, ty: Ty) -> Val {
+        Val {
+            atom: false,
+            ..Val::new(code, ty)
+        }
+    }
+
+    fn place(code: impl Into<String>, ty: Ty) -> Val {
+        Val {
+            lvalue: true,
+            ..Val::new(code, ty)
+        }
+    }
+
+    fn error() -> Val {
+        Val::new("0", Ty::Error)
+    }
+
+    /// Code usable as an operand.
+    pub fn op(&self) -> String {
+        if self.atom {
+            self.code.clone()
+        } else {
+            format!("({})", self.code)
+        }
+    }
+
+    /// `.` or `->`, depending on the representation.
+    fn dot(&self) -> String {
+        let arrow = self.ty.is_pointer() || matches!(self.ty, Ty::Owned(_));
+        format!("{}{}", self.op(), if arrow { "->" } else { "." })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Var {
+    name: String,
+    cname: String,
+    ty: Ty,
+    mutable: bool,
+    /// Buffer index of the declaration, to mark it when it is never read.
+    decl: Option<usize>,
+    used: bool,
+    moved: bool,
+    child_of_self: bool,
+    def: Span,
+}
+
+#[derive(Clone, Debug)]
+struct Frame {
+    /// `Some` for closures that outlive the statement; lists the C++ names of
+    /// objects they may capture.
+    allowed: Option<Vec<String>>,
+    captures: Vec<(String, String)>,
+    uses_this: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Scope {
+    vars: Vec<Var>,
+    closure: Option<Frame>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Sink {
+    Discard,
+    Return,
+    Slot(usize),
+}
+
+struct Slot {
+    name: String,
+    ty: Option<Ty>,
+}
+
+/// A property read by a binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dep {
+    pub sender: String,
+    pub signal: String,
+}
+
+#[derive(Clone, Default)]
+pub struct Ctx {
+    pub self_ty: Option<String>,
+    pub type_params: Vec<String>,
+    /// `None` while the return type of a closure is still being inferred.
+    pub ret: Option<Ty>,
+    pub is_async: bool,
+    pub in_handler: bool,
+    pub in_closure: bool,
+    pub in_init: bool,
+    /// One entry per enclosing loop: whether it contains a `break`.
+    loops: Vec<bool>,
+}
+
+/// Fills type arguments into a member's type.
+type TypeMap = Box<dyn Fn(&Ty) -> Ty>;
+
+/// Where an assignment goes.
+enum Target {
+    Place { code: String, ty: Ty, after: Vec<String> },
+    Prop { recv: String, field: Rc<Field> },
+}
+
+pub struct Lowerer<'a> {
+    pub sym: &'a Symbols,
+    pub errors: Vec<Diagnostic>,
+    /// Use site to definition site, for the language server.
+    pub refs: Vec<(Span, Span)>,
+    pub buf: Vec<String>,
+    pub ctx: Ctx,
+    pub headers: BTreeSet<String>,
+    pub uses_async: bool,
+    checked: bool,
+    scopes: Vec<Scope>,
+    slots: Vec<Slot>,
+    counter: usize,
+    /// Calls lowered so far that may change something or be observed.
+    effects: usize,
+    /// Set while lowering a tree binding.
+    pub deps: Option<Vec<Dep>>,
+    /// Bound properties of the current object and where they are bound.
+    pub bound: HashMap<String, Span>,
+}
+
+fn has_zero(ty: &Ty) -> bool {
+    match ty {
+        Ty::Object(_) | Ty::Class(..) | Ty::Enum(_) | Ty::Struct(_) | Ty::Param(_) | Ty::Result(..) => false,
+        Ty::Owned(t) => matches!(**t, Ty::Optional(_)),
+        _ => true,
+    }
+}
+
+pub fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\{:03o}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn qstring(s: &str) -> String {
+    if s.is_empty() {
+        "QString()".into()
+    } else {
+        format!("QStringLiteral({})", quote(s))
+    }
+}
+
+impl<'a> Lowerer<'a> {
+    pub fn new(sym: &'a Symbols, checked: bool) -> Lowerer<'a> {
+        Lowerer {
+            sym,
+            errors: Vec::new(),
+            refs: Vec::new(),
+            buf: Vec::new(),
+            ctx: Ctx::default(),
+            headers: BTreeSet::new(),
+            uses_async: false,
+            checked,
+            scopes: Vec::new(),
+            slots: Vec::new(),
+            counter: 0,
+            effects: 0,
+            deps: None,
+            bound: HashMap::new(),
+        }
+    }
+
+    pub fn error(&mut self, message: impl Into<String>, span: Span) {
+        let diag = Diagnostic::new(message, span);
+        let repeated = self
+            .errors
+            .iter()
+            .any(|d| d.span == diag.span && d.message == diag.message);
+        if !repeated {
+            self.errors.push(diag);
+        }
+    }
+
+    fn fail(&mut self, message: impl Into<String>, span: Span) -> Val {
+        self.error(message, span);
+        Val::error()
+    }
+
+    pub fn emit(&mut self, line: impl Into<String>) {
+        self.buf.push(line.into());
+    }
+
+    fn fresh(&mut self) -> String {
+        self.counter += 1;
+        format!("cute_t{}", self.counter)
+    }
+
+    /// Runs `f` with an empty buffer and returns what it emitted.
+    pub fn capture<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (Vec<String>, R) {
+        let outer = std::mem::take(&mut self.buf);
+        let result = f(self);
+        (std::mem::replace(&mut self.buf, outer), result)
+    }
+
+    /// Type of an expression, without keeping any effect of lowering it.
+    fn probe(&mut self, expr: &Expr) -> Ty {
+        let (errors, refs, deps) = (self.errors.len(), self.refs.len(), self.deps.clone());
+        let (_, val) = self.capture(|s| s.expr(expr, None));
+        self.errors.truncate(errors);
+        self.refs.truncate(refs);
+        self.deps = deps;
+        val.ty
+    }
+
+    // ----- C++ names -----
+
+    pub fn use_type(&mut self, name: &str) -> String {
+        match self.sym.types.get(name) {
+            Some(t) => {
+                if let Some(h) = &t.header {
+                    self.headers.insert(h.clone());
+                }
+                t.cpp_name.clone()
+            }
+            None => name.to_string(),
+        }
+    }
+
+    fn use_enum(&mut self, name: &str) -> String {
+        if let Some(h) = self.sym.enums.get(name).and_then(|e| e.header.clone()) {
+            self.headers.insert(h);
+        }
+        if name.contains('.') {
+            name.replace('.', "::")
+        } else {
+            cpp_name(name)
+        }
+    }
+
+    pub fn cpp(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::Error | Ty::Never | Ty::Null | Ty::EmptyList | Ty::EmptyMap => "int".into(),
+            Ty::Unit => "void".into(),
+            Ty::Int => "qint64".into(),
+            Ty::IntN(n) => SIZED_INTS
+                .iter()
+                .find(|(name, _)| name == n)
+                .map_or("int", |(_, c)| c)
+                .into(),
+            Ty::Float => "double".into(),
+            Ty::Float32 => "float".into(),
+            Ty::Bool => "bool".into(),
+            Ty::String => "QString".into(),
+            Ty::List(t) => format!("QList<{}>", self.cpp(t)),
+            Ty::Set(t) => format!("QSet<{}>", self.cpp(t)),
+            Ty::Map(k, v) => format!("QHash<{}, {}>", self.cpp(k), self.cpp(v)),
+            Ty::Range => "cute::IntRange".into(),
+            Ty::Optional(t) if t.is_pointer() => self.cpp(t),
+            Ty::Optional(t) => format!("std::optional<{}>", self.cpp(t)),
+            Ty::Result(t, e) => format!("cute::Result<{}, {}>", self.cpp_arg(t), self.cpp_arg(e)),
+            Ty::Struct(n) => self.use_type(n),
+            Ty::Class(n, args) if args.is_empty() => format!("std::shared_ptr<{}>", self.use_type(n)),
+            Ty::Class(n, args) => format!("std::shared_ptr<{}>", self.cpp_class(n, args)),
+            Ty::Enum(n) | Ty::QtEnum(n) => self.use_enum(n),
+            Ty::Flags(n) => {
+                let flags = self.sym.enums.get(n).and_then(|e| e.flags.clone());
+                self.use_enum(n);
+                flags.unwrap_or_default().replace('.', "::")
+            }
+            Ty::Object(n) => format!("{}*", self.use_type(n)),
+            Ty::Owned(t) => {
+                let name = t.object().unwrap_or_default().to_string();
+                format!("cute::Owned<{}>", self.use_type(&name))
+            }
+            Ty::Weak(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::Param(n) => n.clone(),
+            Ty::Fn(..) => "auto".into(),
+            Ty::Task(t) => format!("QCoro::Task<{}>", self.cpp(t)),
+        }
+    }
+
+    fn cpp_class(&mut self, name: &str, args: &[Ty]) -> String {
+        let args: Vec<String> = args.iter().map(|t| self.cpp(t)).collect();
+        let name = self.use_type(name);
+        if args.is_empty() {
+            name
+        } else {
+            format!("{name}<{}>", args.join(", "))
+        }
+    }
+
+    /// As a template argument, where `void` is not allowed.
+    fn cpp_arg(&mut self, ty: &Ty) -> String {
+        if *ty == Ty::Unit {
+            "std::monostate".into()
+        } else {
+            self.cpp(ty)
+        }
+    }
+
+    /// Type of a local or parameter; `--checked` guards borrowed objects.
+    pub fn cpp_local(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::Object(n) if self.checked && self.sym.is_qobject(n) => {
+                format!("cute::Checked<{}>", self.use_type(n))
+            }
+            _ => self.cpp(ty),
+        }
+    }
+
+    // ----- scopes -----
+
+    pub fn push_scope(&mut self) {
+        self.scopes.push(Scope::default());
+    }
+
+    pub fn pop_scope(&mut self) {
+        let Some(scope) = self.scopes.pop() else { return };
+        for var in scope.vars.iter().filter(|v| !v.used) {
+            if let Some(line) = var.decl.and_then(|i| self.buf.get_mut(i)) {
+                line.insert_str(0, "[[maybe_unused]] ");
+            }
+        }
+    }
+
+    /// C++ name for a new local that hides nothing its initialiser may use.
+    fn local_name(&self, name: &str) -> String {
+        let base = cpp_name(name);
+        let taken = |candidate: &str| {
+            self.scopes.iter().flat_map(|s| &s.vars).any(|v| v.cname == candidate)
+                || self.sym.functions.contains_key(candidate)
+                || self.sym.types.contains_key(candidate)
+                || self.sym.enums.contains_key(candidate)
+                || self.ctx.self_ty.as_ref().is_some_and(|t| {
+                    self.sym.field_of(t, candidate).is_some()
+                        || !self.sym.methods_of(t, candidate).is_empty()
+                        || !self.sym.signals_of(t, candidate).is_empty()
+                })
+        };
+        let mut candidate = base.clone();
+        let mut n = 2;
+        while taken(&candidate) {
+            candidate = format!("{base}_{n}");
+            n += 1;
+        }
+        candidate
+    }
+
+    pub fn declare(&mut self, name: &Name, ty: Ty, mutable: bool) -> String {
+        let cname = self.local_name(&name.text);
+        let repeated = self
+            .scopes
+            .last()
+            .is_some_and(|s| s.vars.iter().any(|v| v.name == name.text && name.text != "_"));
+        if repeated {
+            self.error(format!("`{}` is already declared in this scope", name.text), name.span);
+        }
+        if self.scopes.is_empty() {
+            self.push_scope();
+        }
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.vars.push(Var {
+                name: name.text.clone(),
+                cname: cname.clone(),
+                ty,
+                mutable,
+                decl: None,
+                used: false,
+                moved: false,
+                child_of_self: false,
+                def: name.span,
+            });
+        }
+        cname
+    }
+
+    /// Records that the last declared variable is introduced by the next line.
+    fn declared_here(&mut self) {
+        let at = self.buf.len();
+        if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
+            var.decl = Some(at);
+        }
+    }
+
+    /// Declares function parameters; `finish_params` turns them into C++.
+    pub fn declare_params(&mut self, params: &[Param], infos: &[ParamInfo]) {
+        for (p, info) in params.iter().zip(infos) {
+            self.declare(&p.name, info.ty.clone(), false);
+        }
+    }
+
+    /// Pops the parameter scope and renders the parameter list.
+    pub fn finish_params(&mut self) -> Vec<String> {
+        let vars = self.scopes.pop().map(|s| s.vars).unwrap_or_default();
+        vars.iter()
+            .map(|v| {
+                let unused = if v.used { "" } else { "[[maybe_unused]] " };
+                format!("{unused}{} {}", self.cpp_local(&v.ty), v.cname)
+            })
+            .collect()
+    }
+
+    fn lookup(&mut self, name: &str, span: Span) -> Option<Val> {
+        let (depth, index) = (0..self.scopes.len()).rev().find_map(|d| {
+            let i = self.scopes[d].vars.iter().rposition(|v| v.name == name)?;
+            Some((d, i))
+        })?;
+        let var = &mut self.scopes[depth].vars[index];
+        var.used = true;
+        let var = var.clone();
+        self.refs.push((span, var.def));
+        if var.moved {
+            self.error(format!("`{name}` was moved and can no longer be used"), span);
+        }
+        let mut ty = var.ty.clone();
+        for d in depth + 1..self.scopes.len() {
+            let Some(frame) = &self.scopes[d].closure else { continue };
+            let Some(allowed) = &frame.allowed else { continue };
+            if var.mutable {
+                self.error(
+                    format!("closure captures `{name}`, which is a `var`; copy it into a `let` first"),
+                    span,
+                );
+                return Some(Val::error());
+            }
+            if ty.holds_object() && !allowed.contains(&var.cname) {
+                self.error(
+                    format!("closure captures borrowed `{name}`, which is neither the sender nor the context"),
+                    span,
+                );
+                return Some(Val::error());
+            }
+            let init = if let Ty::Owned(inner) = &ty {
+                let init = format!("{} = {}.get()", var.cname, var.cname);
+                ty = (**inner).clone();
+                init
+            } else {
+                var.cname.clone()
+            };
+            if let Some(frame) = &mut self.scopes[d].closure {
+                if !frame.captures.iter().any(|(n, _)| *n == var.cname) {
+                    frame.captures.push((var.cname.clone(), init));
+                }
+            }
+        }
+        let mut val = Val::place(var.cname.clone(), ty);
+        val.child_of_self = var.child_of_self;
+        Some(self.read(val))
+    }
+
+    fn var_mut(&mut self, name: &str) -> Option<&mut Var> {
+        self.scopes
+            .iter_mut()
+            .rev()
+            .find_map(|s| s.vars.iter_mut().rev().find(|v| v.name == name))
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.scopes.iter().any(|s| s.vars.iter().any(|v| v.name == name))
+    }
+
+    /// Weak references read as nullable borrows.
+    fn read(&mut self, val: Val) -> Val {
+        match &val.ty {
+            Ty::Weak(n) => Val {
+                ty: Ty::Object(n.clone()).optional(),
+                code: format!("{}.data()", val.op()),
+                lvalue: false,
+                ..val
+            },
+            _ => val,
+        }
+    }
+
+    pub fn this(&mut self) -> &'static str {
+        for scope in &mut self.scopes {
+            if let Some(frame) = &mut scope.closure {
+                frame.uses_this = true;
+            }
+        }
+        "this"
+    }
+
+    // ----- conversions -----
+
+    fn implicit_init(&self, from: &Ty, to: &str) -> Option<(u32, Ty)> {
+        let info = self.sym.types.get(to).filter(|t| t.is_extern)?;
+        info.inits
+            .iter()
+            .filter(|i| i.implicit && !i.params.is_empty() && i.params[1..].iter().all(|p| p.optional))
+            .filter_map(|i| {
+                let param = &i.params[0].ty;
+                if matches!(param, Ty::Struct(n) if n == to) {
+                    return None;
+                }
+                Some((self.cost(from, param, false)?, param.clone()))
+            })
+            .min_by_key(|(cost, _)| *cost)
+    }
+
+    /// How far `from` is from `to`; `None` when there is no conversion.
+    fn cost(&self, from: &Ty, to: &Ty, implicit: bool) -> Option<u32> {
+        if from == to {
+            return Some(0);
+        }
+        let plain = |ok: bool, cost: u32| if ok { Some(cost) } else { None };
+        match (from, to) {
+            (Ty::Error | Ty::Never, _) | (_, Ty::Error) => Some(0),
+            (Ty::Null, Ty::Optional(_) | Ty::Weak(_)) => Some(0),
+            (Ty::Null, Ty::Owned(t)) => plain(matches!(**t, Ty::Optional(_)), 0),
+            (Ty::EmptyList, Ty::List(_) | Ty::Set(_)) | (Ty::EmptyMap, Ty::Map(..)) => Some(0),
+            (Ty::Int, Ty::IntN("Int32")) | (Ty::IntN(_), Ty::Int) => Some(1),
+            (Ty::Int | Ty::IntN(_), Ty::IntN(_)) => Some(2),
+            (a, Ty::Float | Ty::Float32) if a.is_float() => Some(1),
+            (a, Ty::Float) if a.is_int() => Some(3),
+            (a, Ty::Float32) if a.is_int() => Some(4),
+            (Ty::QtEnum(a), Ty::Flags(b)) => plain(a == b, 1),
+            (Ty::QtEnum(_), Ty::Int) => Some(3),
+            (Ty::QtEnum(_), Ty::IntN(_)) => Some(3),
+            (Ty::Object(a), Ty::Object(b)) => self.sym.upcast_distance(a, b),
+            (Ty::Owned(a), Ty::Owned(b)) => self.cost(a, b, false),
+            (Ty::Owned(a), Ty::Object(_) | Ty::Optional(_) | Ty::Weak(_)) => self.cost(a, to, false).map(|c| c + 1),
+            (Ty::Object(_), Ty::Weak(b)) => self.cost(from, &Ty::Object(b.clone()), false).map(|c| c + 1),
+            (Ty::Optional(a), Ty::Weak(b)) => self.cost(a, &Ty::Object(b.clone()), false).map(|c| c + 1),
+            (Ty::Optional(a), Ty::Optional(b)) if a.is_pointer() => self.cost(a, b, false),
+            (_, Ty::Optional(b)) if !matches!(from, Ty::Optional(_)) => self.cost(from, b, implicit).map(|c| c + 1),
+            (Ty::Struct(a), Ty::Struct(b)) if self.sym.upcast_distance(a, b).is_some() => {
+                self.sym.upcast_distance(a, b)
+            }
+            // A picture is a value, but painting on it needs its address.
+            (Ty::Struct(a), Ty::Object(b)) if implicit => self.sym.upcast_distance(a, b).map(|c| c + 2),
+            (_, Ty::Struct(n)) if implicit => self.implicit_init(from, n).map(|(c, _)| c + 6),
+            _ => None,
+        }
+    }
+
+    /// Converts `val` to `to`, reporting a mismatch at `span`.
+    pub fn coerce(&mut self, val: Val, to: &Ty, span: Span) -> Val {
+        if val.ty == *to {
+            if matches!(to, Ty::Owned(_)) && val.lvalue {
+                return self.move_out(val, to.clone());
+            }
+            return val;
+        }
+        if self.cost(&val.ty, to, true).is_none() {
+            let found = val.ty.clone();
+            return self.fail(format!("expected `{to}`, found `{found}`"), span);
+        }
+        if matches!(val.ty, Ty::Error | Ty::Never) || *to == Ty::Error {
+            return Val { ty: to.clone(), ..val };
+        }
+        let child_of_self = val.child_of_self;
+        let cpp_to = self.cpp(to);
+        let mut out = match (&val.ty, to) {
+            (Ty::Null, t) if t.non_null().is_some_and(|t| !t.is_pointer()) && matches!(t, Ty::Optional(_)) => {
+                Val::new(format!("{cpp_to}()"), t.clone())
+            }
+            (Ty::Null, t) => Val::new("nullptr", t.clone()),
+            (Ty::EmptyList | Ty::EmptyMap, t) => Val::new(format!("{cpp_to}()"), t.clone()),
+            (a, b) if (a.is_int() || a.is_float()) && (b.is_int() || b.is_float()) => {
+                let narrows = matches!(b, Ty::IntN(_));
+                let cast = if self.checked && narrows {
+                    "cute::narrow"
+                } else {
+                    "static_cast"
+                };
+                Val::new(format!("{cast}<{cpp_to}>({})", val.code), to.clone())
+            }
+            (Ty::QtEnum(_), Ty::Flags(_)) => Val::new(format!("{cpp_to}({})", val.code), to.clone()),
+            (Ty::QtEnum(_), _) if to.is_int() => Val::new(format!("static_cast<{cpp_to}>({})", val.code), to.clone()),
+            (Ty::Owned(_), Ty::Owned(_)) if val.lvalue => self.move_out(val, to.clone()),
+            (Ty::Owned(_), Ty::Owned(_)) => Val { ty: to.clone(), ..val },
+            (Ty::Owned(_), _) => Val::new(format!("{}.get()", val.op()), to.clone()),
+            (Ty::Optional(_), Ty::Optional(_)) => Val { ty: to.clone(), ..val },
+            (from, Ty::Optional(inner)) if !inner.is_pointer() => {
+                let _ = from;
+                let converted = self.coerce(val, inner, span);
+                Val::new(format!("{cpp_to}({})", converted.code), to.clone())
+            }
+            (Ty::Struct(a), Ty::Struct(b)) if self.sym.upcast_distance(a, b).is_some() => Val { ty: to.clone(), ..val },
+            (Ty::Struct(_), t) if t.object().is_some() => {
+                if !val.lvalue {
+                    return self.fail("store this value in a variable first; its address is needed", span);
+                }
+                Val::new(format!("&{}", val.op()), to.clone())
+            }
+            (_, Ty::Struct(n)) => {
+                let param = self.implicit_init(&val.ty, n).map(|(_, p)| p).unwrap_or(Ty::Error);
+                let converted = self.coerce(val, &param, span);
+                Val::new(format!("{cpp_to}({})", converted.code), to.clone())
+            }
+            _ => Val { ty: to.clone(), ..val },
+        };
+        out.child_of_self = child_of_self;
+        out
+    }
+
+    fn move_out(&mut self, val: Val, ty: Ty) -> Val {
+        if let Some(var) = self
+            .scopes
+            .iter_mut()
+            .rev()
+            .find_map(|s| s.vars.iter_mut().rev().find(|v| v.cname == val.code))
+        {
+            var.moved = true;
+        }
+        Val::new(format!("std::move({})", val.code), ty)
+    }
+
+    fn widen(&mut self, val: Val) -> Val {
+        let wide = val.ty.widened();
+        if wide == val.ty {
+            val
+        } else {
+            let cpp = self.cpp(&wide);
+            Val::new(format!("{cpp}({})", val.code), wide)
+        }
+    }
+
+    // ----- statements -----
+
+    /// Lowers a whole function body and returns its lines.
+    pub fn body(&mut self, block: &Block, end: Span) -> Vec<String> {
+        let errors = self.errors.len();
+        let ret = self.ctx.ret.clone().unwrap_or(Ty::Unit);
+        let sink = if ret == Ty::Unit { Sink::Discard } else { Sink::Return };
+        let (mut lines, diverges) = self.capture(|s| s.block(block, sink));
+        if !diverges && ret != Ty::Unit && self.errors.len() == errors {
+            self.error(format!("not every path returns a `{ret}`"), end);
+        }
+        if self.ctx.is_async {
+            self.uses_async = true;
+            if !diverges {
+                lines.push("co_return;".into());
+            }
+        }
+        lines
+    }
+
+    /// Returns true when control never reaches the end of the block.
+    pub fn block(&mut self, block: &Block, sink: Sink) -> bool {
+        self.push_scope();
+        let mut diverges = false;
+        for (i, stmt) in block.stmts.iter().enumerate() {
+            let last = i + 1 == block.stmts.len();
+            self.emit(format!("{LINE_MARK}{}", stmt.span.start));
+            diverges |= match &stmt.kind {
+                StmtKind::Expr(e) if last => self.into(e, sink),
+                StmtKind::Expr(e) => self.into(e, Sink::Discard),
+                _ => self.stmt(stmt),
+            };
+        }
+        let ends_with_value = matches!(block.stmts.last().map(|s| &s.kind), Some(StmtKind::Expr(_)));
+        if !ends_with_value && !diverges {
+            self.finish_without_value(sink, block.span);
+        }
+        self.pop_scope();
+        diverges
+    }
+
+    fn finish_without_value(&mut self, sink: Sink, span: Span) {
+        let end = Span {
+            start: span.end.saturating_sub(1),
+            ..span
+        };
+        match sink {
+            Sink::Discard => {}
+            Sink::Return => match self.ctx.ret.clone() {
+                None => self.ctx.ret = Some(Ty::Unit),
+                Some(Ty::Unit) => {}
+                // `body` reports the missing return with the function's type.
+                Some(_) => {}
+            },
+            Sink::Slot(i) => match self.slots[i].ty.clone() {
+                None => self.slots[i].ty = Some(Ty::Unit),
+                Some(Ty::Unit) => {}
+                Some(ty) => self.error(format!("this block must end with a `{ty}`"), end),
+            },
+        }
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) -> bool {
+        match &stmt.kind {
+            StmtKind::Expr(e) => return self.into(e, Sink::Discard),
+            StmtKind::Let {
+                mutable,
+                name,
+                ty,
+                init,
+            } => return self.let_stmt(*mutable, name, ty.as_ref(), init),
+            StmtKind::Assign { target, op, value } => return self.assign(target, op, value),
+            StmtKind::Return(value) => return self.return_stmt(value.as_ref(), stmt.span),
+            StmtKind::Break | StmtKind::Continue => {
+                let is_break = matches!(stmt.kind, StmtKind::Break);
+                let word = if is_break { "break" } else { "continue" };
+                match self.ctx.loops.last_mut() {
+                    Some(broken) => *broken |= is_break,
+                    None => self.error(format!("`{word}` outside a loop"), stmt.span),
+                }
+                self.emit(format!("{word};"));
+                return true;
+            }
+            StmtKind::For { var, iter, body } => self.for_stmt(var, iter, body),
+            StmtKind::While { cond, body } => return self.while_stmt(cond, body),
+            StmtKind::On(h) => {
+                if let Some(code) = self.handler(h) {
+                    self.emit(format!("{code};"));
+                }
+            }
+        }
+        false
+    }
+
+    fn let_stmt(&mut self, mutable: bool, name: &Name, ty: Option<&TypeRef>, init: &Expr) -> bool {
+        let declared = ty.map(|t| match self.sym.resolve(t, &self.ctx.type_params) {
+            Ok(t) => t,
+            Err(d) => {
+                self.errors.push(d);
+                Ty::Error
+            }
+        });
+        let val = self.expr(init, declared.as_ref());
+        if val.ty == Ty::Never {
+            self.declare(name, Ty::Error, mutable);
+            return true;
+        }
+        let (val, ty) = match declared {
+            Some(t) => (self.coerce(val, &t, init.span), t),
+            None => {
+                let ty = match &val.ty {
+                    Ty::Null | Ty::EmptyList | Ty::EmptyMap => {
+                        let message = format!("cannot infer the type of `{}`; write it after the name", name.text);
+                        self.error(message, name.span);
+                        Ty::Error
+                    }
+                    Ty::Unit => {
+                        self.error("this expression has no value", init.span);
+                        Ty::Error
+                    }
+                    // Naming an owned variable again only borrows it.
+                    Ty::Owned(t) if val.lvalue => (**t).clone(),
+                    t => t.widened(),
+                };
+                (self.coerce(val, &ty, init.span), ty)
+            }
+        };
+        if name.text == "_" {
+            self.emit(format!("(void){};", val.op()));
+            return false;
+        }
+        let cname = self.declare(name, ty.clone(), mutable);
+        if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
+            var.child_of_self = val.child_of_self;
+        }
+        self.declared_here();
+        let cpp = self.cpp_local(&ty);
+        self.emit(format!("{cpp} {cname} = {};", val.code));
+        false
+    }
+
+    fn return_stmt(&mut self, value: Option<&Expr>, span: Span) -> bool {
+        let word = if self.ctx.is_async { "co_return" } else { "return" };
+        match value {
+            Some(e) => {
+                if self.ctx.ret == Some(Ty::Unit) {
+                    let message = if self.ctx.in_handler {
+                        "a handler cannot return a value"
+                    } else {
+                        "this function returns nothing"
+                    };
+                    self.error(message, e.span);
+                    return true;
+                }
+                self.into(e, Sink::Return);
+            }
+            None => {
+                match self.ctx.ret.clone() {
+                    None => self.ctx.ret = Some(Ty::Unit),
+                    Some(Ty::Unit | Ty::Error) => {}
+                    Some(ty) => self.error(format!("`return` needs a `{ty}`"), span),
+                }
+                self.emit(format!("{word};"));
+            }
+        }
+        true
+    }
+
+    fn for_stmt(&mut self, var: &Name, iter: &Expr, body: &Block) {
+        let source = self.expr(iter, None);
+        let elem = match &source.ty {
+            Ty::Range => Ty::Int,
+            Ty::List(t) | Ty::Set(t) => (**t).clone(),
+            Ty::Error => Ty::Error,
+            Ty::Map(..) => {
+                self.error("iterate over `.keys()` or `.values()` of a map", iter.span);
+                Ty::Error
+            }
+            t => {
+                let message = format!("cannot iterate over `{t}`");
+                self.error(message, iter.span);
+                Ty::Error
+            }
+        };
+        // A copy keeps the loop valid when the body changes the container.
+        let range = self.fresh();
+        self.emit(format!("const auto {range} = {};", source.code));
+        self.push_scope();
+        let ty = if elem == Ty::Weak(String::new()) {
+            Ty::Error
+        } else {
+            elem
+        };
+        let cname = self.declare(var, ty.clone(), false);
+        self.ctx.loops.push(false);
+        let (lines, _) = self.capture(|s| s.block(body, Sink::Discard));
+        self.ctx.loops.pop();
+        let used = self.scopes.last().is_some_and(|s| s.vars[0].used);
+        self.scopes.pop();
+        let unused = if used { "" } else { "[[maybe_unused]] " };
+        let decl = match &ty {
+            Ty::Object(_) => format!("{} {cname}", self.cpp_local(&ty)),
+            Ty::Int | Ty::Float | Ty::Bool => format!("{} {cname}", self.cpp(&ty)),
+            _ => format!("const auto &{cname}"),
+        };
+        self.emit(format!("for ({unused}{decl} : {range}) {{"));
+        self.buf.extend(lines);
+        self.emit("}");
+    }
+
+    fn while_stmt(&mut self, cond: &Expr, body: &Block) -> bool {
+        let forever = matches!(cond.kind, ExprKind::Bool(true));
+        let (setup, test) = self.capture(|s| s.expr_as(cond, &Ty::Bool));
+        self.ctx.loops.push(false);
+        let (lines, _) = self.capture(|s| s.block(body, Sink::Discard));
+        let broken = self.ctx.loops.pop().unwrap_or(false);
+        if setup.is_empty() {
+            self.emit(format!("while ({}) {{", test.code));
+        } else {
+            self.emit("while (true) {");
+            self.buf.extend(setup);
+            self.emit(format!("if (!{}) break;", test.op()));
+        }
+        self.buf.extend(lines);
+        self.emit("}");
+        forever && !broken
+    }
+
+    // ----- values into sinks -----
+
+    fn sink_type(&self, sink: Sink) -> Option<Ty> {
+        match sink {
+            Sink::Discard => None,
+            Sink::Return => self.ctx.ret.clone(),
+            Sink::Slot(i) => self.slots[i].ty.clone(),
+        }
+    }
+
+    /// Lowers `e` so that its value ends up in `sink`; true when it diverges.
+    pub fn into(&mut self, e: &Expr, sink: Sink) -> bool {
+        match &e.kind {
+            ExprKind::Block(b) => {
+                self.emit("{");
+                let diverges = self.block(b, sink);
+                self.emit("}");
+                diverges
+            }
+            ExprKind::If { cond, then, otherwise } => self.if_into(cond, then, otherwise.as_deref(), sink, e.span),
+            ExprKind::Match(scrutinee, arms) => self.match_into(scrutinee, arms, sink),
+            _ => {
+                let expected = self.sink_type(sink);
+                let val = self.expr(e, expected.as_ref());
+                self.put(val, sink, e)
+            }
+        }
+    }
+
+    fn put(&mut self, val: Val, sink: Sink, e: &Expr) -> bool {
+        if val.ty == Ty::Never {
+            return true;
+        }
+        match sink {
+            Sink::Discard => {
+                match &val.ty {
+                    Ty::Result(..) => self.error("unused `Result`", e.span),
+                    Ty::Task(t) if matches!(**t, Ty::Result(..)) => self.error("unused `Result`", e.span),
+                    _ => {}
+                }
+                if matches!(val.ty, Ty::Unit | Ty::Task(_)) {
+                    if !val.code.is_empty() {
+                        self.emit(format!("{};", val.code));
+                    }
+                } else {
+                    self.emit(format!("(void){};", val.op()));
+                }
+                false
+            }
+            Sink::Return => {
+                let word = if self.ctx.is_async { "co_return" } else { "return" };
+                let ty = match self.ctx.ret.clone() {
+                    Some(t) => t,
+                    None => {
+                        let t = self.inferred(&val, e.span);
+                        self.ctx.ret = Some(t.clone());
+                        t
+                    }
+                };
+                if ty == Ty::Unit && val.ty == Ty::Unit {
+                    self.emit(format!("{};", val.code));
+                    return false;
+                }
+                if matches!(val.ty, Ty::Owned(_)) && !matches!(ty, Ty::Owned(_)) && ty.object().is_some() {
+                    let what = match &e.kind {
+                        ExprKind::Ident(name, _) if self.is_local(name) => format!("`{name}`"),
+                        _ if val.lvalue => String::new(),
+                        _ => "a new object".into(),
+                    };
+                    if !what.is_empty() {
+                        self.error(
+                            format!("returns a borrowed reference to {what}, which is deleted at the end of its scope"),
+                            e.span,
+                        );
+                        return true;
+                    }
+                }
+                let val = self.coerce(val, &ty, e.span);
+                // Returning a local moves it already.
+                let moved = val.code.strip_prefix("std::move(").and_then(|c| c.strip_suffix(')'));
+                let is_name = |c: &&str| c.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                let code = moved.filter(is_name).unwrap_or(&val.code);
+                self.emit(format!("{word} {code};"));
+                true
+            }
+            Sink::Slot(i) => {
+                let ty = match self.slots[i].ty.clone() {
+                    Some(t) => t,
+                    None => {
+                        let t = self.inferred(&val, e.span);
+                        self.slots[i].ty = Some(t.clone());
+                        t
+                    }
+                };
+                if ty == Ty::Unit {
+                    if !val.code.is_empty() {
+                        self.emit(format!("(void)({});", val.code));
+                    }
+                    return false;
+                }
+                let val = self.coerce(val, &ty, e.span);
+                self.emit(format!("{} = {};", self.slots[i].name, val.code));
+                false
+            }
+        }
+    }
+
+    fn inferred(&mut self, val: &Val, span: Span) -> Ty {
+        match &val.ty {
+            Ty::Null | Ty::EmptyList | Ty::EmptyMap => {
+                self.error("cannot infer the type of this value", span);
+                Ty::Error
+            }
+            Ty::Owned(t) if val.lvalue => (**t).clone(),
+            t => t.widened(),
+        }
+    }
+
+    /// Gives a statement-like expression a temporary to put its value in.
+    fn slot(&mut self, ty: Option<Ty>, fill: impl FnOnce(&mut Self, Sink) -> bool) -> Val {
+        let name = self.fresh();
+        let index = self.slots.len();
+        self.slots.push(Slot {
+            name: name.clone(),
+            ty: ty.filter(|t| !matches!(t, Ty::Error)),
+        });
+        let decl = self.buf.len();
+        self.emit("");
+        let diverges = fill(self, Sink::Slot(index));
+        match self.slots[index].ty.clone() {
+            _ if diverges => Val::new("", Ty::Never),
+            None | Some(Ty::Never) => Val::new("", Ty::Never),
+            Some(Ty::Unit) => Val::new("", Ty::Unit),
+            Some(ty) => {
+                let cpp = self.cpp(&ty);
+                // No default constructor to rely on.
+                if matches!(
+                    ty,
+                    Ty::Result(..) | Ty::Struct(_) | Ty::Param(_) | Ty::Task(_) | Ty::Fn(..)
+                ) {
+                    self.buf[decl] = format!("std::optional<{cpp}> {name};");
+                    Val::new(format!("std::move(*{name})"), ty)
+                } else {
+                    self.buf[decl] = format!("{cpp} {name}{{}};");
+                    if matches!(ty, Ty::Owned(_)) {
+                        Val::new(format!("std::move({name})"), ty)
+                    } else {
+                        Val::new(name, ty)
+                    }
+                }
+            }
+        }
+    }
+
+    fn if_into(&mut self, cond: &Cond, then: &Block, otherwise: Option<&Expr>, sink: Sink, span: Span) -> bool {
+        self.push_scope();
+        let mut bind = None;
+        match cond {
+            Cond::Expr(e) => {
+                let test = self.expr_as(e, &Ty::Bool);
+                self.emit(format!("if ({}) {{", test.code));
+            }
+            Cond::Let(name, e) => {
+                let val = self.expr(e, None);
+                let inner = match val.ty.non_null() {
+                    Some(t) => t,
+                    None if val.ty == Ty::Error => Ty::Error,
+                    None => {
+                        let message = format!("`if let` needs a nullable value, found `{}`", val.ty);
+                        self.error(message, e.span);
+                        Ty::Error
+                    }
+                };
+                let tmp = self.fresh();
+                let is_std = matches!(&val.ty, Ty::Optional(t) if !t.is_pointer());
+                let reference = if val.lvalue && matches!(val.ty, Ty::Owned(_)) {
+                    "&"
+                } else {
+                    ""
+                };
+                self.emit(format!("auto {reference}{tmp} = {};", val.code));
+                self.emit(format!("if ({tmp}) {{"));
+                bind = Some((name, inner, tmp, is_std, val.lvalue));
+            }
+        }
+        if let Some((name, ty, tmp, is_std, lvalue)) = bind {
+            // An owned variable stays the owner; the new name borrows it.
+            let (ty, code) = match ty {
+                Ty::Owned(t) if lvalue => (*t, format!("{tmp}.get()")),
+                Ty::Owned(t) => (Ty::Owned(t), format!("std::move({tmp})")),
+                t if is_std => (t, format!("*{tmp}")),
+                t => (t, tmp),
+            };
+            let cname = self.declare(name, ty.clone(), false);
+            self.declared_here();
+            let cpp = self.cpp_local(&ty);
+            self.emit(format!("{cpp} {cname} = {code};"));
+        }
+        let mut diverges = self.block(then, sink);
+        // The variable belongs to the `then` branch only.
+        self.pop_scope();
+        match otherwise {
+            Some(e) => {
+                self.emit("} else {");
+                diverges &= self.into(
+                    e,
+                    match sink {
+                        Sink::Discard => Sink::Discard,
+                        other => other,
+                    },
+                );
+            }
+            None => {
+                diverges = false;
+                if let Some(ty) = self.sink_type(sink).filter(|t| !matches!(t, Ty::Unit | Ty::Error)) {
+                    let returns = matches!(sink, Sink::Return);
+                    if !returns {
+                        self.error(format!("`if` without `else` has no value; expected `{ty}`"), span);
+                    }
+                }
+            }
+        }
+        self.emit("}");
+        diverges
+    }
+
+    // ----- match -----
+
+    fn match_into(&mut self, scrutinee: &Expr, arms: &[MatchArm], sink: Sink) -> bool {
+        let val = self.expr(scrutinee, None);
+        if val.ty == Ty::Never {
+            return true;
+        }
+        let val = self.widen(val);
+        let val = match &val.ty {
+            Ty::Owned(t) if val.lvalue => {
+                let t = (**t).clone();
+                self.coerce(val, &t, scrutinee.span)
+            }
+            _ => val,
+        };
+        let ty = val.ty.clone();
+        let name = self.fresh();
+        let reference = if val.lvalue && ty.holds_object() && !ty.is_pointer() {
+            "&"
+        } else {
+            ""
+        };
+        self.emit(format!("[[maybe_unused]] const auto {reference}{name} = {};", val.code));
+        let pats: Vec<Pat> = arms.iter().map(|a| self.pattern(&a.pattern, &ty)).collect();
+        let valid = !pats.iter().any(|p| matches!(p, Pat::Invalid)) && ty != Ty::Error;
+        let mut exhaustive = true;
+        if valid {
+            let missing = self.missing(&pats, &ty);
+            if !missing.is_empty() {
+                exhaustive = false;
+                let list: Vec<String> = missing.iter().map(|m| format!("`{m}`")).collect();
+                self.error(
+                    format!("match is not exhaustive: missing {}", list.join(", ")),
+                    scrutinee.span,
+                );
+            }
+        }
+        if arms.is_empty() {
+            return false;
+        }
+        let mut diverges = exhaustive;
+        for (i, (arm, pat)) in arms.iter().zip(&pats).enumerate() {
+            let mut tests = Vec::new();
+            let mut binds = Vec::new();
+            self.pattern_code(pat, &name, &ty, &mut tests, &mut binds);
+            let last = i + 1 == arms.len();
+            // Exhaustiveness was checked, so the last arm needs no test.
+            let head = match (i, last || tests.is_empty()) {
+                (0, true) => "{".to_string(),
+                (_, true) => "} else {".to_string(),
+                (0, false) => format!("if ({}) {{", tests.join(" && ")),
+                (_, false) => format!("}} else if ({}) {{", tests.join(" && ")),
+            };
+            self.emit(head);
+            self.push_scope();
+            for (bound, ty, code) in binds {
+                let cname = self.declare(&bound, ty.clone(), false);
+                self.declared_here();
+                let decl = match &ty {
+                    Ty::Object(_) => self.cpp_local(&ty),
+                    _ => "const auto &".into(),
+                };
+                self.emit(format!("{decl} {cname} = {code};"));
+            }
+            self.emit(format!("{LINE_MARK}{}", arm.body.span.start));
+            diverges &= self.into(&arm.body, sink);
+            self.pop_scope();
+            if !last && tests.is_empty() {
+                self.error("this arm is never reached", arms[i + 1].pattern.span);
+                break;
+            }
+        }
+        self.emit("}");
+        diverges
+    }
+
+    fn pattern(&mut self, p: &Pattern, ty: &Ty) -> Pat {
+        if *ty == Ty::Error {
+            // Still declare the names so the arm body checks.
+            if let PatternKind::Path(path, args) = &p.kind {
+                if let (Some(args), _) = (args, path) {
+                    return Pat::Unknown(args.iter().map(|a| self.pattern(a, &Ty::Error)).collect());
+                }
+                if path.len() == 1 && path[0].starts_with(|c: char| c.is_lowercase()) {
+                    return Pat::Bind(Name {
+                        text: path[0].clone(),
+                        span: p.span,
+                    });
+                }
+            }
+            return Pat::Wild;
+        }
+        let mismatch = |s: &mut Self| {
+            s.error(format!("this pattern cannot match a `{ty}`"), p.span);
+            Pat::Invalid
+        };
+        if let (Ty::Optional(inner), false) = (ty, matches!(p.kind, PatternKind::Null | PatternKind::Wildcard)) {
+            // `x =>` on a nullable value binds it as it is, null included.
+            if !matches!(&p.kind, PatternKind::Path(path, None) if self.is_binding(path, inner)) {
+                return match self.pattern(p, inner) {
+                    Pat::Invalid => Pat::Invalid,
+                    inner => Pat::Case("some".into(), vec![inner]),
+                };
+            }
+        }
+        match &p.kind {
+            PatternKind::Wildcard => Pat::Wild,
+            PatternKind::Null if matches!(ty, Ty::Optional(_)) => Pat::Case("null".into(), Vec::new()),
+            PatternKind::Bool(b) if *ty == Ty::Bool => Pat::Case(b.to_string(), Vec::new()),
+            PatternKind::Int(v) if ty.is_int() => Pat::Value(v.to_string()),
+            PatternKind::Int(v) if ty.is_float() => Pat::Value(format!("{v}.0")),
+            PatternKind::Float(v) if ty.is_float() => Pat::Value(format!("{v:?}")),
+            PatternKind::Str(s) if *ty == Ty::String => Pat::Value(qstring(s)),
+            PatternKind::Path(path, args) => self.path_pattern(p, path, args.as_deref(), ty),
+            _ => mismatch(self),
+        }
+    }
+
+    /// A lone name that is not a case of the matched type is a new variable.
+    fn is_binding(&self, path: &[String], ty: &Ty) -> bool {
+        let known = match ty {
+            Ty::Enum(n) | Ty::QtEnum(n) => self
+                .sym
+                .enums
+                .get(n)
+                .is_some_and(|e| e.cases.iter().any(|c| c.name == path[0])),
+            Ty::Result(..) => path[0] == "Ok" || path[0] == "Err",
+            _ => false,
+        };
+        path.len() == 1 && !known
+    }
+
+    fn path_pattern(&mut self, p: &Pattern, path: &[String], args: Option<&[Pattern]>, ty: &Ty) -> Pat {
+        let case = path.last().cloned().unwrap_or_default();
+        let scope = path[..path.len() - 1].join(".");
+        if args.is_none() && self.is_binding(path, ty) {
+            if case.starts_with(|c: char| c.is_ascii_uppercase()) {
+                self.error(format!("`{ty}` has no case `{case}`"), p.span);
+                return Pat::Invalid;
+            }
+            return Pat::Bind(Name {
+                text: case,
+                span: p.span,
+            });
+        }
+        let fields: Vec<Ty> = match ty {
+            Ty::Enum(n) => {
+                let found = self
+                    .sym
+                    .enums
+                    .get(n)
+                    .and_then(|e| e.cases.iter().find(|c| c.name == case));
+                match found {
+                    Some(c) if scope.is_empty() || scope == *n => {
+                        self.refs.push((p.span, c.def));
+                        c.fields.iter().map(|(_, t)| t.clone()).collect()
+                    }
+                    _ => {
+                        self.error(format!("`{n}` has no case `{}`", path.join(".")), p.span);
+                        return Pat::Invalid;
+                    }
+                }
+            }
+            Ty::Result(t, e) => match case.as_str() {
+                "Ok" if **t == Ty::Unit => Vec::new(),
+                "Ok" => vec![(**t).clone()],
+                "Err" => vec![(**e).clone()],
+                _ => {
+                    self.error("a `Result` is matched with `Ok` and `Err`", p.span);
+                    return Pat::Invalid;
+                }
+            },
+            // Qt constants: against their enum, or against `Int` for roles.
+            Ty::QtEnum(_) | Ty::Int => {
+                let info = if scope.is_empty() {
+                    match ty {
+                        Ty::QtEnum(n) => self.sym.enums.get(n),
+                        _ => None,
+                    }
+                } else {
+                    self.sym.constant(&scope, &case)
+                };
+                return match info {
+                    Some(info) if *ty == Ty::Int || *ty == Ty::QtEnum(info.name.clone()) => {
+                        let (enum_name, def) = (info.name.clone(), info.def);
+                        self.refs.push((p.span, def));
+                        let code = self.enum_constant(&enum_name, &case);
+                        if *ty == Ty::Int {
+                            Pat::Value(code)
+                        } else {
+                            Pat::Case(case, Vec::new())
+                        }
+                    }
+                    _ => {
+                        self.error(format!("`{}` cannot match a `{ty}`", path.join(".")), p.span);
+                        Pat::Invalid
+                    }
+                };
+            }
+            _ => {
+                self.error(format!("this pattern cannot match a `{ty}`"), p.span);
+                return Pat::Invalid;
+            }
+        };
+        let args = args.unwrap_or(&[]);
+        if args.len() != fields.len() {
+            self.error(
+                format!(
+                    "`{case}` has {} values, but the pattern has {}",
+                    fields.len(),
+                    args.len()
+                ),
+                p.span,
+            );
+            return Pat::Invalid;
+        }
+        let subs: Vec<Pat> = args.iter().zip(&fields).map(|(a, t)| self.pattern(a, t)).collect();
+        if subs.iter().any(|s| matches!(s, Pat::Invalid)) {
+            return Pat::Invalid;
+        }
+        Pat::Case(case, subs)
+    }
+
+    /// Every constructor of a type, or `None` when it cannot be enumerated.
+    fn constructors(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+        match ty {
+            Ty::Bool => Some(vec![("true".into(), vec![]), ("false".into(), vec![])]),
+            Ty::Optional(t) => Some(vec![("null".into(), vec![]), ("some".into(), vec![(**t).clone()])]),
+            Ty::Result(t, e) => {
+                let ok = if **t == Ty::Unit { vec![] } else { vec![(**t).clone()] };
+                Some(vec![("Ok".into(), ok), ("Err".into(), vec![(**e).clone()])])
+            }
+            Ty::Enum(n) | Ty::QtEnum(n) => self.sym.enums.get(n).map(|e| {
+                e.cases
+                    .iter()
+                    .map(|c| (c.name.clone(), c.fields.iter().map(|(_, t)| t.clone()).collect()))
+                    .collect()
+            }),
+            _ => None,
+        }
+    }
+
+    /// Values no pattern covers, one example per missing constructor.
+    fn missing(&self, pats: &[Pat], ty: &Ty) -> Vec<String> {
+        let rows: Vec<Vec<Pat>> = pats.iter().map(|p| vec![p.clone()]).collect();
+        match self.constructors(ty) {
+            None => self
+                .uncovered(&rows, std::slice::from_ref(ty))
+                .into_iter()
+                .flatten()
+                .collect(),
+            Some(all) => all
+                .iter()
+                .filter_map(|(name, fields)| {
+                    let rest = self.uncovered(&specialize(&rows, name, fields.len()), fields)?;
+                    Some(show_case(name, &rest))
+                })
+                .collect(),
+        }
+    }
+
+    /// An example of a row of values that no pattern row matches.
+    fn uncovered(&self, rows: &[Vec<Pat>], types: &[Ty]) -> Option<Vec<String>> {
+        let Some((first, rest)) = types.split_first() else {
+            return if rows.is_empty() { Some(Vec::new()) } else { None };
+        };
+        let used = rows.iter().any(|r| matches!(r[0], Pat::Case(..)));
+        if let Some(all) = self.constructors(first).filter(|_| used) {
+            return all.iter().find_map(|(name, fields)| {
+                let mut types = fields.clone();
+                types.extend_from_slice(rest);
+                let mut found = self.uncovered(&specialize(rows, name, fields.len()), &types)?;
+                let tail = found.split_off(fields.len());
+                let mut out = vec![show_case(name, &found)];
+                out.extend(tail);
+                Some(out)
+            });
+        }
+        let defaults: Vec<Vec<Pat>> = rows
+            .iter()
+            .filter(|r| matches!(r[0], Pat::Wild | Pat::Bind(_)))
+            .map(|r| r[1..].to_vec())
+            .collect();
+        let tail = self.uncovered(&defaults, rest)?;
+        let mut out = vec!["_".to_string()];
+        out.extend(tail);
+        Some(out)
+    }
+
+    fn pattern_code(
+        &mut self,
+        pat: &Pat,
+        code: &str,
+        ty: &Ty,
+        tests: &mut Vec<String>,
+        binds: &mut Vec<(Name, Ty, String)>,
+    ) {
+        match pat {
+            Pat::Wild | Pat::Invalid => {}
+            Pat::Unknown(subs) => {
+                for sub in subs {
+                    self.pattern_code(sub, code, &Ty::Error, tests, binds);
+                }
+            }
+            Pat::Bind(name) => binds.push((name.clone(), ty.clone(), code.to_string())),
+            Pat::Value(v) => tests.push(format!("{code} == {v}")),
+            Pat::Case(case, subs) => match ty {
+                Ty::Bool => tests.push(if case == "true" {
+                    code.to_string()
+                } else {
+                    format!("!{code}")
+                }),
+                Ty::Optional(inner) => {
+                    if case == "null" {
+                        tests.push(format!("!{code}"));
+                    } else {
+                        tests.push(code.to_string());
+                        let value = if inner.is_pointer() {
+                            code.to_string()
+                        } else {
+                            format!("(*{code})")
+                        };
+                        self.pattern_code(&subs[0], &value, inner, tests, binds);
+                    }
+                }
+                Ty::Result(t, e) => {
+                    let (test, getter, inner) = if case == "Ok" {
+                        ("isOk", "value", t)
+                    } else {
+                        ("isErr", "error", e)
+                    };
+                    tests.push(format!("{code}.{test}()"));
+                    if let Some(sub) = subs.first() {
+                        self.pattern_code(sub, &format!("{code}.{getter}()"), inner, tests, binds);
+                    }
+                }
+                Ty::QtEnum(n) => {
+                    let constant = self.enum_constant(n, case);
+                    tests.push(format!("{code} == {constant}"));
+                }
+                Ty::Enum(n) => {
+                    let Some(info) = self.sym.enums.get(n) else { return };
+                    let cpp = self.use_enum(n);
+                    if info.is_plain() {
+                        tests.push(format!("{code} == {cpp}::{}", cpp_name(case)));
+                        return;
+                    }
+                    let alternative = format!("{cpp}::{}", case_name(n, case));
+                    tests.push(format!("std::holds_alternative<{alternative}>({code}.data)"));
+                    let fields = info
+                        .cases
+                        .iter()
+                        .find(|c| c.name == *case)
+                        .map(|c| c.fields.clone())
+                        .unwrap_or_default();
+                    for (sub, (field, ty)) in subs.iter().zip(&fields) {
+                        let value = format!("std::get<{alternative}>({code}.data).{}", cpp_name(field));
+                        self.pattern_code(sub, &value, ty, tests, binds);
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    fn enum_constant(&mut self, enum_name: &str, case: &str) -> String {
+        let cpp = self.use_enum(enum_name);
+        let scoped = self.sym.enums.get(enum_name).is_none_or(|e| e.scoped || !e.is_extern);
+        match cpp.rsplit_once("::") {
+            Some((scope, _)) if !scoped => format!("{scope}::{case}"),
+            _ => format!("{cpp}::{}", member_name(case, enum_name.contains('.'))),
+        }
+    }
+
+    // ----- assignment -----
+
+    /// The place `e` names. Reports why when it cannot be changed.
+    fn target(&mut self, e: &Expr) -> Option<Target> {
+        match &e.kind {
+            ExprKind::Ident(name, _) => {
+                if self.is_local(name) {
+                    let val = self.lookup(name, e.span)?;
+                    if val.ty == Ty::Error {
+                        return None;
+                    }
+                    let var = self.var_mut(name)?;
+                    let (ty, mutable, cname) = (var.ty.clone(), var.mutable, var.cname.clone());
+                    if !mutable {
+                        self.error(format!("cannot change `{name}`: it is not declared with `var`"), e.span);
+                        return None;
+                    }
+                    return Some(Target::Place {
+                        code: cname,
+                        ty,
+                        after: Vec::new(),
+                    });
+                }
+                let owner = self.ctx.self_ty.clone();
+                if let Some(field) = owner.and_then(|t| self.sym.field_of(&t, name)) {
+                    let this = self.this();
+                    return self.field_target(format!("{this}->"), field, e.span, true);
+                }
+                self.error(format!("undefined name `{name}`"), e.span);
+                None
+            }
+            ExprKind::Member {
+                obj,
+                name,
+                optional: false,
+            } => {
+                if let ExprKind::SelfExpr = obj.kind {
+                    let owner = self.ctx.self_ty.clone();
+                    if let Some(field) = owner.and_then(|t| self.sym.field_of(&t, &name.text)) {
+                        let this = self.this();
+                        return self.field_target(format!("{this}->"), field, name.span, true);
+                    }
+                }
+                let ty = self.probe(obj);
+                if let Ty::Struct(n) = &ty {
+                    let field = self.sym.field_of(n, &name.text);
+                    let Some(field) = field else {
+                        self.error(format!("`{n}` has no field `{}`", name.text), name.span);
+                        return None;
+                    };
+                    self.check_private(field.is_private, &field.owner, &name.text, name.span);
+                    let (code, _, after) = self.place(obj)?;
+                    return Some(Target::Place {
+                        code: format!("{code}.{}", field.getter),
+                        ty: field.ty.clone(),
+                        after,
+                    });
+                }
+                let recv = self.expr(obj, None);
+                if recv.ty == Ty::Error {
+                    return None;
+                }
+                let recv = self.require_non_null(recv, obj);
+                let (class, map) = self.member_owner(&recv.ty);
+                let Some(field) = class.and_then(|c| self.sym.field_of(&c, &name.text)) else {
+                    self.error(format!("`{}` has no property `{}`", recv.ty, name.text), name.span);
+                    return None;
+                };
+                let field = Rc::new(Field {
+                    ty: map(&field.ty),
+                    ..(*field).clone()
+                });
+                let is_self_child = match &obj.kind {
+                    ExprKind::Ident(root, _) => !self.is_local(root),
+                    ExprKind::Member { obj, .. } => matches!(obj.kind, ExprKind::SelfExpr),
+                    _ => false,
+                };
+                if is_self_child {
+                    let path = format!("{}.{}", expr_text(obj).trim_start_matches("self."), name.text);
+                    self.check_unbound(&path, e.span);
+                }
+                self.field_target(recv.dot(), field, name.span, false)
+            }
+            ExprKind::Index(obj, index) => {
+                let ty = self.probe(obj);
+                match ty {
+                    Ty::List(t) => {
+                        let (code, _, after) = self.place(obj)?;
+                        let i = self.expr_as(index, &Ty::Int);
+                        Some(Target::Place {
+                            code: format!("cute::at({code}, {})", i.code),
+                            ty: *t,
+                            after,
+                        })
+                    }
+                    Ty::Map(k, v) => {
+                        let (code, _, after) = self.place(obj)?;
+                        let key = self.expr_as(index, &k);
+                        Some(Target::Place {
+                            code: format!("{code}[{}]", key.code),
+                            ty: *v,
+                            after,
+                        })
+                    }
+                    Ty::Error => {
+                        self.expr(obj, None);
+                        None
+                    }
+                    t => {
+                        self.error(format!("cannot assign to an element of `{t}`"), e.span);
+                        None
+                    }
+                }
+            }
+            _ => {
+                self.error("this expression cannot be assigned to", e.span);
+                None
+            }
+        }
+    }
+
+    fn field_target(&mut self, recv: String, field: Rc<Field>, span: Span, own: bool) -> Option<Target> {
+        self.refs.push((span, field.def));
+        self.check_private(field.is_private, &field.owner, &field.name, span);
+        if own {
+            self.check_unbound(&field.name, span);
+        }
+        match field.kind {
+            FieldKind::Prop => {
+                if field.setter.is_none() {
+                    self.error(format!("property `{}` is read-only", field.name), span);
+                    return None;
+                }
+                Some(Target::Prop { recv, field })
+            }
+            FieldKind::Let if field.in_tree => {
+                self.error(
+                    format!("`{}` is created by the tree and cannot be reassigned", field.name),
+                    span,
+                );
+                None
+            }
+            FieldKind::Let if !(own && self.ctx.in_init) => {
+                self.error(
+                    format!("cannot change `{}`: it is not declared with `var`", field.name),
+                    span,
+                );
+                None
+            }
+            _ => Some(Target::Place {
+                code: format!("{recv}{}", field.getter),
+                ty: if field.ref_kind == RefKind::Owned {
+                    Ty::Owned(Box::new(field.ty.clone()))
+                } else {
+                    field.ty.clone()
+                },
+                after: Vec::new(),
+            }),
+        }
+    }
+
+    fn check_unbound(&mut self, path: &str, span: Span) {
+        if let Some(at) = self.bound.get(path) {
+            let line = self.sym.files[at.file].line(at.start);
+            self.error(format!("`{path}` is bound at line {line}"), span);
+        }
+    }
+
+    /// Storage behind `e` that can be changed in place. For a property that is
+    /// a copy, written back by the returned statements.
+    fn place(&mut self, e: &Expr) -> Option<(String, Ty, Vec<String>)> {
+        if !matches!(
+            e.kind,
+            ExprKind::Ident(..) | ExprKind::Member { .. } | ExprKind::Index(..) | ExprKind::SelfExpr
+        ) {
+            let val = self.expr(e, None);
+            let tmp = self.fresh();
+            self.emit(format!("auto {tmp} = {};", val.code));
+            return Some((tmp, val.ty, Vec::new()));
+        }
+        if let ExprKind::SelfExpr = e.kind {
+            let ty = Ty::Struct(self.ctx.self_ty.clone()?);
+            return Some((format!("(*{})", self.this()), ty, Vec::new()));
+        }
+        match self.target(e)? {
+            Target::Place { code, ty, after } => Some((code, ty, after)),
+            Target::Prop { recv, field } => {
+                let tmp = self.fresh();
+                self.emit(format!("auto {tmp} = {recv}{}();", field.getter));
+                let set = format!("{recv}{}({tmp});", field.setter.clone().unwrap_or_default());
+                Some((tmp, field.ty.clone(), vec![set]))
+            }
+        }
+    }
+
+    fn assign(&mut self, target: &Expr, op: &str, value: &Expr) -> bool {
+        // Tells `m_x = X(parent: self)` apart from storing a stranger.
+        let child_field = self
+            .own_field(target)
+            .filter(|f| f.ref_kind == RefKind::Child && !f.in_tree);
+        let Some(place) = self.target(target) else {
+            self.expr(value, None);
+            return false;
+        };
+        let ty = match &place {
+            Target::Place { ty, .. } => ty.clone(),
+            Target::Prop { field, .. } => field.ty.clone(),
+        };
+        let mut val = self.expr(value, Some(&ty));
+        if val.ty == Ty::Never {
+            return true;
+        }
+        if op != "=" {
+            let current = match &place {
+                Target::Place { code, .. } => Val::place(code.clone(), ty.clone()),
+                Target::Prop { recv, field } => Val::new(format!("{recv}{}()", field.getter), ty.clone()),
+            };
+            let current = self.read(current);
+            let span = target.span.to(value.span);
+            val = self.arithmetic(&op[..1], current, val, span);
+        } else if child_field.is_some() && !val.child_of_self && !matches!(val.ty, Ty::Null | Ty::Error) {
+            self.error(
+                "a `child` field can only hold an object created with `parent: self`",
+                value.span,
+            );
+        }
+        let val = self.coerce(val, &ty, value.span);
+        match place {
+            Target::Place { code, after, .. } => {
+                self.emit(format!("{code} = {};", val.code));
+                self.buf.extend(after);
+            }
+            Target::Prop { recv, field } => {
+                let setter = field.setter.clone().unwrap_or_default();
+                self.emit(format!("{recv}{setter}({});", val.code));
+            }
+        }
+        false
+    }
+
+    fn own_field(&self, e: &Expr) -> Option<Rc<Field>> {
+        let name = match &e.kind {
+            ExprKind::Ident(name, _) if !self.is_local(name) => name,
+            ExprKind::Member { obj, name, .. } if matches!(obj.kind, ExprKind::SelfExpr) => &name.text,
+            _ => return None,
+        };
+        self.sym.field_of(self.ctx.self_ty.as_ref()?, name)
+    }
+
+    fn check_private(&mut self, is_private: bool, owner: &str, name: &str, span: Span) {
+        if is_private && self.ctx.self_ty.as_deref() != Some(owner) {
+            self.error(format!("`{name}` is private to `{owner}`"), span);
+        }
+    }
+
+    // ----- expressions -----
+
+    pub fn expr_as(&mut self, e: &Expr, ty: &Ty) -> Val {
+        let val = self.expr(e, Some(ty));
+        self.coerce(val, ty, e.span)
+    }
+
+    /// Lowers operands in order. C++ may evaluate operands and arguments in any
+    /// order, so when a later one has effects or needs statements, the earlier
+    /// ones are stored first.
+    fn sequence<T>(&mut self, items: &[T], mut lower: impl FnMut(&mut Self, usize, &T) -> Val) -> Vec<Val> {
+        let mut out: Vec<Val> = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let effects = self.effects;
+            let (setup, val) = self.capture(|s| lower(s, i, item));
+            if !setup.is_empty() || self.effects != effects {
+                for prev in out.iter_mut().filter(|v| !self.is_fixed(v)).collect::<Vec<_>>() {
+                    self.spill(prev);
+                }
+                self.buf.extend(setup);
+            }
+            out.push(val);
+        }
+        out
+    }
+
+    /// Nothing that runs later can change what this expression yields.
+    fn is_fixed(&self, val: &Val) -> bool {
+        let immutable = |v: &Var| v.cname == val.code && !v.mutable;
+        val.atom && val.code.starts_with("QStringLiteral(")
+            || val.code.starts_with('[')
+            || matches!(
+                val.code.as_str(),
+                "true" | "false" | "nullptr" | "this" | "QString()" | "{}"
+            )
+            || self.scopes.iter().flat_map(|s| &s.vars).any(immutable)
+    }
+
+    fn spill(&mut self, val: &mut Val) {
+        let is_literal = val.code.starts_with(|c: char| c.is_ascii_digit() || c == '"');
+        if is_literal || val.code.starts_with("cute_t") || matches!(val.ty, Ty::Unit | Ty::Never | Ty::Error) {
+            return;
+        }
+        let tmp = self.fresh();
+        self.emit(format!("auto &&{tmp} = {};", val.code));
+        val.code = if matches!(val.ty, Ty::Owned(_)) && !val.lvalue {
+            format!("std::move({tmp})")
+        } else {
+            tmp
+        };
+        val.atom = true;
+    }
+
+    pub fn expr(&mut self, e: &Expr, expected: Option<&Ty>) -> Val {
+        match &e.kind {
+            ExprKind::Int(v) => match expected {
+                Some(Ty::Float | Ty::Float32) => Val::new(format!("{v}.0"), Ty::Float),
+                _ => Val::new(v.to_string(), Ty::Int),
+            },
+            ExprKind::Float(v) => Val::new(format!("{v:?}"), Ty::Float),
+            ExprKind::Bool(b) => Val::new(b.to_string(), Ty::Bool),
+            ExprKind::Null => Val::new("nullptr", Ty::Null),
+            ExprKind::Str(parts) => self.string(parts),
+            ExprKind::Ident(name, _) => self.ident(name, e.span),
+            ExprKind::SelfExpr => self.self_value(e.span),
+            ExprKind::Super => self.fail("`super` can only be used to call a method", e.span),
+            ExprKind::Member { obj, name, optional } => self.member(obj, name, *optional, e.span),
+            ExprKind::Index(obj, index) => self.index(obj, index),
+            ExprKind::Call(callee, args) => self.call(callee, args, expected, e.span),
+            ExprKind::Neg(inner) => {
+                let val = self.expr(inner, expected);
+                let val = self.widen(val);
+                match val.ty {
+                    Ty::Int | Ty::Float | Ty::Error => Val::compound(format!("-{}", val.op()), val.ty),
+                    t => self.fail(format!("cannot negate a `{t}`"), e.span),
+                }
+            }
+            ExprKind::Not(inner) => {
+                let val = self.expr_as(inner, &Ty::Bool);
+                Val::compound(format!("!{}", val.op()), Ty::Bool)
+            }
+            ExprKind::Binary(op, l, r) => self.binary(op, l, r, e.span),
+            ExprKind::Range { lo, hi, inclusive } => {
+                let ends = self.sequence(&[lo, hi], |s, _, e| s.expr_as(e, &Ty::Int));
+                Val::new(
+                    format!("cute::range({}, {}, {inclusive})", ends[0].code, ends[1].code),
+                    Ty::Range,
+                )
+            }
+            ExprKind::Coalesce(l, r) => self.coalesce(l, r),
+            ExprKind::If { .. } | ExprKind::Match(..) | ExprKind::Block(_) => {
+                self.slot(expected.cloned(), |s, sink| s.into(e, sink))
+            }
+            ExprKind::Closure(params, body) => self.closure(params, body, None, None),
+            ExprKind::Array(items) => self.array(items, expected, e.span),
+            ExprKind::Map(entries) => self.map(entries, expected),
+            ExprKind::Try(inner) => self.try_expr(inner, e.span),
+            ExprKind::Force(inner) => {
+                let val = self.expr(inner, None);
+                let Some(ty) = val.ty.non_null() else {
+                    if val.ty == Ty::Error {
+                        return val;
+                    }
+                    return self.fail(format!("`{}` is never null", expr_text(inner)), inner.span);
+                };
+                let file = &self.sym.files[e.span.file];
+                let (line, _) = file.position(e.span.start);
+                let name = std::path::Path::new(&file.path)
+                    .file_name()
+                    .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                let what = quote(&format!("{name}:{line}: `{}` is null", expr_text(inner)));
+                Val {
+                    lvalue: val.lvalue,
+                    ..Val::new(format!("cute::unwrap({}, {what})", val.code), ty)
+                }
+            }
+            ExprKind::Await(inner) => self.await_expr(inner, e.span),
+            ExprKind::Else(inner, fallback) => self.else_expr(inner, fallback),
+        }
+    }
+
+    fn string(&mut self, parts: &[StringPart]) -> Val {
+        match parts {
+            [] => return Val::new("QString()", Ty::String),
+            [StringPart::Lit(s)] => return Val::new(qstring(s), Ty::String),
+            _ => {}
+        }
+        let vals = self.sequence(parts, |s, _, part| match part {
+            StringPart::Lit(text) => Val::new(qstring(text), Ty::String),
+            StringPart::Expr(e) => {
+                let val = s.expr(e, None);
+                match &val.ty {
+                    Ty::String | Ty::Error => val,
+                    Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Param(_) => {
+                        Val::new(format!("cute::str({})", val.code), Ty::String)
+                    }
+                    Ty::Optional(_) => s.fail(format!("`{}` may be null", expr_text(e)), e.span),
+                    t => {
+                        let message = format!("cannot put a `{t}` into a string");
+                        s.fail(message, e.span)
+                    }
+                }
+            }
+        });
+        if let [only] = vals.as_slice() {
+            return Val {
+                lvalue: false,
+                ..only.clone()
+            };
+        }
+        let codes: Vec<String> = vals.iter().map(Val::op).collect();
+        Val::compound(codes.join(" + "), Ty::String)
+    }
+
+    fn self_value(&mut self, span: Span) -> Val {
+        let Some(name) = self.ctx.self_ty.clone() else {
+            return self.fail("`self` is only available inside a type", span);
+        };
+        let kind = self.sym.types.get(&name).map(|t| t.kind);
+        let params = self.ctx.type_params.clone();
+        let this = self.this();
+        match kind {
+            Some(TypeKind::Struct) => Val::place(format!("(*{this})"), Ty::Struct(name)),
+            Some(TypeKind::Class) => {
+                if self.ctx.in_init {
+                    return self.fail("`self` cannot be passed on before `init` has finished", span);
+                }
+                let args = params.into_iter().map(Ty::Param).collect();
+                Val::new(format!("{this}->shared_from_this()"), Ty::Class(name, args))
+            }
+            _ => Val::new(this, Ty::Object(name)),
+        }
+    }
+
+    fn ident(&mut self, name: &str, span: Span) -> Val {
+        if let Some(val) = self.lookup(name, span) {
+            return val;
+        }
+        if let Some(owner) = self.ctx.self_ty.clone() {
+            if let Some(field) = self.sym.field_of(&owner, name) {
+                let this = self.this();
+                return self.read_field(format!("{this}->"), &field, &field.ty, span, Some("this"));
+            }
+            if !self.sym.methods_of(&owner, name).is_empty() {
+                return self.fail(format!("`{name}` is a method; call it with `{name}()`"), span);
+            }
+            if !self.sym.signals_of(&owner, name).is_empty() {
+                return self.fail(format!("`{name}` is a signal; emit it with `{name}()`"), span);
+            }
+        }
+        if self.sym.functions.contains_key(name) {
+            return self.fail(format!("`{name}` is a function; call it with `{name}()`"), span);
+        }
+        if self.sym.is_scope(name) {
+            return self.fail(format!("`{name}` is a type, not a value"), span);
+        }
+        self.fail(format!("undefined name `{name}`"), span)
+    }
+
+    /// `sender` is the C++ expression of the object when a binding may watch
+    /// it, `None` when the path to it can change.
+    fn read_field(&mut self, recv: String, field: &Rc<Field>, ty: &Ty, span: Span, sender: Option<&str>) -> Val {
+        self.refs.push((span, field.def));
+        self.check_private(field.is_private, &field.owner, &field.name, span);
+        if self.deps.is_some() {
+            self.watch(field, span, sender);
+        }
+        if field.kind == FieldKind::Prop {
+            let val = Val::new(format!("{recv}{}()", field.getter), ty.clone());
+            // The getter of a weak property already returns a raw pointer.
+            return match &val.ty {
+                Ty::Weak(n) => Val {
+                    ty: Ty::Object(n.clone()).optional(),
+                    ..val
+                },
+                _ => val,
+            };
+        }
+        let ty = match field.ref_kind {
+            RefKind::Owned => Ty::Owned(Box::new(ty.clone())),
+            _ => ty.clone(),
+        };
+        let mut val = Val::place(format!("{recv}{}", field.getter), ty);
+        val.child_of_self = field.ref_kind == RefKind::Child && recv == "this->";
+        self.read(val)
+    }
+
+    fn watch(&mut self, field: &Rc<Field>, span: Span, sender: Option<&str>) {
+        let is_object = field.ty.object().is_some();
+        let text = self.sym.files[span.file].text[span.start..span.end].to_string();
+        match (&field.notify, field.kind) {
+            (Some(signal), FieldKind::Prop) => match sender {
+                Some(sender) => {
+                    let class = self.use_type(&field.owner);
+                    let dep = Dep {
+                        sender: sender.to_string(),
+                        signal: self.signal_ref(&field.owner, signal, &class),
+                    };
+                    if let Some(deps) = self.deps.as_mut().filter(|d| !d.contains(&dep)) {
+                        deps.push(dep);
+                    }
+                }
+                None => self.error(
+                    format!("binding reads `{text}` through a reference that can change"),
+                    span,
+                ),
+            },
+            // Objects created once with their owner are a stable path.
+            _ if is_object && field.ref_kind == RefKind::Child => {}
+            (_, FieldKind::Let) => {}
+            _ => self.error(format!("binding reads `{text}`, which has no change signal"), span),
+        }
+    }
+
+    /// A path made of `self` and children keeps naming the same object.
+    fn stable_sender(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::SelfExpr => true,
+            ExprKind::Ident(..) => self.own_field(e).is_some_and(|f| f.ref_kind == RefKind::Child),
+            ExprKind::Member { obj, .. } => matches!(obj.kind, ExprKind::SelfExpr) || self.stable_sender(obj),
+            _ => false,
+        }
+    }
+
+    /// The symbol table entry behind a value, and how its member types map to
+    /// this particular value (type arguments filled in).
+    fn member_owner(&self, ty: &Ty) -> (Option<String>, TypeMap) {
+        let (name, args): (String, Vec<Ty>) = match ty {
+            Ty::String => ("String".into(), vec![]),
+            Ty::List(t) => ("List".into(), vec![(**t).clone()]),
+            Ty::Set(t) => ("Set".into(), vec![(**t).clone()]),
+            Ty::Map(k, v) => ("Map".into(), vec![(**k).clone(), (**v).clone()]),
+            Ty::Range => ("Range".into(), vec![]),
+            Ty::Flags(_) => ("Flags".into(), vec![]),
+            Ty::Struct(n) | Ty::Object(n) => (n.clone(), vec![]),
+            Ty::Owned(t) if t.object().is_some() => (t.object().unwrap_or_default().into(), vec![]),
+            Ty::Class(n, args) => (n.clone(), args.clone()),
+            _ => return (None, Box::new(Ty::clone)),
+        };
+        let params = self
+            .sym
+            .types
+            .get(&name)
+            .map(|t| t.type_params.clone())
+            .unwrap_or_default();
+        let subst: HashMap<String, Ty> = params.into_iter().zip(args).collect();
+        let map = move |t: &Ty| {
+            t.map(&|t| match t {
+                Ty::Param(p) => subst.get(p).cloned(),
+                _ => None,
+            })
+        };
+        (Some(name), Box::new(map))
+    }
+
+    fn require_non_null(&mut self, val: Val, e: &Expr) -> Val {
+        match val.ty.non_null() {
+            None => val,
+            Some(inner) => {
+                self.error(format!("`{}` may be null", expr_text(e)), e.span);
+                Val { ty: inner, ..val }
+            }
+        }
+    }
+
+    /// `Qt`, `QIODevice`, `Shape`: a dotted path that names a type, not a value.
+    fn scope_path(&self, e: &Expr) -> Option<String> {
+        let path = match &e.kind {
+            ExprKind::Ident(name, _) if !self.is_local(name) => {
+                let own = self.ctx.self_ty.as_ref();
+                if own.is_some_and(|t| self.sym.field_of(t, name).is_some()) {
+                    return None;
+                }
+                name.clone()
+            }
+            ExprKind::Member { obj, name, .. } => format!("{}.{}", self.scope_path(obj)?, name.text),
+            _ => return None,
+        };
+        let known = self.sym.is_scope(&path);
+        // `Qt.AlignmentFlag` needs `Qt` to resolve even when it is no type.
+        known.then_some(path)
+    }
+
+    fn member(&mut self, obj: &Expr, name: &Name, optional: bool, span: Span) -> Val {
+        if let Some(scope) = self.scope_path(obj) {
+            return self.scope_member(&scope, name, span);
+        }
+        let recv = self.expr(obj, None);
+        if recv.ty == Ty::Error {
+            return recv;
+        }
+        if optional {
+            return self.optional_chain(recv, obj, |s, inner| s.member_of(inner, obj, name, span));
+        }
+        let recv = self.require_non_null(recv, obj);
+        self.member_of(recv, obj, name, span)
+    }
+
+    fn member_of(&mut self, recv: Val, obj: &Expr, name: &Name, span: Span) -> Val {
+        let (class, map) = self.member_owner(&recv.ty);
+        if let Some(class) = &class {
+            if let Some(field) = self.sym.field_of(class, &name.text) {
+                let ty = map(&field.ty);
+                let sender = self.stable_sender(obj).then(|| recv.code.clone());
+                let whole = if self.deps.is_some() { span } else { name.span };
+                return self.read_field(recv.dot(), &field, &ty, whole, sender.as_deref());
+            }
+            if !self.sym.methods_of(class, &name.text).is_empty() {
+                let message = format!("`{0}` is a method; call it with `{0}()`", name.text);
+                return self.fail(message, name.span);
+            }
+            if !self.sym.signals_of(class, &name.text).is_empty() {
+                let message = format!("`{}` is a signal; use `on`, `.connect` or `await`", name.text);
+                return self.fail(message, name.span);
+            }
+        }
+        self.fail(format!("`{}` has no member `{}`", recv.ty, name.text), name.span)
+    }
+
+    /// `a?.b`: runs `then` on the non-null value and yields null otherwise.
+    fn optional_chain(&mut self, recv: Val, obj: &Expr, then: impl FnOnce(&mut Self, Val) -> Val) -> Val {
+        let Some(inner) = recv.ty.non_null() else {
+            return self.fail(format!("`{}` is never null; use `.`", expr_text(obj)), obj.span);
+        };
+        let tmp = self.fresh();
+        let is_std = matches!(&recv.ty, Ty::Optional(t) if !t.is_pointer());
+        self.emit(format!("auto &&{tmp} = {};", recv.code));
+        let inner = Val::place(if is_std { format!("(*{tmp})") } else { tmp.clone() }, inner);
+        let (lines, val) = self.capture(|s| then(s, inner));
+        if val.ty == Ty::Error {
+            return val;
+        }
+        if val.ty == Ty::Unit {
+            self.emit(format!("if ({tmp}) {{"));
+            self.buf.extend(lines);
+            self.emit(format!("{};", val.code));
+            self.emit("}");
+            return Val::new("", Ty::Unit);
+        }
+        let val = match &val.ty {
+            Ty::Owned(t) if val.lvalue => {
+                let t = (**t).clone();
+                self.coerce(val, &t, obj.span)
+            }
+            _ => self.widen(val),
+        };
+        let ty = match &val.ty {
+            Ty::Owned(t) => Ty::Owned(Box::new(t.clone().optional())),
+            t => t.clone().optional(),
+        };
+        let out = self.fresh();
+        let cpp = self.cpp(&ty);
+        self.emit(format!("{cpp} {out}{{}};"));
+        self.emit(format!("if ({tmp}) {{"));
+        self.buf.extend(lines);
+        self.emit(format!("{out} = {};", val.code));
+        self.emit("}");
+        if matches!(ty, Ty::Owned(_)) {
+            Val::new(format!("std::move({out})"), ty)
+        } else {
+            Val::new(out, ty)
+        }
+    }
+
+    fn scope_member(&mut self, scope: &str, name: &Name, span: Span) -> Val {
+        if let Some(info) = self.sym.enums.get(scope).filter(|e| !e.is_extern) {
+            let Some(case) = info.cases.iter().find(|c| c.name == name.text) else {
+                return self.fail(format!("`{scope}` has no case `{}`", name.text), name.span);
+            };
+            self.refs.push((name.span, case.def));
+            if !case.fields.is_empty() {
+                return self.fail(format!("`{}` needs its values: `{}(...)`", name.text, name.text), span);
+            }
+            let ty = Ty::Enum(scope.to_string());
+            let cpp = self.use_enum(scope);
+            return if info.is_plain() {
+                Val::new(format!("{cpp}::{}", cpp_name(&name.text)), ty)
+            } else {
+                Val::new(format!("{cpp}{{{cpp}::{}{{}}}}", case_name(scope, &name.text)), ty)
+            };
+        }
+        if let Some(info) = self.sym.constant(scope, &name.text) {
+            let (enum_name, def) = (info.name.clone(), info.def);
+            self.refs.push((name.span, def));
+            let code = self.enum_constant(&enum_name, &name.text);
+            return Val::new(code, Ty::QtEnum(enum_name));
+        }
+        self.fail(format!("`{scope}` has no member `{}`", name.text), name.span)
+    }
+
+    fn index(&mut self, obj: &Expr, index: &Expr) -> Val {
+        let recv = self.expr(obj, None);
+        let recv = self.require_non_null(recv, obj);
+        let (key_ty, ty) = match &recv.ty {
+            Ty::List(t) => (Ty::Int, (**t).clone()),
+            Ty::String => (Ty::Int, Ty::String),
+            Ty::Map(k, v) => ((**k).clone(), v.clone().optional()),
+            Ty::Error => return recv,
+            t => return self.fail(format!("cannot index a `{t}`"), obj.span),
+        };
+        let vals = {
+            let recv = recv.clone();
+            self.sequence(&[0, 1], move |s, i, _| {
+                if i == 0 {
+                    recv.clone()
+                } else {
+                    s.expr_as(index, &key_ty)
+                }
+            })
+        };
+        let func = if matches!(recv.ty, Ty::Map(..)) { "lookup" } else { "at" };
+        let val = Val::new(format!("cute::{func}({}, {})", vals[0].code, vals[1].code), ty);
+        self.read(val)
+    }
+
+    fn binary(&mut self, op: &'static str, l: &Expr, r: &Expr, span: Span) -> Val {
+        if op == "&&" || op == "||" {
+            let left = self.expr_as(l, &Ty::Bool);
+            let (setup, right) = self.capture(|s| s.expr_as(r, &Ty::Bool));
+            if setup.is_empty() {
+                // Mixing the two without parentheses draws a warning.
+                return Val::compound(format!("{} {op} {}", left.op(), right.op()), Ty::Bool);
+            }
+            let tmp = self.fresh();
+            self.emit(format!("bool {tmp} = {};", left.code));
+            self.emit(format!("if ({}{tmp}) {{", if op == "&&" { "" } else { "!" }));
+            self.buf.extend(setup);
+            self.emit(format!("{tmp} = {};", right.code));
+            self.emit("}");
+            return Val::new(tmp, Ty::Bool);
+        }
+        let mut vals = self.sequence(&[l, r], |s, _, e| s.expr(e, None));
+        let (right, left) = (
+            vals.pop().unwrap_or_else(Val::error),
+            vals.pop().unwrap_or_else(Val::error),
+        );
+        if left.ty == Ty::Error || right.ty == Ty::Error {
+            return Val::error();
+        }
+        match op {
+            "==" | "!=" => self.equality(op, left, right, span),
+            "<" | "<=" | ">" | ">=" => {
+                let (left, right) = (self.widen(left), self.widen(right));
+                let numeric = |t: &Ty| matches!(t, Ty::Int | Ty::Float);
+                let extern_value = matches!(&left.ty, Ty::Struct(n) if self.sym.types[n].ops.ordered);
+                if numeric(&left.ty) && numeric(&right.ty)
+                    || left.ty == right.ty && (left.ty == Ty::String || extern_value)
+                {
+                    return Val::compound(format!("{} {op} {}", left.op(), right.op()), Ty::Bool);
+                }
+                self.fail(format!("cannot compare `{}` with `{}`", left.ty, right.ty), span)
+            }
+            _ => self.arithmetic(op, left, right, span),
+        }
+    }
+
+    fn equality(&mut self, op: &str, left: Val, right: Val, span: Span) -> Val {
+        // `x == null`
+        for (value, other) in [(&left, &right), (&right, &left)] {
+            if other.ty == Ty::Null {
+                if value.ty.non_null().is_none() {
+                    let message = format!("a `{}` is never null", value.ty);
+                    return self.fail(message, span);
+                }
+                let not = if op == "==" { "!" } else { "" };
+                let code = if value.ty.object().is_some() || value.ty.non_null().is_some_and(|t| t.is_pointer()) {
+                    format!("{} {op} nullptr", value.op())
+                } else {
+                    format!("{not}{}.has_value()", value.op())
+                };
+                return Val::compound(code, Ty::Bool);
+            }
+        }
+        let borrow = |s: &mut Self, v: Val| match &v.ty {
+            Ty::Owned(t) => {
+                let t = (**t).clone();
+                s.coerce(v, &t, span)
+            }
+            _ => s.widen(v),
+        };
+        let (left, right) = (borrow(self, left), borrow(self, right));
+        let (l, r) = (left.ty.clone(), right.ty.clone());
+        let related = |a: &Ty, b: &Ty| match (a.object(), b.object()) {
+            (Some(a), Some(b)) => self.sym.upcast_distance(a, b).is_some() || self.sym.upcast_distance(b, a).is_some(),
+            _ => false,
+        };
+        for t in [&l, &r] {
+            if !self.sym.comparable(t) {
+                return self.fail(format!("values of `{t}` cannot be compared"), span);
+            }
+        }
+        if related(&l, &r) || l == r {
+            return Val::compound(format!("{} {op} {}", left.op(), right.op()), Ty::Bool);
+        }
+        let (left, right) = if self.cost(&r, &l, true).is_some() {
+            let right = self.coerce(right, &l, span);
+            (left, right)
+        } else if self.cost(&l, &r, true).is_some() {
+            (self.coerce(left, &r, span), right)
+        } else {
+            return self.fail(format!("cannot compare `{l}` with `{r}`"), span);
+        };
+        Val::compound(format!("{} {op} {}", left.op(), right.op()), Ty::Bool)
+    }
+
+    fn arithmetic(&mut self, op: &str, left: Val, right: Val, span: Span) -> Val {
+        let (left, right) = (self.widen(left), self.widen(right));
+        let ty = match (&left.ty, &right.ty, op) {
+            (Ty::Error, ..) | (_, Ty::Error, _) => return Val::error(),
+            (Ty::Int, Ty::Int, "+" | "-" | "*") => Ty::Int,
+            // Division by zero must stop with a message, not with undefined behaviour.
+            (Ty::Int, Ty::Int, "/" | "%") => {
+                let func = if op == "/" { "div" } else { "mod" };
+                return Val::new(format!("cute::{func}({}, {})", left.code, right.code), Ty::Int);
+            }
+            (Ty::Int | Ty::Float, Ty::Int | Ty::Float, "+" | "-" | "*" | "/") => Ty::Float,
+            (Ty::String, Ty::String, "+") => Ty::String,
+            (Ty::List(a), Ty::List(b), "+") if a == b => left.ty.clone(),
+            (Ty::QtEnum(a) | Ty::Flags(a), Ty::QtEnum(b) | Ty::Flags(b), "|" | "&") if a == b => {
+                let has_flags = self.sym.enums.get(a).is_some_and(|e| e.flags.is_some());
+                if !has_flags {
+                    return self.fail(format!("values of `{a}` cannot be combined"), span);
+                }
+                let flags = Ty::Flags(a.clone());
+                let left = self.coerce(left, &flags, span);
+                return Val::compound(format!("{} {op} {}", left.op(), right.op()), flags);
+            }
+            // Qt value types bring their own operators (`QPoint + QPoint`).
+            (Ty::Struct(a), b, "+") if *b == left.ty && self.sym.types[a].ops.add => left.ty.clone(),
+            (Ty::Struct(a), b, "-") if *b == left.ty && self.sym.types[a].ops.sub => left.ty.clone(),
+            (a, b, _) => {
+                let message = format!("`{op}` does not work on `{a}` and `{b}`");
+                return self.fail(message, span);
+            }
+        };
+        Val::compound(format!("{} {op} {}", left.op(), right.op()), ty)
+    }
+
+    fn coalesce(&mut self, l: &Expr, r: &Expr) -> Val {
+        let left = self.expr(l, None);
+        let Some(inner) = left.ty.non_null() else {
+            if left.ty == Ty::Error {
+                return left;
+            }
+            return self.fail(format!("`{}` is never null", expr_text(l)), l.span);
+        };
+        let inner = match inner {
+            Ty::Owned(t) if left.lvalue => *t,
+            t => t.widened(),
+        };
+        let tmp = self.fresh();
+        self.emit(format!("auto &&{tmp} = {};", left.code));
+        let (setup, right) = self.capture(|s| s.expr(r, Some(&inner)));
+        if right.ty == Ty::Null {
+            return self.fail("the value after `??` is always null", r.span);
+        }
+        // `a ?? b` stays nullable when `b` is.
+        let ty = if right.ty.non_null().is_some() {
+            inner.clone().optional()
+        } else {
+            inner.clone()
+        };
+        let is_std = matches!(&left.ty, Ty::Optional(t) if !t.is_pointer());
+        let present = match &inner {
+            _ if is_std => Val::new(format!("*{tmp}"), inner.clone()),
+            Ty::Owned(_) => Val::new(format!("std::move({tmp})"), inner.clone()),
+            _ if matches!(left.ty, Ty::Owned(_)) => Val::new(format!("{tmp}.get()"), inner.clone()),
+            _ => Val::new(tmp.clone(), inner.clone()),
+        };
+        let (more, right) = self.capture(|s| s.coerce(right, &ty, r.span));
+        self.slot(Some(ty.clone()), |s, sink| {
+            let Sink::Slot(i) = sink else { return false };
+            let out = s.slots[i].name.clone();
+            let present = s.coerce(present, &ty, l.span);
+            s.emit(format!("if ({tmp}) {{"));
+            s.emit(format!("{out} = {};", present.code));
+            s.emit("} else {");
+            s.buf.extend(setup);
+            s.buf.extend(more);
+            s.emit(format!("{out} = {};", right.code));
+            s.emit("}");
+            false
+        })
+    }
+
+    fn array(&mut self, items: &[Expr], expected: Option<&Ty>, span: Span) -> Val {
+        let expected = expected.map(|t| match t {
+            Ty::Optional(t) => (**t).clone(),
+            t => t.clone(),
+        });
+        let (mut elem, is_set) = match &expected {
+            Some(Ty::List(t)) => (Some((**t).clone()), false),
+            Some(Ty::Set(t)) => (Some((**t).clone()), true),
+            _ => (None, false),
+        };
+        if items.is_empty() {
+            return Val::new("{}", Ty::EmptyList);
+        }
+        let vals = self.sequence(items, |s, _, item| {
+            let val = s.expr(item, elem.as_ref());
+            let ty = match elem.clone() {
+                Some(t) => t,
+                None => {
+                    let t = s.inferred(&val, item.span);
+                    elem = Some(t.clone());
+                    t
+                }
+            };
+            if matches!(ty, Ty::Owned(_)) {
+                s.error("a list cannot own objects; give them a parent", item.span);
+                return Val::error();
+            }
+            s.coerce(val, &ty, item.span)
+        });
+        let elem = elem.unwrap_or(Ty::Error);
+        if elem == Ty::Unit {
+            return self.fail("list elements have no value", span);
+        }
+        let ty = if is_set {
+            Ty::Set(Box::new(elem))
+        } else {
+            Ty::List(Box::new(elem))
+        };
+        let codes: Vec<String> = vals.into_iter().map(|v| v.code).collect();
+        let cpp = self.cpp(&ty);
+        Val::new(format!("{cpp}{{{}}}", codes.join(", ")), ty)
+    }
+
+    fn map(&mut self, entries: &[(Expr, Expr)], expected: Option<&Ty>) -> Val {
+        if entries.is_empty() {
+            return Val::new("{}", Ty::EmptyMap);
+        }
+        let mut types: [Option<Ty>; 2] = match expected {
+            Some(Ty::Map(k, v)) => [Some((**k).clone()), Some((**v).clone())],
+            _ => [None, None],
+        };
+        let flat: Vec<&Expr> = entries.iter().flat_map(|(k, v)| [k, v]).collect();
+        let vals = self.sequence(&flat, |s, i, item| {
+            let val = s.expr(item, types[i % 2].as_ref());
+            let ty = match types[i % 2].clone() {
+                Some(t) => t,
+                None => {
+                    let t = s.inferred(&val, item.span);
+                    types[i % 2] = Some(t.clone());
+                    t
+                }
+            };
+            s.coerce(val, &ty, item.span)
+        });
+        let [key, value] = types.map(|t| Box::new(t.unwrap_or(Ty::Error)));
+        let ty = Ty::Map(key, value);
+        let pairs: Vec<String> = vals
+            .chunks(2)
+            .map(|kv| format!("{{{}, {}}}", kv[0].code, kv[1].code))
+            .collect();
+        let cpp = self.cpp(&ty);
+        Val::new(format!("{cpp}{{{}}}", pairs.join(", ")), ty)
+    }
+
+    // ----- errors and async -----
+
+    fn result_operand(&mut self, inner: &Expr, what: &str) -> Option<(String, Ty, Ty)> {
+        let val = self.expr(inner, None);
+        let Ty::Result(t, e) = val.ty.clone() else {
+            if !matches!(val.ty, Ty::Error | Ty::Never) {
+                let message = match val.ty {
+                    Ty::Task(_) => format!("`{}` must be awaited first", expr_text(inner)),
+                    ref t => format!("{what} needs a `Result`, found `{t}`"),
+                };
+                self.error(message, inner.span);
+            }
+            return None;
+        };
+        let tmp = self.fresh();
+        self.emit(format!("auto {tmp} = {};", val.code));
+        Some((tmp, *t, *e))
+    }
+
+    fn try_expr(&mut self, inner: &Expr, span: Span) -> Val {
+        if self.ctx.in_handler {
+            return self.fail("`?` cannot propagate out of a handler", span);
+        }
+        if self.ctx.in_closure {
+            return self.fail("`?` cannot propagate out of a closure", span);
+        }
+        let Some((tmp, ok, err)) = self.result_operand(inner, "`?`") else {
+            return Val::error();
+        };
+        let Some(Ty::Result(_, target)) = self.ctx.ret.clone() else {
+            return self.fail("`?` needs a function that returns a `Result`", span);
+        };
+        let error = self.coerce(Val::new(format!("std::move({tmp}).error()"), err), &target, span);
+        let word = if self.ctx.is_async { "co_return" } else { "return" };
+        self.emit(format!("if ({tmp}.isErr()) {word} cute::Err{{{}}};", error.code));
+        if ok == Ty::Unit {
+            return Val::new("", Ty::Unit);
+        }
+        Val::new(format!("std::move({tmp}).value()"), ok)
+    }
+
+    fn else_expr(&mut self, inner: &Expr, fallback: &Block) -> Val {
+        let Some((tmp, ok, _)) = self.result_operand(inner, "`else`") else {
+            self.capture(|s| s.block(fallback, Sink::Discard));
+            return Val::error();
+        };
+        self.slot(Some(ok.clone()), |s, sink| {
+            let Sink::Slot(i) = sink else { return false };
+            let out = s.slots[i].name.clone();
+            s.emit(format!("if ({tmp}.isOk()) {{"));
+            if ok != Ty::Unit {
+                s.emit(format!("{out} = std::move({tmp}).value();"));
+            }
+            s.emit("} else {");
+            s.block(fallback, sink);
+            s.emit("}");
+            false
+        })
+    }
+
+    fn await_expr(&mut self, inner: &Expr, span: Span) -> Val {
+        if self.ctx.in_handler || self.ctx.in_closure || !self.ctx.is_async {
+            return self.fail("`await` is only allowed directly inside an `async fn`", span);
+        }
+        self.uses_async = true;
+        let (code, ty) = if let Some((sender, signal)) = self.signal_operand(inner) {
+            let class = self.use_type(&signal.owner);
+            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            let ty = match signal.params.as_slice() {
+                [only] => only.ty.clone(),
+                _ => Ty::Unit,
+            };
+            (format!("cute::wait({sender}, {reference})"), ty)
+        } else {
+            let val = self.expr(inner, None);
+            match val.ty.clone() {
+                Ty::Task(t) if val.lvalue => (format!("std::move({})", val.code), *t),
+                Ty::Task(t) => (val.code, *t),
+                Ty::Error => return val,
+                t => {
+                    return self.fail(
+                        format!("`await` needs an async call or a signal, found `{t}`"),
+                        inner.span,
+                    )
+                }
+            }
+        };
+        if ty == Ty::Unit {
+            self.emit(format!("co_await {code};"));
+            return Val::new("", Ty::Unit);
+        }
+        let tmp = self.fresh();
+        self.emit(format!("auto {tmp} = co_await {code};"));
+        if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
+            Val::new(format!("std::move({tmp})"), ty)
+        } else {
+            Val::new(tmp, ty)
+        }
+    }
+
+    // ----- signals -----
+
+    /// `obj.sig` or, inside an object, `sig`; lowers the sender.
+    fn signal_operand(&mut self, e: &Expr) -> Option<(String, Rc<Signal>)> {
+        match &e.kind {
+            ExprKind::Ident(name, _) if !self.is_local(name) => {
+                let owner = self.ctx.self_ty.clone()?;
+                let signal = self.sym.signals_of(&owner, name).first().cloned()?;
+                self.refs.push((e.span, signal.def));
+                Some((self.this().to_string(), signal))
+            }
+            ExprKind::Member {
+                obj,
+                name,
+                optional: false,
+            } => {
+                if self.scope_path(obj).is_some() {
+                    return None;
+                }
+                let ty = self.probe(obj);
+                let signal = self.sym.signals_of(ty.object()?, &name.text).first().cloned()?;
+                if self.sym.field_of(ty.object()?, &name.text).is_some() {
+                    return None;
+                }
+                let sender = self.expr(obj, None);
+                let sender = self.require_non_null(sender, obj);
+                self.refs.push((name.span, signal.def));
+                let code = if matches!(sender.ty, Ty::Owned(_)) {
+                    format!("{}.get()", sender.op())
+                } else {
+                    sender.code
+                };
+                Some((code, signal))
+            }
+            _ => None,
+        }
+    }
+
+    /// Pointer to the signal member function, disambiguated when overloaded.
+    pub fn signal_ref(&mut self, owner: &str, name: &str, class: &str) -> String {
+        let overloads = self.sym.signals_of(owner, name);
+        let is_extern = self.sym.types.get(owner).is_some_and(|t| t.is_extern);
+        let member = format!("&{class}::{}", member_name(name, is_extern));
+        // Qt's own names are used as they are; only user names are escaped.
+        // A method with the signal's name also makes `&C::name` ambiguous.
+        if overloads.len() > 1 || self.sym.types.get(owner).is_some_and(|t| t.methods.contains_key(name)) {
+            let params: Vec<String> = overloads
+                .first()
+                .map(|s| s.params.iter().map(|p| self.cpp(&p.ty)).collect())
+                .unwrap_or_default();
+            return format!("qOverload<{}>({member})", params.join(", "));
+        }
+        member
+    }
+
+    /// Lowers an `on` block to a `connect` call.
+    pub fn handler(&mut self, h: &Handler) -> Option<String> {
+        let operand = match &h.sender {
+            None => Expr {
+                kind: ExprKind::Ident(h.signal.text.clone(), Vec::new()),
+                span: h.signal.span,
+            },
+            Some(sender) => Expr {
+                span: sender.span.to(h.signal.span),
+                kind: ExprKind::Member {
+                    obj: Box::new(sender.clone()),
+                    name: h.signal.clone(),
+                    optional: false,
+                },
+            },
+        };
+        let Some((sender, signal)) = self.signal_operand(&operand) else {
+            self.unknown_signal(h.sender.as_ref(), &h.signal);
+            return None;
+        };
+        let params: Vec<(Name, Option<TypeRef>)> = h.args.iter().map(|a| (a.clone(), None)).collect();
+        let body = Expr {
+            span: h.body.span,
+            kind: ExprKind::Block(h.body.clone()),
+        };
+        self.connect(
+            &sender,
+            h.sender.as_ref(),
+            &signal,
+            &params,
+            &body,
+            h.context.as_ref(),
+            h.span,
+        )
+    }
+
+    /// Lowers a handler on a tree child, whose C++ name is already known.
+    pub fn child_handler(&mut self, h: &Handler, child: &str, class: &str) -> Option<String> {
+        if let Some(sender) = &h.sender {
+            self.error("a handler in a tree is for a signal of its own object", sender.span);
+            return None;
+        }
+        let Some(signal) = self.sym.signals_of(class, &h.signal.text).first().cloned() else {
+            self.error(format!("`{class}` has no signal `{}`", h.signal.text), h.signal.span);
+            return None;
+        };
+        self.refs.push((h.signal.span, signal.def));
+        let params: Vec<(Name, Option<TypeRef>)> = h.args.iter().map(|a| (a.clone(), None)).collect();
+        let body = Expr {
+            span: h.body.span,
+            kind: ExprKind::Block(h.body.clone()),
+        };
+        self.connect(child, None, &signal, &params, &body, h.context.as_ref(), h.span)
+    }
+
+    fn unknown_signal(&mut self, sender: Option<&Expr>, name: &Name) {
+        let owner = match sender {
+            None => self.ctx.self_ty.clone(),
+            Some(e) => {
+                let val = self.expr(e, None);
+                match val.ty.object() {
+                    _ if val.ty == Ty::Error => return,
+                    Some(o) => Some(o.to_string()),
+                    None => Some(val.ty.to_string()),
+                }
+            }
+        };
+        let message = match owner {
+            Some(o) => format!("`{o}` has no signal `{}`", name.text),
+            None => format!("`on` needs a sender: `on object.{}`", name.text),
+        };
+        self.error(message, name.span);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn connect(
+        &mut self,
+        sender: &str,
+        sender_expr: Option<&Expr>,
+        signal: &Rc<Signal>,
+        params: &[(Name, Option<TypeRef>)],
+        body: &Expr,
+        context: Option<&Expr>,
+        span: Span,
+    ) -> Option<String> {
+        if params.len() > signal.params.len() {
+            self.error(
+                format!(
+                    "signal `{}` has {} parameters, but the handler takes {}",
+                    signal.name,
+                    signal.params.len(),
+                    params.len()
+                ),
+                span,
+            );
+            return None;
+        }
+        let mut allowed = Vec::new();
+        for e in [sender_expr, context].into_iter().flatten() {
+            if let ExprKind::Ident(name, _) = &e.kind {
+                if let Some(var) = self.var_mut(name) {
+                    allowed.push(var.cname.clone());
+                }
+            }
+        }
+        let receiver = match context {
+            Some(e) => {
+                let val = self.expr(e, None);
+                let val = self.require_non_null(val, e);
+                if val.ty != Ty::Error && !val.ty.object().is_some_and(|o| self.sym.is_qobject(o)) {
+                    self.error(format!("the context must be a QObject, found `{}`", val.ty), e.span);
+                    return None;
+                }
+                if matches!(val.ty, Ty::Owned(_)) {
+                    format!("{}.get()", val.op())
+                } else {
+                    val.code
+                }
+            }
+            None if self.is_object_method() => self.this().to_string(),
+            None => sender.to_string(),
+        };
+        let types: Vec<Ty> = signal.params.iter().map(|p| p.ty.clone()).collect();
+        let lambda = self.closure(params, body, Some(&types), Some(allowed));
+        let class = self.use_type(&signal.owner);
+        let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+        Some(format!(
+            "QObject::connect({sender}, {reference}, {receiver}, {})",
+            lambda.code
+        ))
+    }
+
+    fn is_object_method(&self) -> bool {
+        self.ctx
+            .self_ty
+            .as_ref()
+            .and_then(|t| self.sym.types.get(t))
+            .is_some_and(|t| t.kind == TypeKind::Object)
+    }
+
+    /// `allowed` is given for closures stored in a connection.
+    fn closure(
+        &mut self,
+        params: &[(Name, Option<TypeRef>)],
+        body: &Expr,
+        types: Option<&[Ty]>,
+        allowed: Option<Vec<String>>,
+    ) -> Val {
+        let connection = allowed.is_some();
+        let outer = self.ctx.clone();
+        self.ctx.in_closure = true;
+        self.ctx.in_handler |= connection;
+        self.ctx.is_async = false;
+        self.ctx.in_init = false;
+        self.ctx.loops.clear();
+        self.ctx.ret = if connection { Some(Ty::Unit) } else { None };
+        self.scopes.push(Scope {
+            vars: Vec::new(),
+            closure: Some(Frame {
+                allowed,
+                captures: Vec::new(),
+                uses_this: false,
+            }),
+        });
+        let mut param_types = Vec::new();
+        for (i, (name, declared)) in params.iter().enumerate() {
+            let ty = match (declared, types.and_then(|t| t.get(i))) {
+                (Some(t), _) => self.sym.resolve(t, &outer.type_params).unwrap_or_else(|d| {
+                    self.errors.push(d);
+                    Ty::Error
+                }),
+                (None, Some(t)) => t.clone(),
+                (None, None) => {
+                    self.error(format!("write the type of `{}`", name.text), name.span);
+                    Ty::Error
+                }
+            };
+            self.declare(name, ty.clone(), false);
+            param_types.push(ty);
+        }
+        let sink = if connection { Sink::Discard } else { Sink::Return };
+        let (lines, _) = self.capture(|s| match &body.kind {
+            ExprKind::Block(b) => s.block(b, sink),
+            _ => s.into(body, sink),
+        });
+        let ret = self.ctx.ret.clone().unwrap_or(Ty::Unit);
+        self.ctx = outer;
+        let frame = self.scopes.last_mut().and_then(|s| s.closure.take());
+        let params = self.finish_params();
+        let captures = match frame {
+            Some(f) if connection => {
+                let mut list: Vec<String> = Vec::new();
+                if f.uses_this {
+                    list.push("this".into());
+                }
+                list.extend(f.captures.into_iter().map(|(_, init)| init));
+                list.join(", ")
+            }
+            _ => "&".into(),
+        };
+        let arrow = if connection || ret == Ty::Unit {
+            String::new()
+        } else {
+            format!(" -> {}", self.cpp(&ret))
+        };
+        let code = format!(
+            "[{captures}]({}){arrow} {{\n{}\n}}",
+            params.join(", "),
+            lines.join("\n")
+        );
+        Val::new(code, Ty::Fn(param_types, Box::new(ret)))
+    }
+
+    // ----- calls -----
+
+    fn call(&mut self, callee: &Expr, args: &[Arg], expected: Option<&Ty>, span: Span) -> Val {
+        match &callee.kind {
+            ExprKind::Ident(name, type_args) => self.call_name(name, type_args, args, expected, callee.span, span),
+            ExprKind::Member { obj, name, optional } => {
+                if name.text == "connect" {
+                    if let Some((sender, signal)) = self.signal_operand(obj) {
+                        return self.connect_call(obj, &sender, &signal, args, span);
+                    }
+                }
+                if let ExprKind::Super = obj.kind {
+                    return self.super_call(name, args, span);
+                }
+                if let Some(scope) = self.scope_path(obj) {
+                    return self.scope_call(&scope, name, args, span);
+                }
+                if *optional {
+                    let recv = self.expr(obj, None);
+                    if recv.ty == Ty::Error {
+                        return recv;
+                    }
+                    return self.optional_chain(recv, obj, |s, inner| s.method_call(inner, obj, name, args, span));
+                }
+                self.value_call(obj, name, args, span)
+            }
+            _ => {
+                let val = self.expr(callee, None);
+                self.call_value(val, args, callee)
+            }
+        }
+    }
+
+    fn call_value(&mut self, val: Val, args: &[Arg], callee: &Expr) -> Val {
+        let Ty::Fn(params, ret) = val.ty.clone() else {
+            if val.ty == Ty::Error {
+                return val;
+            }
+            return self.fail(format!("`{}` is not a function", expr_text(callee)), callee.span);
+        };
+        let infos: Vec<ParamInfo> = params
+            .into_iter()
+            .map(|ty| ParamInfo {
+                name: String::new(),
+                ty,
+                default: None,
+                optional: false,
+                transfer: false,
+                parent: false,
+                by_ref: false,
+            })
+            .collect();
+        let what = expr_text(callee);
+        self.effects += 1;
+        match self.arguments(&infos, args, &what, false, callee.span) {
+            Some(vals) => Val::new(format!("{}({})", val.op(), join(&vals)), *ret),
+            None => Val::error(),
+        }
+    }
+
+    fn single_arg<'b>(&mut self, name: &str, args: &'b [Arg], span: Span) -> Option<&'b Expr> {
+        match args {
+            [Arg { name: None, value }] => Some(value),
+            _ => {
+                self.error(format!("`{name}` takes one argument"), span);
+                None
+            }
+        }
+    }
+
+    fn call_name(
+        &mut self,
+        name: &str,
+        type_args: &[TypeRef],
+        args: &[Arg],
+        expected: Option<&Ty>,
+        at: Span,
+        span: Span,
+    ) -> Val {
+        if self.is_local(name) {
+            let Some(val) = self.lookup(name, at) else {
+                return Val::error();
+            };
+            let callee = Expr {
+                kind: ExprKind::Ident(name.to_string(), Vec::new()),
+                span: at,
+            };
+            return self.call_value(val, args, &callee);
+        }
+        if let Some(owner) = self.ctx.self_ty.clone() {
+            let methods = self.sym.methods_of(&owner, name);
+            if !methods.is_empty() {
+                let this = self.this();
+                if self.deps.is_some() {
+                    return self.untracked_call(name, at);
+                }
+                return self.invoke(format!("{this}->"), &methods, name, args, &Ty::clone, at, span);
+            }
+            let signals = self.sym.signals_of(&owner, name);
+            if !signals.is_empty() {
+                let this = self.this();
+                return self.emit_signal(format!("{this}->"), &signals, args, at);
+            }
+        }
+        if let Some(f) = self.sym.functions.get(name).cloned() {
+            self.refs.push((at, f.def));
+            self.effects += 1;
+            let Some(vals) = self.arguments(&f.params, args, name, false, at) else {
+                return Val::error();
+            };
+            let ret = if f.is_async {
+                Ty::Task(Box::new(f.ret.clone()))
+            } else {
+                f.ret.clone()
+            };
+            return Val::new(format!("{}({})", cpp_name(name), join(&vals)), ret);
+        }
+        if self.sym.types.contains_key(name) {
+            return self.construct(name, type_args, args, expected, at, span);
+        }
+        self.builtin(name, args, expected, at, span)
+    }
+
+    fn builtin(&mut self, name: &str, args: &[Arg], expected: Option<&Ty>, at: Span, span: Span) -> Val {
+        match name {
+            "print" => {
+                let Some(arg) = self.single_arg(name, args, span) else {
+                    return Val::error();
+                };
+                let val = self.expr_as(arg, &Ty::String);
+                Val::new(format!("cute::print({})", val.code), Ty::Unit)
+            }
+            "sleep" => {
+                let Some(arg) = self.single_arg(name, args, span) else {
+                    return Val::error();
+                };
+                let val = self.expr_as(arg, &Ty::Int);
+                self.uses_async = true;
+                Val::new(format!("cute::sleep({})", val.code), Ty::Task(Box::new(Ty::Unit)))
+            }
+            "abs" => {
+                let Some(arg) = self.single_arg(name, args, span) else {
+                    return Val::error();
+                };
+                let val = self.expr(arg, None);
+                let val = self.widen(val);
+                match val.ty {
+                    Ty::Int | Ty::Float | Ty::Error => Val::new(format!("cute::abs({})", val.code), val.ty),
+                    t => self.fail(format!("`abs` needs a number, found `{t}`"), arg.span),
+                }
+            }
+            "min" | "max" => {
+                let [a, b] = args else {
+                    return self.fail(format!("`{name}` takes two arguments"), span);
+                };
+                let vals = self.sequence(&[&a.value, &b.value], |s, _, e| {
+                    let val = s.expr(e, None);
+                    s.widen(val)
+                });
+                let ty = match (&vals[0].ty, &vals[1].ty) {
+                    (Ty::Error, _) | (_, Ty::Error) => return Val::error(),
+                    (Ty::Int, Ty::Int) => Ty::Int,
+                    (Ty::Int | Ty::Float, Ty::Int | Ty::Float) => Ty::Float,
+                    (Ty::String, Ty::String) => Ty::String,
+                    (l, r) => {
+                        let message = format!("`{name}` does not work on `{l}` and `{r}`");
+                        return self.fail(message, span);
+                    }
+                };
+                let cpp = self.cpp(&ty);
+                Val::new(format!("cute::{name}<{cpp}>({})", join(&vals)), ty)
+            }
+            "Int" | "Float" => {
+                let Some(arg) = self.single_arg(name, args, span) else {
+                    return Val::error();
+                };
+                let val = self.expr(arg, None);
+                let ty = if name == "Int" { Ty::Int } else { Ty::Float };
+                match &val.ty {
+                    Ty::Error => val,
+                    t if t.is_int() || t.is_float() => {
+                        let func = if t.is_float() && ty == Ty::Int {
+                            "cute::truncate"
+                        } else {
+                            ""
+                        };
+                        let cpp = self.cpp(&ty);
+                        let func = if func.is_empty() {
+                            format!("static_cast<{cpp}>")
+                        } else {
+                            func.into()
+                        };
+                        Val::new(format!("{func}({})", val.code), ty)
+                    }
+                    Ty::QtEnum(_) if ty == Ty::Int => Val::new(format!("static_cast<qint64>({})", val.code), ty),
+                    Ty::String => self.fail(format!("use `.to{name}()` to parse a `String`"), arg.span),
+                    t => {
+                        let message = format!("cannot convert `{t}` to `{name}`");
+                        self.fail(message, arg.span)
+                    }
+                }
+            }
+            "Ok" | "Err" => {
+                let expected = match expected {
+                    Some(Ty::Result(t, e)) => Some(((**t).clone(), (**e).clone())),
+                    Some(Ty::Error) => None,
+                    _ => {
+                        for a in args {
+                            self.expr(&a.value, None);
+                        }
+                        return self.fail(format!("the type of this `{name}` is not known here"), span);
+                    }
+                };
+                let Some((ok, err)) = expected else {
+                    return Val::error();
+                };
+                let part = if name == "Ok" { ok.clone() } else { err.clone() };
+                let ty = Ty::Result(Box::new(ok), Box::new(err));
+                let cpp = self.cpp(&ty);
+                if part == Ty::Unit && args.is_empty() {
+                    return Val::new(format!("{cpp}(cute::{name}{{std::monostate{{}}}})"), ty);
+                }
+                let Some(arg) = self.single_arg(name, args, span) else {
+                    return Val::error();
+                };
+                let val = self.expr_as(arg, &part);
+                Val::new(format!("{cpp}(cute::{name}{{{}}})", val.code), ty)
+            }
+            _ => {
+                for a in args {
+                    self.expr(&a.value, None);
+                }
+                self.fail(format!("undefined name `{name}`"), at)
+            }
+        }
+    }
+
+    fn untracked_call(&mut self, name: &str, span: Span) -> Val {
+        self.fail(
+            format!("a binding cannot call `{name}`: there is no signal for when its result changes"),
+            span,
+        )
+    }
+
+    fn emit_signal(&mut self, recv: String, signals: &[Rc<Signal>], args: &[Arg], at: Span) -> Val {
+        let signal = signals
+            .iter()
+            .find(|s| s.params.len() == args.len())
+            .unwrap_or(&signals[0])
+            .clone();
+        self.refs.push((at, signal.def));
+        self.effects += 1;
+        self.check_private(signal.is_private, &signal.owner, &signal.name, at);
+        if signal.qt_only {
+            return self.fail(format!("only Qt can emit `{}`", signal.name), at);
+        }
+        let is_extern = self.sym.types.get(&signal.owner).is_some_and(|t| t.is_extern);
+        match self.arguments(&signal.params, args, &signal.name, is_extern, at) {
+            Some(vals) => Val::new(
+                format!("Q_EMIT {recv}{}({})", member_name(&signal.name, is_extern), join(&vals)),
+                Ty::Unit,
+            ),
+            None => Val::error(),
+        }
+    }
+
+    fn connect_call(&mut self, obj: &Expr, sender: &str, signal: &Rc<Signal>, args: &[Arg], span: Span) -> Val {
+        let Some(arg) = self.single_arg("connect", args, span) else {
+            return Val::error();
+        };
+        let ExprKind::Closure(params, body) = &arg.kind else {
+            return self.fail("`connect` takes a closure", arg.span);
+        };
+        let sender_expr = match &obj.kind {
+            ExprKind::Member { obj, .. } => Some(&**obj),
+            _ => None,
+        };
+        match self.connect(sender, sender_expr, signal, params, body, None, span) {
+            Some(code) => Val::new(code, Ty::Struct("Connection".into())),
+            None => Val::error(),
+        }
+    }
+
+    fn super_call(&mut self, name: &Name, args: &[Arg], span: Span) -> Val {
+        let base = self
+            .ctx
+            .self_ty
+            .as_ref()
+            .and_then(|t| self.sym.types.get(t))
+            .and_then(|t| t.base.clone());
+        let Some(base) = base else {
+            return self.fail("`super` is only available inside an `object`", span);
+        };
+        let methods = self.sym.methods_of(&base, &name.text);
+        if methods.is_empty() {
+            return self.fail(format!("`{base}` has no method `{}`", name.text), name.span);
+        }
+        let this = self.this();
+        let class = self.use_type(&base);
+        self.invoke(
+            format!("{this}->{class}::"),
+            &methods,
+            &name.text,
+            args,
+            &Ty::clone,
+            name.span,
+            span,
+        )
+    }
+
+    fn scope_call(&mut self, scope: &str, name: &Name, args: &[Arg], span: Span) -> Val {
+        if let Some(info) = self.sym.enums.get(scope).filter(|e| !e.is_extern) {
+            let Some(case) = info.cases.iter().find(|c| c.name == name.text).cloned() else {
+                return self.fail(format!("`{scope}` has no case `{}`", name.text), name.span);
+            };
+            self.refs.push((name.span, case.def));
+            let params: Vec<ParamInfo> = case
+                .fields
+                .iter()
+                .map(|(name, ty)| ParamInfo {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    default: None,
+                    optional: false,
+                    transfer: false,
+                    parent: false,
+                    by_ref: false,
+                })
+                .collect();
+            let plain = info.is_plain();
+            let Some(vals) = self.arguments(&params, args, &name.text, false, name.span) else {
+                return Val::error();
+            };
+            if plain {
+                return self.fail(format!("`{}` has no values", name.text), span);
+            }
+            let cpp = self.use_enum(scope);
+            let code = format!("{cpp}{{{cpp}::{}{{{}}}}}", case_name(scope, &name.text), join(&vals));
+            return Val::new(code, Ty::Enum(scope.to_string()));
+        }
+        let methods: Vec<Rc<Method>> = self
+            .sym
+            .methods_of(scope, &name.text)
+            .into_iter()
+            .filter(|m| m.is_static)
+            .collect();
+        if methods.is_empty() {
+            for a in args {
+                self.expr(&a.value, None);
+            }
+            return self.fail(format!("`{scope}` has no static function `{}`", name.text), name.span);
+        }
+        let class = self.use_type(scope);
+        self.invoke(
+            format!("{class}::"),
+            &methods,
+            &name.text,
+            args,
+            &Ty::clone,
+            name.span,
+            span,
+        )
+    }
+
+    /// `obj.name(args)` where `obj` is a value.
+    fn value_call(&mut self, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
+        let ty = self.probe(obj);
+        let is_value = matches!(ty, Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_));
+        if is_value && !matches!(obj.kind, ExprKind::SelfExpr) {
+            let (class, _) = self.member_owner(&ty);
+            let methods = class.map(|c| self.sym.methods_of(&c, &name.text)).unwrap_or_default();
+            if !methods.is_empty() && methods.iter().all(|m| !m.is_const && !m.is_static) {
+                let Some((code, ty, after)) = self.place(obj) else {
+                    return Val::error();
+                };
+                let recv = Val::place(code, ty);
+                let result = self.method_call(recv, obj, name, args, span);
+                if after.is_empty() || result.ty == Ty::Error {
+                    return result;
+                }
+                // Write the changed copy back through the property setter.
+                let result = if result.ty == Ty::Unit {
+                    self.emit(format!("{};", result.code));
+                    Val::new("", Ty::Unit)
+                } else {
+                    let tmp = self.fresh();
+                    self.emit(format!("auto {tmp} = {};", result.code));
+                    Val::new(tmp, result.ty)
+                };
+                self.buf.extend(after);
+                return result;
+            }
+        }
+        let recv = self.expr(obj, None);
+        if recv.ty == Ty::Error {
+            for a in args {
+                if !matches!(a.value.kind, ExprKind::Closure(..)) {
+                    self.expr(&a.value, None);
+                }
+            }
+            return recv;
+        }
+        let recv = self.require_non_null(recv, obj);
+        self.method_call(recv, obj, name, args, span)
+    }
+
+    fn method_call(&mut self, recv: Val, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
+        if recv.ty == Ty::Error {
+            return recv;
+        }
+        if let Some(val) = self.collection_call(&recv, name, args, span) {
+            return val;
+        }
+        let (class, map) = self.member_owner(&recv.ty);
+        let class = class.unwrap_or_default();
+        let is_reference = recv.ty.object().is_some() || matches!(recv.ty, Ty::Class(..));
+        let methods = self.sym.methods_of(&class, &name.text);
+        if methods.is_empty() {
+            let signals = self.sym.signals_of(&class, &name.text);
+            if !signals.is_empty() {
+                return self.emit_signal(recv.dot(), &signals, args, name.span);
+            }
+            let message = if self.sym.field_of(&class, &name.text).is_some() {
+                format!("`{}` is a property, not a method", name.text)
+            } else {
+                format!("`{}` has no method `{}`", recv.ty, name.text)
+            };
+            return self.fail(message, name.span);
+        }
+        if is_reference && self.deps.is_some() {
+            return self.untracked_call(&name.text, name.span);
+        }
+        let protected = methods.iter().all(|m| m.is_protected);
+        if protected && !matches!(obj.kind, ExprKind::SelfExpr) {
+            let message = format!("`{}` is protected; only `self` can call it", name.text);
+            return self.fail(message, name.span);
+        }
+        // Transfer of the receiver: remember it when the new parent is `self`.
+        if methods[0].transfer_self && matches!(args, [Arg { value, .. }] if matches!(value.kind, ExprKind::SelfExpr)) {
+            if let ExprKind::Ident(root, _) = &obj.kind {
+                if let Some(var) = self.var_mut(root) {
+                    var.child_of_self = true;
+                }
+            }
+        }
+        if let Some(func) = methods[0].call.clone() {
+            let m = methods[0].clone();
+            self.effects += usize::from(!m.is_const);
+            let params: Vec<ParamInfo> = m.params.iter().map(|p| map_param(p, &*map)).collect();
+            let Some(vals) = self.arguments(&params, args, &name.text, true, name.span) else {
+                return Val::error();
+            };
+            let mut codes = vec![recv.code];
+            codes.extend(vals.into_iter().map(|v| v.code));
+            return Val::new(format!("{func}({})", codes.join(", ")), map(&m.ret));
+        }
+        self.invoke(recv.dot(), &methods, &name.text, args, &*map, name.span, span)
+    }
+
+    /// `map`, `filter`, `sorted` and `join`, which take closures or depend on
+    /// the element type.
+    fn collection_call(&mut self, recv: &Val, name: &Name, args: &[Arg], span: Span) -> Option<Val> {
+        let elem = match &recv.ty {
+            Ty::List(t) | Ty::Set(t) => (**t).clone(),
+            Ty::Range => Ty::Int,
+            _ => return None,
+        };
+        let is_list = matches!(recv.ty, Ty::List(_));
+        let closure = |s: &mut Self, types: &[Ty], what: &str| {
+            let arg = s.single_arg(what, args, span)?;
+            let val = match &arg.kind {
+                ExprKind::Closure(params, body) if params.len() == types.len() => {
+                    s.closure(params, body, Some(types), None)
+                }
+                ExprKind::Closure(..) => {
+                    s.error(
+                        format!("`{what}` needs a closure with {} parameters", types.len()),
+                        arg.span,
+                    );
+                    return None;
+                }
+                _ => s.expr(arg, None),
+            };
+            match val.ty.clone() {
+                Ty::Fn(_, ret) => Some((val.code, *ret, arg.span)),
+                Ty::Error => None,
+                t => {
+                    s.error(format!("`{what}` needs a closure, found `{t}`"), arg.span);
+                    None
+                }
+            }
+        };
+        let val = match name.text.as_str() {
+            "map" => match closure(self, &[elem], "map") {
+                Some((_, Ty::Unit, at)) => self.fail("the closure for `map` returns nothing", at),
+                Some((_, Ty::Owned(_), at)) => self.fail("a list cannot own objects; give them a parent", at),
+                Some((code, ret, _)) => Val::new(format!("cute::map({}, {code})", recv.code), Ty::List(Box::new(ret))),
+                None => Val::error(),
+            },
+            "filter" => match closure(self, std::slice::from_ref(&elem), "filter") {
+                Some((code, Ty::Bool, _)) => {
+                    Val::new(format!("cute::filter({}, {code})", recv.code), Ty::List(Box::new(elem)))
+                }
+                Some((_, ret, at)) => self.fail(format!("the closure for `filter` returns `{ret}`, not `Bool`"), at),
+                None => Val::error(),
+            },
+            "sorted" if is_list && args.is_empty() => match elem {
+                Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::String | Ty::Error => {
+                    Val::new(format!("cute::sorted({})", recv.code), recv.ty.clone())
+                }
+                t => self.fail(format!("`{t}` has no order; use `sorted(|a, b| ...)`"), name.span),
+            },
+            "sorted" if is_list => match closure(self, &[elem.clone(), elem], "sorted") {
+                Some((code, Ty::Bool, _)) => Val::new(format!("cute::sorted({}, {code})", recv.code), recv.ty.clone()),
+                Some((_, ret, at)) => self.fail(format!("the closure for `sorted` returns `{ret}`, not `Bool`"), at),
+                None => Val::error(),
+            },
+            "join" if is_list => {
+                if !matches!(elem, Ty::String | Ty::Error) {
+                    return Some(self.fail(
+                        format!("`join` needs a list of `String`, found `{}`", recv.ty),
+                        name.span,
+                    ));
+                }
+                let sep = match args {
+                    [] => Val::new("QString()", Ty::String),
+                    _ => {
+                        let arg = self.single_arg("join", args, span)?;
+                        self.expr_as(arg, &Ty::String)
+                    }
+                };
+                Val::new(format!("cute::join({}, {})", recv.code, sep.code), Ty::String)
+            }
+            _ => return None,
+        };
+        Some(val)
+    }
+
+    /// Picks an overload, converts the arguments and builds the call.
+    #[allow(clippy::too_many_arguments)]
+    fn invoke(
+        &mut self,
+        recv: String,
+        methods: &[Rc<Method>],
+        name: &str,
+        args: &[Arg],
+        map: &dyn Fn(&Ty) -> Ty,
+        at: Span,
+        _span: Span,
+    ) -> Val {
+        let candidates: Vec<Vec<ParamInfo>> = methods
+            .iter()
+            .map(|m| m.params.iter().map(|p| map_param(p, map)).collect())
+            .collect();
+        let is_extern = methods[0].is_extern;
+        let Some((index, vals)) = self.choose(&candidates, args, name, is_extern, at) else {
+            return Val::error();
+        };
+        let method = methods[index].clone();
+        if !(method.is_extern && method.is_const) {
+            self.effects += 1;
+        }
+        self.refs.push((at, method.def));
+        self.check_private(method.is_private, &method.owner, name, at);
+        let code = format!("{recv}{}({})", member_name(name, method.is_extern), join(&vals));
+        let ret = map(&method.ret);
+        if method.is_async {
+            return Val::new(code, Ty::Task(Box::new(ret)));
+        }
+        if method.ret_ownership != Ownership::Borrowed {
+            let deferred = if method.ret_ownership == Ownership::OwnedDeleteLater {
+                ", true"
+            } else {
+                ""
+            };
+            let ty = Ty::Owned(Box::new(ret));
+            let cpp = self.cpp(&ty);
+            return Val::new(format!("{cpp}({code}{deferred})"), ty);
+        }
+        let val = Val::new(code, ret);
+        self.read(val)
+    }
+
+    /// Which parameter each argument goes to, or why it does not fit.
+    fn assign_args(params: &[ParamInfo], args: &[Arg], what: &str, span: Span) -> Result<Vec<usize>, Diagnostic> {
+        let mut slots = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let index = match &arg.name {
+                None if i >= params.len() => {
+                    let n = params.len();
+                    let plural = if n == 1 { "" } else { "s" };
+                    let message = format!("`{what}` takes {n} argument{plural}, but {} were given", args.len());
+                    return Err(Diagnostic::new(message, arg.value.span));
+                }
+                None if args[..i].iter().any(|a| a.name.is_some()) => {
+                    return Err(Diagnostic::new("positional argument after a named one", arg.value.span));
+                }
+                None => i,
+                Some(n) => match params.iter().position(|p| p.name == n.text) {
+                    Some(index) => index,
+                    None => {
+                        let message = format!("`{what}` has no parameter `{}`", n.text);
+                        return Err(Diagnostic::new(message, n.span));
+                    }
+                },
+            };
+            if slots.contains(&index) {
+                let message = format!("`{}` is given twice", params[index].name);
+                return Err(Diagnostic::new(message, arg.value.span));
+            }
+            slots.push(index);
+        }
+        match params
+            .iter()
+            .enumerate()
+            .find(|(i, p)| !p.optional && !slots.contains(i))
+        {
+            Some((_, p)) if p.name.is_empty() => Err(Diagnostic::new(format!("missing argument for `{what}`"), span)),
+            Some((_, p)) => Err(Diagnostic::new(
+                format!("missing argument `{}` for `{what}`", p.name),
+                span,
+            )),
+            None => Ok(slots),
+        }
+    }
+
+    fn choose(
+        &mut self,
+        candidates: &[Vec<ParamInfo>],
+        args: &[Arg],
+        what: &str,
+        is_extern: bool,
+        span: Span,
+    ) -> Option<(usize, Vec<Val>)> {
+        let fitting: Vec<(usize, Vec<usize>)> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, params)| Some((i, Self::assign_args(params, args, what, span).ok()?)))
+            .collect();
+        match fitting.as_slice() {
+            [] => {
+                // Explain against the closest candidate.
+                let closest = candidates
+                    .iter()
+                    .min_by_key(|params| params.len().abs_diff(args.len()))
+                    .cloned()
+                    .unwrap_or_default();
+                self.arguments(&closest, args, what, is_extern, span);
+                None
+            }
+            [(index, _)] => {
+                let vals = self.arguments(&candidates[*index], args, what, is_extern, span)?;
+                Some((*index, vals))
+            }
+            _ => {
+                let vals = self.sequence(args, |s, _, a| s.expr(&a.value, None));
+                if vals.iter().any(|v| v.ty == Ty::Error) {
+                    return None;
+                }
+                let best = fitting
+                    .iter()
+                    .filter_map(|(index, slots)| {
+                        let params = &candidates[*index];
+                        let costs = vals
+                            .iter()
+                            .zip(slots)
+                            .map(|(v, s)| self.cost(&v.ty, &params[*s].ty, true));
+                        let total: Option<u32> = costs.sum();
+                        // Prefer the overload that leaves the fewest defaults.
+                        Some((total?, params.len() - args.len(), *index, slots))
+                    })
+                    .min_by_key(|(cost, defaults, index, _)| (*cost, *defaults, *index));
+                let Some((_, _, index, slots)) = best else {
+                    let found: Vec<String> = vals.iter().map(|v| v.ty.to_string()).collect();
+                    let list = found.join(", ");
+                    self.error(format!("no version of `{what}` accepts ({list})"), span);
+                    return None;
+                };
+                let vals = self.place_args(&candidates[index], args, vals, slots, what, is_extern, span)?;
+                Some((index, vals))
+            }
+        }
+    }
+
+    fn arguments(
+        &mut self,
+        params: &[ParamInfo],
+        args: &[Arg],
+        what: &str,
+        is_extern: bool,
+        span: Span,
+    ) -> Option<Vec<Val>> {
+        let slots = match Self::assign_args(params, args, what, span) {
+            Ok(slots) => slots,
+            Err(diag) => {
+                self.errors.push(diag);
+                return None;
+            }
+        };
+        let vals = self.sequence(args, |s, i, a| s.expr(&a.value, Some(&params[slots[i]].ty)));
+        self.place_args(params, args, vals, &slots, what, is_extern, span)
+    }
+
+    /// Orders converted arguments by parameter and fills in defaults.
+    #[allow(clippy::too_many_arguments)]
+    fn place_args(
+        &mut self,
+        params: &[ParamInfo],
+        args: &[Arg],
+        vals: Vec<Val>,
+        slots: &[usize],
+        what: &str,
+        is_extern: bool,
+        span: Span,
+    ) -> Option<Vec<Val>> {
+        let mut out: Vec<Option<Val>> = vec![None; params.len()];
+        let mut failed = false;
+        for ((arg, val), slot) in args.iter().zip(vals).zip(slots) {
+            let param = &params[*slot];
+            if self.deps.is_some() && val.ty.object().is_some() {
+                self.error("a binding cannot pass an object to a function", arg.value.span);
+            }
+            if param.parent && val.ty.non_null().is_some() {
+                self.error("parent may be null, so ownership is unknown", arg.value.span);
+                failed = true;
+            }
+            let val = if param.transfer && matches!(val.ty, Ty::Owned(_)) {
+                let ty = match &val.ty {
+                    Ty::Owned(t) => (**t).clone(),
+                    _ => Ty::Error,
+                };
+                // Keep the reason for a mismatch: check against the object type.
+                self.coerce(
+                    Val::new(format!("{}.release()", val.op()), ty),
+                    &param.ty,
+                    arg.value.span,
+                )
+            } else {
+                self.coerce(val, &param.ty, arg.value.span)
+            };
+            failed |= val.ty == Ty::Error;
+            out[*slot] = Some(val);
+        }
+        let last_given = out.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+        let mut list = Vec::new();
+        for (i, (val, param)) in out.into_iter().zip(params).enumerate() {
+            match val {
+                Some(v) => list.push(v),
+                // C++ fills in trailing defaults of Qt functions.
+                None if is_extern && i >= last_given => break,
+                None => match &param.default {
+                    Some(e) => list.push(self.default_value(e, &param.ty)),
+                    None => {
+                        let message = format!("`{what}` also needs `{}` when later arguments are given", param.name);
+                        self.error(message, span);
+                        failed = true;
+                    }
+                },
+            }
+        }
+        if failed {
+            None
+        } else {
+            Some(list)
+        }
+    }
+
+    /// Defaults belong to the declaration, so they see no local names.
+    fn default_value(&mut self, e: &Expr, ty: &Ty) -> Val {
+        let scopes = std::mem::take(&mut self.scopes);
+        let ctx = std::mem::take(&mut self.ctx);
+        let deps = self.deps.take();
+        let val = self.expr_as(e, ty);
+        self.scopes = scopes;
+        self.ctx = ctx;
+        self.deps = deps;
+        val
+    }
+
+    // ----- construction -----
+
+    /// The `init` signatures of a type; objects without one take a parent.
+    pub fn inits_of(&self, name: &str) -> Vec<Rc<Init>> {
+        let Some(info) = self.sym.types.get(name) else {
+            return Vec::new();
+        };
+        if !info.inits.is_empty() || info.is_extern {
+            return info.inits.clone();
+        }
+        let parent = match info.kind {
+            TypeKind::Object => self.sym.parent_param_type(name).map(|ty| ParamInfo {
+                name: "parent".into(),
+                ty,
+                default: Some(Expr {
+                    kind: ExprKind::Null,
+                    span: info.def,
+                }),
+                optional: true,
+                transfer: false,
+                parent: true,
+                by_ref: false,
+            }),
+            _ => None,
+        };
+        vec![Rc::new(Init {
+            params: parent.into_iter().collect(),
+            implicit: false,
+            argv: false,
+        })]
+    }
+
+    fn construct(
+        &mut self,
+        name: &str,
+        type_args: &[TypeRef],
+        args: &[Arg],
+        expected: Option<&Ty>,
+        at: Span,
+        span: Span,
+    ) -> Val {
+        let Some(info) = self.sym.types.get(name) else {
+            return Val::error();
+        };
+        self.refs.push((at, info.def));
+        if info.kind != TypeKind::Struct {
+            self.effects += 1;
+        }
+        match info.kind {
+            TypeKind::Struct if !info.is_extern => {
+                let mut params = Vec::new();
+                for f in &info.fields {
+                    let default = f.default.clone();
+                    params.push(ParamInfo {
+                        name: f.name.clone(),
+                        ty: f.ty.clone(),
+                        optional: default.is_some(),
+                        default,
+                        transfer: false,
+                        parent: false,
+                        by_ref: false,
+                    });
+                }
+                let Some(vals) = self.arguments(&params, args, name, false, at) else {
+                    return Val::error();
+                };
+                let cpp = self.use_type(name);
+                Val::new(format!("{cpp}{{{}}}", join(&vals)), Ty::Struct(name.to_string()))
+            }
+            TypeKind::Struct => {
+                let candidates: Vec<Vec<ParamInfo>> = info.inits.iter().map(|i| i.params.clone()).collect();
+                if candidates.is_empty() {
+                    return self.fail(format!("`{name}` cannot be constructed"), at);
+                }
+                let Some((_, vals)) = self.choose(&candidates, args, name, true, at) else {
+                    return Val::error();
+                };
+                let cpp = self.use_type(name);
+                Val::new(format!("{cpp}({})", join(&vals)), Ty::Struct(name.to_string()))
+            }
+            TypeKind::Class => self.construct_class(name, type_args, args, expected, at),
+            TypeKind::Object => self.construct_object(name, args, at, span),
+        }
+    }
+
+    fn construct_class(
+        &mut self,
+        name: &str,
+        type_args: &[TypeRef],
+        args: &[Arg],
+        expected: Option<&Ty>,
+        at: Span,
+    ) -> Val {
+        let params = self.sym.types[name].type_params.clone();
+        let init = self.inits_of(name).first().cloned();
+        let Some(init) = init else { return Val::error() };
+        let mut known: HashMap<String, Ty> = HashMap::new();
+        if type_args.len() == params.len() {
+            for (p, t) in params.iter().zip(type_args) {
+                let ty = self.sym.resolve(t, &self.ctx.type_params).unwrap_or_else(|d| {
+                    self.errors.push(d);
+                    Ty::Error
+                });
+                known.insert(p.clone(), ty);
+            }
+        } else if !type_args.is_empty() {
+            return self.fail(format!("`{name}` takes {} type arguments", params.len()), at);
+        } else if !params.is_empty() {
+            let wanted = match expected {
+                Some(Ty::Optional(t)) => Some(&**t),
+                other => other,
+            };
+            if let Some(Ty::Class(n, list)) = wanted.filter(|t| matches!(t, Ty::Class(n, _) if n == name)) {
+                debug_assert_eq!(n, name);
+                known.extend(params.iter().cloned().zip(list.iter().cloned()));
+            } else if let Ok(slots) = Self::assign_args(&init.params, args, name, at) {
+                for (arg, slot) in args.iter().zip(slots) {
+                    let found = self.probe(&arg.value).widened();
+                    unify(&init.params[slot].ty, &found, &mut known);
+                }
+            }
+            if let Some(p) = params.iter().find(|p| !known.contains_key(*p)) {
+                return self.fail(
+                    format!("cannot infer `{p}`; write `{name}<...>(...)` with the type"),
+                    at,
+                );
+            }
+        }
+        let subst = known.clone();
+        let map = move |t: &Ty| {
+            t.map(&|t| match t {
+                Ty::Param(p) => subst.get(p).cloned(),
+                _ => None,
+            })
+        };
+        let infos: Vec<ParamInfo> = init.params.iter().map(|p| map_param(p, &map)).collect();
+        let Some(vals) = self.arguments(&infos, args, name, false, at) else {
+            return Val::error();
+        };
+        let args: Vec<Ty> = params.iter().map(|p| known[p].clone()).collect();
+        let cpp = self.cpp_class(name, &args);
+        Val::new(
+            format!("std::make_shared<{cpp}>({})", join(&vals)),
+            Ty::Class(name.to_string(), args),
+        )
+    }
+
+    fn construct_object(&mut self, name: &str, args: &[Arg], at: Span, span: Span) -> Val {
+        if self.deps.is_some() {
+            return self.fail("a binding cannot create objects", span);
+        }
+        let inits = self.inits_of(name);
+        if inits.is_empty() || self.sym.types[name].is_abstract {
+            return self.fail(format!("`{name}` is abstract and cannot be created"), at);
+        }
+        // Named arguments that no `init` knows are properties.
+        let is_param = |n: &str| inits.iter().any(|i| i.params.iter().any(|p| p.name == n));
+        let (for_init, props): (Vec<Arg>, Vec<Arg>) = args
+            .iter()
+            .cloned()
+            .partition(|a| a.name.as_ref().is_none_or(|n| is_param(&n.text) || n.text == "parent"));
+        if for_init
+            .iter()
+            .any(|a| a.name.as_ref().is_some_and(|n| !is_param(&n.text)))
+        {
+            return self.fail(format!("`{name}` has no `parent` parameter in its `init`"), at);
+        }
+        let candidates: Vec<Vec<ParamInfo>> = inits.iter().map(|i| i.params.clone()).collect();
+        let is_extern = self.sym.types[name].is_extern;
+        let Some((index, vals)) = self.choose(&candidates, &for_init, name, is_extern, at) else {
+            return Val::error();
+        };
+        let slots = Self::assign_args(&candidates[index], &for_init, name, at).unwrap_or_default();
+        let parent = for_init
+            .iter()
+            .zip(slots)
+            .find(|(_, slot)| candidates[index][*slot].parent)
+            .map(|(arg, _)| &arg.value);
+        let has_parent = parent.is_some_and(|p| !matches!(p.kind, ExprKind::Null));
+        let child_of_self = parent.is_some_and(|p| matches!(p.kind, ExprKind::SelfExpr));
+        let class = self.use_type(name);
+        let argv = if inits[index].argv {
+            // Qt wants the process's own argc and argv, which it may edit.
+            for v in &vals {
+                self.emit(format!("(void){};", v.op()));
+            }
+            "cute::argc(), cute::argv()".to_string()
+        } else {
+            join(&vals)
+        };
+        let object = Ty::Object(name.to_string());
+        let (code, ty) = if has_parent {
+            (format!("new {class}({argv})"), object)
+        } else {
+            (format!("cute::own(new {class}({argv}))"), Ty::Owned(Box::new(object)))
+        };
+        let mut val = Val::new(code, ty);
+        if !props.is_empty() {
+            let tmp = self.fresh();
+            self.emit(format!("auto {tmp} = {};", val.code));
+            for arg in &props {
+                let Some(prop) = &arg.name else { continue };
+                let Some(field) = self.sym.field_of(name, &prop.text) else {
+                    self.error(format!("`{name}` has no property `{}`", prop.text), prop.span);
+                    continue;
+                };
+                let Some(target) = self.field_target(format!("{tmp}->"), field.clone(), prop.span, false) else {
+                    continue;
+                };
+                let value = self.expr_as(&arg.value, &field.ty);
+                match target {
+                    Target::Prop { recv, field } => {
+                        let setter = field.setter.clone().unwrap_or_default();
+                        self.emit(format!("{recv}{setter}({});", value.code));
+                    }
+                    Target::Place { code, .. } => self.emit(format!("{code} = {};", value.code)),
+                }
+            }
+            val.code = if has_parent { tmp } else { format!("std::move({tmp})") };
+        }
+        val.child_of_self = child_of_self;
+        val
+    }
+
+    /// Fields a user type leaves without a value.
+    pub fn needs_value(&self, field: &Field) -> bool {
+        let ty = if field.ref_kind == RefKind::Owned {
+            Ty::Owned(Box::new(field.ty.clone()))
+        } else {
+            field.ty.clone()
+        };
+        field.default.is_none() && !has_zero(&ty) && ty != Ty::Error
+    }
+}
+
+/// A checked pattern.
+#[derive(Clone, Debug)]
+enum Pat {
+    Wild,
+    Bind(Name),
+    /// Compared with `==`; never makes a match exhaustive.
+    Value(String),
+    Case(String, Vec<Pat>),
+    /// Sub-patterns of a value whose type is unknown.
+    Unknown(Vec<Pat>),
+    Invalid,
+}
+
+fn specialize(rows: &[Vec<Pat>], case: &str, arity: usize) -> Vec<Vec<Pat>> {
+    rows.iter()
+        .filter_map(|row| {
+            let mut head = match &row[0] {
+                Pat::Case(name, subs) if name == case => subs.clone(),
+                Pat::Wild | Pat::Bind(_) => vec![Pat::Wild; arity],
+                _ => return None,
+            };
+            head.extend_from_slice(&row[1..]);
+            Some(head)
+        })
+        .collect()
+}
+
+fn show_case(name: &str, fields: &[String]) -> String {
+    match (name, fields) {
+        ("some", [only]) => only.clone(),
+        (_, []) => name.to_string(),
+        _ => format!("{name}({})", fields.join(", ")),
+    }
+}
+
+/// C++ struct for an enum case; it may not share the enum's own name.
+pub fn case_name(enum_name: &str, case: &str) -> String {
+    if case == enum_name {
+        format!("{case}_")
+    } else {
+        cpp_name(case)
+    }
+}
+
+fn member_name(name: &str, is_extern: bool) -> String {
+    if is_extern {
+        name.to_string()
+    } else {
+        cpp_name(name)
+    }
+}
+
+fn join(vals: &[Val]) -> String {
+    let codes: Vec<&str> = vals.iter().map(|v| v.code.as_str()).collect();
+    codes.join(", ")
+}
+
+fn map_param(p: &ParamInfo, map: &dyn Fn(&Ty) -> Ty) -> ParamInfo {
+    ParamInfo {
+        ty: map(&p.ty),
+        ..p.clone()
+    }
+}
+
+fn unify(pattern: &Ty, found: &Ty, known: &mut HashMap<String, Ty>) {
+    match (pattern, found) {
+        (Ty::Param(p), t) if !matches!(t, Ty::Error | Ty::Null | Ty::EmptyList | Ty::EmptyMap) => {
+            known.entry(p.clone()).or_insert_with(|| t.clone());
+        }
+        (Ty::List(a), Ty::List(b)) | (Ty::Set(a), Ty::Set(b)) | (Ty::Optional(a), Ty::Optional(b)) => {
+            unify(a, b, known);
+        }
+        (Ty::Optional(a), b) => unify(a, b, known),
+        (Ty::Map(a, b), Ty::Map(c, d)) | (Ty::Result(a, b), Ty::Result(c, d)) => {
+            unify(a, c, known);
+            unify(b, d, known);
+        }
+        (Ty::Class(a, xs), Ty::Class(b, ys)) if a == b => {
+            for (x, y) in xs.iter().zip(ys) {
+                unify(x, y, known);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Short source-like text for messages.
+pub fn expr_text(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Ident(n, _) => n.clone(),
+        ExprKind::SelfExpr => "self".into(),
+        ExprKind::Member { obj, name, optional } => {
+            format!("{}{}{}", expr_text(obj), if *optional { "?." } else { "." }, name.text)
+        }
+        ExprKind::Call(callee, _) => format!("{}()", expr_text(callee)),
+        ExprKind::Index(obj, _) => format!("{}[...]", expr_text(obj)),
+        ExprKind::Force(inner) => format!("{}!", expr_text(inner)),
+        _ => "this value".into(),
+    }
+}

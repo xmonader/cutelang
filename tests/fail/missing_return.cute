@@ -1,0 +1,9 @@
+fn f(n: Int) -> Int {   // error: not every path returns a `Int`
+    if n > 0 {
+        return 1
+    }
+}
+
+fn main() {
+    print("{f(1)}")
+}

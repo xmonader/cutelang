@@ -1,0 +1,10 @@
+object Thing: QObject {
+    owned var held: Thing? = null
+}
+
+fn main() {
+    let a = Thing()
+    let b = Thing()
+    a.held = b
+    b.setParent(a)   // error: `b` was moved and can no longer be used
+}

@@ -1,0 +1,13 @@
+enum Kind { First, Second }
+
+struct Entry {
+    name: String
+    kind: Kind
+}
+
+fn kindName(k: Kind) -> String {
+    match k {
+        First => "first"
+        Second => "second"
+    }
+}

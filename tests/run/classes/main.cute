@@ -1,0 +1,80 @@
+// Reference-counted classes, generics, private members, closures.
+
+class Stack<T> {
+    private var items: [T] = []
+    let limit: Int
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+    fn push(item: T) -> Bool {
+        if items.size() >= limit {
+            return false
+        }
+        items.append(item)
+        true
+    }
+    fn pop() -> T? {
+        items.takeLast()
+    }
+    fn size() -> Int { items.size() }
+}
+
+class Node<T> {
+    var value: T
+    var next: Node<T>? = null
+    init(value: T) {
+        self.value = value
+    }
+}
+
+class Account {
+    let owner: String
+    private var balance: Int = 0
+
+    init(owner: String, opening: Int = 10) {
+        self.owner = owner
+        balance = opening
+    }
+    deinit {
+        print("closed {owner}")
+    }
+    fn deposit(n: Int) -> Account {
+        balance += n
+        self
+    }
+    fn total() -> Int { balance }
+}
+
+fn main() {
+    let s = Stack<Int>(limit: 2)
+    print("{s.push(1)} {s.push(2)} {s.push(3)} {s.size()}")
+    print("{s.pop() ?? -1} {s.pop() ?? -1} {s.pop() ?? -1}")
+    let words = Stack<String>(limit: 9)
+    words.push("w")
+    print(words.pop() ?? "none")
+
+    let head = Node(value: "a")
+    head.next = Node(value: "b")
+    head.next!.next = Node(value: "c")
+    var at: Node<String>? = head
+    var text = ""
+    while at != null {
+        text += at!.value
+        at = at!.next
+    }
+    print(text)
+
+    {
+        let a = Account("ada")
+        let same = a
+        same.deposit(5).deposit(1)
+        let other = Account("bob", opening: 16)
+        print("{a.total()} {a == same} {a == other}")
+    }
+    print("after")
+
+    let k = 3
+    let scale = |x: Int| x * k
+    print("{scale(5)} {(1..4).map(scale).map(|x| "{x}").join(" ")}")
+}

@@ -1,0 +1,10 @@
+enum E { A(Int?), B }
+
+fn main() {
+    let e = E.B
+    let t = match e {   // error: match is not exhaustive: missing `A(_)`
+        A(null) => 1
+        B => 2
+    }
+    print("{t}")
+}

@@ -1,0 +1,8 @@
+object Src: QObject {
+    signal hit(n: Int)
+}
+
+fn main() {
+    let s = Src()
+    on s.hit(a, b) { print("x") }   // error: signal `hit` has 1 parameters, but the handler takes 2
+}

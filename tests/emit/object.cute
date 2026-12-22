@@ -1,0 +1,17 @@
+// An object with a property, a binding, a handler and an ownership transfer.
+object Meter: QObject {
+    prop value: Int = 0
+    prop doubled: Int = 0
+
+    tree {
+        doubled: value * 2
+    }
+
+    on valueChanged {
+        print("value {value}")
+    }
+
+    fn adopt(other: owned Meter) {
+        other.setParent(self)
+    }
+}

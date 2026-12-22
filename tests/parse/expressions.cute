@@ -1,0 +1,17 @@
+async fn f(xs: [Int], m: [String: Int]?) -> Result<Int, String> {
+    let a = 1 + 2 * -3 == xs[0] && !true || false
+    let b = m?.size() ?? 4
+    let c = (0..=9)
+        .map(|x| x * x)
+        .filter(|x: Int| { x > 2 })
+    let d = Stack<Int>()
+    let e = a < b
+    await g()?
+    let h = read() else { return Err("x") }
+    match h {
+        Ok(Some(1)) => null
+        A.B(_, x) => x!
+        -1 => 1.5
+        _ => [:]
+    }
+}

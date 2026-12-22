@@ -1,0 +1,9 @@
+enum Kind { A }
+
+class Holder {
+    var kind: Kind   // error: `kind` has no default and `init` does not set it
+}
+
+fn main() {
+    let h = Holder()
+}

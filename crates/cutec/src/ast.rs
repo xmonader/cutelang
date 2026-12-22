@@ -1,41 +1,40 @@
-use crate::types::Ty;
+//! Syntax tree. Spans are byte offsets into one file; `Span::file` indexes the
+//! compilation's file table.
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Span {
-    pub line: usize,
-    pub col: usize,
+    pub file: usize,
     pub start: usize,
     pub end: usize,
 }
 
+/// On one line, so that syntax tree dumps stay readable.
+impl std::fmt::Debug for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}..{}", self.file, self.start, self.end)
+    }
+}
+
 impl Span {
-    pub fn new(line: usize, col: usize, start: usize, end: usize) -> Span {
-        Span { line, col, start, end }
+    pub fn to(self, end: Span) -> Span {
+        Span { end: end.end, ..self }
     }
-    pub fn point(line: usize, col: usize, offset: usize) -> Span {
-        Span {
-            line,
-            col,
-            start: offset,
-            end: offset + 1,
-        }
-    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Name {
+    pub text: String,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct Attr {
     pub name: String,
-    pub args: Vec<AttrArg>,
-    pub span: Span,
+    /// `(label, value)`; the label is empty for positional arguments.
+    pub args: Vec<(String, String)>,
 }
 
-#[derive(Clone, Debug)]
-pub struct AttrArg {
-    pub name: Option<String>,
-    pub value: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefKind {
     Plain,
     Owned,
@@ -52,179 +51,137 @@ pub struct TypeRef {
 
 #[derive(Clone, Debug)]
 pub enum TypeBase {
-    Named { name: String, args: Vec<TypeRef> },
+    Named(String, Vec<TypeRef>),
     List(Box<TypeRef>),
     Map(Box<TypeRef>, Box<TypeRef>),
-    Set(Box<TypeRef>),
     Optional(Box<TypeRef>),
-    Result(Box<TypeRef>, Box<TypeRef>),
 }
 
-impl TypeRef {
-    pub fn named(name: &str, span: Span) -> TypeRef {
-        TypeRef {
-            kind: RefKind::Plain,
-            base: TypeBase::Named {
-                name: name.to_string(),
-                args: Vec::new(),
-            },
-            span,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
-    pub imports: Vec<String>,
+    pub imports: Vec<Name>,
     pub items: Vec<Item>,
 }
 
 #[derive(Clone, Debug)]
 pub enum Item {
     Fn(FnDecl),
-    Struct(StructDecl),
+    Type(Box<TypeDecl>),
     Enum(EnumDecl),
-    Object(ObjectDecl),
 }
 
 #[derive(Clone, Debug)]
 pub struct FnDecl {
-    pub name: String,
+    pub name: Name,
     pub is_async: bool,
     pub is_override: bool,
     pub is_slot: bool,
+    pub is_private: bool,
     pub attrs: Vec<Attr>,
     pub params: Vec<Param>,
     pub ret: Option<TypeRef>,
+    /// Absent only in `extern` declarations.
     pub body: Option<Block>,
-    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct Param {
     pub attrs: Vec<Attr>,
-    pub name: String,
+    pub name: Name,
     pub ty: TypeRef,
     pub default: Option<Expr>,
-    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeKind {
+    Struct,
+    Class,
+    Object,
 }
 
 #[derive(Clone, Debug)]
-pub struct StructDecl {
-    pub name: String,
+pub struct TypeDecl {
+    pub kind: TypeKind,
+    pub name: Name,
     pub attrs: Vec<Attr>,
     pub is_extern: bool,
-    pub type_params: Vec<String>,
+    pub type_params: Vec<Name>,
+    pub base: Option<Name>,
     pub fields: Vec<FieldDecl>,
     pub methods: Vec<FnDecl>,
-    pub span: Span,
+    pub signals: Vec<SignalDecl>,
+    pub inits: Vec<InitDecl>,
+    pub deinit: Option<Block>,
+    pub handlers: Vec<Handler>,
+    pub tree: Option<TreeNode>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    Prop,
+    Var,
+    Let,
 }
 
 #[derive(Clone, Debug)]
 pub struct FieldDecl {
+    pub kind: FieldKind,
+    pub is_private: bool,
     pub attrs: Vec<Attr>,
-    pub kind: RefKind,
-    pub mutable: bool,
-    pub name: String,
+    pub name: Name,
     pub ty: TypeRef,
     pub default: Option<Expr>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SignalDecl {
+    pub attrs: Vec<Attr>,
+    pub name: Name,
+    pub params: Vec<Param>,
+}
+
+#[derive(Clone, Debug)]
+pub struct InitDecl {
+    pub attrs: Vec<Attr>,
+    pub params: Vec<Param>,
+    pub body: Option<Block>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct EnumDecl {
-    pub name: String,
+    /// Dotted for nested Qt enums, for example `QIODevice.OpenModeFlag`.
+    pub name: Name,
     pub attrs: Vec<Attr>,
     pub is_extern: bool,
     pub cases: Vec<EnumCase>,
-    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct EnumCase {
-    pub name: String,
-    pub fields: Vec<(String, TypeRef)>,
+    pub name: Name,
+    pub fields: Vec<(Name, TypeRef)>,
+}
+
+/// `on a.b.sig(x, y) in ctx { ... }`
+#[derive(Clone, Debug)]
+pub struct Handler {
+    pub sender: Option<Expr>,
+    pub signal: Name,
+    pub args: Vec<Name>,
+    pub context: Option<Expr>,
+    pub body: Block,
     pub span: Span,
 }
 
+/// One object in a `tree`. The root node stands for `self` and has no type.
 #[derive(Clone, Debug)]
-pub struct ObjectDecl {
-    pub name: String,
-    pub attrs: Vec<Attr>,
-    pub is_extern: bool,
-    pub type_params: Vec<String>,
-    pub base: Option<String>,
-    pub members: Vec<ObjectMember>,
-    pub span: Span,
-}
-
-#[derive(Clone, Debug)]
-pub enum ObjectMember {
-    Prop {
-        name: String,
-        ty: TypeRef,
-        default: Option<Expr>,
-        attrs: Vec<Attr>,
-        span: Span,
-    },
-    Field {
-        name: String,
-        ty: TypeRef,
-        default: Option<Expr>,
-        kind: RefKind,
-        attrs: Vec<Attr>,
-        span: Span,
-    },
-    Method(FnDecl),
-    Signal {
-        name: String,
-        params: Vec<Param>,
-        span: Span,
-    },
-    Init {
-        params: Vec<Param>,
-        body: Block,
-        span: Span,
-    },
-    Deinit {
-        body: Block,
-        span: Span,
-    },
-    On {
-        target: Vec<String>,
-        args: Option<Vec<String>>,
-        context: Option<Expr>,
-        body: Block,
-        span: Span,
-    },
-    Tree {
-        children: Vec<TreeChild>,
-        span: Span,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub struct TreeChild {
-    pub ty: String,
-    pub name: Option<String>,
-    pub entries: Vec<TreeEntry>,
-    pub span: Span,
-}
-
-#[derive(Clone, Debug)]
-pub enum TreeEntry {
-    Binding {
-        prop: String,
-        expr: Expr,
-        span: Span,
-    },
-    Handler {
-        target: Vec<String>,
-        args: Option<Vec<String>>,
-        body: Block,
-        span: Span,
-    },
-    Child(TreeChild),
+pub struct TreeNode {
+    pub ty: Name,
+    pub name: Option<Name>,
+    pub bindings: Vec<(Name, Expr)>,
+    pub handlers: Vec<Handler>,
+    pub children: Vec<TreeNode>,
 }
 
 #[derive(Clone, Debug)]
@@ -234,59 +191,45 @@ pub struct Block {
 }
 
 #[derive(Clone, Debug)]
-pub enum Stmt {
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum StmtKind {
     Let {
         mutable: bool,
-        name: String,
+        name: Name,
         ty: Option<TypeRef>,
         init: Expr,
-        span: Span,
     },
-    Expr {
-        expr: Expr,
-        span: Span,
+    Assign {
+        target: Expr,
+        /// `=`, `+=`, `-=`, `*=`, `/=`
+        op: &'static str,
+        value: Expr,
     },
-    Return {
-        value: Option<Expr>,
-        span: Span,
-    },
-    Break(Span),
-    Continue(Span),
+    Expr(Expr),
+    Return(Option<Expr>),
+    Break,
+    Continue,
     For {
-        var: String,
+        var: Name,
         iter: Expr,
         body: Block,
-        span: Span,
     },
     While {
         cond: Expr,
         body: Block,
-        span: Span,
     },
-    On {
-        target: Vec<String>,
-        args: Option<Vec<String>>,
-        context: Option<Expr>,
-        body: Block,
-        span: Span,
-    },
+    On(Handler),
 }
 
 #[derive(Clone, Debug)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
-    pub ty: Ty,
-}
-
-impl Expr {
-    pub fn new(kind: ExprKind, span: Span) -> Expr {
-        Expr {
-            kind,
-            span,
-            ty: Ty::Unknown,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -296,100 +239,64 @@ pub enum StringPart {
 }
 
 #[derive(Clone, Debug)]
-pub struct CallArg {
-    pub name: Option<String>,
+pub struct Arg {
+    pub name: Option<Name>,
     pub value: Expr,
-    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub enum ExprKind {
-    IntLit(i64),
-    FloatLit(f64),
-    BoolLit(bool),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
     Null,
-    StringLit(Vec<StringPart>),
-    Ident(String),
+    Str(Vec<StringPart>),
+    /// The type arguments are only present in `Stack<Int>()`.
+    Ident(String, Vec<TypeRef>),
     SelfExpr,
+    Super,
     Member {
         obj: Box<Expr>,
-        name: String,
+        name: Name,
         optional: bool,
     },
-    Index {
-        obj: Box<Expr>,
-        idx: Box<Expr>,
-    },
-    Call {
-        callee: Box<Expr>,
-        args: Vec<CallArg>,
-    },
-    Unary {
-        op: String,
-        expr: Box<Expr>,
-    },
-    Binary {
-        op: String,
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
-    },
+    Index(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<Arg>),
+    Neg(Box<Expr>),
+    Not(Box<Expr>),
+    Binary(&'static str, Box<Expr>, Box<Expr>),
     Range {
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
+        lo: Box<Expr>,
+        hi: Box<Expr>,
         inclusive: bool,
     },
-    Coalesce {
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
-    },
+    Coalesce(Box<Expr>, Box<Expr>),
     If {
-        cond: Box<Expr>,
-        then_block: Block,
-        else_expr: Option<Box<Expr>>,
+        cond: Box<Cond>,
+        then: Block,
+        otherwise: Option<Box<Expr>>,
     },
-    IfLet {
-        name: String,
-        expr: Box<Expr>,
-        then_block: Block,
-        else_expr: Option<Box<Expr>>,
-    },
-    Match {
-        scrutinee: Box<Expr>,
-        arms: Vec<MatchArm>,
-    },
+    Match(Box<Expr>, Vec<MatchArm>),
     Block(Block),
-    Closure {
-        params: Vec<ClosureParam>,
-        body: Box<Expr>,
-    },
+    Closure(Vec<(Name, Option<TypeRef>)>, Box<Expr>),
     Array(Vec<Expr>),
-    MapLit(Vec<(Expr, Expr)>),
-    Assign {
-        target: Box<Expr>,
-        op: String,
-        value: Box<Expr>,
-    },
+    Map(Vec<(Expr, Expr)>),
     Try(Box<Expr>),
     Force(Box<Expr>),
     Await(Box<Expr>),
-    Else {
-        expr: Box<Expr>,
-        fallback: Block,
-    },
+    Else(Box<Expr>, Block),
 }
 
 #[derive(Clone, Debug)]
-pub struct ClosureParam {
-    pub name: String,
-    pub ty: Option<TypeRef>,
-    pub span: Span,
+pub enum Cond {
+    Expr(Expr),
+    Let(Name, Expr),
 }
 
 #[derive(Clone, Debug)]
 pub struct MatchArm {
     pub pattern: Pattern,
     pub body: Expr,
-    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -401,22 +308,119 @@ pub struct Pattern {
 #[derive(Clone, Debug)]
 pub enum PatternKind {
     Wildcard,
-    Literal(LiteralPat),
-    Name(Vec<String>),
-    Variant { path: Vec<String>, args: Vec<PatternArg> },
-}
-
-#[derive(Clone, Debug)]
-pub enum LiteralPat {
+    Null,
     Int(i64),
     Float(f64),
     Bool(bool),
-    String(String),
-    Null,
+    Str(String),
+    /// A dotted path with optional sub-patterns: a case, a Qt constant or a
+    /// new binding, decided by the checker.
+    Path(Vec<String>, Option<Vec<Pattern>>),
 }
 
-#[derive(Clone, Debug)]
-pub struct PatternArg {
-    pub field: Option<String>,
-    pub pattern: Pattern,
+/// What `walk_block` visits.
+pub enum Node<'a> {
+    Expr(&'a Expr),
+    /// Target of an assignment.
+    Assign(&'a Expr),
+}
+
+/// Calls `f` for every expression and assignment in a block, outermost first.
+pub fn walk_block<'a>(block: &'a Block, f: &mut dyn FnMut(Node<'a>)) {
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            StmtKind::Let { init, .. } => walk_expr(init, f),
+            StmtKind::Assign { target, value, .. } => {
+                f(Node::Assign(target));
+                walk_expr(target, f);
+                walk_expr(value, f);
+            }
+            StmtKind::Expr(e) | StmtKind::Return(Some(e)) => walk_expr(e, f),
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::For { iter, body, .. } => {
+                walk_expr(iter, f);
+                walk_block(body, f);
+            }
+            StmtKind::While { cond, body } => {
+                walk_expr(cond, f);
+                walk_block(body, f);
+            }
+            StmtKind::On(h) => {
+                for e in h.sender.iter().chain(&h.context) {
+                    walk_expr(e, f);
+                }
+                walk_block(&h.body, f);
+            }
+        }
+    }
+}
+
+pub fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
+    f(Node::Expr(e));
+    match &e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Null
+        | ExprKind::Ident(..)
+        | ExprKind::SelfExpr
+        | ExprKind::Super => {}
+        ExprKind::Str(parts) => {
+            for part in parts {
+                if let StringPart::Expr(e) = part {
+                    walk_expr(e, f);
+                }
+            }
+        }
+        ExprKind::Member { obj, .. } => walk_expr(obj, f),
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Coalesce(a, b) => {
+            walk_expr(a, f);
+            walk_expr(b, f);
+        }
+        ExprKind::Range { lo, hi, .. } => {
+            walk_expr(lo, f);
+            walk_expr(hi, f);
+        }
+        ExprKind::Call(callee, args) => {
+            walk_expr(callee, f);
+            for a in args {
+                walk_expr(&a.value, f);
+            }
+        }
+        ExprKind::Neg(e) | ExprKind::Not(e) | ExprKind::Try(e) | ExprKind::Force(e) | ExprKind::Await(e) => {
+            walk_expr(e, f);
+        }
+        ExprKind::Closure(_, body) => walk_expr(body, f),
+        ExprKind::If { cond, then, otherwise } => {
+            match &**cond {
+                Cond::Expr(e) | Cond::Let(_, e) => walk_expr(e, f),
+            }
+            walk_block(then, f);
+            if let Some(e) = otherwise {
+                walk_expr(e, f);
+            }
+        }
+        ExprKind::Match(e, arms) => {
+            walk_expr(e, f);
+            for arm in arms {
+                walk_expr(&arm.body, f);
+            }
+        }
+        ExprKind::Block(b) => walk_block(b, f),
+        ExprKind::Array(items) => {
+            for e in items {
+                walk_expr(e, f);
+            }
+        }
+        ExprKind::Map(entries) => {
+            for (k, v) in entries {
+                walk_expr(k, f);
+                walk_expr(v, f);
+            }
+        }
+        ExprKind::Else(e, block) => {
+            walk_expr(e, f);
+            walk_block(block, f);
+        }
+    }
 }

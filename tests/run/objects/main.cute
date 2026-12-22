@@ -1,0 +1,99 @@
+// Ownership, properties, overrides, connections and trees without widgets.
+
+object Item: QObject {
+    prop score: Int = 0
+    signal poked(by: String, times: Int)
+
+    deinit {
+        print("~{objectName}")
+    }
+    fn label() -> String { "item {score}" }
+    fn poke(by: String) {
+        poked(by, 2)
+    }
+}
+
+object Special: Item {
+    override fn label() -> String {
+        "special " + super.label()
+    }
+}
+
+object Box: QObject {
+    child var kept: Item
+    owned var spare: Item? = null
+    weak var watched: Item? = null
+    prop log: [String] = []
+    prop total: Int = 0
+
+    init(name: String, @parent parent: QObject? = null) {
+        objectName = name
+        kept = Item(objectName: "kept", parent: self)
+        spare = Item(objectName: "spare")
+    }
+
+    on kept.scoreChanged {
+        total += kept.score
+        log.append("score {kept.score}")
+    }
+
+    fn replaceSpare() {
+        spare = Item(objectName: "spare2")
+        spare!.score = 4
+        print("spare is {spare?.label() ?? "gone"}")
+        spare = null
+        print("spare now {spare == null}")
+    }
+
+    fn takeSpare() -> owned Item {
+        Item(objectName: "fresh")
+    }
+}
+
+object Mirror: QObject {
+    prop source: Int = 1
+
+    tree {
+        Item as a {
+            score: source * 2
+        }
+        Item as b {
+            score: a.score + 1
+            on poked(by, times) { print("b poked by {by} x{times}, source {source}") }
+        }
+    }
+}
+
+fn describe(i: Item) -> String { i.label() }
+
+fn main() {
+    {
+        let box = Box("box")
+        box.watched = box.kept
+        box.kept.score = 3
+        box.kept.score = 3
+        box.kept.score = 5
+        print("{box.total} {box.log.join(";")} {box.watched?.score ?? -1}")
+        box.replaceSpare()
+        let fresh = box.takeSpare()
+        print(fresh.objectName)
+        fresh.setParent(box)
+    }
+    let m = Mirror()
+    print("{m.a.score} {m.b.score}")
+    m.source = 10
+    print("{m.a.score} {m.b.score}")
+    m.b.poke("main")
+    m.a.objectName = "a"
+    m.b.objectName = "b"
+
+    let sp = Special(objectName: "sp")
+    sp.score = 1
+    print(describe(sp))
+    let link = sp.poked.connect(|by, n| print("poke {by} {n}"))
+    sp.poke("x")
+    print("{link.disconnect()}")
+    sp.poke("y")
+    on sp.scoreChanged { print("now {sp.score}") }
+    sp.score = 2
+}

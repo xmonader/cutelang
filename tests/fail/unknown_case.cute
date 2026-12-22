@@ -1,0 +1,9 @@
+enum Color { Red, Green }
+
+fn main() {
+    match Color.Red {
+        Red => print("r")
+        Gren => print("g")   // error: `Color` has no case `Gren`
+        _ => print("?")
+    }
+}

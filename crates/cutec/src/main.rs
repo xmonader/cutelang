@@ -1,130 +1,195 @@
 mod ast;
-mod bindings;
-mod checker;
 mod diag;
-mod emitter;
+mod emit;
+mod fmt;
+#[cfg(test)]
+mod golden;
 mod lexer;
+mod lower;
+mod lsp;
 mod parser;
+mod symbols;
 mod types;
 
-use std::env;
-use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-use crate::bindings::Bindings;
-use crate::checker::check_program;
-use crate::diag::{render, Diagnostic};
-use crate::parser::Parser;
+use crate::diag::SourceFile;
+use crate::emit::{emit_module, Checked};
+use crate::symbols::Symbols;
 
-fn usage() -> ! {
-    eprintln!("usage: cutec compile <input.cute> --out-dir DIR [--bindings DIR]");
-    std::process::exit(2);
+const USAGE: &str = "\
+usage: cutec compile <file.cute>... --out-dir DIR [--bindings DIR] [--checked]
+       cutec check <file.cute>... [--bindings DIR]
+       cutec fmt [--check] <file.cute>...
+       cutec lsp [--bindings DIR]
+
+All files of one command form one module and see each other's declarations.
+fmt rewrites files in place; with --check it only lists files that would change.
+  --checked   guard borrowed objects and integer narrowing at run time";
+
+/// A front-end failure that is not a problem in the source text.
+type Failure = String;
+
+struct Options {
+    files: Vec<String>,
+    out_dir: Option<PathBuf>,
+    bindings: PathBuf,
+    checked: bool,
 }
 
-fn main() {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() {
-        usage();
-    }
-    let mut out_dir: Option<PathBuf> = None;
-    let mut bindings_dir: Option<PathBuf> = None;
-    let mut input: Option<PathBuf> = None;
-    let mut i = 0;
-    let cmd = args[0].clone();
-    if cmd != "compile" {
-        usage();
-    }
-    i += 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--out-dir" => {
-                i += 1;
-                if i >= args.len() {
-                    usage();
-                }
-                out_dir = Some(PathBuf::from(&args[i]));
-            }
-            "--bindings" => {
-                i += 1;
-                if i >= args.len() {
-                    usage();
-                }
-                bindings_dir = Some(PathBuf::from(&args[i]));
-            }
-            other => {
-                if other.starts_with("--") {
-                    usage();
-                }
-                input = Some(PathBuf::from(other));
-            }
+fn parse_options(args: &[String]) -> Result<Options, Failure> {
+    let mut opts = Options {
+        files: Vec::new(),
+        out_dir: None,
+        bindings: default_bindings(),
+        checked: false,
+    };
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--out-dir" => opts.out_dir = Some(value()?.into()),
+            "--bindings" => opts.bindings = value()?.into(),
+            "--checked" => opts.checked = true,
+            flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
+            file => opts.files.push(file.to_string()),
         }
-        i += 1;
     }
-    let input = match input {
-        Some(p) => p,
-        None => usage(),
-    };
-    let out_dir = match out_dir {
-        Some(d) => d,
-        None => usage(),
-    };
-    let bindings_dir = bindings_dir
-        .or_else(|| env::var("CUTE_BINDINGS_DIR").ok().map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("bindings/qt6"));
+    if opts.files.is_empty() {
+        return Err("no input files".into());
+    }
+    Ok(opts)
+}
 
-    let src = match fs::read_to_string(&input) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("cutec: cannot read {}: {}", input.display(), e);
-            std::process::exit(1);
+/// `$CUTE_BINDINGS_DIR`, or `bindings/qt6` next to the source tree or install.
+fn default_bindings() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CUTE_BINDINGS_DIR") {
+        return dir.into();
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.ancestors()
+        .map(|dir| dir.join("bindings/qt6"))
+        .find(|dir| dir.is_dir())
+        .unwrap_or_else(|| "bindings/qt6".into())
+}
+
+/// Parses and checks one module. Syntax errors are returned like others.
+pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result<(Vec<SourceFile>, Checked), Failure> {
+    let mut programs = Vec::new();
+    let mut errors = Vec::new();
+    for (i, file) in files.iter().enumerate() {
+        match parser::parse(&file.text, i) {
+            Ok(p) => programs.push(p),
+            Err(d) => errors.push(d),
+        }
+    }
+    if !errors.is_empty() {
+        let checked = Checked {
+            outputs: Vec::new(),
+            errors,
+            refs: Vec::new(),
+        };
+        return Ok((files, checked));
+    }
+    let mut sym = Symbols::build(files, &programs, bindings)?;
+    sym.mark_const_methods(&programs);
+    let checked = emit_module(&sym, &programs, checked);
+    Ok((sym.files, checked))
+}
+
+/// Rewriting an unchanged file would make the C++ build recompile it.
+fn write_if_changed(path: &Path, text: &str) -> Result<(), Failure> {
+    if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
+    let opts = parse_options(args)?;
+    let out_dir = match (&opts.out_dir, write) {
+        (Some(dir), true) => Some(dir.clone()),
+        (None, true) => return Err("compile needs --out-dir".into()),
+        _ => None,
+    };
+    let mut files = Vec::new();
+    for path in &opts.files {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        files.push(SourceFile::new(path.clone(), text));
+    }
+    let (files, result) = analyze(files, &opts.bindings, opts.checked)?;
+    if !result.errors.is_empty() {
+        for d in &result.errors {
+            eprint!("{}", files[d.span.file].render(d));
+        }
+        return Ok(ExitCode::FAILURE);
+    }
+    if let Some(dir) = out_dir {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        for out in &result.outputs {
+            write_if_changed(&dir.join(format!("{}.h", out.stem)), &out.header)?;
+            write_if_changed(&dir.join(format!("{}.cpp", out.stem)), &out.source)?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn format_files(args: &[String]) -> Result<ExitCode, Failure> {
+    let (flags, files): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with('-'));
+    if let Some(flag) = flags.iter().find(|f| **f != "--check") {
+        return Err(format!("unknown option {flag}"));
+    }
+    if files.is_empty() {
+        return Err("no input files".into());
+    }
+    let mut code = ExitCode::SUCCESS;
+    for path in files {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        match fmt::format(&text) {
+            Err(d) => {
+                eprint!("{}", SourceFile::new(path.clone(), text).render(&d));
+                code = ExitCode::FAILURE;
+            }
+            Ok(new) if new == text => {}
+            Ok(_) if !flags.is_empty() => {
+                println!("{path}");
+                code = ExitCode::FAILURE;
+            }
+            Ok(new) => std::fs::write(path, new).map_err(|e| format!("cannot write {path}: {e}"))?,
+        }
+    }
+    Ok(code)
+}
+
+fn language_server(args: &[String]) -> Result<ExitCode, Failure> {
+    let bindings = match args {
+        [] => default_bindings(),
+        [flag, dir] if flag == "--bindings" => dir.into(),
+        _ => return Err("lsp takes only --bindings DIR".into()),
+    };
+    lsp::serve(bindings)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("compile") => build(&args[1..], true),
+        Some("check") => build(&args[1..], false),
+        Some("fmt") => format_files(&args[1..]),
+        Some("lsp") => language_server(&args[1..]),
+        Some("--help" | "-h" | "help") => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
         }
     };
-    let display_name = input.display().to_string();
-    let mut parser = match Parser::new(&src) {
-        Ok(p) => p,
-        Err((msg, span)) => {
-            let d = Diagnostic::new(msg, span);
-            eprint!("{}", render(&display_name, &src, &d));
-            std::process::exit(1);
-        }
-    };
-    let mut program = match parser.parse_program() {
-        Ok(p) => p,
-        Err((msg, span)) => {
-            let d = Diagnostic::new(msg, span);
-            eprint!("{}", render(&display_name, &src, &d));
-            std::process::exit(1);
-        }
-    };
-    let bindings = match Bindings::load(&bindings_dir, &program.imports) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("cutec: binding error: {}", e);
-            std::process::exit(1);
-        }
-    };
-    let (sym, mut diags) = check_program(&mut program, bindings);
-    if !diags.is_empty() {
-        diags.sort_by_key(|d| (d.span.line, d.span.col));
-        for d in &diags {
-            eprint!("{}", render(&display_name, &src, d));
-        }
-        std::process::exit(1);
-    }
-    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("main").to_string();
-    let (header, cpp) = emitter::emit_program(&program, &sym, &stem);
-    if let Err(e) = fs::create_dir_all(&out_dir) {
-        eprintln!("cutec: cannot create {}: {}", out_dir.display(), e);
-        std::process::exit(1);
-    }
-    let hpath = out_dir.join(format!("{}.h", stem));
-    let cpath = out_dir.join(format!("{}.cpp", stem));
-    if let Err(e) = fs::write(&hpath, header) {
-        eprintln!("cutec: cannot write {}: {}", hpath.display(), e);
-        std::process::exit(1);
-    }
-    if let Err(e) = fs::write(&cpath, cpp) {
-        eprintln!("cutec: cannot write {}: {}", cpath.display(), e);
-        std::process::exit(1);
-    }
+    result.unwrap_or_else(|message| {
+        eprintln!("cutec: {message}");
+        ExitCode::from(2)
+    })
 }

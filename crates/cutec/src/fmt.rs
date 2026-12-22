@@ -1,0 +1,284 @@
+//! `cutec fmt`: indentation and spacing. Line breaks and the alignment of
+//! trailing comments stay as written.
+
+use crate::ast::Span;
+use crate::diag::{Diagnostic, PResult};
+use crate::lexer::{Lexer, Tok};
+
+/// A token or comment, with the line numbers it covers.
+struct Piece<'a> {
+    text: &'a str,
+    /// `None` for comments.
+    tok: Option<Tok>,
+    line: usize,
+    end_line: usize,
+    span: Span,
+}
+
+/// Keywords after which an expression or name starts.
+const OPENERS: &[&str] = &[
+    "if", "else", "for", "in", "while", "return", "match", "let", "var", "fn", "await", "import", "struct", "enum",
+    "class", "object", "extern", "async", "prop", "on", "as", "slot", "owned", "child", "weak", "override", "private",
+];
+
+type Tokens = Vec<(Tok, Span)>;
+
+/// Tokens without newlines, and comments.
+fn tokens(text: &str) -> PResult<(Tokens, Vec<Span>)> {
+    let mut lexer = Lexer::new(text, 0);
+    let tokens = lexer.tokenize()?;
+    let significant = tokens.into_iter().filter(|t| !matches!(t.tok, Tok::Newline | Tok::Eof));
+    Ok((significant.map(|t| (t.tok, t.span)).collect(), lexer.comments))
+}
+
+pub fn format(text: &str) -> PResult<String> {
+    let (toks, comments) = tokens(text)?;
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let line_of = |offset: usize| starts.partition_point(|s| *s <= offset) - 1;
+    let piece = |span: Span, tok: Option<Tok>| Piece {
+        text: text[span.start..span.end].trim_end(),
+        tok,
+        line: line_of(span.start),
+        end_line: line_of(span.end.saturating_sub(1).max(span.start)),
+        span,
+    };
+    let mut pieces: Vec<Piece> = toks.iter().map(|(t, s)| piece(*s, Some(t.clone()))).collect();
+    pieces.extend(comments.iter().map(|s| piece(*s, None)));
+    pieces.sort_by_key(|p| p.span.start);
+
+    let out = Printer::default().run(text, &pieces);
+    // A formatter must never change a program: compare what the parser sees.
+    let kinds = |list: &[(Tok, Span)]| list.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>();
+    match tokens(&out) {
+        Ok((again, kept)) if kinds(&again) == kinds(&toks) && kept.len() == comments.len() => Ok(out),
+        _ => Err(Diagnostic::new(
+            "formatting this file would change its meaning; it was left as it is",
+            Span {
+                file: 0,
+                start: 0,
+                end: 0,
+            },
+        )),
+    }
+}
+
+#[derive(Default)]
+struct Printer {
+    out: String,
+    /// Line on which each open bracket started.
+    open: Vec<usize>,
+    /// Open `<` of type arguments.
+    generics: usize,
+    in_closure_params: bool,
+    /// Column of the last comment that shared its line with code: as written,
+    /// and as printed.
+    comment_column: Option<(usize, usize)>,
+}
+
+fn column(text: &str, offset: usize) -> usize {
+    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    text[start..offset].chars().count()
+}
+
+fn is(p: &Piece, text: &str) -> bool {
+    matches!(p.tok, Some(Tok::Punct(t)) if t == text)
+}
+
+/// Ends an operand, so a following `-` or `|` is a binary operator.
+fn is_operand(p: &Piece) -> bool {
+    match &p.tok {
+        Some(Tok::Ident(name)) => !OPENERS.contains(&name.as_str()),
+        Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_)) => true,
+        Some(Tok::Punct(t)) => matches!(*t, ")" | "]" | "}" | "?" | "!"),
+        _ => false,
+    }
+}
+
+impl Printer {
+    fn run(mut self, text: &str, pieces: &[Piece]) -> String {
+        let mut previous_line = 0;
+        for (i, p) in pieces.iter().enumerate() {
+            let before = i.checked_sub(1).map(|b| &pieces[b]);
+            let starts_line = before.is_none_or(|b| p.line > b.end_line);
+            if starts_line {
+                if before.is_some() {
+                    self.out.push('\n');
+                    // At most one blank line, and none right inside braces.
+                    let after_open = before.is_some_and(|b| is(b, "{"));
+                    if p.line > previous_line + 1 && !after_open && !is(p, "}") {
+                        self.out.push('\n');
+                    }
+                }
+                // A comment below a trailing comment continues it.
+                let below = self.comment_column.filter(|(old, _)| {
+                    p.tok.is_none() && before.is_some_and(|b| b.tok.is_none()) && *old == column(text, p.span.start)
+                });
+                let width = below.map_or_else(|| 4 * self.indent(pieces, i), |(_, new)| new);
+                self.out.push_str(&" ".repeat(width));
+            } else if let Some(b) = before {
+                let gap = &text[b.span.end.min(p.span.start)..p.span.start];
+                if p.tok.is_none() || b.tok.is_none() {
+                    // Comments keep their alignment.
+                    self.out.push_str(if gap.is_empty() { " " } else { gap });
+                    if p.tok.is_none() {
+                        self.comment_column = Some((column(text, p.span.start), column(&self.out, self.out.len())));
+                    }
+                } else if self.space(pieces, i, !gap.is_empty()) {
+                    self.out.push(' ');
+                }
+            }
+            self.track(pieces, i, starts_line);
+            self.out.push_str(p.text);
+            previous_line = p.end_line;
+        }
+        if !self.out.is_empty() {
+            self.out.push('\n');
+        }
+        self.out
+    }
+
+    fn indent(&self, pieces: &[Piece], i: usize) -> usize {
+        // Brackets opened on one line indent once: `f(|x| {`.
+        let closers = pieces[i..]
+            .iter()
+            .take_while(|p| p.line == pieces[i].line && (is(p, "}") || is(p, ")") || is(p, "]")))
+            .count();
+        let still_open = &self.open[..self.open.len().saturating_sub(closers)];
+        let mut lines: Vec<usize> = still_open.to_vec();
+        lines.dedup();
+        let continues = is(&pieces[i], ".") || is(&pieces[i], "?.") || {
+            let last = pieces[..i].iter().rev().find(|p| p.tok.is_some());
+            last.is_some_and(|p| {
+                matches!(p.tok, Some(Tok::Punct(t)) if matches!(
+                    t,
+                    "+" | "-" | "*" | "/" | "%" | "&&" | "||" | "??" | "==" | "!=" | "=" | "<=" | ">=" | "+=" | "=>"
+                )) && closers == 0
+            })
+        };
+        lines.len() + usize::from(continues)
+    }
+
+    fn track(&mut self, pieces: &[Piece], i: usize, _starts_line: bool) {
+        let p = &pieces[i];
+        let Some(Tok::Punct(t)) = &p.tok else { return };
+        match *t {
+            "(" | "[" | "{" => self.open.push(p.line),
+            ")" | "]" | "}" => {
+                self.open.pop();
+            }
+            "<" if self.opens_generics(pieces, i) => self.generics += 1,
+            ">" if self.generics > 0 => self.generics -= 1,
+            "|" if self.in_closure_params => self.in_closure_params = false,
+            "|" if !pieces[..i].last().is_some_and(is_operand) => self.in_closure_params = true,
+            _ => {}
+        }
+    }
+
+    /// `Set<T>` and `Stack<Int>(...)`, not `a < b`.
+    fn opens_generics(&self, pieces: &[Piece], i: usize) -> bool {
+        let Some(b) = pieces[..i].last() else { return false };
+        let upper = matches!(&b.tok, Some(Tok::Ident(n)) if n.starts_with(|c: char| c.is_ascii_uppercase()));
+        upper && b.span.end == pieces[i].span.start
+    }
+
+    /// Whether a space goes before `pieces[i]`, which follows another token.
+    fn space(&self, pieces: &[Piece], i: usize, had_space: bool) -> bool {
+        let (b, p) = (&pieces[i - 1], &pieces[i]);
+        let before_that = i.checked_sub(2).map(|k| &pieces[k]);
+        let left = match &b.tok {
+            Some(Tok::Punct(t)) => *t,
+            _ => "",
+        };
+        let right = match &p.tok {
+            Some(Tok::Punct(t)) => *t,
+            _ => "",
+        };
+        // Prefix operators sit on their operand.
+        let prefix = matches!(left, "-" | "!") && !before_that.is_some_and(is_operand);
+        if prefix {
+            return false;
+        }
+        if left == "!" && right != "." && right != "?." {
+            // `a! + b` needs the space, `a!)` does not.
+            return !matches!(right, ")" | "]" | "," | "!" | "[" | "(" | ":");
+        }
+        if left == "|" {
+            // After the parameters: `|x| x`. Inside: `|x`. Flags: `a | b`.
+            let closes = !self.in_closure_params && before_that.is_some_and(is_operand);
+            return closes || !before_that.is_some_and(is_operand) && !self.in_closure_params;
+        }
+        if right == "|" {
+            return !self.in_closure_params && !matches!(left, "(" | "[");
+        }
+        match (left, right) {
+            ("(" | "[" | "." | "?." | "@" | ".." | "..=", _) => false,
+            (_, ")" | "]" | "," | "." | "?." | "?" | ".." | "..=" | ";") => false,
+            (_, "!") => !is_operand(b),
+            ("{", "}") => false,
+            (_, ":") => false,
+            ("<", _) if self.generics > 0 => false,
+            (_, "<") if self.opens_generics(pieces, i) => false,
+            (_, ">") if self.generics > 0 => false,
+            (">", "(") => had_space,
+            (_, "(") => !is_operand(b),
+            (_, "[") => !is_operand(b) || left == "}",
+            _ => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format;
+
+    fn check(input: &str, want: &str) {
+        let got = format(input).unwrap_or_else(|d| panic!("{}", d.message));
+        assert_eq!(got, want);
+        assert_eq!(format(&got).unwrap_or_default(), got, "not stable");
+    }
+
+    #[test]
+    fn spacing() {
+        check(
+            "fn f( a:Int,b :[String]=[] )->Int{\nlet x=-a*2+ b [0] .length( )\n  return  x\n}",
+            "fn f(a: Int, b: [String] = []) -> Int {\n    let x = -a * 2 + b[0].length()\n    return x\n}\n",
+        );
+        check(
+            "let s=Stack<Int>( )\nlet t=a<b",
+            "let s = Stack<Int>()\nlet t = a < b\n",
+        );
+        check(
+            "xs.map( |a,b|a-b )\nlet c=|x:Int|{-x}",
+            "xs.map(|a, b| a - b)\nlet c = |x: Int| { -x }\n",
+        );
+        check(
+            "f.open(A.B|A.C)\nlet m:[String:Int]=[:]",
+            "f.open(A.B | A.C)\nlet m: [String: Int] = [:]\n",
+        );
+        check("if !a&&b!=null{x!.y( )}", "if !a && b != null { x!.y() }\n");
+        check("for i in 0 .. 4{ }\nlet r=g()?", "for i in 0..4 {}\nlet r = g()?\n");
+    }
+
+    #[test]
+    fn indentation_and_blank_lines() {
+        check(
+            "fn f() {\n\n\nlet a = g(|x| {\nx\n})\n\n\n\nlet b = a\n.c()\n}\n",
+            "fn f() {\n    let a = g(|x| {\n        x\n    })\n\n    let b = a\n        .c()\n}\n",
+        );
+    }
+
+    #[test]
+    fn comments_and_strings_are_kept() {
+        check(
+            "let a=1      // aligned\n  /* x\n  y */\nlet s=\"{ a+1 }  \"",
+            "let a = 1      // aligned\n/* x\n  y */\nlet s = \"{ a+1 }  \"\n",
+        );
+        check(
+            "f( )  // one\n      // two\n // three",
+            "f()  // one\n     // two\n// three\n",
+        );
+        check("", "");
+    }
+}

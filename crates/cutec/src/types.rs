@@ -1,27 +1,176 @@
-#[derive(Clone, Debug, PartialEq)]
+use std::fmt;
+
+/// The type of a value while checking. Reference kinds that only matter for
+/// storage (`child`) are kept on the field, not here.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
+    /// Already reported; converts to anything so one mistake gives one error.
+    Error,
+    /// The expression never produces a value (`return`, `break`).
+    Never,
     Unit,
+    Null,
+    EmptyList,
+    EmptyMap,
     Int,
-    Int32,
+    /// A Qt integer that is not `qint64`, by its Cute name (`Int32`, `UInt8`).
+    IntN(&'static str),
     Float,
+    Float32,
     Bool,
     String,
-    Null,
-    Unknown,
     List(Box<Ty>),
     Map(Box<Ty>, Box<Ty>),
     Set(Box<Ty>),
     Range,
     Optional(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
+    /// Value type, user-written or from the bindings.
     Struct(String),
+    /// Reference-counted `class`.
+    Class(String, Vec<Ty>),
     Enum(String),
-    Object { name: String, nullable: bool },
-    Owned(Box<Ty>),
-    Child(Box<Ty>),
-    Weak(Box<Ty>),
-    Value(String),
     QtEnum(String),
+    /// Combination of the named Qt enum's values (a `QFlags`).
     Flags(String),
-    Closure(Vec<Ty>, Box<Ty>),
+    /// Borrowed object.
+    Object(String),
+    /// Holds `Object` or `Optional(Object)`.
+    Owned(Box<Ty>),
+    Weak(String),
+    Param(String),
+    Fn(Vec<Ty>, Box<Ty>),
+    /// Result of calling an `async fn` without awaiting it.
+    Task(Box<Ty>),
+}
+
+/// Cute name and C++ name of the sized integers.
+pub const SIZED_INTS: &[(&str, &str)] = &[
+    ("Int32", "int"),
+    ("Int8", "qint8"),
+    ("Int16", "qint16"),
+    ("UInt8", "quint8"),
+    ("UInt16", "quint16"),
+    ("UInt32", "quint32"),
+    ("UInt64", "quint64"),
+];
+
+impl Ty {
+    pub fn optional(self) -> Ty {
+        match self {
+            Ty::Optional(_) | Ty::Error => self,
+            Ty::Weak(n) => Ty::Optional(Box::new(Ty::Object(n))),
+            other => Ty::Optional(Box::new(other)),
+        }
+    }
+
+    pub fn is_int(&self) -> bool {
+        matches!(self, Ty::Int | Ty::IntN(_))
+    }
+
+    pub fn is_float(&self) -> bool {
+        matches!(self, Ty::Float | Ty::Float32)
+    }
+
+    /// Null is represented by the C++ value itself, not by `std::optional`.
+    pub fn is_pointer(&self) -> bool {
+        matches!(self, Ty::Object(_) | Ty::Class(..))
+    }
+
+    /// The object class behind any kind of object reference.
+    pub fn object(&self) -> Option<&str> {
+        match self {
+            Ty::Object(n) | Ty::Weak(n) => Some(n),
+            Ty::Optional(t) | Ty::Owned(t) => t.object(),
+            _ => None,
+        }
+    }
+
+    /// The non-null type inside a nullable one.
+    pub fn non_null(&self) -> Option<Ty> {
+        match self {
+            Ty::Optional(t) => Some((**t).clone()),
+            Ty::Weak(n) => Some(Ty::Object(n.clone())),
+            Ty::Owned(t) => t.non_null().map(|t| Ty::Owned(Box::new(t))),
+            _ => None,
+        }
+    }
+
+    /// Contains a borrowed or owned object at any depth. Weak ones are fine.
+    pub fn holds_object(&self) -> bool {
+        match self {
+            Ty::Object(_) | Ty::Owned(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => t.holds_object(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.holds_object() || v.holds_object(),
+            _ => false,
+        }
+    }
+
+    /// The type a new variable gets when initialised from this one.
+    pub fn widened(&self) -> Ty {
+        match self {
+            Ty::IntN(_) => Ty::Int,
+            Ty::Float32 => Ty::Float,
+            other => other.clone(),
+        }
+    }
+
+    pub fn map(&self, f: &dyn Fn(&Ty) -> Option<Ty>) -> Ty {
+        if let Some(t) = f(self) {
+            return t;
+        }
+        let go = |t: &Ty| Box::new(t.map(f));
+        match self {
+            Ty::List(t) => Ty::List(go(t)),
+            Ty::Set(t) => Ty::Set(go(t)),
+            Ty::Map(k, v) => Ty::Map(go(k), go(v)),
+            Ty::Optional(t) => t.map(f).optional(),
+            Ty::Result(t, e) => Ty::Result(go(t), go(e)),
+            Ty::Class(n, args) => Ty::Class(n.clone(), args.iter().map(|t| t.map(f)).collect()),
+            Ty::Owned(t) => Ty::Owned(go(t)),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|t| t.map(f)).collect(), go(r)),
+            Ty::Task(t) => Ty::Task(go(t)),
+            other => other.clone(),
+        }
+    }
+}
+
+impl fmt::Display for Ty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ty::Error => write!(f, "<error>"),
+            Ty::Never => write!(f, "Never"),
+            Ty::Unit => write!(f, "Unit"),
+            Ty::Null => write!(f, "null"),
+            Ty::EmptyList => write!(f, "[]"),
+            Ty::EmptyMap => write!(f, "[:]"),
+            Ty::Int => write!(f, "Int"),
+            Ty::IntN(n) => write!(f, "{n}"),
+            Ty::Float => write!(f, "Float"),
+            Ty::Float32 => write!(f, "Float32"),
+            Ty::Bool => write!(f, "Bool"),
+            Ty::String => write!(f, "String"),
+            Ty::List(t) => write!(f, "[{t}]"),
+            Ty::Map(k, v) => write!(f, "[{k}: {v}]"),
+            Ty::Set(t) => write!(f, "Set<{t}>"),
+            Ty::Range => write!(f, "Range"),
+            Ty::Optional(t) => write!(f, "{t}?"),
+            Ty::Result(t, e) => write!(f, "Result<{t}, {e}>"),
+            Ty::Class(n, args) if !args.is_empty() => {
+                let args: Vec<String> = args.iter().map(Ty::to_string).collect();
+                write!(f, "{n}<{}>", args.join(", "))
+            }
+            Ty::Struct(n) | Ty::Enum(n) | Ty::QtEnum(n) | Ty::Object(n) | Ty::Class(n, _) | Ty::Param(n) => {
+                write!(f, "{n}")
+            }
+            Ty::Flags(n) => write!(f, "flags of {n}"),
+            Ty::Owned(t) => write!(f, "owned {t}"),
+            Ty::Weak(n) => write!(f, "weak {n}?"),
+            Ty::Fn(ps, r) => {
+                let ps: Vec<String> = ps.iter().map(Ty::to_string).collect();
+                write!(f, "|{}| -> {r}", ps.join(", "))
+            }
+            Ty::Task(t) => write!(f, "un-awaited {t}"),
+        }
+    }
 }

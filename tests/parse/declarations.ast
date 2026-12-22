@@ -1,0 +1,465 @@
+Program {
+    imports: [
+        Name {
+            text: "Qt.Widgets",
+        },
+    ],
+    items: [
+        Type(
+            TypeDecl {
+                kind: Object,
+                name: Name {
+                    text: "Panel",
+                },
+                attrs: [
+                    Attr {
+                        name: "qml",
+                        args: [],
+                    },
+                ],
+                is_extern: false,
+                type_params: [],
+                base: Some(
+                    Name {
+                        text: "QWidget",
+                    },
+                ),
+                fields: [
+                    FieldDecl {
+                        kind: Prop,
+                        is_private: false,
+                        attrs: [],
+                        name: Name {
+                            text: "count",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Named(
+                                "Int",
+                                [],
+                            ),
+                        },
+                        default: Some(
+                            Expr {
+                                kind: Int(
+                                    0,
+                                ),
+                            },
+                        ),
+                    },
+                    FieldDecl {
+                        kind: Var,
+                        is_private: false,
+                        attrs: [],
+                        name: Name {
+                            text: "spare",
+                        },
+                        ty: TypeRef {
+                            kind: Owned,
+                            base: Optional(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "Panel",
+                                        [],
+                                    ),
+                                },
+                            ),
+                        },
+                        default: Some(
+                            Expr {
+                                kind: Null,
+                            },
+                        ),
+                    },
+                ],
+                methods: [
+                    FnDecl {
+                        name: Name {
+                            text: "sizeHint",
+                        },
+                        is_async: false,
+                        is_override: true,
+                        is_slot: false,
+                        is_private: false,
+                        attrs: [],
+                        params: [],
+                        ret: Some(
+                            TypeRef {
+                                kind: Plain,
+                                base: Named(
+                                    "QSize",
+                                    [],
+                                ),
+                            },
+                        ),
+                        body: Some(
+                            Block {
+                                stmts: [
+                                    Stmt {
+                                        kind: Expr(
+                                            Expr {
+                                                kind: Call(
+                                                    Expr {
+                                                        kind: Member {
+                                                            obj: Expr {
+                                                                kind: Super,
+                                                            },
+                                                            name: Name {
+                                                                text: "sizeHint",
+                                                            },
+                                                            optional: false,
+                                                        },
+                                                    },
+                                                    [],
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                ],
+                            },
+                        ),
+                    },
+                ],
+                signals: [
+                    SignalDecl {
+                        attrs: [],
+                        name: Name {
+                            text: "done",
+                        },
+                        params: [
+                            Param {
+                                attrs: [],
+                                name: Name {
+                                    text: "ok",
+                                },
+                                ty: TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "Bool",
+                                        [],
+                                    ),
+                                },
+                                default: None,
+                            },
+                        ],
+                    },
+                ],
+                inits: [
+                    InitDecl {
+                        attrs: [],
+                        params: [
+                            Param {
+                                attrs: [],
+                                name: Name {
+                                    text: "title",
+                                },
+                                ty: TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "String",
+                                        [],
+                                    ),
+                                },
+                                default: None,
+                            },
+                            Param {
+                                attrs: [
+                                    Attr {
+                                        name: "parent",
+                                        args: [],
+                                    },
+                                ],
+                                name: Name {
+                                    text: "parent",
+                                },
+                                ty: TypeRef {
+                                    kind: Plain,
+                                    base: Optional(
+                                        TypeRef {
+                                            kind: Plain,
+                                            base: Named(
+                                                "QWidget",
+                                                [],
+                                            ),
+                                        },
+                                    ),
+                                },
+                                default: Some(
+                                    Expr {
+                                        kind: Null,
+                                    },
+                                ),
+                            },
+                        ],
+                        body: Some(
+                            Block {
+                                stmts: [
+                                    Stmt {
+                                        kind: Assign {
+                                            target: Expr {
+                                                kind: Ident(
+                                                    "windowTitle",
+                                                    [],
+                                                ),
+                                            },
+                                            op: "=",
+                                            value: Expr {
+                                                kind: Ident(
+                                                    "title",
+                                                    [],
+                                                ),
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                        ),
+                    },
+                ],
+                deinit: None,
+                handlers: [
+                    Handler {
+                        sender: None,
+                        signal: Name {
+                            text: "done",
+                        },
+                        args: [
+                            Name {
+                                text: "ok",
+                            },
+                        ],
+                        context: None,
+                        body: Block {
+                            stmts: [
+                                Stmt {
+                                    kind: Assign {
+                                        target: Expr {
+                                            kind: Ident(
+                                                "count",
+                                                [],
+                                            ),
+                                        },
+                                        op: "+=",
+                                        value: Expr {
+                                            kind: Int(
+                                                1,
+                                            ),
+                                        },
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                ],
+                tree: Some(
+                    TreeNode {
+                        ty: Name {
+                            text: "self",
+                        },
+                        name: None,
+                        bindings: [],
+                        handlers: [],
+                        children: [
+                            TreeNode {
+                                ty: Name {
+                                    text: "QLabel",
+                                },
+                                name: Some(
+                                    Name {
+                                        text: "label",
+                                    },
+                                ),
+                                bindings: [
+                                    (
+                                        Name {
+                                            text: "text",
+                                        },
+                                        Expr {
+                                            kind: Str(
+                                                [
+                                                    Expr(
+                                                        Expr {
+                                                            kind: Ident(
+                                                                "count",
+                                                                [],
+                                                            ),
+                                                        },
+                                                    ),
+                                                    Lit(
+                                                        " of ",
+                                                    ),
+                                                    Expr(
+                                                        Expr {
+                                                            kind: Str(
+                                                                [
+                                                                    Lit(
+                                                                        "ten",
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        },
+                                                    ),
+                                                ],
+                                            ),
+                                        },
+                                    ),
+                                ],
+                                handlers: [
+                                    Handler {
+                                        sender: None,
+                                        signal: Name {
+                                            text: "linkActivated",
+                                        },
+                                        args: [
+                                            Name {
+                                                text: "url",
+                                            },
+                                        ],
+                                        context: None,
+                                        body: Block {
+                                            stmts: [
+                                                Stmt {
+                                                    kind: Expr(
+                                                        Expr {
+                                                            kind: Call(
+                                                                Expr {
+                                                                    kind: Ident(
+                                                                        "done",
+                                                                        [],
+                                                                    ),
+                                                                },
+                                                                [
+                                                                    Arg {
+                                                                        name: None,
+                                                                        value: Expr {
+                                                                            kind: Bool(
+                                                                                true,
+                                                                            ),
+                                                                        },
+                                                                    },
+                                                                ],
+                                                            ),
+                                                        },
+                                                    ),
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                                children: [],
+                            },
+                        ],
+                    },
+                ),
+            },
+        ),
+        Type(
+            TypeDecl {
+                kind: Class,
+                name: Name {
+                    text: "Pair",
+                },
+                attrs: [],
+                is_extern: false,
+                type_params: [
+                    Name {
+                        text: "A",
+                    },
+                    Name {
+                        text: "B",
+                    },
+                ],
+                base: None,
+                fields: [
+                    FieldDecl {
+                        kind: Let,
+                        is_private: true,
+                        attrs: [],
+                        name: Name {
+                            text: "first",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Named(
+                                "A",
+                                [],
+                            ),
+                        },
+                        default: None,
+                    },
+                    FieldDecl {
+                        kind: Var,
+                        is_private: false,
+                        attrs: [],
+                        name: Name {
+                            text: "second",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Named(
+                                "B",
+                                [],
+                            ),
+                        },
+                        default: None,
+                    },
+                ],
+                methods: [],
+                signals: [],
+                inits: [],
+                deinit: None,
+                handlers: [],
+                tree: None,
+            },
+        ),
+        Enum(
+            EnumDecl {
+                name: Name {
+                    text: "Shape",
+                },
+                attrs: [],
+                is_extern: false,
+                cases: [
+                    EnumCase {
+                        name: Name {
+                            text: "Dot",
+                        },
+                        fields: [],
+                    },
+                    EnumCase {
+                        name: Name {
+                            text: "Box",
+                        },
+                        fields: [
+                            (
+                                Name {
+                                    text: "w",
+                                },
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "Float",
+                                        [],
+                                    ),
+                                },
+                            ),
+                            (
+                                Name {
+                                    text: "value2",
+                                },
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "Float",
+                                        [],
+                                    ),
+                                },
+                            ),
+                        ],
+                    },
+                ],
+            },
+        ),
+    ],
+}

@@ -1,0 +1,9 @@
+class Safe {
+    private var code: Int = 1
+    fn open() -> Int { code }
+}
+
+fn main() {
+    let s = Safe()
+    print("{s.code}")   // error: `code` is private to `Safe`
+}

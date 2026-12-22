@@ -1,0 +1,593 @@
+Program {
+    imports: [],
+    items: [
+        Fn(
+            FnDecl {
+                name: Name {
+                    text: "f",
+                },
+                is_async: true,
+                is_override: false,
+                is_slot: false,
+                is_private: false,
+                attrs: [],
+                params: [
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "xs",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: List(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "Int",
+                                        [],
+                                    ),
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "m",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Optional(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Map(
+                                        TypeRef {
+                                            kind: Plain,
+                                            base: Named(
+                                                "String",
+                                                [],
+                                            ),
+                                        },
+                                        TypeRef {
+                                            kind: Plain,
+                                            base: Named(
+                                                "Int",
+                                                [],
+                                            ),
+                                        },
+                                    ),
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                ],
+                ret: Some(
+                    TypeRef {
+                        kind: Plain,
+                        base: Named(
+                            "Result",
+                            [
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "Int",
+                                        [],
+                                    ),
+                                },
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "String",
+                                        [],
+                                    ),
+                                },
+                            ],
+                        ),
+                    },
+                ),
+                body: Some(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "a",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Binary(
+                                            "||",
+                                            Expr {
+                                                kind: Binary(
+                                                    "&&",
+                                                    Expr {
+                                                        kind: Binary(
+                                                            "==",
+                                                            Expr {
+                                                                kind: Binary(
+                                                                    "+",
+                                                                    Expr {
+                                                                        kind: Int(
+                                                                            1,
+                                                                        ),
+                                                                    },
+                                                                    Expr {
+                                                                        kind: Binary(
+                                                                            "*",
+                                                                            Expr {
+                                                                                kind: Int(
+                                                                                    2,
+                                                                                ),
+                                                                            },
+                                                                            Expr {
+                                                                                kind: Neg(
+                                                                                    Expr {
+                                                                                        kind: Int(
+                                                                                            3,
+                                                                                        ),
+                                                                                    },
+                                                                                ),
+                                                                            },
+                                                                        ),
+                                                                    },
+                                                                ),
+                                                            },
+                                                            Expr {
+                                                                kind: Index(
+                                                                    Expr {
+                                                                        kind: Ident(
+                                                                            "xs",
+                                                                            [],
+                                                                        ),
+                                                                    },
+                                                                    Expr {
+                                                                        kind: Int(
+                                                                            0,
+                                                                        ),
+                                                                    },
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                    Expr {
+                                                        kind: Not(
+                                                            Expr {
+                                                                kind: Bool(
+                                                                    true,
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                            Expr {
+                                                kind: Bool(
+                                                    false,
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "b",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Coalesce(
+                                            Expr {
+                                                kind: Call(
+                                                    Expr {
+                                                        kind: Member {
+                                                            obj: Expr {
+                                                                kind: Ident(
+                                                                    "m",
+                                                                    [],
+                                                                ),
+                                                            },
+                                                            name: Name {
+                                                                text: "size",
+                                                            },
+                                                            optional: true,
+                                                        },
+                                                    },
+                                                    [],
+                                                ),
+                                            },
+                                            Expr {
+                                                kind: Int(
+                                                    4,
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "c",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Member {
+                                                    obj: Expr {
+                                                        kind: Call(
+                                                            Expr {
+                                                                kind: Member {
+                                                                    obj: Expr {
+                                                                        kind: Range {
+                                                                            lo: Expr {
+                                                                                kind: Int(
+                                                                                    0,
+                                                                                ),
+                                                                            },
+                                                                            hi: Expr {
+                                                                                kind: Int(
+                                                                                    9,
+                                                                                ),
+                                                                            },
+                                                                            inclusive: true,
+                                                                        },
+                                                                    },
+                                                                    name: Name {
+                                                                        text: "map",
+                                                                    },
+                                                                    optional: false,
+                                                                },
+                                                            },
+                                                            [
+                                                                Arg {
+                                                                    name: None,
+                                                                    value: Expr {
+                                                                        kind: Closure(
+                                                                            [
+                                                                                (
+                                                                                    Name {
+                                                                                        text: "x",
+                                                                                    },
+                                                                                    None,
+                                                                                ),
+                                                                            ],
+                                                                            Expr {
+                                                                                kind: Binary(
+                                                                                    "*",
+                                                                                    Expr {
+                                                                                        kind: Ident(
+                                                                                            "x",
+                                                                                            [],
+                                                                                        ),
+                                                                                    },
+                                                                                    Expr {
+                                                                                        kind: Ident(
+                                                                                            "x",
+                                                                                            [],
+                                                                                        ),
+                                                                                    },
+                                                                                ),
+                                                                            },
+                                                                        ),
+                                                                    },
+                                                                },
+                                                            ],
+                                                        ),
+                                                    },
+                                                    name: Name {
+                                                        text: "filter",
+                                                    },
+                                                    optional: false,
+                                                },
+                                            },
+                                            [
+                                                Arg {
+                                                    name: None,
+                                                    value: Expr {
+                                                        kind: Closure(
+                                                            [
+                                                                (
+                                                                    Name {
+                                                                        text: "x",
+                                                                    },
+                                                                    Some(
+                                                                        TypeRef {
+                                                                            kind: Plain,
+                                                                            base: Named(
+                                                                                "Int",
+                                                                                [],
+                                                                            ),
+                                                                        },
+                                                                    ),
+                                                                ),
+                                                            ],
+                                                            Expr {
+                                                                kind: Block(
+                                                                    Block {
+                                                                        stmts: [
+                                                                            Stmt {
+                                                                                kind: Expr(
+                                                                                    Expr {
+                                                                                        kind: Binary(
+                                                                                            ">",
+                                                                                            Expr {
+                                                                                                kind: Ident(
+                                                                                                    "x",
+                                                                                                    [],
+                                                                                                ),
+                                                                                            },
+                                                                                            Expr {
+                                                                                                kind: Int(
+                                                                                                    2,
+                                                                                                ),
+                                                                                            },
+                                                                                        ),
+                                                                                    },
+                                                                                ),
+                                                                            },
+                                                                        ],
+                                                                    },
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                },
+                                            ],
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "d",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Ident(
+                                                    "Stack",
+                                                    [
+                                                        TypeRef {
+                                                            kind: Plain,
+                                                            base: Named(
+                                                                "Int",
+                                                                [],
+                                                            ),
+                                                        },
+                                                    ],
+                                                ),
+                                            },
+                                            [],
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "e",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Binary(
+                                            "<",
+                                            Expr {
+                                                kind: Ident(
+                                                    "a",
+                                                    [],
+                                                ),
+                                            },
+                                            Expr {
+                                                kind: Ident(
+                                                    "b",
+                                                    [],
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Expr(
+                                    Expr {
+                                        kind: Await(
+                                            Expr {
+                                                kind: Try(
+                                                    Expr {
+                                                        kind: Call(
+                                                            Expr {
+                                                                kind: Ident(
+                                                                    "g",
+                                                                    [],
+                                                                ),
+                                                            },
+                                                            [],
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                ),
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "h",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Else(
+                                            Expr {
+                                                kind: Call(
+                                                    Expr {
+                                                        kind: Ident(
+                                                            "read",
+                                                            [],
+                                                        ),
+                                                    },
+                                                    [],
+                                                ),
+                                            },
+                                            Block {
+                                                stmts: [
+                                                    Stmt {
+                                                        kind: Return(
+                                                            Some(
+                                                                Expr {
+                                                                    kind: Call(
+                                                                        Expr {
+                                                                            kind: Ident(
+                                                                                "Err",
+                                                                                [],
+                                                                            ),
+                                                                        },
+                                                                        [
+                                                                            Arg {
+                                                                                name: None,
+                                                                                value: Expr {
+                                                                                    kind: Str(
+                                                                                        [
+                                                                                            Lit(
+                                                                                                "x",
+                                                                                            ),
+                                                                                        ],
+                                                                                    ),
+                                                                                },
+                                                                            },
+                                                                        ],
+                                                                    ),
+                                                                },
+                                                            ),
+                                                        ),
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Expr(
+                                    Expr {
+                                        kind: Match(
+                                            Expr {
+                                                kind: Ident(
+                                                    "h",
+                                                    [],
+                                                ),
+                                            },
+                                            [
+                                                MatchArm {
+                                                    pattern: Pattern {
+                                                        kind: Path(
+                                                            [
+                                                                "Ok",
+                                                            ],
+                                                            Some(
+                                                                [
+                                                                    Pattern {
+                                                                        kind: Path(
+                                                                            [
+                                                                                "Some",
+                                                                            ],
+                                                                            Some(
+                                                                                [
+                                                                                    Pattern {
+                                                                                        kind: Int(
+                                                                                            1,
+                                                                                        ),
+                                                                                    },
+                                                                                ],
+                                                                            ),
+                                                                        ),
+                                                                    },
+                                                                ],
+                                                            ),
+                                                        ),
+                                                    },
+                                                    body: Expr {
+                                                        kind: Null,
+                                                    },
+                                                },
+                                                MatchArm {
+                                                    pattern: Pattern {
+                                                        kind: Path(
+                                                            [
+                                                                "A",
+                                                                "B",
+                                                            ],
+                                                            Some(
+                                                                [
+                                                                    Pattern {
+                                                                        kind: Wildcard,
+                                                                    },
+                                                                    Pattern {
+                                                                        kind: Path(
+                                                                            [
+                                                                                "x",
+                                                                            ],
+                                                                            None,
+                                                                        ),
+                                                                    },
+                                                                ],
+                                                            ),
+                                                        ),
+                                                    },
+                                                    body: Expr {
+                                                        kind: Force(
+                                                            Expr {
+                                                                kind: Ident(
+                                                                    "x",
+                                                                    [],
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                },
+                                                MatchArm {
+                                                    pattern: Pattern {
+                                                        kind: Int(
+                                                            -1,
+                                                        ),
+                                                    },
+                                                    body: Expr {
+                                                        kind: Float(
+                                                            1.5,
+                                                        ),
+                                                    },
+                                                },
+                                                MatchArm {
+                                                    pattern: Pattern {
+                                                        kind: Wildcard,
+                                                    },
+                                                    body: Expr {
+                                                        kind: Map(
+                                                            [],
+                                                        ),
+                                                    },
+                                                },
+                                            ],
+                                        ),
+                                    },
+                                ),
+                            },
+                        ],
+                    },
+                ),
+            },
+        ),
+    ],
+}

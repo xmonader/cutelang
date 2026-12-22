@@ -1,0 +1,91 @@
+// `?`, `else`, `match`, blocks and `await` in value position.
+
+enum Fail {
+    Bad(text: String)
+    Range(n: Int)
+}
+
+fn parse(s: String) -> Result<Int, Fail> {
+    let n = s.toInt()
+    if let v = n {
+        if v > 100 {
+            return Err(Fail.Range(v))
+        }
+        return Ok(v)
+    }
+    Err(Fail.Bad(s))
+}
+
+fn note(s: String) -> Int {
+    print("note {s}")
+    s.length()
+}
+
+fn sum(a: String, b: String) -> Result<Int, Fail> {
+    Ok(note(a) + parse(a)? * 10 + parse(b)?)
+}
+
+fn show(r: Result<Int, Fail>) -> String {
+    match r {
+        Ok(0) => "zero"
+        Ok(n) => "ok {n}"
+        Err(Bad(t)) => "bad {t}"
+        Err(Range(n)) => "range {n}"
+    }
+}
+
+fn check(n: Int) -> Result<Unit, Fail> {
+    if n < 0 {
+        return Err(Fail.Range(n))
+    }
+    Ok()
+}
+
+fn sign(n: Int) -> String {
+    if n > 0 { "pos" } else if n < 0 { "neg" } else { "zero" }
+}
+
+async fn slow(n: Int) -> Int {
+    await sleep(1)
+    n * 2
+}
+
+async fn careful(n: Int) -> Result<Int, Fail> {
+    let v = await slow(n)
+    check(v)?
+    Ok(v)
+}
+
+async fn main() -> Int {
+    print("{show(sum("1", "2"))} {show(sum("x", "2"))} {show(sum("3", "300"))}")
+    print("{show(parse("0"))} {parse("no") else { -5 }}")
+    print("{sign(4)} {sign(-4)} {sign(0)}")
+
+    let label = {
+        let a = 2
+        "block {a * 2}"
+    }
+    print(label)
+
+    var i = 0
+    while true {
+        i += 1
+        if i == 2 { continue }
+        if i > 4 { break }
+        print("i={i}")
+    }
+
+    let ok = i > 100 && note("skipped") > 0
+    let some: Int? = null
+    print("{ok} {some ?? note("fallback")}")
+
+    let both = note("left") + await slow(4)
+    print("both {both}")
+    print("{show(await careful(3))} {show(await careful(-3))}")
+
+    let t = QTimer(singleShot: true, interval: 1)
+    t.start()
+    await t.timeout
+    print("timer")
+    7
+}

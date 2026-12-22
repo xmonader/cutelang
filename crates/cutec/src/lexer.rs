@@ -1,439 +1,284 @@
 use crate::ast::Span;
+use crate::diag::{Diagnostic, PResult};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum TokKind {
+pub enum Tok {
     Ident(String),
     Int(i64),
     Float(f64),
-    Str(String), // raw inner text, escapes not decoded
-    Punct(String),
+    /// Raw text between the quotes; escapes and interpolation are decoded by
+    /// the parser, which needs the source offsets.
+    Str(String),
+    Punct(&'static str),
     Newline,
     Eof,
 }
 
+impl std::fmt::Display for Tok {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Tok::Ident(s) => write!(f, "`{s}`"),
+            Tok::Int(v) => write!(f, "`{v}`"),
+            Tok::Float(v) => write!(f, "`{v}`"),
+            Tok::Str(_) => write!(f, "string literal"),
+            Tok::Punct(p) => write!(f, "`{p}`"),
+            Tok::Newline => write!(f, "end of line"),
+            Tok::Eof => write!(f, "end of file"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Token {
-    pub kind: TokKind,
+    pub tok: Tok,
     pub span: Span,
 }
 
+/// Longest first, so a prefix never wins over a longer operator.
+const PUNCTS: &[&str] = &[
+    "..=", "=>", "?.", "??", "&&", "||", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "..", "->", "+", "-", "*",
+    "/", "%", "=", "<", ">", "!", ".", ",", ":", ";", "(", ")", "[", "]", "{", "}", "|", "&", "?", "@",
+];
+
+/// Tokens after which a newline does not end the statement.
+const CONTINUES: &[&str] = &[
+    "+", "-", "*", "/", "%", "=", "+=", "-=", "*=", "/=", "==", "!=", "<", "<=", ">=", "&&", "||", "??", "|", "&",
+    "..", "..=", "=>", "->", ",", "(", "[", "{", ":", ".", "?.",
+];
+
 pub struct Lexer<'a> {
-    src: &'a [u8],
+    src: &'a str,
+    file: usize,
     pos: usize,
-    line: usize,
-    col: usize,
-    base_offset: usize,
+    end: usize,
+    /// Source ranges of comments, kept for the formatter.
+    pub comments: Vec<Span>,
 }
 
 impl<'a> Lexer<'a> {
-    pub fn new(src: &'a str) -> Lexer<'a> {
+    pub fn new(src: &'a str, file: usize) -> Lexer<'a> {
+        Lexer::range(src, file, 0, src.len())
+    }
+
+    /// Lexes `src[start..end]` with offsets relative to the whole file.
+    pub fn range(src: &'a str, file: usize, start: usize, end: usize) -> Lexer<'a> {
         Lexer {
-            src: src.as_bytes(),
-            pos: 0,
-            line: 1,
-            col: 1,
-            base_offset: 0,
+            src,
+            file,
+            pos: start,
+            end,
+            comments: Vec::new(),
         }
     }
 
-    pub fn new_at(src: &'a str, base_offset: usize, line: usize, col: usize) -> Lexer<'a> {
-        Lexer {
-            src: src.as_bytes(),
-            pos: 0,
-            line,
-            col,
-            base_offset,
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..self.end]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn span(&self, start: usize) -> Span {
+        Span {
+            file: self.file,
+            start,
+            end: self.pos,
         }
     }
 
-    fn peek(&self) -> Option<u8> {
-        self.src.get(self.pos).copied()
-    }
-    fn peek_at(&self, n: usize) -> Option<u8> {
-        self.src.get(self.pos + n).copied()
-    }
-    fn bump(&mut self) -> Option<u8> {
-        let c = self.peek()?;
-        self.pos += 1;
-        if c == b'\n' {
-            self.line += 1;
-            self.col = 1;
-        } else {
-            self.col += 1;
+    fn take_while(&mut self, pred: impl Fn(char) -> bool) -> &'a str {
+        let start = self.pos;
+        while self.peek().is_some_and(&pred) {
+            self.pos += self.peek().map_or(0, char::len_utf8);
         }
-        Some(c)
+        &self.src[start..self.pos]
     }
 
-    fn skip_line_comment(&mut self) {
-        while let Some(c) = self.peek() {
-            if c == b'\n' {
-                break;
-            }
-            self.bump();
-        }
-    }
-
-    fn skip_block_comment(&mut self) -> bool {
-        // caller consumed "/*"; returns true if the comment contained a newline
-        let mut depth = 1usize;
-        let mut had_newline = false;
-        while self.peek().is_some() {
-            if self.peek() == Some(b'/') && self.peek_at(1) == Some(b'*') {
-                self.bump();
-                self.bump();
-                depth += 1;
-            } else if self.peek() == Some(b'*') && self.peek_at(1) == Some(b'/') {
-                self.bump();
-                self.bump();
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            } else {
-                if self.peek() == Some(b'\n') {
-                    had_newline = true;
-                }
-                self.bump();
-            }
-        }
-        had_newline
-    }
-
-    pub fn tokenize(&mut self) -> Result<Vec<Token>, (String, Span)> {
-        let mut tokens: Vec<Token> = Vec::new();
-        let mut paren_depth = 0usize;
+    pub fn tokenize(&mut self) -> PResult<Vec<Token>> {
+        let mut out: Vec<Token> = Vec::new();
+        // Newlines are separators only directly inside `{}` or at top level.
+        let mut brackets: Vec<char> = Vec::new();
         loop {
-            // skip spaces and comments
-            loop {
-                match self.peek() {
-                    Some(b' ') | Some(b'\t') | Some(b'\r') => {
-                        self.bump();
-                    }
-                    Some(b'/') if self.peek_at(1) == Some(b'/') => {
-                        self.bump();
-                        self.bump();
-                        self.skip_line_comment();
-                    }
-                    Some(b'/') if self.peek_at(1) == Some(b'*') => {
-                        let line = self.line;
-                        let col = self.col;
-                        let start = self.pos;
-                        self.bump();
-                        self.bump();
-                        let had_nl = self.skip_block_comment();
-                        if had_nl {
-                            let span = Span::new(line, col, self.base_offset + start, self.base_offset + self.pos);
-                            push_newline(&mut tokens, span, &mut paren_depth);
-                        }
-                    }
-                    _ => break,
-                }
-            }
-            let line = self.line;
-            let col = self.col;
+            self.take_while(|c| c == ' ' || c == '\t' || c == '\r');
             let start = self.pos;
-            let c = match self.peek() {
-                Some(c) => c,
-                None => {
-                    tokens.push(Token {
-                        kind: TokKind::Eof,
-                        span: Span::new(line, col, self.base_offset + start, self.base_offset + start),
-                    });
-                    break;
-                }
+            let Some(c) = self.peek() else {
+                out.push(Token {
+                    tok: Tok::Eof,
+                    span: self.span(start),
+                });
+                return Ok(out);
             };
-            if c == b'\n' {
-                self.bump();
-                let span = Span::new(line, col, self.base_offset + start, self.base_offset + self.pos);
-                if paren_depth == 0 {
-                    // skip when previous token continues or next line starts with '.'
-                    let prev_cont =
-                        matches!(tokens.last().map(|t| &t.kind), Some(TokKind::Punct(p)) if is_cont_punct(p));
-                    let next_dot = self.next_nonblank_starts_dot();
-                    if !prev_cont && !next_dot {
-                        push_newline(&mut tokens, span, &mut paren_depth);
-                    }
-                }
-                continue;
-            }
-            if c.is_ascii_alphabetic() || c == b'_' {
-                self.bump();
-                while let Some(n) = self.peek() {
-                    if n.is_ascii_alphanumeric() || n == b'_' {
-                        self.bump();
-                    } else {
-                        break;
-                    }
-                }
-                let text = std::str::from_utf8(&self.src[start..self.pos]).unwrap().to_string();
-                tokens.push(Token {
-                    kind: TokKind::Ident(text),
-                    span: Span::new(line, col, self.base_offset + start, self.base_offset + self.pos),
-                });
-                continue;
-            }
-            if c.is_ascii_digit() {
-                // hex
-                if c == b'0' && (self.peek_at(1) == Some(b'x') || self.peek_at(1) == Some(b'X')) {
-                    self.bump();
-                    self.bump();
-                    while let Some(n) = self.peek() {
-                        if n.is_ascii_hexdigit() || n == b'_' {
-                            self.bump();
-                        } else {
-                            break;
-                        }
-                    }
-                    let raw: String = std::str::from_utf8(&self.src[start + 2..self.pos])
-                        .unwrap()
-                        .chars()
-                        .filter(|ch| *ch != '_')
-                        .collect();
-                    let val = i64::from_str_radix(&raw, 16).map_err(|_| {
-                        (
-                            "invalid hex literal".to_string(),
-                            Span::new(line, col, self.base_offset + start, self.base_offset + self.pos),
-                        )
-                    })?;
-                    tokens.push(Token {
-                        kind: TokKind::Int(val),
-                        span: Span::new(line, col, self.base_offset + start, self.base_offset + self.pos),
-                    });
-                    continue;
-                }
-                while let Some(n) = self.peek() {
-                    if n.is_ascii_digit() || n == b'_' {
-                        self.bump();
-                    } else {
-                        break;
-                    }
-                }
-                let mut is_float = false;
-                if self.peek() == Some(b'.') && self.peek_at(1).map(|n| n.is_ascii_digit()).unwrap_or(false) {
-                    is_float = true;
-                    self.bump();
-                    while let Some(n) = self.peek() {
-                        if n.is_ascii_digit() || n == b'_' {
-                            self.bump();
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                if matches!(self.peek(), Some(b'e') | Some(b'E')) {
-                    is_float = true;
-                    self.bump();
-                    if matches!(self.peek(), Some(b'+') | Some(b'-')) {
-                        self.bump();
-                    }
-                    while let Some(n) = self.peek() {
-                        if n.is_ascii_digit() || n == b'_' {
-                            self.bump();
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                let raw: String = std::str::from_utf8(&self.src[start..self.pos])
-                    .unwrap()
-                    .chars()
-                    .filter(|ch| *ch != '_')
-                    .collect();
-                let span = Span::new(line, col, self.base_offset + start, self.base_offset + self.pos);
-                if is_float {
-                    let val: f64 = raw
-                        .parse()
-                        .map_err(|_| ("invalid float literal".to_string(), span.clone()))?;
-                    tokens.push(Token {
-                        kind: TokKind::Float(val),
-                        span,
-                    });
-                } else {
-                    let val: i64 = raw
-                        .parse()
-                        .map_err(|_| ("invalid integer literal".to_string(), span.clone()))?;
-                    tokens.push(Token {
-                        kind: TokKind::Int(val),
-                        span,
+            let newline_counts = !matches!(brackets.last(), Some('(' | '['));
+            if c == '\n' {
+                self.pos += 1;
+                if newline_counts && self.newline_ends_statement(out.last()) {
+                    out.push(Token {
+                        tok: Tok::Newline,
+                        span: self.span(start),
                     });
                 }
                 continue;
             }
-            if c == b'"' {
-                self.bump();
-                let mut raw = String::new();
-                let mut interp_depth = 0usize;
-                loop {
-                    match self.peek() {
-                        None => {
-                            return Err((
-                                "unterminated string literal".to_string(),
-                                Span::new(line, col, self.base_offset + start, self.base_offset + self.pos),
-                            ))
-                        }
-                        Some(b'"') => {
-                            if interp_depth == 0 {
-                                self.bump();
-                                break;
-                            }
-                            // A string literal inside {interpolation}: copy it whole.
-                            raw.push('"');
-                            self.bump();
-                            loop {
-                                match self.peek() {
-                                    None => {
-                                        return Err((
-                                            "unterminated string literal".to_string(),
-                                            Span::new(line, col, self.base_offset + start, self.base_offset + self.pos),
-                                        ))
-                                    }
-                                    Some(b'"') => {
-                                        raw.push('"');
-                                        self.bump();
-                                        break;
-                                    }
-                                    Some(b'\\') => {
-                                        raw.push('\\');
-                                        self.bump();
-                                        if let Some(n) = self.bump() {
-                                            raw.push(n as char);
-                                        }
-                                    }
-                                    Some(n) => {
-                                        self.bump();
-                                        raw.push(n as char);
-                                    }
-                                }
-                            }
-                        }
-                        Some(b'\\') => {
-                            raw.push('\\');
-                            self.bump();
-                            if let Some(n) = self.bump() {
-                                raw.push(n as char);
-                            }
-                        }
-                        Some(b'{') => {
-                            interp_depth += 1;
-                            raw.push('{');
-                            self.bump();
-                        }
-                        Some(b'}') => {
-                            if interp_depth > 0 {
-                                interp_depth -= 1;
-                            }
-                            raw.push('}');
-                            self.bump();
-                        }
-                        Some(n) => {
-                            self.bump();
-                            raw.push(n as char);
-                        }
-                    }
-                }
-                tokens.push(Token {
-                    kind: TokKind::Str(raw),
-                    span: Span::new(line, col, self.base_offset + start, self.base_offset + self.pos),
-                });
+            if self.rest().starts_with("//") {
+                self.take_while(|c| c != '\n');
+                self.comments.push(self.span(start));
                 continue;
             }
-            // punctuation, multi-character first
-            let three: String = std::str::from_utf8(&self.src[self.pos..(self.pos + 3).min(self.src.len())])
-                .unwrap_or("")
-                .to_string();
-            let two: String = std::str::from_utf8(&self.src[self.pos..(self.pos + 2).min(self.src.len())])
-                .unwrap_or("")
-                .to_string();
-            let (punct, len) = if three.starts_with("..=") {
-                ("..=".to_string(), 3)
-            } else if [
-                "=>", "?.", "??", "&&", "||", "==", "!=", "<=", ">=", "+=", "-=", "..", "->",
-            ]
-            .iter()
-            .any(|p| *p == two)
-            {
-                (two.clone(), 2)
-            } else if "+-*/%=<>!.,:;()[]{}|?@".contains(c as char) {
-                ((c as char).to_string(), 1)
+            if self.rest().starts_with("/*") {
+                self.block_comment(start)?;
+                self.comments.push(self.span(start));
+                if newline_counts && self.src[start..self.pos].contains('\n') && self.newline_ends_statement(out.last())
+                {
+                    out.push(Token {
+                        tok: Tok::Newline,
+                        span: self.span(start),
+                    });
+                }
+                continue;
+            }
+            let tok = if c.is_ascii_alphabetic() || c == '_' {
+                Tok::Ident(self.take_while(|c| c.is_ascii_alphanumeric() || c == '_').to_string())
+            } else if c.is_ascii_digit() {
+                self.number(start)?
+            } else if c == '"' {
+                self.string(start)?
+            } else if let Some(p) = PUNCTS.iter().find(|p| self.rest().starts_with(**p)) {
+                self.pos += p.len();
+                match *p {
+                    "(" | "[" | "{" => brackets.push(c),
+                    ")" | "]" | "}" => {
+                        brackets.pop();
+                    }
+                    _ => {}
+                }
+                Tok::Punct(p)
             } else {
-                return Err((
-                    format!("unexpected character `{}`", c as char),
-                    Span::new(line, col, self.base_offset + start, self.base_offset + start + 1),
-                ));
+                self.pos += c.len_utf8();
+                return Err(Diagnostic::new(format!("unexpected character `{c}`"), self.span(start)));
             };
-            for _ in 0..len {
-                self.bump();
-            }
-            match punct.as_str() {
-                "(" | "[" => paren_depth += 1,
-                ")" | "]" => paren_depth = paren_depth.saturating_sub(1),
-                _ => {}
-            }
-            tokens.push(Token {
-                kind: TokKind::Punct(punct),
-                span: Span::new(line, col, self.base_offset + start, self.base_offset + self.pos),
+            out.push(Token {
+                tok,
+                span: self.span(start),
             });
         }
-        Ok(tokens)
     }
 
-    fn next_nonblank_starts_dot(&self) -> bool {
-        // look ahead from current pos (just after newline) skipping spaces/tabs/newlines/comments
-        let mut i = self.pos;
+    fn newline_ends_statement(&self, last: Option<&Token>) -> bool {
+        match last.map(|t| &t.tok) {
+            None | Some(Tok::Newline) => return false,
+            Some(Tok::Punct(p)) if CONTINUES.contains(p) => return false,
+            // `a >` continues; the `>` closing `Set<Int>` does not.
+            Some(Tok::Punct(">")) if last.is_some_and(|t| self.src[..t.span.start].ends_with(' ')) => return false,
+            _ => {}
+        }
+        // A next line starting with `.` or `?.` continues this one, comments aside.
+        let mut rest = self.rest();
         loop {
-            match self.src.get(i) {
-                Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => i += 1,
-                Some(b'/') if self.src.get(i + 1) == Some(&b'/') => {
-                    while let Some(c) = self.src.get(i) {
-                        if *c == b'\n' {
-                            break;
-                        }
-                        i += 1;
-                    }
+            rest = rest.trim_start();
+            if !rest.starts_with("//") {
+                break;
+            }
+            rest = rest.find('\n').map_or("", |i| &rest[i..]);
+        }
+        !(rest.starts_with("?.") || rest.starts_with('.') && !rest.starts_with(".."))
+    }
+
+    fn block_comment(&mut self, start: usize) -> PResult<()> {
+        let mut depth = 0;
+        loop {
+            if self.rest().starts_with("/*") {
+                depth += 1;
+                self.pos += 2;
+            } else if self.rest().starts_with("*/") {
+                depth -= 1;
+                self.pos += 2;
+                if depth == 0 {
+                    return Ok(());
                 }
-                Some(b'.') if self.src.get(i + 1) != Some(&b'.') => return true,
-                _ => return false,
+            } else if let Some(c) = self.peek() {
+                self.pos += c.len_utf8();
+            } else {
+                self.pos = start + 2;
+                return Err(Diagnostic::new("unterminated block comment", self.span(start)));
             }
         }
     }
-}
 
-fn push_newline(tokens: &mut Vec<Token>, span: Span, _paren_depth: &mut usize) {
-    if !matches!(tokens.last().map(|t| &t.kind), Some(TokKind::Newline)) {
-        tokens.push(Token {
-            kind: TokKind::Newline,
-            span,
-        });
+    fn number(&mut self, start: usize) -> PResult<Tok> {
+        let digits = |c: char| c.is_ascii_digit() || c == '_';
+        if self.rest().starts_with("0x") || self.rest().starts_with("0X") {
+            self.pos += 2;
+            let text = self.take_while(|c| c.is_ascii_hexdigit() || c == '_').replace('_', "");
+            return i64::from_str_radix(&text, 16)
+                .map(Tok::Int)
+                .map_err(|_| Diagnostic::new("hexadecimal literal does not fit in `Int`", self.span(start)));
+        }
+        self.take_while(digits);
+        let mut is_float = false;
+        if self.rest().starts_with('.') && self.rest()[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            is_float = true;
+            self.pos += 1;
+            self.take_while(digits);
+        }
+        let exponent = self.rest().strip_prefix(['e', 'E']);
+        if exponent.is_some_and(|r| {
+            r.trim_start_matches(['+', '-'])
+                .starts_with(|c: char| c.is_ascii_digit())
+        }) {
+            is_float = true;
+            self.pos += 1;
+            if self.rest().starts_with(['+', '-']) {
+                self.pos += 1;
+            }
+            self.take_while(digits);
+        }
+        if self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+            return Err(Diagnostic::new("invalid number", self.span(start)));
+        }
+        let text = self.src[start..self.pos].replace('_', "");
+        if is_float {
+            match text.parse::<f64>() {
+                Ok(v) if v.is_finite() => Ok(Tok::Float(v)),
+                _ => Err(Diagnostic::new("number does not fit in `Float`", self.span(start))),
+            }
+        } else {
+            text.parse()
+                .map(Tok::Int)
+                .map_err(|_| Diagnostic::new("number does not fit in `Int`", self.span(start)))
+        }
     }
-}
 
-fn is_cont_punct(p: &str) -> bool {
-    matches!(
-        p,
-        "+" | "-"
-            | "*"
-            | "/"
-            | "%"
-            | "="
-            | "+="
-            | "-="
-            | "=="
-            | "!="
-            | "<"
-            | "<="
-            | ">"
-            | ">="
-            | "&&"
-            | "||"
-            | "??"
-            | "|"
-            | ".."
-            | "..="
-            | "=>"
-            | ","
-            | "("
-            | "["
-            | "{"
-            | ":"
-    )
+    /// Finds the closing quote, skipping string literals nested in `{...}`.
+    fn string(&mut self, start: usize) -> PResult<Tok> {
+        self.pos += 1;
+        let mut depth = 0usize;
+        loop {
+            let Some(c) = self.peek().filter(|c| *c != '\n') else {
+                return Err(Diagnostic::new("unterminated string literal", self.span(start)));
+            };
+            match c {
+                '"' if depth == 0 => {
+                    let raw = self.src[start + 1..self.pos].to_string();
+                    self.pos += 1;
+                    return Ok(Tok::Str(raw));
+                }
+                '"' => {
+                    let inner = self.pos;
+                    self.string(inner)?;
+                    continue;
+                }
+                '\\' => {
+                    self.pos += 1;
+                    if self.rest().starts_with("u{") {
+                        self.take_while(|c| c != '}' && c != '"' && c != '\n');
+                    }
+                }
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.pos += self.peek().map_or(0, char::len_utf8);
+        }
+    }
 }

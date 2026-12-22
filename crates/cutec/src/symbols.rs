@@ -1,0 +1,1125 @@
+//! Symbol tables for a whole module: the user's files plus the Qt bindings it
+//! imports, in one representation.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::rc::Rc;
+
+use crate::ast::*;
+use crate::diag::{Diagnostic, SourceFile};
+use crate::parser;
+use crate::types::{Ty, SIZED_INTS};
+
+/// Importable modules: name, binding file, modules it re-exports.
+const MODULES: &[(&str, &str, &[&str])] = &[
+    ("Qt.Core", "QtCore", &[]),
+    ("Qt.Gui", "QtGui", &["Qt.Core"]),
+    ("Qt.Widgets", "QtWidgets", &["Qt.Gui"]),
+    ("Qt.Network", "QtNetwork", &["Qt.Core"]),
+    ("Qt.Qml", "QtQml", &["Qt.Network"]),
+    ("Qt.Quick", "QtQuick", &["Qt.Qml", "Qt.Gui"]),
+];
+
+/// Built-in containers, conversions and helpers, written in binding syntax.
+const PRELUDE: &str = "Cute";
+
+#[derive(Clone, Debug)]
+pub struct ParamInfo {
+    pub name: String,
+    pub ty: Ty,
+    pub default: Option<Expr>,
+    /// May be left out, even when the default has no Cute spelling.
+    pub optional: bool,
+    pub transfer: bool,
+    pub parent: bool,
+    /// Passed as `const T &` in C++; overrides must repeat it.
+    pub by_ref: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ownership {
+    Borrowed,
+    Owned,
+    OwnedDeleteLater,
+}
+
+#[derive(Clone, Debug)]
+pub struct Method {
+    pub name: String,
+    pub owner: String,
+    pub is_extern: bool,
+    pub params: Vec<ParamInfo>,
+    pub ret: Ty,
+    pub ret_ownership: Ownership,
+    pub is_async: bool,
+    pub is_static: bool,
+    pub is_const: bool,
+    pub is_virtual: bool,
+    pub is_pure: bool,
+    pub is_protected: bool,
+    pub is_private: bool,
+    pub transfer_self: bool,
+    pub tree_child: bool,
+    /// C++ function called with the receiver as first argument.
+    pub call: Option<String>,
+    pub def: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub name: String,
+    pub owner: String,
+    pub kind: FieldKind,
+    /// For `child` and `owned` fields `ty` is the plain object type.
+    pub ref_kind: RefKind,
+    pub ty: Ty,
+    pub getter: String,
+    pub setter: Option<String>,
+    pub notify: Option<String>,
+    pub is_private: bool,
+    /// Created by `as name` in a tree.
+    pub in_tree: bool,
+    pub default: Option<Expr>,
+    pub def: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Signal {
+    pub name: String,
+    pub owner: String,
+    pub params: Vec<ParamInfo>,
+    pub is_private: bool,
+    /// Qt reserves the right to emit it (`QTimer::timeout`).
+    pub qt_only: bool,
+    pub def: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Init {
+    pub params: Vec<ParamInfo>,
+    /// Usable as an implicit conversion, like `QVariant("x")`.
+    pub implicit: bool,
+    /// Takes `argc, argv` in C++.
+    pub argv: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ops {
+    pub eq: bool,
+    pub hash: bool,
+    pub ordered: bool,
+    pub add: bool,
+    pub sub: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct TypeInfo {
+    pub name: String,
+    pub cpp_name: String,
+    pub kind: TypeKind,
+    pub is_extern: bool,
+    pub header: Option<String>,
+    pub type_params: Vec<String>,
+    pub base: Option<String>,
+    /// Further C++ bases: `QWidget` is a `QPaintDevice` too.
+    pub also: Vec<String>,
+    /// Bindings only: cannot be created directly.
+    pub is_abstract: bool,
+    /// Pure virtual methods that have no Cute spelling.
+    pub unmapped_pure: Vec<String>,
+    /// Pure virtual methods this class overrides privately.
+    pub implements: Vec<String>,
+    pub fields: Vec<Rc<Field>>,
+    pub methods: HashMap<String, Vec<Rc<Method>>>,
+    pub signals: HashMap<String, Vec<Rc<Signal>>>,
+    pub inits: Vec<Rc<Init>>,
+    /// C++ operators of a bound value type; user structs compare by field.
+    pub ops: Ops,
+    pub def: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+    pub def: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumInfo {
+    pub name: String,
+    pub is_extern: bool,
+    pub header: Option<String>,
+    pub scoped: bool,
+    /// Name of the matching `QFlags` type.
+    pub flags: Option<String>,
+    pub cases: Vec<Case>,
+    pub def: Span,
+}
+
+impl EnumInfo {
+    /// No case has a payload.
+    pub fn is_plain(&self) -> bool {
+        self.cases.iter().all(|c| c.fields.is_empty())
+    }
+}
+
+#[derive(Default)]
+pub struct Symbols {
+    pub files: Vec<SourceFile>,
+    pub types: HashMap<String, TypeInfo>,
+    pub enums: HashMap<String, EnumInfo>,
+    /// `QFlags` type name to enum name.
+    pub flags: HashMap<String, String>,
+    /// `(scope, case)` to enum name, for `Qt.AlignLeft`.
+    constants: HashMap<(String, String), String>,
+    /// Every first half of a key in `constants`.
+    scopes: HashSet<String>,
+    pub functions: HashMap<String, Rc<Method>>,
+    pub errors: Vec<Diagnostic>,
+}
+
+pub fn attr<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Attr> {
+    attrs.iter().find(|a| a.name == name)
+}
+
+fn attr_value(attrs: &[Attr], name: &str, label: &str) -> Option<String> {
+    let attr = attr(attrs, name)?;
+    attr.args.iter().find(|(l, _)| l == label).map(|(_, v)| v.clone())
+}
+
+/// First arguments of every `@name(...)` in the list.
+fn attr_values(attrs: &[Attr], name: &str) -> Vec<String> {
+    let named = attrs.iter().filter(|a| a.name == name);
+    named.filter_map(|a| a.args.first()).map(|(_, v)| v.clone()).collect()
+}
+
+pub fn capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// C++ keywords and macros a Cute name could collide with.
+pub fn cpp_name(name: &str) -> String {
+    const RESERVED: &[&str] = &[
+        "alignas",
+        "alignof",
+        "and",
+        "asm",
+        "auto",
+        "bool",
+        "case",
+        "catch",
+        "char",
+        "char8_t",
+        "char16_t",
+        "char32_t",
+        "compl",
+        "concept",
+        "const",
+        "consteval",
+        "constexpr",
+        "constinit",
+        "const_cast",
+        "co_await",
+        "co_return",
+        "co_yield",
+        "decltype",
+        "default",
+        "delete",
+        "do",
+        "double",
+        "dynamic_cast",
+        "emit",
+        "explicit",
+        "export",
+        "final",
+        "float",
+        "foreach",
+        "forever",
+        "friend",
+        "goto",
+        "inline",
+        "int",
+        "long",
+        "mutable",
+        "namespace",
+        "new",
+        "noexcept",
+        "not",
+        "nullptr",
+        "operator",
+        "or",
+        "private",
+        "protected",
+        "public",
+        "register",
+        "reinterpret_cast",
+        "requires",
+        "short",
+        "signals",
+        "signed",
+        "sizeof",
+        "slots",
+        "static",
+        "static_assert",
+        "static_cast",
+        "switch",
+        "template",
+        "this",
+        "thread_local",
+        "throw",
+        "try",
+        "typedef",
+        "typeid",
+        "typename",
+        "union",
+        "unsigned",
+        "using",
+        "virtual",
+        "void",
+        "volatile",
+        "wchar_t",
+        "xor",
+        "main",
+        "stdin",
+        "stdout",
+        "stderr",
+        "errno",
+        "NULL",
+        "assert",
+        "unix",
+        "linux",
+        "std",
+        "cute",
+        "bitand",
+        "bitor",
+        "not_eq",
+        "and_eq",
+        "or_eq",
+        "xor_eq",
+    ];
+    if RESERVED.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    }
+}
+
+impl Symbols {
+    /// Builds the tables for `programs`, whose sources are `files[..n]`.
+    pub fn build(files: Vec<SourceFile>, programs: &[Program], bindings_dir: &Path) -> Result<Symbols, String> {
+        let mut sym = Symbols {
+            files,
+            ..Symbols::default()
+        };
+        let mut externs = vec![sym.load_binding(bindings_dir, PRELUDE)?];
+        let mut wanted = vec!["Qt.Core".to_string()];
+        for import in programs.iter().flat_map(|p| &p.imports) {
+            if MODULES.iter().any(|(name, ..)| *name == import.text) {
+                wanted.push(import.text.clone());
+            } else {
+                sym.errors.push(Diagnostic::new(
+                    format!("unknown module `{}`", import.text),
+                    import.span,
+                ));
+            }
+        }
+        let mut loaded = HashSet::new();
+        while let Some(module) = wanted.pop() {
+            let Some((name, file, deps)) = MODULES.iter().find(|(name, ..)| *name == module) else {
+                continue;
+            };
+            if loaded.insert(*name) {
+                externs.push(sym.load_binding(bindings_dir, file)?);
+                wanted.extend(deps.iter().map(|d| d.to_string()));
+            }
+        }
+        for program in programs.iter().chain(&externs) {
+            sym.declare_names(program);
+        }
+        for program in programs.iter().chain(&externs) {
+            sym.declare_members(program);
+        }
+        sym.check_hierarchy();
+        Ok(sym)
+    }
+
+    fn load_binding(&mut self, dir: &Path, name: &str) -> Result<Program, String> {
+        let path = dir.join(format!("{name}.qapi"));
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let file = SourceFile::new(path.display().to_string(), text);
+        let program = parser::parse(&file.text, self.files.len()).map_err(|d| file.render(&d))?;
+        self.files.push(file);
+        Ok(program)
+    }
+
+    fn declare_names(&mut self, program: &Program) {
+        for item in &program.items {
+            match item {
+                Item::Fn(_) => {}
+                Item::Type(t) => {
+                    if let Some(old) = self.types.get(&t.name.text) {
+                        // Prelude types extend the generated ones.
+                        if !(old.is_extern && t.is_extern) {
+                            self.duplicate(&t.name);
+                        }
+                        continue;
+                    }
+                    if self.enums.contains_key(&t.name.text) {
+                        self.duplicate(&t.name);
+                        continue;
+                    }
+                    let name = t.name.text.clone();
+                    let base = match (&t.base, t.kind, t.is_extern) {
+                        (Some(b), ..) => Some(b.text.clone()),
+                        (None, TypeKind::Object, false) => Some("QObject".to_string()),
+                        _ => None,
+                    };
+                    let cpp = attr_value(&t.attrs, "cpp", "name").unwrap_or_else(|| name.replace('.', "::"));
+                    self.types.insert(
+                        name.clone(),
+                        TypeInfo {
+                            cpp_name: if t.is_extern { cpp } else { cpp_name(&name) },
+                            name,
+                            kind: t.kind,
+                            is_extern: t.is_extern,
+                            header: attr_value(&t.attrs, "cpp", "header"),
+                            type_params: t.type_params.iter().map(|p| p.text.clone()).collect(),
+                            base,
+                            also: attr_values(&t.attrs, "also"),
+                            is_abstract: attr(&t.attrs, "abstract").is_some(),
+                            unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),
+                            implements: attr_values(&t.attrs, "implements"),
+                            fields: Vec::new(),
+                            methods: HashMap::new(),
+                            signals: HashMap::new(),
+                            inits: Vec::new(),
+                            ops: Ops {
+                                eq: attr(&t.attrs, "eq").is_some(),
+                                hash: attr(&t.attrs, "hash").is_some(),
+                                ordered: attr(&t.attrs, "ordered").is_some(),
+                                add: attr(&t.attrs, "add").is_some(),
+                                sub: attr(&t.attrs, "sub").is_some(),
+                            },
+                            def: t.name.span,
+                        },
+                    );
+                }
+                Item::Enum(e) => {
+                    let name = e.name.text.clone();
+                    if self.types.contains_key(&name) || self.enums.contains_key(&name) {
+                        self.duplicate(&e.name);
+                        continue;
+                    }
+                    let flags = attr_value(&e.attrs, "flags", "");
+                    if let Some(f) = &flags {
+                        self.flags.insert(f.clone(), name.clone());
+                    }
+                    if e.is_extern {
+                        let scope = name.rsplit_once('.').map_or("", |(s, _)| s);
+                        let scoped = attr(&e.attrs, "scoped").is_some();
+                        self.scopes.insert(scope.to_string());
+                        for case in &e.cases {
+                            if !scoped {
+                                let key = (scope.to_string(), case.name.text.clone());
+                                self.constants.entry(key).or_insert_with(|| name.clone());
+                            }
+                            self.constants
+                                .insert((name.clone(), case.name.text.clone()), name.clone());
+                        }
+                    }
+                    self.enums.insert(
+                        name.clone(),
+                        EnumInfo {
+                            name,
+                            is_extern: e.is_extern,
+                            header: attr_value(&e.attrs, "cpp", "header"),
+                            scoped: attr(&e.attrs, "scoped").is_some(),
+                            flags,
+                            cases: Vec::new(),
+                            def: e.name.span,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn duplicate(&mut self, name: &Name) {
+        self.errors.push(Diagnostic::new(
+            format!("`{}` is already declared", name.text),
+            name.span,
+        ));
+    }
+
+    fn declare_members(&mut self, program: &Program) {
+        for item in &program.items {
+            match item {
+                Item::Fn(f) => {
+                    const BUILTINS: &[&str] = &["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"];
+                    if self.functions.contains_key(&f.name.text) || self.types.contains_key(&f.name.text) {
+                        self.duplicate(&f.name);
+                    } else if BUILTINS.contains(&f.name.text.as_str()) {
+                        let message = format!("`{}` is a built-in function", f.name.text);
+                        self.errors.push(Diagnostic::new(message, f.name.span));
+                    } else if let Some(m) = self.method(f, "", &[], false) {
+                        self.functions.insert(f.name.text.clone(), Rc::new(m));
+                    }
+                }
+                Item::Type(t) => self.declare_type_members(t),
+                Item::Enum(e) => {
+                    let mut cases: Vec<Case> = Vec::new();
+                    for c in &e.cases {
+                        if cases.iter().any(|old| old.name == c.name.text) {
+                            self.duplicate(&c.name);
+                        }
+                        let mut fields = Vec::new();
+                        for (name, ty) in &c.fields {
+                            let resolved = self.resolve_storage(ty, &[], "an enum payload");
+                            fields.push((name.text.clone(), resolved));
+                        }
+                        cases.push(Case {
+                            name: c.name.text.clone(),
+                            fields,
+                            def: c.name.span,
+                        });
+                    }
+                    if e.cases.is_empty() && !e.is_extern {
+                        self.errors
+                            .push(Diagnostic::new("an enum needs at least one case", e.name.span));
+                    }
+                    if let Some(info) = self.enums.get_mut(&e.name.text) {
+                        info.cases = cases;
+                    }
+                }
+            }
+        }
+    }
+
+    fn declare_type_members(&mut self, t: &TypeDecl) {
+        let owner = &t.name.text;
+        let params: Vec<String> = t.type_params.iter().map(|p| p.text.clone()).collect();
+        if t.kind == TypeKind::Object && !params.is_empty() && !t.is_extern {
+            self.errors
+                .push(Diagnostic::new("object types cannot be generic", t.name.span));
+            return;
+        }
+        if t.kind == TypeKind::Struct && !params.is_empty() && !t.is_extern {
+            self.errors
+                .push(Diagnostic::new("structs cannot be generic; use a `class`", t.name.span));
+            return;
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut fields = Vec::new();
+        for f in &t.fields {
+            self.unique(&mut seen, &f.name, t.is_extern);
+            if let Some(field) = self.field(f, t, &params) {
+                fields.push(Rc::new(field));
+            }
+        }
+        if let Some(tree) = &t.tree {
+            self.tree_fields(tree, owner, &mut seen, &mut fields);
+        }
+        let mut signals: HashMap<String, Vec<Rc<Signal>>> = HashMap::new();
+        for s in &t.signals {
+            self.unique(&mut seen, &s.name, t.is_extern);
+            if let Some(params) = self.params(&s.params, &params, t.is_extern) {
+                signals.entry(s.name.text.clone()).or_default().push(Rc::new(Signal {
+                    name: s.name.text.clone(),
+                    owner: owner.clone(),
+                    params,
+                    is_private: false,
+                    qt_only: attr(&s.attrs, "private").is_some(),
+                    def: s.name.span,
+                }));
+            }
+        }
+        for f in &t.fields {
+            if f.kind == FieldKind::Prop && !t.is_extern {
+                let notify = Name {
+                    text: format!("{}Changed", f.name.text),
+                    span: f.name.span,
+                };
+                self.unique(&mut seen, &notify, false);
+                signals.entry(notify.text.clone()).or_default().push(Rc::new(Signal {
+                    name: notify.text,
+                    owner: owner.clone(),
+                    params: Vec::new(),
+                    is_private: f.is_private,
+                    qt_only: false,
+                    def: f.name.span,
+                }));
+            }
+        }
+        let mut methods: HashMap<String, Vec<Rc<Method>>> = HashMap::new();
+        for m in &t.methods {
+            self.unique(&mut seen, &m.name, t.is_extern);
+            if let Some(method) = self.method(m, owner, &params, t.is_extern) {
+                methods.entry(m.name.text.clone()).or_default().push(Rc::new(method));
+            }
+        }
+        let mut inits = Vec::new();
+        for i in &t.inits {
+            if let Some(ps) = self.params(&i.params, &params, t.is_extern) {
+                inits.push(Rc::new(Init {
+                    params: ps,
+                    implicit: attr(&i.attrs, "implicit").is_some(),
+                    argv: attr(&i.attrs, "argv").is_some(),
+                }));
+            }
+        }
+        if !t.is_extern && t.inits.len() > 1 {
+            self.errors
+                .push(Diagnostic::new("only one `init` is allowed", t.inits[1].span));
+        }
+        let Some(info) = self.types.get_mut(owner) else { return };
+        if info.is_extern != t.is_extern {
+            return;
+        }
+        info.fields.extend(fields);
+        info.signals.extend(signals);
+        info.inits.extend(inits);
+        for (name, overloads) in methods {
+            // The prelude is loaded first and wins over generated overloads.
+            info.methods.entry(name).or_insert(overloads);
+        }
+    }
+
+    fn unique(&mut self, seen: &mut HashSet<String>, name: &Name, is_extern: bool) {
+        if !seen.insert(name.text.clone()) && !is_extern {
+            self.duplicate(name);
+        }
+    }
+
+    fn field(&mut self, f: &FieldDecl, t: &TypeDecl, params: &[String]) -> Option<Field> {
+        let name = f.name.text.clone();
+        let plain = TypeRef {
+            kind: RefKind::Plain,
+            ..f.ty.clone()
+        };
+        let ty = if t.is_extern {
+            self.resolve(&plain, params).ok()?
+        } else {
+            self.resolve_reported(&plain, params)
+        };
+        let is_object = ty.object().is_some() && !matches!(ty, Ty::Owned(_));
+        let mut ty = ty;
+        if !t.is_extern && !is_object && ty.holds_object() {
+            let message = "a field cannot keep borrowed or owned objects in a container; use `weak` elements";
+            self.errors.push(Diagnostic::new(message, f.ty.span));
+            ty = Ty::Error;
+        }
+        if !t.is_extern {
+            let mut fail = |message: &str| self.errors.push(Diagnostic::new(message, f.name.span));
+            match f.ty.kind {
+                RefKind::Plain if is_object => {
+                    fail("object-typed field needs `owned`, `child` or `weak`");
+                    ty = Ty::Error;
+                }
+                RefKind::Plain => {}
+                _ if !is_object && ty != Ty::Error => {
+                    fail("only object types can be `owned`, `child` or `weak`");
+                    ty = Ty::Error;
+                }
+                RefKind::Child if t.kind != TypeKind::Object => fail("only an `object` can have `child` fields"),
+                RefKind::Owned if t.kind == TypeKind::Struct => {
+                    fail("a `struct` is copied, so it cannot own an object; use a `class`");
+                }
+                RefKind::Owned | RefKind::Child if f.kind == FieldKind::Prop => {
+                    fail("an object-typed `prop` must be `weak`");
+                }
+                RefKind::Weak => {
+                    if !matches!(ty, Ty::Optional(_)) && ty != Ty::Error {
+                        fail("a `weak` reference can become null, so its type needs `?`");
+                    }
+                    if let Some(object) = ty.object().map(str::to_string) {
+                        if self.is_qobject(&object) {
+                            ty = Ty::Weak(object);
+                        } else {
+                            let message = format!("`{object}` is not a QObject, so it cannot be `weak`");
+                            self.errors.push(Diagnostic::new(message, f.name.span));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let is_prop = f.kind == FieldKind::Prop;
+        let getter = attr_value(&f.attrs, "getter", "").unwrap_or_else(|| cpp_name(&name));
+        let setter = if !is_prop || attr(&f.attrs, "readonly").is_some() {
+            None
+        } else {
+            Some(attr_value(&f.attrs, "setter", "").unwrap_or_else(|| format!("set{}", capitalize(&name))))
+        };
+        let notify = match (is_prop, t.is_extern) {
+            (true, false) => Some(format!("{name}Changed")),
+            (true, true) => attr_value(&f.attrs, "notify", ""),
+            _ => None,
+        };
+        Some(Field {
+            owner: t.name.text.clone(),
+            kind: f.kind,
+            ref_kind: f.ty.kind,
+            ty,
+            getter,
+            setter,
+            notify,
+            is_private: f.is_private,
+            in_tree: false,
+            default: f.default.clone(),
+            def: f.name.span,
+            name,
+        })
+    }
+
+    fn tree_fields(&mut self, node: &TreeNode, owner: &str, seen: &mut HashSet<String>, out: &mut Vec<Rc<Field>>) {
+        for child in &node.children {
+            if let Some(name) = &child.name {
+                self.unique(seen, name, false);
+                out.push(Rc::new(Field {
+                    name: name.text.clone(),
+                    owner: owner.to_string(),
+                    kind: FieldKind::Let,
+                    ref_kind: RefKind::Child,
+                    ty: Ty::Object(child.ty.text.clone()),
+                    getter: cpp_name(&name.text),
+                    setter: None,
+                    notify: None,
+                    is_private: false,
+                    in_tree: true,
+                    default: None,
+                    def: name.span,
+                }));
+            }
+            self.tree_fields(child, owner, seen, out);
+        }
+    }
+
+    fn params(&mut self, params: &[Param], type_params: &[String], is_extern: bool) -> Option<Vec<ParamInfo>> {
+        let mut out: Vec<ParamInfo> = Vec::new();
+        for p in params {
+            let ty = if is_extern {
+                self.resolve(&p.ty, type_params).ok()?
+            } else {
+                self.resolve_param(&p.ty, type_params)
+            };
+            if !is_extern {
+                if out.iter().any(|q| q.name == p.name.text) {
+                    self.duplicate(&p.name);
+                }
+                if p.default.is_none() && out.last().is_some_and(|q| q.optional) {
+                    let message = "a parameter without a default cannot follow one with a default";
+                    self.errors.push(Diagnostic::new(message, p.name.span));
+                }
+            }
+            out.push(ParamInfo {
+                name: p.name.text.clone(),
+                ty,
+                optional: p.default.is_some() || attr(&p.attrs, "optional").is_some(),
+                default: p.default.clone(),
+                transfer: attr(&p.attrs, "transfer").is_some(),
+                parent: attr(&p.attrs, "parent").is_some(),
+                by_ref: attr(&p.attrs, "ref").is_some(),
+            });
+        }
+        Some(out)
+    }
+
+    fn method(&mut self, f: &FnDecl, owner: &str, type_params: &[String], is_extern: bool) -> Option<Method> {
+        let params = self.params(&f.params, type_params, is_extern)?;
+        let ret = match &f.ret {
+            None => Ty::Unit,
+            Some(t) if is_extern => self.resolve(t, type_params).ok()?,
+            Some(t) => self.resolve_param(t, type_params),
+        };
+        let has = |name: &str| attr(&f.attrs, name).is_some();
+        let ret_ownership = match attr(&f.attrs, "owned") {
+            None => Ownership::Borrowed,
+            Some(a) if a.args.iter().any(|(_, v)| v == "deleteLater") => Ownership::OwnedDeleteLater,
+            Some(_) => Ownership::Owned,
+        };
+        Some(Method {
+            name: f.name.text.clone(),
+            owner: owner.to_string(),
+            is_extern,
+            params,
+            ret,
+            ret_ownership,
+            is_async: f.is_async,
+            is_static: has("static"),
+            is_const: has("const"),
+            is_virtual: has("virtual"),
+            is_pure: has("pure"),
+            is_protected: has("protected"),
+            is_private: f.is_private,
+            transfer_self: has("transfer_self"),
+            tree_child: has("tree_child"),
+            call: attr_value(&f.attrs, "call", ""),
+            def: f.name.span,
+        })
+    }
+
+    /// Marks struct methods that leave the struct unchanged as `const`. A method
+    /// changes it when it assigns to a field, calls a changing method on a
+    /// field, or calls another method that does.
+    pub fn mark_const_methods(&mut self, programs: &[Program]) {
+        let structs: Vec<&TypeDecl> = programs
+            .iter()
+            .flat_map(|p| &p.items)
+            .filter_map(|i| match i {
+                Item::Type(t) if t.kind == TypeKind::Struct && !t.is_extern => Some(&**t),
+                _ => None,
+            })
+            .collect();
+        let mut changing: HashSet<(String, String)> = HashSet::new();
+        loop {
+            let before = changing.len();
+            for t in &structs {
+                for m in &t.methods {
+                    let key = (t.name.text.clone(), m.name.text.clone());
+                    if changing.contains(&key) {
+                        continue;
+                    }
+                    let mut changes = false;
+                    if let Some(body) = &m.body {
+                        walk_block(body, &mut |node| {
+                            changes |= match node {
+                                Node::Assign(target) => self.root_is_field(target, t),
+                                Node::Expr(Expr {
+                                    kind: ExprKind::Call(callee, _),
+                                    ..
+                                }) => match &callee.kind {
+                                    ExprKind::Ident(name, _) => changing.contains(&(t.name.text.clone(), name.clone())),
+                                    ExprKind::Member { obj, name, .. } if self.root_is_field(obj, t) => {
+                                        self.may_change(&name.text, &changing)
+                                    }
+                                    _ => false,
+                                },
+                                _ => false,
+                            };
+                        });
+                    }
+                    if changes {
+                        changing.insert(key);
+                    }
+                }
+            }
+            if changing.len() == before {
+                break;
+            }
+        }
+        for t in structs {
+            let Some(info) = self.types.get_mut(&t.name.text) else {
+                continue;
+            };
+            for (name, overloads) in &mut info.methods {
+                let is_const = !changing.contains(&(t.name.text.clone(), name.clone()));
+                for m in overloads {
+                    Rc::make_mut(m).is_const = is_const;
+                }
+            }
+        }
+    }
+
+    fn root_is_field(&self, e: &Expr, t: &TypeDecl) -> bool {
+        match &e.kind {
+            ExprKind::SelfExpr => true,
+            ExprKind::Ident(name, _) => t.fields.iter().any(|f| f.name.text == *name),
+            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) => self.root_is_field(obj, t),
+            _ => false,
+        }
+    }
+
+    fn may_change(&self, method: &str, changing: &HashSet<(String, String)>) -> bool {
+        changing.iter().any(|(_, m)| m == method)
+            || self
+                .types
+                .values()
+                .filter(|t| t.is_extern && t.kind == TypeKind::Struct)
+                .any(|t| {
+                    let overloads = t.methods.get(method);
+                    overloads.is_some_and(|ms| ms.iter().all(|m| !m.is_const && !m.is_static))
+                })
+    }
+
+    /// Every base exists, is an object, and there are no cycles.
+    fn check_hierarchy(&mut self) {
+        let mut errors = Vec::new();
+        for t in self
+            .types
+            .values()
+            .filter(|t| t.kind == TypeKind::Object && !t.is_extern)
+        {
+            let base = t.base.clone().unwrap_or_default();
+            match self.types.get(&base) {
+                None => errors.push(Diagnostic::new(format!("unknown base type `{base}`"), t.def)),
+                Some(b) if b.kind != TypeKind::Object => {
+                    errors.push(Diagnostic::new(format!("`{base}` is not an object type"), t.def));
+                }
+                Some(_) if self.is_cyclic(&t.name) => {
+                    errors.push(Diagnostic::new(format!("`{}` inherits from itself", t.name), t.def));
+                }
+                Some(_) if !self.is_qobject(&t.name) => {
+                    errors.push(Diagnostic::new(format!("`{base}` is not a QObject"), t.def));
+                }
+                Some(_) => {}
+            }
+        }
+        self.errors.extend(errors);
+    }
+
+    // ----- type resolution -----
+
+    pub fn resolve(&self, tr: &TypeRef, type_params: &[String]) -> Result<Ty, Diagnostic> {
+        let inner = |t: &TypeRef| self.resolve(t, type_params).map(Box::new);
+        let fail = |message: String| Err(Diagnostic::new(message, tr.span));
+        let base = match &tr.base {
+            TypeBase::List(t) => Ty::List(inner(t)?),
+            TypeBase::Map(k, v) => {
+                let key = inner(k)?;
+                self.check_key(&key, k.span)?;
+                Ty::Map(key, inner(v)?)
+            }
+            TypeBase::Optional(t) => {
+                let t = self.resolve(t, type_params)?;
+                if t == Ty::Unit {
+                    return fail("`Unit` cannot be nullable".into());
+                }
+                t.optional()
+            }
+            TypeBase::Named(name, args) => match (name.as_str(), args.len()) {
+                ("Set", 1) => {
+                    let elem = inner(&args[0])?;
+                    self.check_key(&elem, args[0].span)?;
+                    Ty::Set(elem)
+                }
+                ("Result", 2) => Ty::Result(inner(&args[0])?, inner(&args[1])?),
+                ("Set", _) => return fail("`Set` takes one type argument".into()),
+                ("Result", _) => return fail("`Result` takes two type arguments".into()),
+                _ => self.resolve_name(name, args, type_params, tr.span)?,
+            },
+        };
+        match tr.kind {
+            RefKind::Plain => Ok(base),
+            RefKind::Owned if base.object().is_some() => Ok(Ty::Owned(Box::new(base))),
+            RefKind::Weak => match &base {
+                Ty::Optional(t) => match &**t {
+                    Ty::Object(n) if self.is_qobject(n) => Ok(Ty::Weak(n.clone())),
+                    Ty::Object(n) => fail(format!("`{n}` is not a QObject, so it cannot be `weak`")),
+                    _ => fail("only object types can be `owned`, `child` or `weak`".into()),
+                },
+                Ty::Object(_) => fail("a `weak` reference can become null, so its type needs `?`".into()),
+                _ => fail("only object types can be `owned`, `child` or `weak`".into()),
+            },
+            RefKind::Child => fail("`child` is only allowed on fields of an `object`".into()),
+            RefKind::Owned => fail("only object types can be `owned`, `child` or `weak`".into()),
+        }
+    }
+
+    /// Keys and set elements need a hash.
+    fn check_key(&self, ty: &Ty, span: Span) -> Result<(), Diagnostic> {
+        let hashable = match ty {
+            Ty::Int | Ty::IntN(_) | Ty::Bool | Ty::String | Ty::QtEnum(_) | Ty::Param(_) | Ty::Object(_) => true,
+            Ty::Enum(_) => true,
+            Ty::Struct(n) => self.types.get(n).is_some_and(|t| t.ops.hash),
+            _ => false,
+        };
+        if hashable {
+            Ok(())
+        } else {
+            Err(Diagnostic::new(
+                format!("`{ty}` cannot be a map key or set element"),
+                span,
+            ))
+        }
+    }
+
+    /// Whether `==` works on values of this type.
+    pub fn comparable(&self, ty: &Ty) -> bool {
+        self.comparable_in(ty, &mut Vec::new())
+    }
+
+    fn comparable_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Ty::Fn(..) | Ty::Task(_) | Ty::Result(..) | Ty::Range | Ty::Unit | Ty::Never => false,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.comparable_in(t, seen),
+            Ty::Map(k, v) => self.comparable_in(k, seen) && self.comparable_in(v, seen),
+            Ty::Struct(n) | Ty::Enum(n) => {
+                if seen.contains(n) {
+                    return true;
+                }
+                seen.push(n.clone());
+                match (self.types.get(n), self.enums.get(n)) {
+                    (Some(t), _) if t.is_extern => t.ops.eq,
+                    (Some(t), _) => t.fields.iter().all(|f| self.comparable_in(&f.ty, seen)),
+                    (_, Some(e)) => e
+                        .cases
+                        .iter()
+                        .all(|c| c.fields.iter().all(|(_, t)| self.comparable_in(t, seen))),
+                    _ => false,
+                }
+            }
+            _ => true,
+        }
+    }
+
+    fn resolve_name(&self, name: &str, args: &[TypeRef], type_params: &[String], span: Span) -> Result<Ty, Diagnostic> {
+        let fail = |message: String| Err(Diagnostic::new(message, span));
+        let expected_args = self.types.get(name).map_or(0, |t| t.type_params.len());
+        if args.len() != expected_args {
+            return fail(format!(
+                "`{name}` takes {expected_args} type arguments, but {} were given",
+                args.len()
+            ));
+        }
+        let ty = match name {
+            "Int" => Ty::Int,
+            "Float" => Ty::Float,
+            "Float32" => Ty::Float32,
+            "Bool" => Ty::Bool,
+            "String" => Ty::String,
+            "Unit" => Ty::Unit,
+            _ if type_params.iter().any(|p| p == name) => Ty::Param(name.to_string()),
+            _ => {
+                if let Some((n, _)) = SIZED_INTS.iter().find(|(n, _)| *n == name) {
+                    Ty::IntN(n)
+                } else if let Some(t) = self.types.get(name) {
+                    match t.kind {
+                        TypeKind::Struct => Ty::Struct(name.to_string()),
+                        TypeKind::Object => Ty::Object(name.to_string()),
+                        TypeKind::Class => {
+                            let args: Result<Vec<Ty>, _> = args.iter().map(|a| self.resolve(a, type_params)).collect();
+                            Ty::Class(name.to_string(), args?)
+                        }
+                    }
+                } else if let Some(e) = self.enums.get(name) {
+                    if e.is_extern {
+                        Ty::QtEnum(name.to_string())
+                    } else {
+                        Ty::Enum(name.to_string())
+                    }
+                } else if let Some(e) = self.flags.get(name) {
+                    Ty::Flags(e.clone())
+                } else {
+                    return fail(format!("unknown type `{name}`"));
+                }
+            }
+        };
+        Ok(ty)
+    }
+
+    pub fn resolve_reported(&mut self, tr: &TypeRef, type_params: &[String]) -> Ty {
+        self.resolve(tr, type_params).unwrap_or_else(|d| {
+            self.errors.push(d);
+            Ty::Error
+        })
+    }
+
+    /// Parameter, return and local types: borrowed objects are allowed, but not
+    /// inside a container, where they would outlive the call.
+    pub fn resolve_param(&mut self, tr: &TypeRef, type_params: &[String]) -> Ty {
+        self.resolve_reported(tr, type_params)
+    }
+
+    /// Types stored inside a value: no object references of any kind.
+    fn resolve_storage(&mut self, tr: &TypeRef, type_params: &[String], place: &str) -> Ty {
+        let ty = self.resolve_reported(tr, type_params);
+        if ty.holds_object() {
+            self.errors.push(Diagnostic::new(
+                format!("{place} cannot hold a borrowed or owned object; use `weak`"),
+                tr.span,
+            ));
+            return Ty::Error;
+        }
+        ty
+    }
+
+    // ----- queries -----
+
+    fn is_cyclic(&self, name: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut next = Some(name);
+        while let Some(n) = next {
+            if !seen.insert(n) {
+                return true;
+            }
+            next = self.types.get(n).and_then(|t| t.base.as_deref());
+        }
+        false
+    }
+
+    /// The type, its chain of first bases, then their other bases.
+    pub fn ancestors(&self, name: &str) -> Vec<&TypeInfo> {
+        let mut out: Vec<&TypeInfo> = Vec::new();
+        let mut starts = vec![name];
+        let mut at = 0;
+        while at < starts.len() {
+            let mut next = self.types.get(starts[at]);
+            while let Some(t) = next.filter(|t| !out.iter().any(|seen| seen.name == t.name)) {
+                out.push(t);
+                starts.extend(t.also.iter().map(String::as_str));
+                next = t.base.as_ref().and_then(|b| self.types.get(b));
+            }
+            at += 1;
+        }
+        out
+    }
+
+    pub fn is_qobject(&self, name: &str) -> bool {
+        self.ancestors(name).iter().any(|t| t.name == "QObject")
+    }
+
+    /// Number of steps from `derived` up to `base`.
+    pub fn upcast_distance(&self, derived: &str, base: &str) -> Option<u32> {
+        self.ancestors(derived)
+            .iter()
+            .position(|t| t.name == base)
+            .map(|d| d as u32)
+    }
+
+    pub fn field_of(&self, ty: &str, name: &str) -> Option<Rc<Field>> {
+        self.ancestors(ty)
+            .iter()
+            .find_map(|t| t.fields.iter().find(|f| f.name == name).cloned())
+    }
+
+    /// Overloads in the nearest class that declares `name`, as in C++.
+    pub fn methods_of(&self, ty: &str, name: &str) -> Vec<Rc<Method>> {
+        self.ancestors(ty)
+            .iter()
+            .find_map(|t| t.methods.get(name).cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn signals_of(&self, ty: &str, name: &str) -> Vec<Rc<Signal>> {
+        self.ancestors(ty)
+            .iter()
+            .find_map(|t| t.signals.get(name).cloned())
+            .unwrap_or_default()
+    }
+
+    /// `Qt.AlignLeft`, `QFile.ReadOnly` (inherited), `Qt.AlignmentFlag.AlignLeft`.
+    pub fn constant(&self, scope: &str, case: &str) -> Option<&EnumInfo> {
+        let direct = |scope: &str| self.constants.get(&(scope.to_string(), case.to_string()));
+        let name = direct(scope).or_else(|| self.ancestors(scope).iter().find_map(|t| direct(&t.name)))?;
+        self.enums.get(name)
+    }
+
+    /// Whether `scope` can stand before `.Case`: a type, enum or Qt namespace.
+    pub fn is_scope(&self, scope: &str) -> bool {
+        self.types.contains_key(scope) || self.enums.contains_key(scope) || self.scopes.contains(scope)
+    }
+
+    /// The parameter that takes the Qt parent when constructing `object`.
+    pub fn parent_param_type(&self, object: &str) -> Option<Ty> {
+        self.ancestors(object).iter().find_map(|t| {
+            t.inits
+                .iter()
+                .find_map(|i| i.params.iter().find(|p| p.parent).map(|p| p.ty.clone()))
+        })
+    }
+}

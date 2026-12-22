@@ -1,0 +1,23 @@
+// Fixes question_in_handler.cute, unused_result.cute, return_dead_borrow.cute.
+object Src: QObject {
+    signal hit()
+}
+
+fn risky() -> Result<Int, String> { Err("no") }
+
+fn make() -> owned Src {
+    let s = Src()
+    s
+}
+
+fn main() {
+    let s = make()
+    on s.hit {
+        let n = risky() else { 0 }
+        print("{n}")
+    }
+    match risky() {
+        Ok(n) => print("{n}")
+        Err(e) => print(e)
+    }
+}

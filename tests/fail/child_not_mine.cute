@@ -1,0 +1,11 @@
+object Part: QObject {
+    child var inner: Part? = null
+
+    fn fill(p: Part) {
+        inner = p   // error: a `child` field can only hold an object created with `parent: self`
+    }
+}
+
+fn main() {
+    let p = Part()
+}

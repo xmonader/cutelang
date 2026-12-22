@@ -1,0 +1,7 @@
+struct Loop {   // error: `Loop` contains itself
+    next: Loop?
+}
+
+fn main() {
+    print("x")
+}

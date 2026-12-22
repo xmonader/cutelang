@@ -1,47 +1,41 @@
 #!/usr/bin/env bash
+# Compiler tests that need no C++ build. Every `.cute` file is one independent
+# check; they run in parallel, each printing its result in one write.
+#   examples/fail, tests/fail  the first error must be on the `// error:` line
+#                              and contain its text
+#   tests/check                must be accepted
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CUTEC="$ROOT/target/release/cutec"
-BINDINGS="$ROOT/bindings/qt6"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-fail=0
+export CUTEC="$ROOT/target/release/cutec" BINDINGS="$ROOT/bindings/qt6"
+cd "$ROOT" || exit 1
 
-for f in "$ROOT"/examples/fail/*.cute; do
-  base="$(basename "$f")"
-  expected="$(sed -n 's/.*\/\/ error: //p' "$f" | head -1)"
-  line="$(grep -n '// error: ' "$f" | head -1 | cut -d: -f1)"
-  out="$TMP/$base.out"
-  "$CUTEC" compile "$f" --out-dir "$TMP/out" --bindings "$BINDINGS" >"$out" 2>&1
+check_one() {
+  local f="$1" out rc expected line first
+  out="$("$CUTEC" check "$f" --bindings "$BINDINGS" 2>&1)"
   rc=$?
-  first="$(head -1 "$out")"
-  if [ "$rc" -eq 0 ]; then
-    echo "FAIL $base: compiled successfully"
-    fail=1
-    continue
-  fi
-  if [[ "$first" != *":$line:"* ]] || [[ "$first" != *"$expected"* ]]; then
-    echo "FAIL $base: expected line $line containing: $expected"
-    echo "  got: $first"
-    fail=1
-  else
-    echo "ok   $base"
-  fi
-done
+  first="$(head -1 <<<"$out")"
+  case "$f" in
+    */fail/*)
+      expected="$(sed -n 's/.*\/\/ error: //p' "$f" | head -1)"
+      line="$(grep -n '// error: ' "$f" | head -1 | cut -d: -f1)"
+      if [ -z "$expected" ]; then
+        echo "FAIL $f: no '// error:' line"; return 1
+      elif [ "$rc" -ne 1 ]; then
+        echo "FAIL $f: exit code $rc, expected 1. $first"; return 1
+      elif [[ "$first" != *"$f:$line:"* ]] || [[ "$first" != *"$expected"* ]]; then
+        echo "FAIL $f: expected line $line containing: $expected"
+        echo "  got: $first"
+        return 1
+      fi ;;
+    *)
+      if [ "$rc" -ne 0 ]; then echo "FAIL $f"; echo "$out"; return 1; fi ;;
+  esac
+  echo "ok   $f"
+}
+export -f check_one
 
-if [ -d "$ROOT/tests/check" ]; then
-  for f in "$ROOT"/tests/check/*.cute; do
-    [ -e "$f" ] || continue
-    base="$(basename "$f")"
-    if "$CUTEC" compile "$f" --out-dir "$TMP/out" --bindings "$BINDINGS" >"$TMP/$base.out" 2>&1; then
-      echo "ok   check/$base"
-    else
-      echo "FAIL check/$base"
-      cat "$TMP/$base.out"
-      fail=1
-    fi
-  done
-fi
+shopt -s nullglob
+files=(examples/fail/*.cute tests/fail/*.cute tests/check/*.cute)
+printf '%s\0' "${files[@]}" | xargs -0 -P "${CUTE_JOBS:-8}" -I{} bash -c 'r="$(check_one "$1")"; rc=$?; printf "%s\n" "$r"; exit $rc' _ {}
 
-exit $fail

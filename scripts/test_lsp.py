@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Drives `cutec lsp` through a scripted editor session on examples/06-counter."""
+import json
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+FILE = ROOT / "examples/06-counter/main.cute"
+URI = FILE.as_uri()
+
+server = subprocess.Popen(
+    [ROOT / "target/release/cutec", "lsp", "--bindings", ROOT / "bindings/qt6"],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+)
+
+
+def send(method, params, id=None):
+    message = {"jsonrpc": "2.0", "method": method, "params": params}
+    if id is not None:
+        message["id"] = id
+    body = json.dumps(message).encode()
+    server.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    server.stdin.flush()
+
+
+def receive():
+    length = 0
+    while (line := server.stdout.readline().strip()):
+        name, value = line.split(b":")
+        if name.lower() == b"content-length":
+            length = int(value)
+    return json.loads(server.stdout.read(length))
+
+
+def expect(what, got, want):
+    if got != want:
+        server.kill()
+        sys.exit(f"FAIL lsp {what}: expected {want!r}, got {got!r}")
+    print(f"ok   lsp {what}")
+
+
+def change(text, version):
+    doc = {"uri": URI, "version": version}
+    send("textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": text}]})
+    return receive()["params"]["diagnostics"]
+
+
+def definition_of(text, needle, offset, id):
+    """Line and column the definition of the word at `needle` starts at."""
+    at = text.index(needle) + offset
+    line = text.count("\n", 0, at)
+    character = at - (text.rfind("\n", 0, at) + 1)
+    where = {"textDocument": {"uri": URI}, "position": {"line": line, "character": character}}
+    send("textDocument/definition", where, id)
+    result = receive()["result"]
+    return result and (result["uri"], text.splitlines()[result["range"]["start"]["line"]].strip())
+
+
+source = FILE.read_text()
+send("initialize", {"capabilities": {}}, 1)
+expect("initialize", receive()["result"]["capabilities"]["definitionProvider"], True)
+send("initialized", {})
+doc = {"uri": URI, "languageId": "cute", "version": 1, "text": source}
+send("textDocument/didOpen", {"textDocument": doc})
+expect("clean file", receive()["params"], {"uri": URI, "diagnostics": []})
+
+broken = source.replace("enabled: count < limit", "enabled: count < limt")
+found = change(broken, 2)
+expect("one error", [d["message"] for d in found], ["undefined name `limt`"])
+line = broken[: broken.index("limt")].count("\n")
+expect("error line", found[0]["range"]["start"]["line"], line)
+expect("syntax error", len(change(source + "\nfn (", 3)), 1)
+expect("fixed again", change(source, 4), [])
+
+expect("definition of a property", definition_of(source, "count < limit", 0, 2), (URI, "prop count: Int = 0"))
+expect("definition of a function", definition_of(source, "report(win)", 2, 3), (URI, "fn report(w: CounterWindow) {"))
+expect("definition of a child", definition_of(source, "win.resetButton", 6, 4), (URI, "QPushButton as resetButton {"))
+expect("nothing at a comment", definition_of(source, "//", 1, 5), None)
+
+change(source.replace("prop count: Int = 0", "prop  count:Int=0"), 5)
+send("textDocument/formatting", {"textDocument": {"uri": URI}, "options": {}}, 6)
+expect("formatting", receive()["result"][0]["newText"], source)
+send("no/such/method", {}, 7)
+expect("unknown method", receive()["error"]["code"], -32601)
+send("shutdown", None, 8)
+receive()
+send("exit", None)
+expect("exit code", server.wait(timeout=10), 0)

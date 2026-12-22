@@ -1,0 +1,11 @@
+object Base: QObject {
+    fn f(n: Int) -> Int { n }
+}
+
+object Derived: Base {
+    override fn f(n: String) -> Int { 1 }   // error: `f` must take (Int) to override `Base.f`
+}
+
+fn main() {
+    print("x")
+}

@@ -1,0 +1,12 @@
+// Fixes null_deref.cute and nullable_parent.cute.
+import Qt.Widgets
+
+fn size(s: String?) -> Int {
+    if let t = s { t.length() } else { 0 }
+}
+
+fn make(p: QWidget?) {
+    if let parent = p {
+        QLabel("x", parent: parent)
+    }
+}

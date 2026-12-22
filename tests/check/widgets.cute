@@ -1,0 +1,80 @@
+// A wide sweep over generated widget bindings.
+import Qt.Widgets
+
+object Canvas: QWidget {
+    prop level: Int = 3
+
+    override fn paintEvent(event: QPaintEvent) {
+        let p = QPainter(self)
+        p.setPen(QPen(QColor(Qt.red), 2.0))
+        p.drawLine(0, 0, width, height)
+        p.drawText(QPoint(4, 12), "level {level}")
+        p.fillRect(QRect(0, 0, level, 4), QColor("steelblue"))
+    }
+    override fn mousePressEvent(event: QMouseEvent) {
+        if event.button() == Qt.LeftButton {
+            level += 1
+            update()
+        }
+        super.mousePressEvent(event)
+    }
+    override fn sizeHint() -> QSize {
+        QSize(120, 40)
+    }
+}
+
+object Main: QMainWindow {
+    prop dirty: Bool = false
+
+    tree {
+        windowTitle: if dirty { "edited" } else { "clean" }
+        QMenuBar {
+            QMenu as file {
+                title: "File"
+            }
+        }
+        QStatusBar as status {}
+        QSplitter {
+            QTreeWidget as items {
+                columnCount: 2
+                on itemClicked(item, column) { status.showMessage(item.text(column)) }
+            }
+            QWidget {
+                QFormLayout {
+                    QCheckBox as check {
+                        text: "on"
+                        on toggled(on_) { dirty = on_ }
+                    }
+                    QSpinBox as spin {
+                        maximum: 9
+                        enabled: check.checked
+                    }
+                    Canvas {}
+                }
+            }
+        }
+    }
+
+    init(@parent parent: QWidget? = null) {
+        let quit = file.addAction("Quit")
+        quit.shortcut = QKeySequence("Ctrl+Q")
+        on quit.triggered { self.close() }
+        let row = QTreeWidgetItem(["a", "b"])
+        items.addTopLevelItem(row)
+        row.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+        spin.setRange(1, 5)
+    }
+}
+
+fn ask(w: Main) -> Bool {
+    QMessageBox.question(w, "Quit", "Really?") == QMessageBox.Yes
+}
+
+fn render() -> Int {
+    var image = QImage(8, 8, QImage.Format_RGB32)
+    image.fill(QColor(255, 0, 0))
+    let p = QPainter(image)
+    p.drawPoint(1, 1)
+    p.end()
+    image.pixelColor(2, 2).red()
+}

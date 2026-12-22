@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build all examples in one Ninja build, run them in parallel, and compare
-# stdout with expected.txt. 01-hello is also built on its own, the way a user
+# Build all examples and the programs in tests/run in one Ninja build, run them
+# in parallel, and compare stdout with expected.txt (and `exitcode`, default 0). 01-hello is also built on its own, the way a user
 # would, to check that an example directory is a complete project.
 # CUTE_CXX picks the C++ compiler, CUTE_JOBS the number of parallel jobs,
 # CUTE_CHECKED=1 builds with `cutec --checked`.
@@ -18,21 +18,22 @@ flags=(-G Ninja -DCMAKE_PREFIX_PATH="$ROOT/cmake" -DCMAKE_CXX_FLAGS="-Wall -Wext
 [ -n "${CUTE_CXX:-}" ] && flags+=(-DCMAKE_CXX_COMPILER="$CUTE_CXX")
 
 build() { # source-dir build-dir jobs log
-  if ! cmake -S "$1" -B "$2" "${flags[@]}" >"$4" 2>&1 || ! cmake --build "$2" -j"$3" >>"$4" 2>&1; then
+  if ! cmake -S "$1" -B "$2" "${flags[@]}" >"$4" 2>&1 || ! cmake --build "$2" -j"$3" -- -k 0 >>"$4" 2>&1; then
     echo "build of $1 failed:"
-    tail -80 "$4"
+    grep -E 'error|warning|undefined|FAILED:' "$4" | grep -v '^/usr/bin' | cut -c1-400 | head -60
     return 1
   fi
 }
 
-run_one() { # name exe
-  local dir="$ROOT/examples/$1" args=() rc
-  if [ ! -x "$2" ]; then echo "$1: no executable"; return 1; fi
+run_one() { # name dir exe
+  local dir="$2" args=() rc want=0
+  if [ ! -x "$3" ]; then echo "$1: no executable"; return 1; fi
   if [ -f "$dir/args" ]; then read -r -a args <"$dir/args"; fi
-  (cd "$dir" && QT_QPA_PLATFORM=offscreen timeout 60 "$2" "${args[@]}" >"$LOGS/$1.out" 2>"$LOGS/$1.err")
+  if [ -f "$dir/exitcode" ]; then want="$(cat "$dir/exitcode")"; fi
+  (cd "$dir" && QT_QPA_PLATFORM=offscreen timeout 60 "$3" "${args[@]}" >"$LOGS/$1.out" 2>"$LOGS/$1.err")
   rc=$?
-  if [ "$rc" -ne 0 ]; then echo "$1: exit code $rc"; cat "$LOGS/$1.err"; return 1; fi
-  if ! diff -u "$dir/expected.txt" "$LOGS/$1.out"; then echo "$1: output mismatch"; return 1; fi
+  if ! diff -u "$dir/expected.txt" "$LOGS/$1.out"; then echo "$1: output mismatch"; cat "$LOGS/$1.err"; return 1; fi
+  if [ "$rc" -ne "$want" ]; then echo "$1: exit code $rc, expected $want"; cat "$LOGS/$1.err"; return 1; fi
   echo "$1 ok"
 }
 
@@ -46,9 +47,17 @@ if ! wait "$standalone"; then cat "$LOGS/standalone.msg"; fail=1; fi
 [ "$fail" = 0 ] || exit 1
 
 names=()
-for dir in "$ROOT"/examples/[0-9]*/; do names+=("$(basename "$dir")"); done
-for name in "${names[@]}"; do
-  (run_one "$name" "$(find_exe "$BUILD/$name")" >"$LOGS/$name.log" 2>&1; echo $? >"$LOGS/$name.rc") &
+start() { # name dir exe
+  names+=("$1")
+  (run_one "$@" >"$LOGS/$1.log" 2>&1; echo $? >"$LOGS/$1.rc") &
+}
+for dir in "$ROOT"/examples/[0-9]*/; do
+  name="$(basename "$dir")"
+  start "$name" "$dir" "$(find_exe "$BUILD/$name")"
+done
+for dir in "$ROOT"/tests/run/*/; do
+  name="run_$(basename "$dir")"
+  start "$name" "$dir" "$BUILD/tests_run/$name"
 done
 wait
 for name in "${names[@]}"; do

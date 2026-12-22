@@ -1,0 +1,108 @@
+// Numbers, strings, containers, structs and enums as values.
+
+struct Point {
+    x: Int
+    y: Int = 7
+
+    fn moveBy(dx: Int) {
+        x += dx
+    }
+    fn shifted(dx: Int) -> Point {
+        Point(x: x + dx, y: y)
+    }
+}
+
+struct Line {
+    a: Point
+    b: Point
+}
+
+struct Tree {
+    label: String
+    kids: [Tree] = []
+
+    fn size() -> Int {
+        var n = 1
+        for k in kids {
+            n += k.size()
+        }
+        n
+    }
+}
+
+enum Expr {
+    Num(Int)
+    Add([Expr])
+    Neg(inner: [Expr])
+}
+
+enum Color { Red, Green, Blue }
+
+fn eval(e: Expr) -> Int {
+    match e {
+        Num(v) => v
+        Add(items) => {
+            var sum = 0
+            for i in items {
+                sum += eval(i)
+            }
+            sum
+        }
+        Neg(inner) => -eval(inner[0])
+    }
+}
+
+fn describe(c: Color?) -> String {
+    match c {
+        null => "none"
+        Red => "red"
+        _ => "other"
+    }
+}
+
+fn main() {
+    print("é ü 日本 \u{1F600} \{braces\} \"quoted\"")
+    print("{7 / 2} {-7 % 3} {7.0 / 2.0} {1 + 2 * 3} {(1 + 2) * 3} {10 - (4 - 1)}")
+    print("{0.1} {1.0} {1.0e20} {Int(3.9)} {Float(2) / 4.0} {abs(-2.5)} {max(3, 9)} {min("b", "a")}")
+    print("{true && !false} {1 < 2 || 1 / 0 == 0} {"a" + "b" == "ab"}")
+
+    var p = Point(x: 1)
+    p.moveBy(4)
+    let q = p.shifted(10)
+    print("{p.x} {p.y} {q.x} {p == q} {p == Point(x: 5, y: 7)}")
+    var l = Line(a: p, b: q)
+    l.a.x = 100
+    l.b.moveBy(-15)
+    print("{l.a.x} {l.b.x} {p.x}")
+
+    var xs = [3, 1, 2]
+    xs.append(9)
+    xs[0] = 30
+    xs[1] += 5
+    print("{xs.map(|x| "{x}").join(",")} size={xs.size()} has9={xs.contains(9)}")
+    print("{xs.sorted().map(|x| "{x}").join(" ")} | {xs.sorted(|a, b| a > b).map(|x| "{x}").join(" ")}")
+    print("{xs.filter(|x| x % 2 == 0).size()} first={xs.first() ?? -1} last={xs.last() ?? -1}")
+    let none: [Int] = []
+    print("{none.first() ?? -1} {none.isEmpty()}")
+
+    var ages: [String: Int] = ["ada": 36]
+    ages["grace"] = 85
+    ages["ada"] = (ages["ada"] ?? 0) + 1
+    print("{ages["ada"] ?? 0} {ages["bob"] ?? -1} {ages.size()} {ages.keys().sorted().join("+")}")
+    var seen: Set<Int> = [1, 2]
+    seen.insert(2)
+    seen.insert(3)
+    print("{seen.size()} {seen.contains(3)} {seen.contains(4)}")
+
+    let t = Tree(label: "root", kids: [Tree(label: "a"), Tree(label: "b", kids: [Tree(label: "c")])])
+    print("tree {t.size()}")
+    let e = Expr.Add([Expr.Num(4), Expr.Neg(inner: [Expr.Num(1)]), Expr.Num(2)])
+    print("eval {eval(e)}")
+    print("{describe(null)} {describe(Color.Red)} {describe(Color.Blue)}")
+
+    print("{"42".toInt() ?? -1} {"x".toInt() ?? -1} {"2.5".toFloat() ?? 0.0}")
+    print("{" Trim ".trimmed()}|{"a,b,c".split(",").size()}|{"hello".toUpper()}|{"abc"[1]}")
+    let hex = 0xFF
+    let big = 1_000_000
+    print("{hex} {big}")
+}

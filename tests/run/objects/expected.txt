@@ -1,0 +1,18 @@
+8 score 3;score 5 5
+~spare
+spare is item 4
+~spare2
+spare now true
+fresh
+~kept
+~fresh
+2 3
+20 21
+b poked by main x2, source 10
+special item 1
+poke x 2
+true
+now 2
+~sp
+~a
+~b

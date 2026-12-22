@@ -1,0 +1,11 @@
+object Store: QObject {
+    prop count: Int = 0
+    var entries: [Entry] = []
+    var newest: Entry? = null
+
+    fn add(e: Entry) {
+        entries.append(e)
+        newest = e
+        count = entries.size()
+    }
+}

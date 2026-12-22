@@ -1,0 +1,30 @@
+import Qt.Widgets
+
+@qml
+object Panel: QWidget {
+    prop count: Int = 0
+    owned var spare: Panel? = null
+    signal done(ok: Bool)
+
+    init(title: String, @parent parent: QWidget? = null) {
+        windowTitle = title
+    }
+
+    override fn sizeHint() -> QSize { super.sizeHint() }
+
+    on done(ok) { count += 1 }
+
+    tree {
+        QLabel as label {
+            text: "{count} of {"ten"}"
+            on linkActivated(url) { done(true) }
+        }
+    }
+}
+
+class Pair<A, B> {
+    private let first: A
+    var second: B
+}
+
+enum Shape { Dot, Box(w: Float, Float) }

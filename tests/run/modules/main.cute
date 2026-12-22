@@ -1,0 +1,7 @@
+// Files of one target share their declarations, in any order.
+
+fn main() {
+    let s = Store()
+    s.add(Entry(name: "x", kind: Kind.Second))
+    print("{s.count} {s.newest?.name ?? "-"} {kindName(Kind.First)}")
+}

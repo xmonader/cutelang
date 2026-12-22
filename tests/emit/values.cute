@@ -1,0 +1,25 @@
+// Value types, matching and early return.
+enum Shape {
+    Square(side: Float)
+    Empty
+}
+
+struct Named {
+    name: String
+    shape: Shape
+}
+
+fn area(n: Named) -> Result<Float, String> {
+    match n.shape {
+        Square(s) => Ok(s * s)
+        Empty => Err("{n.name} is empty")
+    }
+}
+
+fn total(items: [Named]) -> Result<Float, String> {
+    var sum = 0.0
+    for i in items {
+        sum += area(i)?
+    }
+    Ok(sum)
+}

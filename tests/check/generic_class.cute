@@ -1,0 +1,10 @@
+// Fixes generic_object.cute: a class may be generic.
+class Cell<T> {
+    var value: T
+    init(value: T) { self.value = value }
+}
+
+fn main() {
+    let c = Cell(value: 1)
+    c.value += 1
+}
