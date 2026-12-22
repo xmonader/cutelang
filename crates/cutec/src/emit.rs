@@ -1410,11 +1410,21 @@ impl<'a> Emitter<'a> {
         lines.push(format!("{var}->{setter}({});", val.code));
         let mark = format!("{LINE_MARK}{}", value.span.start);
         if deps.is_empty() {
-            // Nothing it reads can change: a plain assignment.
-            parts.bindings.push(mark);
-            parts.bindings.push("{".into());
-            parts.bindings.extend(lines);
-            parts.bindings.push("}".into());
+            // Nothing it reads can change: a plain assignment. A constant comes
+            // before the `init` body, which may then change it; a value that
+            // reads a field has to wait until `init` has set the field.
+            let reads_self = lines
+                .iter()
+                .any(|l| l.replacen(&format!("{var}->"), "", 1).contains("this"));
+            let out = if reads_self {
+                &mut parts.bindings
+            } else {
+                &mut parts.build
+            };
+            out.push(mark);
+            out.push("{".into());
+            out.extend(lines);
+            out.push("}".into());
             return;
         }
         let path = match &node.name {

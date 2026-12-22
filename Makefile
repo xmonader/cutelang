@@ -1,7 +1,7 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CUTEC := $(ROOT)/target/release/cutec
 
-.PHONY: build test lint examples bindings check-bindings verify clean
+.PHONY: build test lint examples bindings check-bindings variants verify clean
 
 build: $(CUTEC)
 
@@ -19,6 +19,7 @@ lint:
 
 examples: build
 	$(ROOT)/scripts/run_examples.sh
+	$(ROOT)/scripts/test_debug.sh
 
 # Regenerate the Qt bindings from the installed Qt 6 headers (needs libclang).
 bindings: build
@@ -27,7 +28,12 @@ bindings: build
 check-bindings: build
 	$(ROOT)/scripts/check_bindings.sh
 
-verify: test check-bindings examples
+# The same programs under Clang and with run-time checks on.
+variants: build
+	CUTE_CXX=clang++ $(ROOT)/scripts/run_examples.sh
+	CUTE_CHECKED=1 $(ROOT)/scripts/run_examples.sh
+
+verify: test check-bindings examples variants
 
 clean:
 	cd $(ROOT) && cargo clean

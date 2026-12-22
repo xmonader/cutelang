@@ -1,0 +1,9 @@
+clean false
+edited true 5
+b 1 a
+File 1 true
+red 255
+bar #4682b4 120
+cell 3 true
+Save true 2024-03-01
+true txt cute.test

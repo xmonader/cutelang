@@ -78,3 +78,48 @@ fn render() -> Int {
     p.end()
     image.pixelColor(2, 2).red()
 }
+
+object Table: QAbstractTableModel {
+    var rows: [[String]] = [["1", "2"], ["3", "4"]]
+
+    override fn rowCount(parent: QModelIndex) -> Int { rows.size() }
+    override fn columnCount(parent: QModelIndex) -> Int { 2 }
+    override fn data(index: QModelIndex, role: Int) -> QVariant {
+        if role != Qt.DisplayRole {
+            return QVariant()
+        }
+        rows[index.row()][index.column()]
+    }
+    override fn flags(index: QModelIndex) -> Qt.ItemFlags {
+        super.flags(index) | Qt.ItemIsEditable
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = Main()
+    print("{w.windowTitle} {w.spin.isEnabled()}")
+    w.check.setChecked(true)
+    print("{w.windowTitle} {w.spin.enabled} {w.spin.maximum}")
+    let row = w.items.topLevelItem(0)!
+    w.items.itemClicked(row, 1)
+    print("{w.status.currentMessage()} {w.items.topLevelItemCount} {row.text(0)}")
+    print("{w.file.title} {w.file.actions().size()} {w.centralWidget() != null}")
+    print("red {render()}")
+
+    let c = Canvas()
+    c.resize(20, 20)
+    let shot = c.grab().toImage()
+    print("bar {shot.pixelColor(1, 1).name()} {c.sizeHint().width()}")
+    c.close()
+
+    let t = Table()
+    let at = t.index(1, 0)
+    print("cell {t.data(at, Qt.DisplayRole).toString()} {t.flags(at) == t.flags(t.index(0, 0))}")
+
+    let action = QAction("Save", parent: w)
+    action.shortcut = QKeySequence(QKeySequence.Save)
+    print("{action.text} {action.parent() == w} {QDate(2024, 2, 28).addDays(2).toString("yyyy-MM-dd")}")
+    let settings = QJsonObject()
+    print("{settings.isEmpty()} {QFileInfo("/tmp/a.txt").suffix()} {QUrl("http://cute.test/x").host()}")
+}

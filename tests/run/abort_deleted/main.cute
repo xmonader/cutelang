@@ -1,0 +1,11 @@
+// `--checked` stops at the first use of an object that is gone.
+fn main() {
+    let owner = QObject()
+    let part = QObject(parent: owner)
+    print("{part.objectName.isEmpty()}")
+    {
+        let next = QObject()
+        part.setParent(next)
+    }
+    print("{part.objectName}")
+}

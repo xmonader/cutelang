@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build all examples and the programs in tests/run in one Ninja build, run them
-# in parallel, and compare stdout with expected.txt (and `exitcode`, default 0). 01-hello is also built on its own, the way a user
+# in parallel, and compare stdout with expected.txt (and
+# `exitcode`, default 0; `expected.err` holds text stderr must contain). 01-hello is also built on its own, the way a user
 # would, to check that an example directory is a complete project.
 # CUTE_CXX picks the C++ compiler, CUTE_JOBS the number of parallel jobs,
 # CUTE_CHECKED=1 builds with `cutec --checked`.
@@ -28,10 +29,15 @@ build() { # source-dir build-dir jobs log
 run_one() { # name dir exe
   local dir="$2" args=() rc want=0
   if [ ! -x "$3" ]; then echo "$1: no executable"; return 1; fi
+  if [ -f "$dir/checked-only" ] && [ "$CHECKED" != 1 ]; then echo "$1 skipped, needs CUTE_CHECKED=1"; return 0; fi
   if [ -f "$dir/args" ]; then read -r -a args <"$dir/args"; fi
   if [ -f "$dir/exitcode" ]; then want="$(cat "$dir/exitcode")"; fi
-  (cd "$dir" && QT_QPA_PLATFORM=offscreen timeout 60 "$3" "${args[@]}" >"$LOGS/$1.out" 2>"$LOGS/$1.err")
+  # The shell's own "Aborted" notice is noise; the program's stderr is kept.
+  (ulimit -c 0; cd "$dir" && QT_QPA_PLATFORM=offscreen timeout 60 "$3" "${args[@]}" >"$LOGS/$1.out" 2>"$LOGS/$1.err") 2>/dev/null
   rc=$?
+  if [ -f "$dir/expected.err" ] && ! grep -qF -f "$dir/expected.err" "$LOGS/$1.err"; then
+    echo "$1: expected this on stderr:"; cat "$dir/expected.err"; echo "got:"; cat "$LOGS/$1.err"; return 1
+  fi
   if ! diff -u "$dir/expected.txt" "$LOGS/$1.out"; then echo "$1: output mismatch"; cat "$LOGS/$1.err"; return 1; fi
   if [ "$rc" -ne "$want" ]; then echo "$1: exit code $rc, expected $want"; cat "$LOGS/$1.err"; return 1; fi
   echo "$1 ok"

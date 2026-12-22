@@ -1,0 +1,6 @@
+// `--checked` stops when an `Int` does not fit the `int` Qt expects.
+fn main() {
+    let big = 5_000_000_000
+    print("{QSize(1, 2).width()}")
+    print("{QSize(big, 2).width()}")
+}
