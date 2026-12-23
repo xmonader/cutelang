@@ -1,2 +1,4 @@
 /target/
 /build/
+core
+core.[0-9]*
