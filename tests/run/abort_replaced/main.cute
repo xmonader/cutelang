@@ -1,0 +1,21 @@
+// A call may replace what a name refers to. The next use stops the program.
+object Doc: QObject {
+    prop title: String = ""
+}
+
+object Manager: QObject {
+    owned var doc: Doc? = null
+    fn open(title: String) -> Doc {
+        doc = Doc(title: title)
+        doc!
+    }
+}
+
+fn main() {
+    let manager = Manager()
+    let first = manager.open("one")
+    print(first.title)
+    let second = manager.open("two")
+    print(second.title)
+    print(first.title)
+}

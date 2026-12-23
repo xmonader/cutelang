@@ -1,0 +1,19 @@
+import Qt.Widgets
+
+object H: QObject {
+    owned var item: QListWidgetItem? = null
+    fn set(t: String) { item = QListWidgetItem(t) }
+    fn get() -> QListWidgetItem { item! }
+    fn drop() -> Int {
+        item = null
+        1
+    }
+}
+
+fn main() {
+    let h = H()
+    h.set("a")
+    let i = h.get()
+    h.set("b")
+    print(i.text())   // error: which has been replaced or moved
+}

@@ -186,6 +186,10 @@ pub struct Symbols {
     /// Functions of the module, by name, and the fields that calling them may
     /// replace or give away.
     pub replaces: HashMap<String, HashSet<String>>,
+    /// Owned fields that the result of a function may come from.
+    pub returns: HashMap<String, HashSet<String>>,
+    /// Functions with an `owned` parameter.
+    takers: HashSet<String>,
     /// All members are declared, so `is_hashable` can look at them.
     complete: bool,
     /// Key types met before that.
@@ -557,17 +561,8 @@ impl Symbols {
         }
     }
 
-    fn find_replaced(&mut self, programs: &[Program]) {
-        let mut bodies: Vec<&FnDecl> = Vec::new();
-        for item in programs.iter().flat_map(|p| &p.items) {
-            match item {
-                Item::Fn(f) => bodies.push(f),
-                Item::Type(t) => bodies.extend(&t.methods),
-                Item::Enum(_) => {}
-            }
-        }
-        let is_taker = |f: &&&FnDecl| f.params.iter().any(|p| p.ty.kind == RefKind::Owned);
-        let takers: HashSet<&str> = bodies.iter().filter(is_taker).map(|f| f.name.text.as_str()).collect();
+    /// Fields that `walk` may replace, and the functions it calls.
+    fn replacements(&self, gives: bool, walk: &Walk) -> (HashSet<String>, Vec<String>) {
         fn name_of(e: &Expr) -> Option<&str> {
             match &e.kind {
                 ExprKind::Ident(n, _) => Some(n),
@@ -576,52 +571,121 @@ impl Symbols {
                 _ => None,
             }
         }
-        let mut calls: Vec<(String, String)> = Vec::new();
-        for f in bodies {
-            let Some(body) = &f.body else { continue };
+        let mut names = HashSet::new();
+        let mut emptied = HashSet::new();
+        let mut calls = Vec::new();
+        walk(&mut |node| match node {
+            Node::Assign(target) => names.extend(name_of(target).map(str::to_string)),
+            Node::Expr(e) => {
+                if gives {
+                    names.extend(name_of(e).map(str::to_string));
+                }
+                let ExprKind::Call(callee, args) = &e.kind else { return };
+                let Some(name) = name_of(callee) else { return };
+                calls.push(name.to_string());
+                if let ExprKind::Member { obj, .. } = &callee.kind {
+                    emptied.extend(name_of(obj).map(|n| (n.to_string(), name.to_string())));
+                }
+                if self.takers.contains(name) {
+                    names.extend(args.iter().filter_map(|a| name_of(&a.value)).map(str::to_string));
+                }
+            }
+        });
+        let removes = |class: &str, method: &str| {
+            !matches!(method, "append" | "prepend" | "reserve")
+                && self.methods_of(class, method).iter().any(|m| !m.is_const)
+        };
+        let mut out = HashSet::new();
+        for t in self.types.values().filter(|t| !t.is_extern) {
+            for x in t.fields.iter().filter(|x| self.holds_owned(x)) {
+                let class = match &x.ty {
+                    Ty::List(_) => "List",
+                    Ty::Map(..) => "Map",
+                    Ty::Set(_) => "Set",
+                    _ => "",
+                };
+                if names.contains(&x.name)
+                    || !class.is_empty() && emptied.iter().any(|(n, m)| *n == x.name && removes(class, m))
+                {
+                    out.insert(x.name.clone());
+                }
+            }
+        }
+        (out, calls)
+    }
+
+    /// Assigning such a field can delete an object that others refer to.
+    fn holds_owned(&self, x: &Field) -> bool {
+        x.ref_kind == RefKind::Owned || self.owns(&x.ty) || x.ty.has_param()
+    }
+
+    /// Fields that running this closure may replace.
+    pub fn replaced_by(&self, body: &Expr) -> Vec<String> {
+        let (mut out, calls) = self.replacements(false, &|f| walk_expr(body, f));
+        for name in calls {
+            out.extend(self.replaces.get(&name).into_iter().flatten().cloned());
+        }
+        let mut out: Vec<String> = out.into_iter().collect();
+        out.sort();
+        out
+    }
+
+    fn find_replaced(&mut self, programs: &[Program]) {
+        // Name, body, whether it gives an object away, whether it returns a borrow.
+        let mut bodies: Vec<(&str, &Block, bool, bool)> = Vec::new();
+        let mut functions: Vec<&FnDecl> = Vec::new();
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Fn(f) => functions.push(f),
+                Item::Type(t) => {
+                    functions.extend(&t.methods);
+                    for init in &t.inits {
+                        if init.params.iter().any(|p| p.ty.kind == RefKind::Owned) {
+                            self.takers.insert(t.name.text.clone());
+                        }
+                        bodies.extend(init.body.iter().map(|b| (t.name.text.as_str(), b, false, false)));
+                    }
+                }
+                Item::Enum(_) => {}
+            }
+        }
+        for f in functions {
+            if f.params.iter().any(|p| p.ty.kind == RefKind::Owned) {
+                self.takers.insert(f.name.text.clone());
+            }
             let gives = f.ret.as_ref().is_some_and(|r| r.kind == RefKind::Owned);
-            let mut fields = HashSet::new();
-            walk_block(body, &mut |node| match node {
-                Node::Assign(target) => fields.extend(name_of(target).map(str::to_string)),
-                Node::Expr(e) => {
-                    if gives {
-                        fields.extend(name_of(e).map(str::to_string));
-                    }
-                    let ExprKind::Call(callee, args) = &e.kind else { return };
-                    let Some(name) = name_of(callee) else { return };
-                    calls.push((f.name.text.clone(), name.to_string()));
-                    if let ExprKind::Member { obj, .. } = &callee.kind {
-                        // `parts.clear()` empties a container.
-                        fields.extend(name_of(obj).filter(|_| name != "append").map(str::to_string));
-                    }
-                    if takers.contains(name) {
-                        fields.extend(args.iter().filter_map(|a| name_of(&a.value)).map(str::to_string));
-                    }
-                }
-            });
-            let mut owning = HashSet::new();
-            for t in self.types.values().filter(|t| !t.is_extern) {
-                for x in t.fields.iter().filter(|x| fields.contains(&x.name)) {
-                    if x.ref_kind == RefKind::Owned || self.owns(&x.ty) {
-                        owning.insert(x.name.clone());
-                    }
-                }
-            }
-            self.replaces.entry(f.name.text.clone()).or_default().extend(owning);
+            bodies.extend(
+                f.body
+                    .iter()
+                    .map(|b| (f.name.text.as_str(), b, gives, f.ret.is_some() && !gives)),
+            );
         }
-        loop {
-            let mut changed = false;
-            for (caller, callee) in &calls {
-                let more = self.replaces.get(callee).cloned().unwrap_or_default();
-                let known = self.replaces.entry(caller.clone()).or_default();
-                let before = known.len();
-                known.extend(more);
-                changed |= known.len() != before;
-            }
-            if !changed {
-                return;
+        let mut calls: Vec<(String, String)> = Vec::new();
+        for (name, body, gives, returns) in bodies {
+            let (fields, called) = self.replacements(gives, &|f| walk_block(body, f));
+            calls.extend(called.into_iter().map(|c| (name.to_string(), c)));
+            self.replaces.entry(name.to_string()).or_default().extend(fields);
+            if returns {
+                let mut read = HashSet::new();
+                walk_block(body, &mut |node| {
+                    let Node::Expr(e) = node else { return };
+                    if let ExprKind::Ident(n, _)
+                    | ExprKind::Member {
+                        name: Name { text: n, .. },
+                        ..
+                    } = &e.kind
+                    {
+                        read.insert(n.clone());
+                    }
+                });
+                let fields = self.types.values().filter(|t| !t.is_extern).flat_map(|t| &t.fields);
+                let owned = fields.filter(|x| read.contains(&x.name) && self.holds_owned(x));
+                let owned: Vec<String> = owned.map(|x| x.name.clone()).collect();
+                self.returns.entry(name.to_string()).or_default().extend(owned);
             }
         }
+        spread(&mut self.replaces, &calls);
+        spread(&mut self.returns, &calls);
     }
 
     /// C++ name of a type or enum of the module that works inside any class.
@@ -1418,5 +1482,25 @@ impl Symbols {
                 .iter()
                 .find_map(|i| i.params.iter().find(|p| p.parent).map(|p| p.ty.clone()))
         })
+    }
+}
+
+/// Visits the nodes of a body.
+type Walk<'a> = dyn Fn(&mut dyn FnMut(Node)) + 'a;
+
+/// Adds to each caller what the functions it calls have, until nothing changes.
+fn spread(sets: &mut HashMap<String, HashSet<String>>, calls: &[(String, String)]) {
+    loop {
+        let mut changed = false;
+        for (caller, callee) in calls {
+            let more = sets.get(callee).cloned().unwrap_or_default();
+            let known = sets.entry(caller.clone()).or_default();
+            let before = known.len();
+            known.extend(more);
+            changed |= known.len() != before;
+        }
+        if !changed {
+            return;
+        }
     }
 }

@@ -1,13 +1,12 @@
-object N: QObject {
-    prop v: Int = 1
-}
+import Qt.Widgets
 
-object H: QObject {
-    owned var part: N? = N()
-    fn clear() { part = null }
+object K: QObject {
+    owned var item: QListWidgetItem? = null
+    fn clear() { item = null }
     fn go() {
-        let p = part!
+        item = QListWidgetItem("a")
+        let i = item!
         clear()
-        print("{p.v}")   // error: which has been replaced or moved
+        print(i.text())   // error: which has been replaced or moved
     }
 }

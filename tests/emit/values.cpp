@@ -3,18 +3,22 @@
 
 cute::Result<double, QString> cute_fn::area(Named n) {
 #line 13 "values.cute"
-    [[maybe_unused]] const auto cute_t2 = n.shape;
+    {
 #line 13 "values.cute"
-    if (std::holds_alternative<Shape::Square>(cute_t2.cute_data)) {
+        [[maybe_unused]] const auto cute_t2 = n.shape;
 #line 13 "values.cute"
-        const auto & s = std::get<Shape::Square>(cute_t2.cute_data).side;
-        return cute::Result<double, QString>(cute::Ok{s * s});
+        if (std::holds_alternative<Shape::Square>(cute_t2.cute_data)) {
+#line 13 "values.cute"
+            const auto & s = std::get<Shape::Square>(cute_t2.cute_data).side;
+            return cute::Result<double, QString>(cute::Ok{s * s});
 #line 14 "values.cute"
-    } else {
-        return cute::Result<double, QString>(cute::Err{n.name + QStringLiteral(" is empty")});
+        } else {
+            return cute::Result<double, QString>(cute::Err{n.name + QStringLiteral(" is empty")});
+#line 15 "values.cute"
+        }
 #line 15 "values.cute"
     }
-#line 18 "values.cute.cpp"
+#line 22 "values.cute.cpp"
 }
 
 cute::Result<double, QString> cute_fn::total(QList<Named> items) {
@@ -34,6 +38,6 @@ cute::Result<double, QString> cute_fn::total(QList<Named> items) {
     }
 #line 24 "values.cute"
     return cute::Result<double, QString>(cute::Ok{sum});
-#line 38 "values.cute.cpp"
+#line 42 "values.cute.cpp"
 }
 

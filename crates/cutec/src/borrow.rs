@@ -13,6 +13,8 @@ pub struct Owner {
     /// Number of scopes open where the owner lives, 0 when it outlives the
     /// function.
     pub depth: usize,
+    /// For a field: the expression whose field it is, empty for `self`.
+    pub base: String,
 }
 
 /// Everything that must stay alive for a value to stay valid.
@@ -28,8 +30,15 @@ impl Borrow {
                 code: code.to_string(),
                 text,
                 depth,
+                base: String::new(),
             }],
         }
+    }
+
+    pub fn field(name: &str, base: &str) -> Borrow {
+        let mut borrow = Borrow::of(&format!("field:{name}"), format!("`{name}`"), 0);
+        borrow.owners[0].base = base.to_string();
+        borrow
     }
 
     pub fn temporary() -> Borrow {
@@ -69,6 +78,8 @@ pub struct State {
     /// An owned object that a new parent keeps alive; `borrow` names it.
     pub kept: bool,
     pub borrow: Borrow,
+    /// A class instance that something else also keeps alive: that place.
+    pub source: Option<Borrow>,
 }
 
 impl State {
@@ -80,6 +91,9 @@ impl State {
             self.stale.clone_from(&other.stale);
         }
         self.borrow.add(&other.borrow);
+        if self.source != other.source {
+            self.source = None;
+        }
     }
 }
 

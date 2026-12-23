@@ -3,8 +3,9 @@ Milestones M0 to M7 of docs/PLAN.md are implemented on `master`. `make verify` i
 full check: unit, golden and diagnostics tests, LSP session, bindings comparison, all
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
-Two independent reviews ran (36 problems); their fixes have regression tests in tests/run and
-tests/fail.
+Three independent reviews ran; their fixes have regression tests in tests/run and tests/fail.
+Next: a fourth review of the run-time checks (`cute::Checked`, `Symbols::replaces`), with QML.
+Open: crash dumps in commit fa5292f hold environment variables; purge them before any push.
 
 ## Map
 - `crates/cutec/src`: `lexer`, `parser`, `ast`, `symbols` (declarations and .qapi),

@@ -677,7 +677,7 @@ impl<'a> Emitter<'a> {
                 .params
                 .iter()
                 .map(|p| {
-                    let ty = self.lw.cpp_local(&p.ty);
+                    let ty = self.lw.cpp(&p.ty);
                     format!("{ty} {}", cpp_name(&p.name))
                 })
                 .collect(),
@@ -896,7 +896,17 @@ impl<'a> Emitter<'a> {
         let mut lines = self.lw.body(body, end);
         self.lw.ctx.guarded = false;
         lines.splice(0..0, guards);
-        let params = self.lw.finish_params();
+        let mut params = self.lw.finish_params();
+        for (text, info) in params.iter_mut().zip(infos) {
+            // Callers pass a plain pointer; the body checks it when it is used.
+            let (local, plain) = (self.lw.cpp_local(&info.ty), self.lw.cpp(&info.ty));
+            if local != plain && !self.lw.ctx.in_init {
+                if let Some((_, name)) = text.rsplit_once(' ') {
+                    lines.insert(0, format!("{text}{{cute_arg_{name}}};"));
+                    *text = format!("{plain} cute_arg_{name}");
+                }
+            }
+        }
         self.lw.ctx.ret = None;
         self.lw.ctx.is_async = false;
         (lines, params)
@@ -1043,7 +1053,11 @@ impl<'a> Emitter<'a> {
                 } else {
                     ""
                 };
-                format!("{} {}{default}", self.lw.cpp_local(&p.ty), cpp_name(&p.name))
+                let ty = match &p.ty {
+                    t if t.non_null().is_some() => self.lw.cpp(t),
+                    t => self.lw.cpp_local(t),
+                };
+                format!("{ty} {}{default}", cpp_name(&p.name))
             })
             .collect()
     }

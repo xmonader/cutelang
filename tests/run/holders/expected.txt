@@ -1,0 +1,10 @@
+3 7 3 7 207
+9 9 18
+5 1
+hit 4
+made temporary
+free temporary
+after
+2
+free a
+free b

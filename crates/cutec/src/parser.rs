@@ -605,7 +605,13 @@ impl<'a> Parser<'a> {
         } else {
             self.member_name()?
         };
-        while self.eat(".") {
+        loop {
+            let forced = self.eat("!");
+            if forced {
+                self.expect(".")?;
+            } else if !self.eat(".") {
+                break;
+            }
             let span = sender.as_ref().map_or(part.span, |s| s.span.to(part.span));
             let kind = match sender.take() {
                 None => ExprKind::Ident(part.text.clone(), Vec::new()),
@@ -615,7 +621,14 @@ impl<'a> Parser<'a> {
                     optional: false,
                 },
             };
-            sender = Some(Expr { kind, span });
+            let mut object = Expr { kind, span };
+            if forced {
+                object = Expr {
+                    kind: ExprKind::Force(Box::new(object)),
+                    span,
+                };
+            }
+            sender = Some(object);
             part = self.member_name()?;
         }
         let args = if self.eat("(") {

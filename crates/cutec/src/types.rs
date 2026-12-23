@@ -107,6 +107,17 @@ impl Ty {
         }
     }
 
+    /// Mentions a type parameter.
+    pub fn has_param(&self) -> bool {
+        match self {
+            Ty::Param(_) => true,
+            Ty::Class(_, args) => args.iter().any(Ty::has_param),
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => t.has_param(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.has_param() || v.has_param(),
+            _ => false,
+        }
+    }
+
     /// Contains a generic object that can hold on to borrowed objects.
     pub fn holds_generic(&self) -> bool {
         match self {

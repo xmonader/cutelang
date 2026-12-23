@@ -1,0 +1,94 @@
+// Class instances that own objects, held by containers and fields: references
+// to those objects may leave the scope of the variable that names the instance.
+object Node: QObject {
+    prop v: Int = 1
+    signal hit(n: Int)
+    fn add(k: Int) -> Int { v + k }
+}
+
+class Track {
+    owned let node: Node
+    let id: String
+    init(id: String, v: Int) {
+        self.id = id
+        node = Node(v: v)
+    }
+    deinit { print("free {id}") }
+}
+
+class Mixer {
+    var tracks: [Track] = []
+    var byId: [String: Track] = [:]
+    var current: Track? = null
+
+    fn add(id: String, v: Int) -> Node {
+        let t = Track(id, v)
+        tracks.append(t)
+        byId[id] = t
+        current = t
+        t.node
+    }
+    fn find(id: String) -> Node? {
+        for t in tracks { if t.id == id { return t.node } }
+        null
+    }
+    fn lookup(id: String) -> Node? {
+        if let t = byId[id] { return t.node }
+        null
+    }
+    fn active() -> Node? {
+        match current {
+            null => null
+            t => t!.node
+        }
+    }
+    fn best() -> Int {
+        var top = tracks[0].node
+        for t in tracks { if t.node.v > top.v { top = t.node } }
+        tracks.map(|t| t.node.v).size() * 100 + top.v
+    }
+}
+
+object App: QObject {
+    owned var node: Node? = null
+    fn lazy() -> Node {
+        if node == null { node = Node(v: 8) }
+        node!
+    }
+    fn bump() { node!.v += 1 }
+    fn adopt(n: owned Node) -> Node {
+        n.setParent(self)
+        n
+    }
+    fn watch() {
+        on node!.hit(n) { print("hit {n}") }
+    }
+}
+
+fn make(id: String) -> Result<Track, String> { Ok(Track(id, 1)) }
+
+fn main() {
+    let mixer = Mixer()
+    let first = mixer.add("a", 3)
+    mixer.add("b", 7)
+    print("{first.v} {mixer.find("b")!.v} {mixer.lookup("a")!.v} {mixer.active()!.v} {mixer.best()}")
+
+    let app = App()
+    let one = app.lazy()
+    let two = app.lazy()
+    app.bump()
+    print("{one.v} {two.v} {app.lazy().add(app.lazy().v)}")
+    print("{app.adopt(Node(v: 5)).v} {app.children().size()}")
+    app.watch()
+    one.hit(4)
+
+    match make("temporary") {
+        Ok(t) => print("made {t.id}")
+        Err(e) => print(e)
+    }
+    print("after")
+
+    var counts: [String: Int] = ["a": 1]
+    counts["a"]! += 1
+    print("{counts["a"]!}")
+}

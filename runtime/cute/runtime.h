@@ -279,10 +279,13 @@ template <class T> std::shared_ptr<T> self(T *object) {
     return std::static_pointer_cast<T>(shared);
 }
 
-/// Borrowed object in `--checked` builds: every use asserts it is alive.
+/// Borrowed object: every use asserts that it is alive.
 template <class T> class Checked {
 public:
     Checked(T *object) : object_(object) {}
+    template <class U>
+        requires(std::is_convertible_v<U *, T *> && !std::is_same_v<U, T>)
+    Checked(const Checked<U> &other) : object_(static_cast<U *>(other)) {}
     operator T *() const {
         if (object_.isNull()) fail("used a borrowed object that was already deleted");
         return object_.data();

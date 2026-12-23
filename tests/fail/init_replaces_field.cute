@@ -1,0 +1,23 @@
+import Qt.Widgets
+
+object H: QObject {
+    owned var item: QListWidgetItem? = null
+    fn set(t: String) { item = QListWidgetItem(t) }
+    fn get() -> QListWidgetItem { item! }
+    fn drop() -> Int {
+        item = null
+        1
+    }
+}
+
+class Eater {
+    init(h: H) { h.item = null }
+}
+
+fn main() {
+    let h = H()
+    h.set("a")
+    let i = h.item!
+    let e = Eater(h)
+    print(i.text())   // error: which has been replaced or moved
+}

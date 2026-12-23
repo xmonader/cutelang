@@ -1,0 +1,4 @@
+fn main() {
+    var m: [String: [Int]] = [:]
+    m.value("a", []).append(2)   // error: changes a temporary copy
+}

@@ -190,10 +190,16 @@ Rules the checker enforces:
 7. Generic QObject classes are rejected: moc cannot process class templates.
    Generic non-QObject classes are fine and lower to templates.
 
-Known hole, stated up front: a borrowed local can still dangle if a call made
-through it deletes the object synchronously (for example a slot that does
-`delete sender()`). A `--checked` build (`-DCUTE_CHECKED=ON` in CMake) lowers
-borrowed locals to `QPointer` with an assertion on each access and stops there.
+The compiler reports a replaced or moved owner when the same function does it.
+A call can also delete or replace an object. References to a QObject are
+therefore checked at run time: a local or parameter is a `cute::Checked<T>`, and
+using it after the object is gone stops the program with a message. A nullable
+one is a `QPointer` and reads as null. Other objects, such as
+`QListWidgetItem`, cannot be checked at run time, so for them the compiler
+rejects any use after a call that may replace the owner.
+
+Known hole: lists and generic classes hold plain pointers, and an object that a
+signal handler deletes while one of its own methods runs is not noticed.
 
 ## Errors
 

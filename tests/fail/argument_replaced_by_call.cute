@@ -1,17 +1,22 @@
-object N: QObject {
-    prop v: Int = 1
+import Qt.Widgets
+
+object H: QObject {
+    owned var item: QListWidgetItem? = null
+    fn set(t: String) { item = QListWidgetItem(t) }
+    fn get() -> QListWidgetItem { item! }
+    fn drop() -> Int {
+        item = null
+        1
+    }
 }
 
-class Holder {
-    owned var a: N = N()
-}
-
-fn swap(n: N, h: Holder) -> Int {
-    h.a = N()
-    n.v
+fn show(i: QListWidgetItem, h: H) {
+    h.drop()
+    print(i.text())
 }
 
 fn main() {
-    let h = Holder()
-    print("{swap(h.a, h)}")   // error: `swap` may replace `a`
+    let h = H()
+    h.set("a")
+    show(h.item!, h)   // error: `show` may replace `item`
 }
