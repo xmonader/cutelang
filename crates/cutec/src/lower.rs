@@ -170,6 +170,8 @@ pub struct Ctx {
     pub releases_ret: bool,
     /// QML can receive the returned object, which C++ keeps owning.
     pub keeps_ret: bool,
+    /// QML can receive the released object, and owns it then.
+    pub gives_ret: bool,
     pub is_async: bool,
     pub in_handler: bool,
     pub in_closure: bool,
@@ -1657,8 +1659,16 @@ impl<'a> Lowerer<'a> {
                 }
                 let val = self.coerce(val, &ty, e.span);
                 if self.ctx.releases_ret && !self.ctx.in_closure {
-                    let ty = self.cpp(&ty);
-                    self.emit(format!("return {ty}({}).release();", val.code));
+                    let cpp = self.cpp(&ty);
+                    let code = format!("{cpp}({}).release()", val.code);
+                    match ty.object().filter(|_| self.ctx.gives_ret).map(str::to_string) {
+                        Some(object) => {
+                            self.uses_qml_runtime = true;
+                            let class = self.use_type(&object);
+                            self.emit(format!("return cute::give<{class}>({code});"));
+                        }
+                        None => self.emit(format!("return {code};")),
+                    }
                     return true;
                 }
                 if self.ctx.keeps_ret && !self.ctx.in_closure {
@@ -4749,6 +4759,16 @@ impl<'a> Lowerer<'a> {
                 ", true"
             } else {
                 ""
+            };
+            // It may have belonged to QML; from here on C++ owns it.
+            let qobject = ret.object().filter(|o| self.sym.uses_qml && self.sym.is_qobject(o));
+            let code = match qobject.map(str::to_string) {
+                Some(object) => {
+                    self.uses_qml_runtime = true;
+                    let class = self.use_type(&object);
+                    format!("cute::reclaim<{class}>({code})")
+                }
+                None => code,
             };
             let ty = Ty::Owned(Box::new(ret));
             let cpp = self.cpp(&ty);

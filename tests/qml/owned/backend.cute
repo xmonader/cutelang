@@ -1,0 +1,40 @@
+// `-> owned T` gives the object to whoever calls: QML collects it, and a Cute
+// caller of the same method still owns it.
+import Qt.Qml
+
+@qml
+object Note: QObject {
+    prop title: String = "none"
+    deinit { print("deinit {title}") }
+}
+
+@qml
+object Backend: QObject {
+    owned var doc: Note? = null
+
+    @invokable fn make(title: String) -> owned Note {
+        let n = Note()
+        n.title = title
+        n
+    }
+    @invokable fn maybe(title: String) -> owned Note? {
+        if title == "" { return null }
+        make(title)
+    }
+    @invokable fn dropped() {
+        let n = make("dropped by cute")
+        print("cute made {n.title}")
+    }
+    @invokable fn adopt() { doc = maybe("adopted") }
+    @invokable fn document() -> Note? { doc }
+    // QML has borrowed it before it gets it for good.
+    @invokable fn handOver() -> owned Note? { doc }
+    @invokable fn check() {
+        if let d = doc {
+            print("cute still has {d.title}")
+        } else {
+            print("cute has nothing")
+        }
+    }
+    @invokable fn say(text: String) { print(text) }
+}

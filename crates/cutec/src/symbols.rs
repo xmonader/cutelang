@@ -1078,7 +1078,10 @@ impl Symbols {
     /// Qt returns an owned object as a plain pointer, and so must an override
     /// that Cute declares as `-> owned T`. Calls to it then wrap the pointer
     /// again, as they do for Qt's own method.
-    pub fn adapt_owned_overrides(&mut self) {
+    ///
+    /// QML cannot take a `cute::Owned` either, so in a program that runs QML
+    /// every object method does it.
+    pub fn adapt_owned_returns(&mut self) {
         let mut found = Vec::new();
         for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
             for m in t.methods.values().flatten() {
@@ -1089,7 +1092,9 @@ impl Symbols {
                             .into_iter()
                             .any(|b| b.is_virtual && b.ret_ownership != Ownership::Borrowed)
                 };
-                if matches!(m.ret, Ty::Owned(_)) && self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a)) {
+                let for_qml = self.uses_qml && t.kind == TypeKind::Object && !m.is_async;
+                let overrides_qt = || self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a));
+                if matches!(m.ret, Ty::Owned(_)) && (for_qml || overrides_qt()) {
                     found.push((name.clone(), m.name.clone()));
                 }
             }

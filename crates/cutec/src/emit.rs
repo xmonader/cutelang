@@ -853,13 +853,13 @@ impl<'a> Emitter<'a> {
             ret.clone()
         };
         self.lw.ctx.releases_ret = releases;
-        self.lw.ctx.keeps_ret = !releases
-            && self.sym.uses_qml
-            && matches!(ret, Ty::Object(_) | Ty::Optional(_))
-            && self.sym.qml_callable(&t.name.text, &m.name.text);
+        let qml = self.sym.uses_qml && self.sym.qml_callable(&t.name.text, &m.name.text);
+        self.lw.ctx.gives_ret = releases && qml;
+        self.lw.ctx.keeps_ret = !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_));
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.releases_ret = false;
         self.lw.ctx.keeps_ret = false;
+        self.lw.ctx.gives_ret = false;
         for ((text, param), by_ref) in plist.iter_mut().zip(&params).zip(by_ref) {
             if by_ref {
                 let ty = self.lw.cpp(&param.ty);

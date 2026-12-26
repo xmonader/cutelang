@@ -1,0 +1,11 @@
+qml got made for qml
+none: true
+cute made dropped by cute
+deinit dropped by cute
+qml reads adopted
+deinit made for qml
+cute still has adopted
+qml takes adopted
+cute has nothing
+deinit adopted
+end

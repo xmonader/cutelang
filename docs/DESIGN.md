@@ -201,6 +201,21 @@ rejects any use after a call that may replace the owner.
 Known hole: lists and generic classes hold plain pointers, and an object that a
 signal handler deletes while one of its own methods runs is not noticed.
 
+### Objects that QML sees
+
+QML has its own owner, the JavaScript engine, which collects the parentless
+objects that methods return to it. In a program that runs QML (a `@qml` object,
+or `import Qt.Qml` or `Qt.Quick`) the declared type decides who owns what an
+`@invokable` or a slot returns:
+
+- `T`, `T?`: C++ keeps the object (`QJSEngine::CppOwnership`). An object that
+  QML already owns stays QML's.
+- `owned T`, `owned T?`: QML gets the object and collects it when nothing refers
+  to it. A Cute caller of the same method owns the result as usual.
+
+QML can also pass `null` for any object parameter. An `@invokable` whose
+parameter is not nullable stops the program with the method, parameter and line.
+
 ## Errors
 
 Qt documents that throwing an exception out of a slot invoked by a signal is
