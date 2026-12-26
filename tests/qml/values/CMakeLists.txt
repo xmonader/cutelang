@@ -1,0 +1,5 @@
+file(GLOB _files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cute")
+qt_add_executable(qml_values)
+cute_target_sources(qml_values ${_files})
+qt_add_qml_module(qml_values URI Demo VERSION 1.0 QML_FILES Main.qml)
+target_link_libraries(qml_values PRIVATE Qt6::Quick)

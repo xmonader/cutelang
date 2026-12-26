@@ -1,0 +1,12 @@
+qml null null {"a":1} 1.5
+is null true true true
+selected = 4
+label = four
+scores = 1 2
+qml 4 four {"a":1,"b":2} 1.5
+selected = 9
+label = none
+scores = 5 6
+qml 9 null {"a":5,"b":6} 1.5
+selected = -1
+qml null null {"a":5,"b":6} 1.5

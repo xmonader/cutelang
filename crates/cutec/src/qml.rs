@@ -9,6 +9,8 @@ use crate::types::Ty;
 
 #[derive(Default)]
 pub struct Interface {
+    /// Objects of the program that QML can reach.
+    pub objects: HashSet<String>,
     /// Structs whose fields QML reads, so they need `Q_GADGET`.
     pub structs: HashSet<String>,
 }
@@ -33,7 +35,6 @@ pub fn view(ty: &Ty) -> Option<View> {
 
 struct Walk<'a> {
     sym: &'a Symbols,
-    seen: HashSet<String>,
     objects: Vec<String>,
     structs: Vec<String>,
     out: Interface,
@@ -45,7 +46,6 @@ pub fn interface(sym: &Symbols, programs: &[Program]) -> Interface {
     }
     let mut walk = Walk {
         sym,
-        seen: HashSet::new(),
         objects: Vec::new(),
         structs: Vec::new(),
         out: Interface::default(),
@@ -72,7 +72,7 @@ impl Walk<'_> {
     /// Queues an object of the program and the ones it inherits from.
     fn object(&mut self, name: &str) {
         for t in self.sym.ancestors(name) {
-            if !t.is_extern && self.seen.insert(t.name.clone()) {
+            if !t.is_extern && self.out.objects.insert(t.name.clone()) {
                 self.objects.push(t.name.clone());
             }
         }

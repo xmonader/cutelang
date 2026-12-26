@@ -1319,6 +1319,7 @@ impl<'a> Emitter<'a> {
             .cloned()
             .collect();
         let mut moc_includes = BTreeSet::new();
+        let in_qml = self.qml.objects.contains(&t.name.text);
         for p in &props {
             let ty = self.property_type(&p.ty);
             if let Some(other) = p.ty.object().and_then(|o| self.sym.types.get(o)) {
@@ -1326,11 +1327,18 @@ impl<'a> Emitter<'a> {
                     moc_includes.insert(stem(&self.sym.files[other.def.file].path));
                 }
             }
+            let setter = p.setter.clone().unwrap_or_default();
+            let (ty, read, write) = match qml::view(&p.ty).filter(|_| in_qml) {
+                Some(view) => (
+                    view_type(view).to_string(),
+                    format!("cute_qml_{}", p.name),
+                    format!("cute_qml_set_{}", p.name),
+                ),
+                None => (ty, p.getter.clone(), setter),
+            };
             lines.push(format!(
-                "Q_PROPERTY({ty} {} READ {} WRITE {} NOTIFY {})",
+                "Q_PROPERTY({ty} {} READ {read} WRITE {write} NOTIFY {})",
                 p.name,
-                p.getter,
-                p.setter.clone().unwrap_or_default(),
                 p.notify.clone().unwrap_or_default()
             ));
         }
@@ -1349,6 +1357,17 @@ impl<'a> Emitter<'a> {
             let out = if p.is_private { &mut private } else { &mut lines };
             out.push(format!("{ty} {}() const {{ return m_{}{read}; }}", p.getter, p.name));
             out.push(format!("void {setter}({ty} value);"));
+            if let Some(view) = qml::view(&p.ty).filter(|_| in_qml) {
+                let qt = view_type(view);
+                let read = self.qml_value(&format!("m_{}", p.name));
+                let what = format!("{}.{}", t.name.text, p.name);
+                out.push(format!("{qt} cute_qml_{}() const {{ return {read}; }}", p.name));
+                out.push(format!(
+                    "void cute_qml_set_{}(const {qt} &value) {{ {ty} out; if (cute::from_qml(value, out, {})) {setter}(std::move(out)); }}",
+                    p.name,
+                    c_string(&what)
+                ));
+            }
         }
         let mut slots = Vec::new();
         for m in &t.methods {

@@ -1,0 +1,23 @@
+// Nullable values and string maps reach QML as properties: the value or null,
+// and an object. Cute code still sees `Int?` and `[String: Int]`.
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    prop selected: Int? = null
+    prop label: String? = null
+    prop when: QDate? = null
+    prop scores: [String: Int] = ["a": 1]
+    private prop hidden: Float? = 1.5
+
+    on selectedChanged { print("selected = {selected ?? -1}") }
+    on labelChanged { print("label = {label ?? "none"}") }
+    on scoresChanged { print("scores = {scores["a"] ?? 0} {scores["b"] ?? 0}") }
+
+    @invokable fn pick() {
+        selected = 4
+        label = "four"
+        scores = ["a": 1, "b": 2]
+    }
+    @invokable fn say(text: String) { print(text) }
+}

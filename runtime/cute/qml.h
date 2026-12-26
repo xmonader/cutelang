@@ -5,8 +5,10 @@
 #include <QtCore/QHash>
 #include <QtCore/QVariant>
 #include <QtQml/QJSEngine>
+#include <QtQml/QJSValue>
 
 #include <optional>
+#include <type_traits>
 
 namespace cute {
 
@@ -44,6 +46,44 @@ template <class T> QVariantMap to_qml(const QHash<QString, T> &map) {
     QVariantMap out;
     for (auto it = map.cbegin(); it != map.cend(); ++it) out.insert(it.key(), to_qml(it.value()));
     return out;
+}
+
+/// A value that QML writes. False, with a warning, when it is of another type.
+template <class T> bool from_variant(QVariant value, T &out, const char *what) {
+    if constexpr (std::is_same_v<T, QVariant>) {
+        out = std::move(value);
+    } else {
+        const char *given = value.typeName();
+        if (!value.convert(QMetaType::fromType<T>())) {
+            qWarning("cute: %s cannot be set to this %s", what, given);
+            return false;
+        }
+        out = value.value<T>();
+    }
+    return true;
+}
+/// JavaScript values arrive wrapped.
+inline QVariant unwrapped(const QVariant &value) {
+    return value.metaType() == QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
+}
+template <class T> bool from_qml(const QVariant &value, std::optional<T> &out, const char *what) {
+    const QVariant plain = unwrapped(value);
+    if (!plain.isValid() || plain.metaType() == QMetaType::fromType<std::nullptr_t>()) {
+        out.reset();
+        return true;
+    }
+    T inner{};
+    if (!from_variant(plain, inner, what)) return false;
+    out = std::move(inner);
+    return true;
+}
+template <class T> bool from_qml(const QVariantMap &map, QHash<QString, T> &out, const char *what) {
+    for (auto it = map.cbegin(); it != map.cend(); ++it) {
+        T value{};
+        if (!from_variant(unwrapped(it.value()), value, what)) return false;
+        out.insert(it.key(), std::move(value));
+    }
+    return true;
 }
 
 } // namespace cute
