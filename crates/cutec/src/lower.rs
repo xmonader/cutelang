@@ -145,6 +145,8 @@ pub enum Sink {
 struct Slot {
     name: String,
     ty: Option<Ty>,
+    /// `ty` comes from the branches: a later one may widen it.
+    inferred: bool,
     depth: usize,
     borrow: Borrow,
 }
@@ -1737,6 +1739,11 @@ impl<'a> Lowerer<'a> {
             }
             Sink::Slot(i) => {
                 let ty = match self.slots[i].ty.clone() {
+                    Some(t) if self.slots[i].inferred => {
+                        let t = self.widened_to(&t, &val.ty);
+                        self.slots[i].ty = Some(t.clone());
+                        t
+                    }
                     Some(t) => t,
                     None => {
                         let t = self.inferred(&val, self.slots[i].depth, e.span);
@@ -1782,13 +1789,32 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The type of a value whose branches so far gave `ty` when the next one
+    /// gives an object of a base class of it.
+    fn widened_to(&self, ty: &Ty, next: &Ty) -> Ty {
+        let (Some(object), Some(base)) = (ty.object(), next.object()) else {
+            return ty.clone();
+        };
+        if self.sym.upcast_distance(object, base).is_none_or(|steps| steps == 0) {
+            return ty.clone();
+        }
+        let wider = Ty::Object(base.to_string());
+        match ty {
+            Ty::Object(_) if !matches!(next, Ty::Optional(_)) => wider,
+            Ty::Object(_) | Ty::Optional(_) => wider.optional(),
+            _ => ty.clone(),
+        }
+    }
+
     /// Gives a statement-like expression a temporary to put its value in.
     fn slot(&mut self, ty: Option<Ty>, fill: impl FnOnce(&mut Self, Sink) -> bool) -> Val {
         let name = self.fresh();
         let index = self.slots.len();
+        let ty = ty.filter(|t| !matches!(t, Ty::Error));
         self.slots.push(Slot {
             name: name.clone(),
-            ty: ty.filter(|t| !matches!(t, Ty::Error)),
+            inferred: ty.is_none(),
+            ty,
             depth: self.scopes.len(),
             borrow: Borrow::default(),
         });
@@ -2635,7 +2661,7 @@ impl<'a> Lowerer<'a> {
                 value.span,
             );
         }
-        let val = self.coerce(val, &ty, value.span);
+        let mut val = self.coerce(val, &ty, value.span);
         let is_part = |v: &Var, code: &str| v.part_of.as_deref() == Some(code);
         if let Some(key) = self.storage_key(target) {
             let has_parts = self.scopes.iter().flat_map(|s| &s.vars).any(|v| is_part(v, &key));
@@ -2672,6 +2698,10 @@ impl<'a> Lowerer<'a> {
         }
         match place {
             Target::Place { code, after, .. } => {
+                // Clang warns about `x = x`.
+                if val.code == code {
+                    val.code = format!("cute::id({code})");
+                }
                 self.emit(format!("{code} = {};", plain_literal(&val.code)));
                 self.buf.extend(after);
             }

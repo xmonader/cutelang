@@ -1,0 +1,31 @@
+// The branches of `if` and `match` may give a class and its base class, in
+// either order. A reference may be assigned to itself.
+object N: QObject { prop v: Int = 1 }
+object M: N {}
+
+fn byIf(c: Bool, a: N, b: M) -> Int {
+    let x = if c { b } else { a }
+    let y = if c { a } else { b }
+    x.v * 10 + y.v
+}
+
+fn byMatch(c: Bool, a: N, b: M) -> Int {
+    let x = match c { true => b
+        false => a }
+    let y = match c { true => a
+        false => b }
+    x.v * 10 + y.v
+}
+
+fn main() {
+    let a = N()
+    let b = M()
+    b.v = 2
+    print("{byIf(true, a, b)} {byIf(false, a, b)}")
+    print("{byMatch(true, a, b)} {byMatch(false, a, b)}")
+    var cur: N = b
+    cur = cur
+    var other: N? = null
+    other = other
+    print("{cur.v} {other == null}")
+}

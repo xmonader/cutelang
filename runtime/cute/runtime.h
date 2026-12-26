@@ -434,6 +434,11 @@ public:
         requires std::is_convertible_v<U *, T *>
     Weak(const Checked<U> &other) : Weak(static_cast<T *>(static_cast<U *>(other))) {}
     Weak &operator=(T *object) { return *this = Weak(object); }
+    template <class U>
+        requires std::is_convertible_v<U *, T *>
+    Weak &operator=(const Checked<U> &other) {
+        return *this = Weak(other);
+    }
     T *data() const { return watch_.gone() ? nullptr : object_; }
     /// For a value that may not be null: it stops the program if the object is gone.
     T *value() const {
