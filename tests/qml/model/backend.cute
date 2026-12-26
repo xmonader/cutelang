@@ -1,0 +1,42 @@
+// A list model whose role numbers are computed from `Qt.UserRole`.
+import Qt.Qml
+
+struct Task {
+    title: String
+    done: Bool = false
+}
+
+@qml
+object TaskModel: QAbstractListModel {
+    var tasks: [Task] = []
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { tasks.size() }
+    }
+
+    override fn roleNames() -> [Int32: QByteArray] {
+        var names: [Int32: QByteArray] = [:]
+        names[Qt.UserRole + 1] = "title".toUtf8()
+        names[1 + Qt.UserRole + 1] = "done".toUtf8()
+        names
+    }
+
+    override fn data(index: QModelIndex, role: Int = Qt.DisplayRole) -> QVariant {
+        if !index.isValid() || index.row() >= tasks.size() { return QVariant() }
+        let t = tasks[index.row()]
+        if role == Qt.UserRole + 1 { return QVariant(t.title) }
+        if role == Qt.UserRole + 2 { return QVariant(t.done) }
+        QVariant()
+    }
+
+    @invokable fn add(title: String, done: Bool) {
+        let row = tasks.size()
+        beginInsertRows(QModelIndex(), row, row)
+        tasks.append(Task(title: title, done: done))
+        endInsertRows()
+    }
+    @invokable fn say(text: String) { print(text) }
+    @invokable fn arithmetic() {
+        print("{Qt.UserRole - 6} {Qt.UserRole * 2} {Qt.UserRole / 3} {Qt.UserRole % 7} {512 - Qt.UserRole}")
+    }
+}

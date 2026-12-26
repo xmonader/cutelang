@@ -86,7 +86,7 @@ fn generated_code() {
 /// The formatter agrees with how the repository's own Cute code is written.
 #[test]
 fn formatting_changes_nothing() {
-    let files = ["examples", "tests/check", "tests/run"]
+    let files = ["examples", "tests/check", "tests/qml", "tests/run"]
         .into_iter()
         .flat_map(cute_files);
     for path in files {

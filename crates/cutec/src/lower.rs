@@ -3351,7 +3351,15 @@ impl<'a> Lowerer<'a> {
     }
 
     fn arithmetic(&mut self, op: &str, left: Val, right: Val, span: Span) -> Val {
-        let (left, right) = (self.widen(left), self.widen(right));
+        let (mut left, mut right) = (self.widen(left), self.widen(right));
+        // `Qt.UserRole + 1`: a Qt enum next to an integer counts as that integer.
+        if matches!(op, "+" | "-" | "*" | "/" | "%") {
+            if matches!(left.ty, Ty::QtEnum(_)) && right.ty == Ty::Int {
+                left = self.coerce(left, &Ty::Int, span);
+            } else if matches!(right.ty, Ty::QtEnum(_)) && left.ty == Ty::Int {
+                right = self.coerce(right, &Ty::Int, span);
+            }
+        }
         let ty = match (&left.ty, &right.ty, op) {
             (Ty::Error, ..) | (_, Ty::Error, _) => return Val::error(),
             (Ty::Int, Ty::Int, "+" | "-" | "*") => Ty::Int,

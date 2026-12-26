@@ -50,7 +50,8 @@ modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
 `Int` is 64-bit because Qt 6 container sizes are `qsizetype`. Qt APIs taking
 or returning `int` convert implicitly at the call boundary; `--checked` builds
 assert the value fits. Unscoped Qt enums (`Qt.DisplayRole`) compare and match
-against `Int`.
+against `Int`. `+ - * / %` between a Qt enum and an integer give an `Int`, so
+model roles can be written `Qt.UserRole + 1`.
 
 ## Declarations
 

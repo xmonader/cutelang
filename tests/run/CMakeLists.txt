@@ -14,3 +14,4 @@ foreach(_dir IN LISTS _dirs)
 endforeach()
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/qml_order" qml_order)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../qml" qml)

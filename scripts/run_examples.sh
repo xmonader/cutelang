@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build all examples and the programs in tests/run in one Ninja build, run them
+# Build all examples and the programs in tests/run and tests/qml in one Ninja build, run them
 # in parallel, and compare stdout with expected.txt (and
 # `exitcode`, default 0; `expected.err` holds text stderr must contain). 01-hello is also built on its own, the way a user
 # would, to check that an example directory is a complete project.
@@ -72,6 +72,10 @@ done
 for dir in "$ROOT"/tests/run/*/; do
   name="run_$(basename "$dir")"
   start "$name" "$dir" "$BUILD/tests_run/$name"
+done
+for dir in "$ROOT"/tests/qml/*/; do
+  name="$(basename "$dir")"
+  start "qml_$name" "$dir" "$BUILD/tests_run/qml/$name/qml_$name"
 done
 # The QML example again, with the two CMake calls in the other order.
 start qml_order "$ROOT/examples/09-qml-counter" "$BUILD/tests_run/qml_order/qml_order"
