@@ -1,0 +1,24 @@
+on: 1 1 some
+connect: 1
+qml: 1 false {"n":1} some
+qml done: d1, heard 1
+on: -1 0 none
+qml: null true {} none
+qml done: null, heard 2
+-- emitted by QML
+qml: 7 false {"a":1,"b":2} js
+on: 7 2 js
+qml: null true {} js null
+on: -1 0 js null
+qml: x false {} bad
+cute: Base.found: parameter `at` cannot take this string
+qml done: js, heard 2
+-- from Cute again
+on: 2 1 some
+qml: 2 false {"n":2} some
+qml done: d2, heard 4
+chosen 3
+qml chosen 3
+qml chosen null
+chosen -1
+await: d1

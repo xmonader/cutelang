@@ -1,0 +1,7 @@
+import Qt.Qml
+enum Shape { Dot, Circle(r: Float) }
+
+@qml
+object Backend: QObject {
+    @invokable fn draw(s: Shape) {} // error: use an enum without values, and pass the values on their own
+}

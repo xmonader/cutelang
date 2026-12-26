@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    slot async fn save() { await sleep(5) } // error: make it a plain `slot fn` that reports through a signal
+}

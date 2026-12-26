@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    prop seen: Set<Int> = [] // error: use a list `[T]`
+}

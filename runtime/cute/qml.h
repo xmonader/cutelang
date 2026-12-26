@@ -2,13 +2,20 @@
 // QtQml.
 #pragma once
 
+#include <QtCore/QAssociativeIterable>
 #include <QtCore/QHash>
+#include <QtCore/QList>
+#include <QtCore/QSequentialIterable>
 #include <QtCore/QVariant>
 #include <QtQml/QJSEngine>
 #include <QtQml/QJSValue>
+#include <QtQml/QQmlListReference>
 
+#include <cmath>
+#include <limits>
 #include <optional>
 #include <type_traits>
+#include <utility>
 
 namespace cute {
 
@@ -48,42 +55,158 @@ template <class T> QVariantMap to_qml(const QHash<QString, T> &map) {
     return out;
 }
 
-/// A value that QML writes. False, with a warning, when it is of another type.
-template <class T> bool from_variant(QVariant value, T &out, const char *what) {
-    if constexpr (std::is_same_v<T, QVariant>) {
-        out = std::move(value);
-    } else {
-        const char *given = value.typeName();
-        if (!value.convert(QMetaType::fromType<T>())) {
-            qWarning("cute: %s cannot be set to this %s", what, given);
-            return false;
-        }
-        out = value.value<T>();
-    }
-    return true;
-}
 /// JavaScript values arrive wrapped.
 inline QVariant unwrapped(const QVariant &value) {
     return value.metaType() == QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
 }
-template <class T> bool from_qml(const QVariant &value, std::optional<T> &out, const char *what) {
+/// JavaScript `null` or `undefined`.
+inline bool is_null(const QVariant &value) {
+    return !value.isValid() || value.metaType() == QMetaType::fromType<std::nullptr_t>();
+}
+
+/// The kind of a value in JavaScript's words, for messages.
+inline const char *kind_of(const QVariant &value) {
     const QVariant plain = unwrapped(value);
-    if (!plain.isValid() || plain.metaType() == QMetaType::fromType<std::nullptr_t>()) {
+    switch (plain.typeId()) {
+    case QMetaType::UnknownType: return "undefined";
+    case QMetaType::Nullptr: return "null";
+    case QMetaType::Bool: return "boolean";
+    case QMetaType::Int:
+    case QMetaType::Double: return "number";
+    case QMetaType::QString: return "string";
+    case QMetaType::QVariantList: return "array";
+    case QMetaType::QVariantMap: return "object";
+    default: return plain.typeName();
+    }
+}
+
+// What QML passes, converted to the type Cute declares. False when it does not
+// fit: QML itself would pass 0, "" or a default struct. `null_objects` says
+// that the elements of a list or map are nullable objects.
+
+template <class T> bool from_variant(const QVariant &given, T &out, bool null_objects);
+template <class T> bool from_variant(const QVariant &given, std::optional<T> &out, bool null_objects);
+template <class T> bool from_variant(const QVariant &given, QList<T> &out, bool null_objects);
+template <class T> bool from_variant(const QVariant &given, QHash<QString, T> &out, bool null_objects);
+
+template <class T> bool from_variant(const QVariant &given, T &out, bool null_objects) {
+    QVariant value = unwrapped(given);
+    if constexpr (std::is_same_v<T, QVariant>) {
+        out = std::move(value);
+        return true;
+    } else {
+        const QMetaType wanted = QMetaType::fromType<T>();
+        if constexpr (std::is_pointer_v<T>) {
+            const bool is_object = value.metaType().flags().testFlag(QMetaType::PointerToQObject);
+            QObject *object = is_object ? value.value<QObject *>() : nullptr;
+            out = qobject_cast<T>(object);
+            if (object != nullptr) return out != nullptr;
+            return null_objects && (is_object || is_null(value));
+        } else {
+            if (value.metaType() == wanted) {
+                out = value.value<T>();
+                return true;
+            }
+            // `null` is one of the values of a `QJsonValue`.
+            if (is_null(value) && wanted.id() != QMetaType::QJsonValue) return false;
+            if constexpr (std::is_same_v<T, bool>) {
+                return false;
+            } else {
+                if constexpr (std::is_arithmetic_v<T>) {
+                    if (value.metaType() == QMetaType::fromType<bool>()) return false;
+                }
+                if constexpr (std::is_integral_v<T>) {
+                    // Not rounded and not cut off.
+                    bool ok = false;
+                    const double number = value.toDouble(&ok);
+                    const double low = static_cast<double>(std::numeric_limits<T>::min());
+                    const double high = static_cast<double>(std::numeric_limits<T>::max());
+                    if (!ok || std::trunc(number) != number || number < low || number >= high + 1.0) return false;
+                }
+                if constexpr (std::is_same_v<T, QString>) {
+                    // A list of one string would convert to that string.
+                    if (value.canConvert<QVariantList>() || value.canConvert<QVariantMap>()) return false;
+                }
+                if (!value.convert(wanted)) return false;
+                out = value.value<T>();
+                return true;
+            }
+        }
+    }
+}
+template <class T> bool from_variant(const QVariant &given, std::optional<T> &out, bool null_objects) {
+    const QVariant value = unwrapped(given);
+    if (is_null(value)) {
         out.reset();
         return true;
     }
     T inner{};
-    if (!from_variant(plain, inner, what)) return false;
+    if (!from_variant(value, inner, null_objects)) return false;
     out = std::move(inner);
     return true;
 }
-template <class T> bool from_qml(const QVariantMap &map, QHash<QString, T> &out, const char *what) {
-    for (auto it = map.cbegin(); it != map.cend(); ++it) {
-        T value{};
-        if (!from_variant(unwrapped(it.value()), value, what)) return false;
-        out.insert(it.key(), std::move(value));
+template <class T> bool from_variant(const QVariant &given, QList<T> &out, bool null_objects) {
+    const QVariant value = unwrapped(given);
+    if (value.metaType() == QMetaType::fromType<QList<T>>()) {
+        out = value.value<QList<T>>();
+        return true;
+    }
+    // A list property of QML itself, such as `children`.
+    if (value.metaType() == QMetaType::fromType<QQmlListReference>()) {
+        const auto list = value.value<QQmlListReference>();
+        out.clear();
+        for (qsizetype i = 0; i < list.count(); ++i) {
+            T element{};
+            if (!from_variant(QVariant::fromValue(list.at(i)), element, null_objects)) return false;
+            out.append(std::move(element));
+        }
+        return true;
+    }
+    // Qt also sees strings as sequences.
+    const int type = value.typeId();
+    if (type == QMetaType::QString || type == QMetaType::QByteArray || !value.canConvert<QSequentialIterable>())
+        return false;
+    out.clear();
+    const auto items = value.value<QSequentialIterable>();
+    for (const QVariant &item : items) {
+        T element{};
+        if (!from_variant(item, element, null_objects)) return false;
+        out.append(std::move(element));
     }
     return true;
+}
+template <class T> bool from_variant(const QVariant &given, QHash<QString, T> &out, bool null_objects) {
+    const QVariant value = unwrapped(given);
+    if (!value.canConvert<QAssociativeIterable>()) return false;
+    out.clear();
+    const QVariantMap map = value.toMap();
+    for (auto it = map.cbegin(); it != map.cend(); ++it) {
+        T element{};
+        if (!from_variant(it.value(), element, null_objects)) return false;
+        out.insert(it.key(), std::move(element));
+    }
+    return true;
+}
+
+
+/// A value that QML writes to a property. False, with a warning, when it does
+/// not fit.
+template <class T> bool from_qml(const QVariant &value, T &out, const char *what) {
+    if (from_variant(value, out, false)) return true;
+    qWarning("cute: %s cannot be set to this %s", what, kind_of(value));
+    return false;
+}
+
+/// A call from QML passed a value that does not fit: the caller gets a
+/// JavaScript error, and the method does not run.
+inline void refuse(const QObject *object, const char *what, const QVariant &value) {
+    const QString message = QStringLiteral("cute: %1 cannot take this %2")
+                                .arg(QLatin1String(what), QLatin1String(kind_of(value)));
+    if (QJSEngine *engine = qjsEngine(object)) {
+        engine->throwError(QJSValue::TypeError, message);
+    } else {
+        qWarning("%s", qUtf8Printable(message));
+    }
 }
 
 } // namespace cute

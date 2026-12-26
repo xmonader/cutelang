@@ -1,0 +1,31 @@
+backend base 4 1
+backend base -1 0
+over base plain 2
+twice 42 -1
+find 1 3 -1
+count 2
+move 9 -1
+pick item -
+pick item
+make made m none
+cute
+nothing
+-- qml
+backend base 5 2
+backend base -1 0
+backend ping
+over base plain 3, over base plain -1
+twice 8 null
+find 4 null
+count {"x":2,"y":1}
+move null null
+make q made null z
+pick q lbl
+pick item -
+kept item item
+sum 5
+lists 2 3
+sparse 2 -1
+from qml
+nothing
+renamed

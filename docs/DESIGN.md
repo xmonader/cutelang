@@ -248,6 +248,23 @@ or `import Qt.Qml` or `Qt.Quick`) the declared type decides who owns what an
 QML can also pass `null` for any object parameter. An `@invokable` whose
 parameter is not nullable stops the program with the method, parameter and line.
 
+QML also converts what it passes without saying so: `"a"` becomes `0`, and
+`[{ x: 4 }]` a list with a default struct. So a method that QML calls with
+such a parameter takes a `QVariant` and converts it itself
+(`cute::from_variant`), and reports what does not fit with
+`QJSEngine::throwError`. The same method carries the values QML cannot read,
+`std::optional` and `QHash`. It cannot be an overload: two methods that differ
+only in their result do not compile, and moc clones methods with default
+arguments. The Cute implementation therefore has another name, under the
+`cute_` prefix that user code cannot use, and Cute calls it directly, with no
+conversion. A method and its overrides are renamed together.
+
+A signal cannot be converted on the way, so one with such arguments exists
+twice, and `cute_emit_name` emits the typed one and then the QML one. So that
+an emission by QML reaches Cute handlers, the constructor first connects the
+QML signal back to the typed one; a flag makes that connection skip the
+emissions that come from Cute.
+
 ## Errors
 
 Qt documents that throwing an exception out of a slot invoked by a signal is

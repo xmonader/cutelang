@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    @invokable fn table() -> [Int: String] { [:] } // error: use `[String: V]` and turn the keys into strings
+}

@@ -1,6 +1,0 @@
-import Qt.Qml
-
-@qml
-object Backend: QObject {
-    signal found(at: Int?) // error: parameter `at` of `Backend.found` has the type `Int?`
-}

@@ -1,0 +1,47 @@
+// A value from QML that does not fit is a JavaScript error naming the method and
+// the parameter, and the method does not run.
+import Qt.Qml
+
+enum Color { Red, Green }
+
+struct Point {
+    x: Int = 1
+}
+
+@qml
+object Item: QObject {}
+
+@qml
+object Backend: QObject {
+    prop origin: Point? = null
+
+    @invokable fn ints(ns: [Int]) { print("ran ints {ns.size()} {ns[0]}") }
+    @invokable fn floats(ns: [Float]) { print("ran floats {ns.size()} {ns[0]}") }
+    @invokable fn nested(ns: [[Int]]) { print("ran nested {ns.size()}") }
+    @invokable fn points(ps: [Point]) { print("ran points {ps.size()} {ps[0].x}") }
+    @invokable fn items(list: [Item]) { print("ran items {list.size()}") }
+    @invokable fn holes(list: [Item?]) { print("ran holes {list.size()}") }
+    @invokable fn point(p: Point) { print("ran point {p.x}") }
+    @invokable fn number(n: Int) { print("ran number {n}") }
+    @invokable fn small(n: Int8) { print("ran small {n}") }
+    @invokable fn real(f: Float) { print("ran real {f}") }
+    @invokable fn flag(b: Bool) { print("ran flag {b}") }
+    @invokable fn text(s: String) { print("ran text {s}") }
+    @invokable fn color(c: Color) { print("ran color {c == Color.Green}") }
+    @invokable fn colors(cs: [QColor]) { print("ran colors {cs.size()}") }
+    @invokable fn maybe(n: Int?) { print("ran maybe {n ?? -1}") }
+    @invokable fn table(t: [String: Int]) { print("ran table {t.size()}") }
+    @invokable fn result(n: Int) -> Int? { n }
+    @invokable fn wide(a: UInt64, b: UInt32, f: Float32, bytes: [UInt8]) {
+        print("ran wide {a} {b} {bytes.size()}")
+    }
+    @invokable fn align(a: Qt.Alignment, o: Qt.Orientation, cs: [Color]) { print("ran align {cs.size()}") }
+    @invokable fn named(points: [String: Point]) { print("ran named {points.size()}") }
+    @invokable fn json(values: [QJsonValue]) { print("ran json {values.size()}") }
+    slot fn words(list: [String]) { print("ran words {list.join(",")}") }
+
+    @invokable fn one() -> Point { Point(x: 9) }
+    @invokable fn some() -> [Point] { [Point(x: 8), Point()] }
+    @invokable fn numbers() -> [Int] { [4, 5] }
+    @invokable fn say(line: String) { print(line) }
+}

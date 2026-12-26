@@ -1,0 +1,7 @@
+import Qt.Qml
+enum Shape { Dot, Circle(r: Float) }
+
+@qml
+object Backend: QObject {
+    @invokable fn shape() -> Shape? { null } // error: the result of `Backend.shape` has the type `Shape?`, which QML cannot use; use numbers
+}
