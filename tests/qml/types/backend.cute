@@ -1,0 +1,50 @@
+// Qt value types that QML cannot look into can still be passed along: as
+// properties, struct fields, parameters, results and signal arguments.
+import Qt.Qml
+import Qt.Gui
+
+struct Art {
+    image: QImage = QImage()
+    keys: QKeySequence = QKeySequence()
+}
+
+@qml
+object Backend: QObject {
+    prop image: QImage = QImage()
+    prop pixmap: QPixmap = QPixmap()
+    prop icon: QIcon = QIcon()
+    prop keys: QKeySequence = QKeySequence()
+    prop images: [QImage] = []
+    prop chosen: QKeySequence? = null
+    signal drawn(image: QImage, keys: QKeySequence, last: QImage?)
+
+    on drawn(image, keys, last) {
+        print("on drawn {image.width()} {keys.toString()} {last?.width() ?? -1}")
+    }
+
+    @invokable fn draw(width: Int32) -> QImage {
+        var i = QImage(width, 2, QImage.Format_RGB32)
+        i.fill(Qt.GlobalColor.red)
+        i
+    }
+    @invokable fn shortcut() -> QKeySequence { QKeySequence("Ctrl+Q") }
+    @invokable fn icons() -> QIcon { QIcon() }
+    @invokable fn pix(i: QImage) -> QPixmap { QPixmap.fromImage(i) }
+    @invokable fn art() -> Art { Art(image: draw(9), keys: shortcut()) }
+    @invokable fn take(i: QImage, p: QPixmap, c: QIcon, k: QKeySequence) {
+        print("take {i.width()} {p.width()} {c.isNull()} {k.toString()}")
+        drawn(i, k, i)
+        drawn(i, k, null)
+    }
+    @invokable fn takeAll(list: [QImage], a: Art) {
+        print("all {list.size()} {a.image.width()} {a.keys.toString()}")
+    }
+    @invokable fn maybe(i: QImage?) -> QImage? { i }
+    @invokable fn fromCute() {
+        let i = draw(3)
+        take(i, pix(i), icons(), shortcut())
+        takeAll([i, i], art())
+        print("maybe {maybe(i)?.width() ?? -1} {maybe(null)?.width() ?? -1}")
+    }
+    @invokable fn say(line: String) { print(line) }
+}

@@ -1,0 +1,7 @@
+import Qt.Qml
+import Qt.Core
+
+@qml
+object Backend: QObject {
+    prop view: QStringView = QStringView() // error: `Backend.view` has the type `QStringView`, which QML cannot use; use numbers
+}

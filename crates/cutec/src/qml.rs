@@ -9,35 +9,15 @@ use crate::diag::Diagnostic;
 use crate::symbols::*;
 use crate::types::Ty;
 
-/// Value types of Qt that QML knows.
-const QT_VALUES: &[&str] = &[
-    "QByteArray",
-    "QColor",
-    "QDate",
-    "QDateTime",
-    "QEasingCurve",
-    "QFont",
-    "QJsonArray",
-    "QJsonObject",
-    "QJsonValue",
-    "QLocale",
-    "QMatrix4x4",
-    "QModelIndex",
-    "QPersistentModelIndex",
-    "QPoint",
-    "QPointF",
-    "QQuaternion",
-    "QRect",
-    "QRectF",
-    "QRegularExpression",
-    "QSize",
-    "QSizeF",
-    "QTime",
-    "QUrl",
-    "QVariant",
-    "QVector2D",
-    "QVector3D",
-    "QVector4D",
+/// Value types that only refer to text or bytes held elsewhere, which QML
+/// could keep for longer than they live.
+const VIEWS: &[&str] = &[
+    "QAnyStringView",
+    "QByteArrayView",
+    "QLatin1String",
+    "QLatin1StringView",
+    "QStringView",
+    "QUtf8StringView",
 ];
 
 /// Where a type stands in the interface.
@@ -349,7 +329,12 @@ impl Walk<'_> {
             // A data enum is a `std::variant`.
             Ty::Enum(n) => self.sym.enums.get(n).is_some_and(|e| e.is_plain()),
             Ty::Struct(n) => match self.sym.types.get(n) {
-                Some(t) if t.is_extern => QT_VALUES.contains(&t.cpp_name.as_str()),
+                // The bindings only call a type a struct when it can be copied.
+                // QML also has to be able to create one.
+                Some(t) if t.is_extern => {
+                    let creatable = t.inits.iter().any(|i| i.params.iter().all(|p| p.optional));
+                    creatable && !VIEWS.contains(&t.cpp_name.as_str())
+                }
                 Some(_) => {
                     if self.out.structs.insert(n.clone()) {
                         self.structs.push(n.clone());

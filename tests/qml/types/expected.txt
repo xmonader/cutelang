@@ -1,0 +1,23 @@
+take 3 3 true Ctrl+Q
+on drawn 3 Ctrl+Q 3
+qml drawn Ctrl+Q false
+on drawn 3 Ctrl+Q -1
+qml drawn Ctrl+Q true
+all 2 9 Ctrl+Q
+maybe 3 -1
+-- qml
+take 5 5 true Ctrl+Q
+on drawn 5 Ctrl+Q 5
+qml drawn Ctrl+Q false
+on drawn 5 Ctrl+Q -1
+qml drawn Ctrl+Q true
+props Ctrl+Q 2 Ctrl+A
+all 2 9 Ctrl+Q
+all 1 9 Ctrl+Q
+take 5 5 true Ctrl+Q
+on drawn 5 Ctrl+Q 5
+qml drawn Ctrl+Q false
+on drawn 5 Ctrl+Q -1
+qml drawn Ctrl+Q true
+maybe true null
+cute: Backend.takeAll: parameter `list` cannot take this array
