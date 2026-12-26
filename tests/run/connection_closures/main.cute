@@ -1,0 +1,20 @@
+object N: QObject { prop v: Int = 1 }
+
+fn hook(n: N) {
+    let double = |x: Int| x * 2
+    let again = double
+    on n.vChanged { print("handler {double(n.v)} {again(3)}") }
+}
+
+fn main() {
+    let n = N()
+    hook(n)
+    var base = 40
+    let add = |x: Int| x + base
+    let twice = |x: Int| add(add(x))
+    print("local {twice(1)}")
+    for y in [1, 2].map(add) {
+        print("map {y}")
+    }
+    n.v = 2
+}

@@ -1,0 +1,11 @@
+object N: QObject { prop v: Int = 1 }
+fn hook(n: N) {
+    var total = 41
+    let add = |x: Int| x + total
+    on n.vChanged { print("{add(1)}") }   // error: closure `add` refers to the variables around it
+}
+fn main() {
+    let n = N()
+    hook(n)
+    n.v = 2
+}

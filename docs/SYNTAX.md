@@ -224,6 +224,9 @@ methods can still hand it to QML.
 - A connection closure may capture objects only if they are `self`, the
   sender, the context, or `weak`. Plain values are captured by copy. Mutable
   locals cannot be captured.
+- A connection closure may use a local closure only if that closure refers to
+  nothing around it: no locals, parameters, `self` or other local closures that
+  do. Otherwise write its body in the handler or use a function.
 - `obj.sig.connect(closure)` returns a `Connection`; `link.disconnect()` ends
   it and returns whether it was still connected.
 

@@ -107,6 +107,17 @@ impl Ty {
         }
     }
 
+    /// Is or contains a closure.
+    pub fn holds_closure(&self) -> bool {
+        match self {
+            Ty::Fn(..) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => t.holds_closure(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.holds_closure() || v.holds_closure(),
+            Ty::Class(_, args) => args.iter().any(Ty::holds_closure),
+            _ => false,
+        }
+    }
+
     /// Mentions a type parameter.
     pub fn has_param(&self) -> bool {
         match self {

@@ -27,6 +27,9 @@ pub struct Val {
     /// An object known to have `self` as its Qt parent.
     pub child_of_self: bool,
     pub borrow: Borrow,
+    /// A local closure that refers to nothing around it, so it may be copied
+    /// into a connection.
+    captures_nothing: bool,
     /// For an `owned` field, or one unwrapped with `!`.
     field: Option<Rc<Field>>,
     /// The owner that `code` unwraps with `!`; empty when `code` is the owner.
@@ -44,6 +47,7 @@ impl Val {
             lvalue: false,
             child_of_self: false,
             borrow: Borrow::default(),
+            captures_nothing: false,
             field: None,
             root: String::new(),
             base: String::new(),
@@ -115,6 +119,8 @@ struct Var {
     /// The class instances in it came from a function or method, so somebody
     /// else may keep them.
     lent: bool,
+    /// For a closure: it refers to nothing around it.
+    captures_nothing: bool,
     def: Span,
 }
 
@@ -125,6 +131,8 @@ struct Frame {
     allowed: Option<Vec<String>>,
     captures: Vec<(String, String)>,
     uses_this: bool,
+    /// The body names a variable declared outside the closure.
+    uses_outer: bool,
     /// What the returned value depends on.
     returned: Borrow,
 }
@@ -667,6 +675,7 @@ impl<'a> Lowerer<'a> {
                 weak,
                 child_of_self: false,
                 lent: false,
+                captures_nothing: false,
                 def: name.span,
             });
         }
@@ -696,6 +705,7 @@ impl<'a> Lowerer<'a> {
                 weak: false,
                 child_of_self: false,
                 lent: false,
+                captures_nothing: false,
                 def: f.def,
             });
         }
@@ -1107,8 +1117,22 @@ impl<'a> Lowerer<'a> {
         }
         let mut ty = var.ty.clone();
         for d in depth + 1..self.scopes.len() {
-            let Some(frame) = &self.scopes[d].closure else { continue };
+            let Some(frame) = &mut self.scopes[d].closure else {
+                continue;
+            };
+            frame.uses_outer = true;
             let Some(allowed) = &frame.allowed else { continue };
+            // The connection gets a copy of the closure, not of what it refers to.
+            if var.ty.holds_closure() && !var.captures_nothing {
+                self.error(
+                    format!(
+                        "closure `{name}` refers to the variables around it, which may be gone when the \
+                         handler runs; write its body in the handler or use a function"
+                    ),
+                    span,
+                );
+                return Some(Val::error());
+            }
             if var.mutable {
                 self.error(
                     format!("closure captures `{name}`, which is a `var`; copy it into a `let` first"),
@@ -1138,6 +1162,7 @@ impl<'a> Lowerer<'a> {
         }
         let mut val = Val::place(var.cname.clone(), ty);
         val.child_of_self = var.child_of_self;
+        val.captures_nothing = var.captures_nothing;
         if var.weak {
             val.code.push_str(".data()");
             val.lvalue = false;
@@ -1491,6 +1516,9 @@ impl<'a> Lowerer<'a> {
             return false;
         }
         let cname = self.declare(name, ty.clone(), mutable);
+        if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
+            var.captures_nothing = val.captures_nothing;
+        }
         if !matches!(ty, Ty::Owned(_)) && ty.borrows() {
             // A closure or call may use temporaries; its result is checked.
             let limit = if matches!(ty, Ty::Fn(..)) {
@@ -4101,6 +4129,7 @@ impl<'a> Lowerer<'a> {
                 allowed,
                 captures: Vec::new(),
                 uses_this: false,
+                uses_outer: false,
                 returned: Borrow::default(),
             }),
         });
@@ -4159,6 +4188,7 @@ impl<'a> Lowerer<'a> {
             }
             self.closure_effects.extend(fields);
         }
+        let captures_nothing = !connection && frame.as_ref().is_some_and(|f| !f.uses_outer && !f.uses_this);
         let captures = match frame {
             Some(f) if connection => {
                 let mut list: Vec<String> = Vec::new();
@@ -4180,7 +4210,10 @@ impl<'a> Lowerer<'a> {
             params.join(", "),
             lines.join("\n")
         );
-        Val::new(code, Ty::Fn(param_types, Box::new(ret)))
+        Val {
+            captures_nothing,
+            ..Val::new(code, Ty::Fn(param_types, Box::new(ret)))
+        }
     }
 
     // ----- calls -----

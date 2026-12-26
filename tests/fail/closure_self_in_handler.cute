@@ -1,0 +1,13 @@
+object N: QObject {
+    prop v: Int = 1
+    fn hook(other: N) {
+        let get = |x: Int| x + self.v
+        on other.vChanged { print("{get(1)}") }   // error: closure `get` refers to the variables around it
+    }
+}
+fn main() {
+    let a = N()
+    let b = N()
+    a.hook(b)
+    b.v = 2
+}

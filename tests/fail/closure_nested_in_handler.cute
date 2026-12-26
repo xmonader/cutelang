@@ -1,0 +1,12 @@
+object N: QObject { prop v: Int = 1 }
+fn hook(n: N) {
+    let base = 40
+    let inner = |x: Int| x + base
+    let outer = |x: Int| inner(x) + 1
+    on n.vChanged { print("{outer(1)}") }   // error: closure `outer` refers to the variables around it
+}
+fn main() {
+    let n = N()
+    hook(n)
+    n.v = 2
+}
