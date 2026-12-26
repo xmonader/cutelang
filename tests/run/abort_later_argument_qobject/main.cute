@@ -1,0 +1,21 @@
+// A later argument deletes the QObject an earlier one refers to, whatever order
+// the C++ compiler evaluates arguments in.
+object N: QObject { prop v: Int = 1 }
+
+object H: QObject {
+    owned var n: N? = null
+    fn set() { n = N() }
+    fn drop() -> Int {
+        n = null
+        1
+    }
+}
+
+fn show(n: N, k: Int) { print("{n.v} {k}") }
+
+fn main() {
+    let h = H()
+    h.set()
+    print("before")
+    show(h.n!, h.drop())
+}

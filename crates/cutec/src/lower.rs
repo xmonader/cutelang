@@ -2774,8 +2774,10 @@ impl<'a> Lowerer<'a> {
             }
             out.push(val);
         }
-        // An object is checked once all operands had their effect.
-        if pending && (hold || out.iter().any(|v| self.is_guarded(&v.ty))) {
+        // An object is checked, and an owner read, once all operands had their
+        // effect.
+        let refers = |ty: &Ty| self.is_guarded(ty) || matches!(ty, Ty::Owned(_));
+        if pending && (hold || out.iter().any(|v| refers(&v.ty))) {
             for val in &mut out {
                 self.spill(val);
             }
