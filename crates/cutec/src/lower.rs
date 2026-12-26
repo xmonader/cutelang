@@ -216,7 +216,7 @@ pub struct Lowerer<'a> {
     pub uses_async: bool,
     /// Generated code calls the QML part of the runtime.
     pub uses_qml_runtime: bool,
-    /// The methods that have another name for Cute code.
+    /// The methods and signals that have another name for Cute code.
     pub qml: Option<&'a crate::qml::Interface>,
     checked: bool,
     /// The assigned value runs code, so an index in the target is stored first.
@@ -3728,7 +3728,12 @@ impl<'a> Lowerer<'a> {
     pub fn signal_ref(&mut self, owner: &str, name: &str, class: &str) -> String {
         let overloads = self.sym.signals_of(owner, name);
         let is_extern = self.sym.types.get(owner).is_some_and(|t| t.is_extern);
-        let member = format!("&{class}::{}", member_name(name, is_extern));
+        let cpp = if self.is_adapted_signal(owner, name) {
+            crate::qml::signal_name(name)
+        } else {
+            member_name(name, is_extern)
+        };
+        let member = format!("&{class}::{cpp}");
         // Qt's own names are used as they are; only user names are escaped.
         // A method with the signal's name also makes `&C::name` ambiguous.
         if overloads.len() > 1 || self.sym.types.get(owner).is_some_and(|t| t.methods.contains_key(name)) {
@@ -3739,6 +3744,11 @@ impl<'a> Lowerer<'a> {
             return format!("qOverload<{}>({member})", params.join(", "));
         }
         member
+    }
+
+    fn is_adapted_signal(&self, owner: &str, name: &str) -> bool {
+        let key = (owner.to_string(), name.to_string());
+        self.qml.is_some_and(|q| q.signals.contains(&key))
     }
 
     /// Lowers an `on` block to a `connect` call.
@@ -4276,14 +4286,15 @@ impl<'a> Lowerer<'a> {
         }
         let is_extern = self.sym.types.get(&signal.owner).is_some_and(|t| t.is_extern);
         match self.arguments(&signal.params, args, &signal.name, is_extern, at) {
-            Some(vals) => Val::new(
-                format!(
-                    "Q_EMIT {recv}{}({})",
-                    member_name(&signal.name, is_extern),
-                    join_codes(&vals)
-                ),
-                Ty::Unit,
-            ),
+            Some(vals) => {
+                // An adapted signal has a method that emits both of its forms.
+                let (keyword, name) = if self.is_adapted_signal(&signal.owner, &signal.name) {
+                    ("", crate::qml::emit_name(&signal.name))
+                } else {
+                    ("Q_EMIT ", member_name(&signal.name, is_extern))
+                };
+                Val::new(format!("{keyword}{recv}{name}({})", join_codes(&vals)), Ty::Unit)
+            }
             None => Val::error(),
         }
     }

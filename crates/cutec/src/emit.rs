@@ -1572,16 +1572,25 @@ impl<'a> Emitter<'a> {
         }
         let mut signals: Vec<_> = info.signals.values().flatten().cloned().collect();
         signals.sort_by_key(|s| s.def.start);
+        let mut emitters = Vec::new();
         if !signals.is_empty() {
             lines.push("Q_SIGNALS:".into());
             for s in signals {
-                let params: Vec<String> = s
-                    .params
-                    .iter()
-                    .map(|p| format!("{} {}", self.lw.cpp(&p.ty), cpp_name(&p.name)))
-                    .collect();
-                lines.push(format!("void {}({});", cpp_name(&s.name), params.join(", ")));
+                let (typed, facing) = self.signal_params(&s);
+                let cpp = cpp_name(&s.name);
+                if self.adapted_signal(t, &s.name) {
+                    lines.push(format!("void {cpp}({});", facing.join(", ")));
+                    lines.push(format!("void {}({});", qml::signal_name(&s.name), typed.join(", ")));
+                    emitters.push(format!("void {}({});", qml::emit_name(&s.name), typed.join(", ")));
+                    private.push(format!("bool cute_own_{} = false;", s.name));
+                } else {
+                    lines.push(format!("void {cpp}({});", typed.join(", ")));
+                }
             }
+        }
+        if !emitters.is_empty() {
+            lines.push("public:".into());
+            lines.extend(emitters);
         }
         lines.push("private:".into());
         lines.extend(private);
@@ -1596,6 +1605,88 @@ impl<'a> Emitter<'a> {
         lines.push(String::new());
         self.decls.extend(lines);
         self.leave();
+    }
+
+    fn adapted_signal(&self, t: &TypeDecl, signal: &str) -> bool {
+        let key = (t.name.text.clone(), signal.to_string());
+        self.qml.signals.contains(&key)
+    }
+
+    /// The parameters of a signal for Cute code, and as QML reads them.
+    fn signal_params(&mut self, s: &Signal) -> (Vec<String>, Vec<String>) {
+        let mut typed = Vec::new();
+        let mut facing = Vec::new();
+        for p in &s.params {
+            let name = cpp_name(&p.name);
+            let ty = format!("{} {name}", self.lw.cpp(&p.ty));
+            facing.push(match qml::view(&p.ty) {
+                Some(view) => format!("{} {name}", view_type(view)),
+                None => ty.clone(),
+            });
+            typed.push(ty);
+        }
+        (typed, facing)
+    }
+
+    /// The bodies behind the adapted signals of `t`: the connections that pass
+    /// on what QML emits, for the start of the constructor, and the methods
+    /// that Cute code emits with.
+    fn signal_bodies(&mut self, t: &TypeDecl, info: &TypeInfo) -> Vec<String> {
+        let mut signals: Vec<_> = info.signals.values().flatten().cloned().collect();
+        signals.sort_by_key(|s| s.def.start);
+        signals.retain(|s| self.adapted_signal(t, &s.name));
+        let class = cpp_name(&t.name.text);
+        let mut connections = Vec::new();
+        for s in signals {
+            let (typed, facing) = self.signal_params(&s);
+            let (cpp, sig, own) = (
+                cpp_name(&s.name),
+                qml::signal_name(&s.name),
+                format!("cute_own_{}", s.name),
+            );
+            let mut body = vec![
+                // Connected first, so it runs before anything QML connects.
+                format!("if (std::exchange({own}, false)) return;"),
+            ];
+            let mut args = Vec::new();
+            let mut views = Vec::new();
+            for p in &s.params {
+                let name = cpp_name(&p.name);
+                if qml::view(&p.ty).is_some() {
+                    let what = format!("{}.{}: parameter `{}`", t.name.text, s.name, p.name);
+                    body.extend(self.convert(&p.ty, &name, &what, "this", "return;"));
+                    args.push(format!("std::move(cute_in_{name})"));
+                    views.push(self.qml_value(&name));
+                } else {
+                    args.push(name.clone());
+                    views.push(name);
+                }
+            }
+            body.push(format!("Q_EMIT {sig}({});", args.join(", ")));
+            connections.push(format!(
+                "this->cute_links.add(QObject::connect(this, &{class}::{cpp}, this, [this]({}) {{",
+                facing.join(", ")
+            ));
+            connections.extend(body);
+            // Direct, so that the flag is read during the emission it belongs to.
+            connections.push("}, Qt::DirectConnection));".into());
+            let names: Vec<String> = s.params.iter().map(|p| cpp_name(&p.name)).collect();
+            self.define(
+                t,
+                format!("void {class}::{}({}) {{", qml::emit_name(&s.name), typed.join(", ")),
+                vec![
+                    // A Cute handler may delete the object.
+                    format!("const QPointer<{class}> cute_alive(this);"),
+                    format!("Q_EMIT this->{sig}({});", names.join(", ")),
+                    "if (!cute_alive) return;".into(),
+                    format!("{own} = true;"),
+                    // A parameter may have the signal's name.
+                    format!("Q_EMIT this->{cpp}({});", views.join(", ")),
+                    format!("if (cute_alive) {own} = false;"),
+                ],
+            );
+        }
+        connections
     }
 
     fn property_type(&mut self, ty: &Ty) -> String {
@@ -1673,6 +1764,8 @@ impl<'a> Emitter<'a> {
         if let Some(args) = self.base_arguments(t, info, &base_args) {
             base_args = args;
         }
+        // Before anything that can emit.
+        lines.splice(0..0, self.signal_bodies(t, info));
         self.define(
             t,
             format!("{name}::{name}({}) : {base}({base_args}) {{", params.join(", ")),

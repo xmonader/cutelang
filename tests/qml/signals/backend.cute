@@ -1,0 +1,42 @@
+// A signal with nullable or map arguments gives Cute handlers the typed values
+// and QML handlers a value, null or an object, once each per emission.
+import Qt.Qml
+
+@qml
+object Base: QObject {
+    signal found(at: Int?, seen: [String: Int], tag: String)
+    signal done(label: String?)
+}
+
+@qml
+object Backend: Base {
+    prop heard: Int = 0
+    // The argument has the signal's name.
+    signal chosen(chosen: Int?)
+    on chosen(c) { print("chosen {c ?? -1}") }
+
+    on found(at, seen, tag) { print("on: {at ?? -1} {seen.size()} {tag}") }
+    on done { heard += 1 }
+
+    @invokable fn find(n: Int) {
+        if n < 0 {
+            found(null, [:], "none")
+        } else {
+            found(n, ["n": n], "some")
+        }
+        if n < 0 { self.done(null) } else { self.done("d{n}") }
+    }
+    @invokable fn run() {
+        let link = self.found.connect(|at| { print("connect: {at ?? -1}") })
+        find(1)
+        link.disconnect()
+        find(-1)
+    }
+    async fn listen() {
+        let label = await self.done
+        print("await: {label ?? "none"}")
+    }
+    @invokable fn start() { listen() }
+    @invokable fn choose() { chosen(3) }
+    @invokable fn say(text: String) { print(text) }
+}

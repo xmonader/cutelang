@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    signal found(at: [Int?]) // error: leave the nulls out of the list
+}

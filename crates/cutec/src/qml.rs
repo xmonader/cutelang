@@ -51,7 +51,7 @@ enum Place {
     In,
     /// Inside a list, set, map or nullable value.
     Element,
-    /// A nullable value or a map that a QML-facing method converts.
+    /// A nullable value or a map that a QML-facing method or signal converts.
     Converted,
 }
 
@@ -66,6 +66,8 @@ pub struct Interface {
     /// `method_name`, because QML gets a method that converts its values. The
     /// value is there when the declaring type also declares that method.
     pub methods: HashMap<(String, String), Option<Adapter>>,
+    /// Signals that have a second, typed form for Cute code.
+    pub signals: HashSet<(String, String)>,
 }
 
 /// The method QML calls in place of one it cannot.
@@ -78,6 +80,16 @@ pub struct Adapter {
 /// The C++ name of the Cute implementation of an adapted method.
 pub fn method_name(name: &str) -> String {
     format!("cute_do_{name}")
+}
+
+/// The C++ name of the signal that Cute code connects to.
+pub fn signal_name(name: &str) -> String {
+    format!("cute_sig_{name}")
+}
+
+/// The C++ name of the method that emits both forms of a signal.
+pub fn emit_name(name: &str) -> String {
+    format!("cute_emit_{name}")
 }
 
 /// Whether a list or map holds, at any depth, objects that may be null.
@@ -184,7 +196,13 @@ impl Walk<'_> {
         for s in signals {
             for p in &s.params {
                 let what = format!("parameter `{}` of `{name}.{}`", p.name, s.name);
-                self.check(&p.ty, Place::Out, &what, s.def);
+                let place = if view(&p.ty).is_some() {
+                    self.out.signals.insert((name.to_string(), s.name.clone()));
+                    Place::Converted
+                } else {
+                    Place::Out
+                };
+                self.check(&p.ty, place, &what, s.def);
             }
         }
         let mut methods: Vec<_> = info.methods.values().flatten().collect();
