@@ -52,6 +52,7 @@ pub struct Method {
     pub ret: Ty,
     pub ret_ownership: Ownership,
     pub is_async: bool,
+    pub is_invokable: bool,
     pub is_static: bool,
     pub is_const: bool,
     /// Changes something other than its receiver.
@@ -1026,6 +1027,7 @@ impl Symbols {
             ret,
             ret_ownership,
             is_async: f.is_async,
+            is_invokable: has("invokable"),
             is_static: has("static"),
             is_const: has("const"),
             acts: has("acts"),
@@ -1038,6 +1040,14 @@ impl Symbols {
             call: attr_value(&f.attrs, "call", ""),
             def: f.name.span,
         })
+    }
+
+    /// QML can call `class.method`: it, or a method it overrides, is
+    /// `@invokable`.
+    pub fn is_invokable(&self, class: &str, method: &str) -> bool {
+        self.ancestors(class)
+            .iter()
+            .any(|t| t.methods.get(method).into_iter().flatten().any(|m| m.is_invokable))
     }
 
     /// Qt returns an owned object as a plain pointer, and so must an override

@@ -432,6 +432,11 @@ fn is_constant(e: &Expr) -> bool {
     }
 }
 
+/// A C++ narrow string literal.
+fn c_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 struct Signature {
     ret: String,
     params: Vec<String>,
@@ -845,13 +850,17 @@ impl<'a> Emitter<'a> {
             ret.clone()
         };
         self.lw.ctx.releases_ret = releases;
-        let (body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
+        let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.releases_ret = false;
         for ((text, param), by_ref) in plist.iter_mut().zip(&params).zip(by_ref) {
             if by_ref {
                 let ty = self.lw.cpp(&param.ty);
                 *text = text.replacen(&format!("{ty} "), &format!("const {ty} &"), 1);
             }
+        }
+        if self.sym.is_invokable(&t.name.text, &m.name.text) {
+            let checks = self.null_checks(t, m, &params, &plist);
+            body.splice(0..0, checks);
         }
         let mut cpp_ret = self.lw.cpp(&ret);
         if info.is_async {
@@ -864,6 +873,28 @@ impl<'a> Emitter<'a> {
             plist.join(", ")
         );
         self.define(t, head, body);
+    }
+
+    /// QML passes null for any object parameter, whatever Cute declares.
+    fn null_checks(&self, t: &TypeDecl, m: &FnDecl, params: &[ParamInfo], cpp: &[String]) -> Vec<String> {
+        let file = &self.sym.files[m.name.span.file];
+        let source = std::path::Path::new(&file.path)
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let at = format!("{source}:{}", file.line(m.name.span.start));
+        params
+            .iter()
+            .zip(cpp)
+            .filter(|(p, _)| matches!(p.ty, Ty::Object(_)))
+            .filter_map(|(p, text)| {
+                let name = text.rsplit(' ').next()?;
+                let message = format!(
+                    "{}.{}: parameter `{}` cannot be null, but the call passed null ({at})",
+                    t.name.text, m.name.text, p.name
+                );
+                Some(format!("if ({name} == nullptr) cute::fail({});", c_string(&message)))
+            })
+            .collect()
     }
 
     fn define(&mut self, t: &TypeDecl, head: String, body: Vec<String>) {

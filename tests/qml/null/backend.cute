@@ -1,0 +1,21 @@
+// QML can pass null where Cute declares a non-null object.
+import Qt.Qml
+
+@qml
+object Note: QObject {
+    prop title: String = "none"
+}
+
+@qml
+object Backend: QObject {
+    owned var note: Note
+
+    init(@parent parent: QObject? = null) {
+        note = Note()
+    }
+
+    @invokable fn current() -> Note { note }
+    @invokable fn label(n: Note) {
+        print(n.title)
+    }
+}
