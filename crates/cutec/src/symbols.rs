@@ -187,6 +187,8 @@ pub struct Symbols {
     hidden: HashSet<String>,
     /// Classes that own objects, directly or through another class.
     owning: HashSet<String>,
+    /// Classes that are not QObjects but are a base of one (`QLayoutItem`).
+    qobject_bases: HashSet<String>,
     /// Functions of the module, by name, and the fields that calling them may
     /// replace or give away.
     pub replaces: HashMap<String, HashSet<String>>,
@@ -387,6 +389,7 @@ impl Symbols {
         sym.check_hierarchy();
         sym.find_hidden(programs);
         sym.find_owning();
+        sym.find_qobject_bases();
         sym.find_replaced(programs);
         Ok(sym)
     }
@@ -535,6 +538,22 @@ impl Symbols {
             Ty::Map(k, v) | Ty::Result(k, v) => self.owns(k) || self.owns(v),
             _ => false,
         }
+    }
+
+    /// Whether a reference of this type may be to a QObject that the run-time
+    /// check, which looks for a token, cannot see.
+    pub fn hides_qobjects(&self, name: &str) -> bool {
+        self.qobject_bases.contains(name)
+    }
+
+    fn find_qobject_bases(&mut self) {
+        let objects = self.types.keys().filter(|n| self.is_qobject(n));
+        let bases = objects.flat_map(|n| self.ancestors(n));
+        let found: HashSet<String> = bases
+            .filter(|t| !self.is_qobject(&t.name))
+            .map(|t| t.name.clone())
+            .collect();
+        self.qobject_bases = found;
     }
 
     fn find_owning(&mut self) {

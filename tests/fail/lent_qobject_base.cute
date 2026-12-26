@@ -1,0 +1,21 @@
+// A QObject held as a base that is not one has no run-time check, so it may not
+// outlive an instance that a function handed out.
+import Qt.Widgets
+
+class Row {
+    owned let box: QVBoxLayout
+    init() { box = QVBoxLayout() }
+}
+
+fn make() -> Row { Row() }
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let start = QHBoxLayout()
+    var best: QLayoutItem = start
+    if true {
+        let row = make()
+        best = row.box   // error: which is deleted at the end of its scope
+    }
+    print("{best.isEmpty()}")
+}

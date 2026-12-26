@@ -571,7 +571,15 @@ impl<'a> Lowerer<'a> {
 
     /// A reference that notices at run time when its object is gone.
     fn is_guarded(&self, ty: &Ty) -> bool {
-        self.is_weak(ty) || matches!(ty, Ty::Object(_))
+        let object = match ty {
+            Ty::Object(n) => n,
+            Ty::Optional(t) => match &**t {
+                Ty::Object(n) => n,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        !self.sym.hides_qobjects(object)
     }
 
     // ----- scopes -----
@@ -812,7 +820,13 @@ impl<'a> Lowerer<'a> {
     }
 
     fn set_lent(&mut self, name: &str, value: &Expr) {
-        let lent = self.is_handed_out(value);
+        let handed_out = self.is_handed_out(value);
+        let Some(ty) = self.var_mut(name).map(|v| v.ty.clone()) else {
+            return;
+        };
+        // Only instances of a `class` can be kept by somebody else: an `owned`
+        // result belongs to this variable alone.
+        let lent = handed_out && self.sym.owns(&ty);
         if let Some(var) = self.var_mut(name) {
             var.lent = lent;
         }

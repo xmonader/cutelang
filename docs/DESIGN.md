@@ -224,7 +224,9 @@ Known holes, where a deleted object can be used without a message:
 - An object from a factory such as `clone()` has a token, which only Cute's own
   deletion marks dead. Qt deleting it after a transfer is not noticed.
 - A QObject held as a base class that is not a QObject (`QLayoutItem`,
-  `QGraphicsItem`, `QPaintDevice`) is not checked.
+  `QGraphicsItem`, `QPaintDevice`) is not checked. For these types the compiler
+  predicts replaced owners as it does for lists, and a reference of such a type
+  cannot outlive a handed-out instance.
 - Elements of lists and generic classes, as above.
 - A closure that captures a reference and is called after an `await`.
 - A closure, `async fn`, slot, invokable method or override of a Qt method that
