@@ -1,0 +1,36 @@
+// An object that QML gets from an `@invokable` stays where Cute keeps it: the
+// garbage collector must not delete it. An object QML created stays QML's.
+import Qt.Qml
+
+@qml
+object Note: QObject {
+    prop title: String = "none"
+    deinit { print("deinit {title}") }
+}
+
+@qml
+object Backend: QObject {
+    owned var fixed: Note
+    owned var doc: Note? = null
+
+    init(@parent parent: QObject? = null) {
+        fixed = Note()
+        fixed.title = "fixed"
+    }
+
+    @invokable fn open() {
+        let n = Note()
+        n.title = "opened"
+        doc = n
+    }
+    @invokable fn current() -> Note { fixed }
+    @invokable fn document() -> Note? { doc }
+    slot fn viaSlot() -> Note { fixed }
+    @invokable fn same(n: Note) -> Note { n }
+    @invokable fn check() {
+        if let d = doc {
+            print("cute has {fixed.title} and {d.title}")
+        }
+    }
+    @invokable fn say(text: String) { print(text) }
+}

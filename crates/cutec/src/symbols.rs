@@ -53,6 +53,7 @@ pub struct Method {
     pub ret_ownership: Ownership,
     pub is_async: bool,
     pub is_invokable: bool,
+    pub is_slot: bool,
     pub is_static: bool,
     pub is_const: bool,
     /// Changes something other than its receiver.
@@ -170,6 +171,8 @@ impl EnumInfo {
 #[derive(Default)]
 pub struct Symbols {
     pub files: Vec<SourceFile>,
+    /// The program runs QML: a `@qml` object, or an import of a module with it.
+    pub uses_qml: bool,
     pub types: HashMap<String, TypeInfo>,
     pub enums: HashMap<String, EnumInfo>,
     /// `QFlags` type name to enum name.
@@ -1028,6 +1031,7 @@ impl Symbols {
             ret_ownership,
             is_async: f.is_async,
             is_invokable: has("invokable"),
+            is_slot: f.is_slot,
             is_static: has("static"),
             is_const: has("const"),
             acts: has("acts"),
@@ -1042,8 +1046,29 @@ impl Symbols {
         })
     }
 
-    /// QML can call `class.method`: it, or a method it overrides, is
-    /// `@invokable`.
+    pub fn find_qml(&mut self, programs: &[Program]) {
+        self.uses_qml = programs.iter().any(|p| {
+            let imports = p.imports.iter().any(|i| i.text == "Qt.Qml" || i.text == "Qt.Quick");
+            let objects = p
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Type(t) if attr(&t.attrs, "qml").is_some()));
+            imports || objects
+        });
+    }
+
+    /// QML can call `class.method`: it is `@invokable` or a slot.
+    pub fn qml_callable(&self, class: &str, method: &str) -> bool {
+        self.ancestors(class).iter().any(|t| {
+            t.methods
+                .get(method)
+                .into_iter()
+                .flatten()
+                .any(|m| m.is_invokable || m.is_slot)
+        })
+    }
+
+    /// `class.method`, or a method it overrides, is `@invokable`.
     pub fn is_invokable(&self, class: &str, method: &str) -> bool {
         self.ancestors(class)
             .iter()

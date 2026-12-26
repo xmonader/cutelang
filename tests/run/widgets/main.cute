@@ -64,6 +64,9 @@ object Main: QMainWindow {
         row.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
         spin.setRange(1, 5)
     }
+
+    // Without QML this must not need QtQml to compile and link.
+    @invokable fn bar() -> QStatusBar { status }
 }
 
 fn ask(w: Main) -> Bool {
@@ -106,6 +109,8 @@ fn main(args: [String]) {
     print("{w.status.currentMessage()} {w.items.topLevelItemCount} {row.text(0)}")
     print("{w.file.title} {w.file.actions().size()} {w.centralWidget() != null}")
     print("red {render()}")
+
+    print("{w.bar() == w.status}")
 
     let c = Canvas()
     c.resize(20, 20)

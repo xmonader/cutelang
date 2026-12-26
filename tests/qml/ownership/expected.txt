@@ -1,0 +1,8 @@
+none yet: true
+qml reads fixed, fixed, opened
+same: from qml
+deinit from qml
+cute has fixed and opened
+qml reads fixed, fixed, opened
+deinit opened
+deinit fixed

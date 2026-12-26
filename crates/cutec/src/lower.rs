@@ -168,6 +168,8 @@ pub struct Ctx {
     pub ret: Option<Ty>,
     /// The C++ function returns the owned object as a plain pointer.
     pub releases_ret: bool,
+    /// QML can receive the returned object, which C++ keeps owning.
+    pub keeps_ret: bool,
     pub is_async: bool,
     pub in_handler: bool,
     pub in_closure: bool,
@@ -210,6 +212,8 @@ pub struct Lowerer<'a> {
     pub ctx: Ctx,
     pub headers: BTreeSet<String>,
     pub uses_async: bool,
+    /// Generated code calls the QML part of the runtime.
+    pub uses_qml_runtime: bool,
     checked: bool,
     /// The assigned value runs code, so an index in the target is stored first.
     hold_index: bool,
@@ -358,6 +362,7 @@ impl<'a> Lowerer<'a> {
             ctx: Ctx::default(),
             headers: BTreeSet::new(),
             uses_async: false,
+            uses_qml_runtime: false,
             checked,
             hold_index: false,
             scopes: Vec::new(),
@@ -1655,6 +1660,14 @@ impl<'a> Lowerer<'a> {
                     let ty = self.cpp(&ty);
                     self.emit(format!("return {ty}({}).release();", val.code));
                     return true;
+                }
+                if self.ctx.keeps_ret && !self.ctx.in_closure {
+                    if let Some(object) = ty.object().map(str::to_string) {
+                        self.uses_qml_runtime = true;
+                        let class = self.use_type(&object);
+                        self.emit(format!("return cute::keep<{class}>({});", val.code));
+                        return true;
+                    }
                 }
                 // Returning a local moves it already.
                 let moved = val.code.strip_prefix("std::move(").and_then(|c| c.strip_suffix(')'));

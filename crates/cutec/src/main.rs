@@ -94,6 +94,7 @@ pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result
         return Ok((files, checked));
     }
     let mut sym = Symbols::build(files, &programs, bindings)?;
+    sym.find_qml(&programs);
     sym.mark_const_methods(&programs);
     sym.adapt_owned_overrides();
     let checked = emit_module(&sym, &programs, checked);
