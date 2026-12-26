@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
-use crate::lower::{case_name, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
+use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
 use crate::symbols::*;
 use crate::types::Ty;
 
@@ -1053,8 +1053,9 @@ impl<'a> Emitter<'a> {
                 } else {
                     ""
                 };
+                // The parent goes to the base class, and is a plain pointer.
                 let ty = match &p.ty {
-                    t if t.non_null().is_some() => self.lw.cpp(t),
+                    t if p.parent && t.non_null().is_some() => self.lw.cpp(t),
                     t => self.lw.cpp_local(t),
                 };
                 format!("{ty} {}{default}", cpp_name(&p.name))
@@ -1672,13 +1673,13 @@ fn build_child<'t>(
     let var = match &node.name {
         Some(name) => {
             let var = format!("this->{}", cpp_name(&name.text));
-            lw.emit(format!("{var} = new {cpp}({argument});"));
+            lw.emit(format!("{var} = {};", new_object(sym, &class, &cpp, &argument)));
             var
         }
         None => {
             parts.count += 1;
             let var = format!("cute_node{}", parts.count);
-            lw.emit(format!("auto *{var} = new {cpp}({argument});"));
+            lw.emit(format!("auto *{var} = {};", new_object(sym, &class, &cpp, &argument)));
             var
         }
     };

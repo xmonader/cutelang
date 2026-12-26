@@ -1,3 +1,4 @@
+// A closure deletes the object a name refers to.
 import Qt.Widgets
 
 object H: QObject {
@@ -15,6 +16,7 @@ fn main() {
     h.set("a")
     let f = |n: Int| n + h.drop()
     let i = h.item!
-    print("{f(1)}")
-    print(i.text())   // error: which has been replaced or moved
+    print("before")
+    f(1)
+    print(i.text())
 }

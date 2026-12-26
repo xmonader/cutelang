@@ -1,3 +1,4 @@
+// A later argument deletes the object an earlier one refers to.
 import Qt.Widgets
 
 object H: QObject {
@@ -10,14 +11,11 @@ object H: QObject {
     }
 }
 
-class Eater {
-    init(h: H) { h.item = null }
-}
+fn show(i: QListWidgetItem, n: Int) { print("{i.text()} {n}") }
 
 fn main() {
     let h = H()
     h.set("a")
-    let i = h.item!
-    let e = Eater(h)
-    print(i.text())   // error: which has been replaced or moved
+    print("before")
+    show(h.item!, h.drop())
 }

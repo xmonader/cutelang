@@ -1,3 +1,4 @@
+// The result of a call is replaced by a second call.
 import Qt.Widgets
 
 object H: QObject {
@@ -14,6 +15,7 @@ fn main() {
     let h = H()
     h.set("a")
     let i = h.get()
+    print("before")
     h.set("b")
-    print(i.text())   // error: which has been replaced or moved
+    print(i.text())
 }

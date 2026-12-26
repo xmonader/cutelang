@@ -1,3 +1,4 @@
+// A method called on `self` deletes the object a name refers to.
 import Qt.Widgets
 
 object K: QObject {
@@ -6,7 +7,10 @@ object K: QObject {
     fn go() {
         item = QListWidgetItem("a")
         let i = item!
+        print("before")
         clear()
-        print(i.text())   // error: which has been replaced or moved
+        print(i.text())
     }
 }
+
+fn main() { K().go() }

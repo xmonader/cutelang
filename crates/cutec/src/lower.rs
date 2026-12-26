@@ -536,23 +536,23 @@ impl<'a> Lowerer<'a> {
     /// Type of a local or parameter; `--checked` guards borrowed objects.
     pub fn cpp_local(&mut self, ty: &Ty) -> String {
         match ty {
-            Ty::Object(n) if self.sym.is_qobject(n) => format!("cute::Checked<{}>", self.use_type(n)),
+            Ty::Object(n) => format!("cute::Checked<{}>", self.use_type(n)),
             Ty::Optional(t) if self.is_weak(ty) => {
                 let class = t.object().unwrap_or_default().to_string();
-                format!("QPointer<{}>", self.use_type(&class))
+                format!("cute::Weak<{}>", self.use_type(&class))
             }
             _ => self.cpp(ty),
         }
     }
 
-    /// Nullable references to a QObject become null when it is deleted.
+    /// Nullable object references become null when the object is deleted.
     fn is_weak(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Optional(t) if matches!(&**t, Ty::Object(n) if self.sym.is_qobject(n)))
+        matches!(ty, Ty::Optional(t) if matches!(**t, Ty::Object(_)))
     }
 
     /// A reference that notices at run time when its object is gone.
     fn is_guarded(&self, ty: &Ty) -> bool {
-        self.is_weak(ty) || matches!(ty, Ty::Object(n) if self.sym.is_qobject(n))
+        self.is_weak(ty) || matches!(ty, Ty::Object(_))
     }
 
     // ----- scopes -----
@@ -717,8 +717,8 @@ impl<'a> Lowerer<'a> {
             if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
                 var.limit = 0;
                 var.is_param = true;
-                // The base class initialiser uses the parameters of `init`.
-                var.weak &= !in_init;
+                // The base class initialiser takes the parent as it is.
+                var.weak &= !(in_init && info.parent);
             }
         }
     }
@@ -1427,7 +1427,7 @@ impl<'a> Lowerer<'a> {
         }
         self.declared_here();
         let cpp = self.cpp_local(&ty);
-        if cpp.starts_with("QPointer<") {
+        if cpp.starts_with("cute::Weak<") {
             // Direct initialisation: `cute::Checked` converts to a pointer first.
             self.emit(format!("{cpp} {cname}{{{}}};", val.code));
         } else {
@@ -1946,7 +1946,7 @@ impl<'a> Lowerer<'a> {
                         var.part_of = Some(val.code.clone());
                     }
                 }
-                if decl.starts_with("QPointer<") {
+                if decl.starts_with("cute::Weak<") {
                     self.emit(format!("{decl} {cname}{{{code}}};"));
                 } else {
                     self.emit(format!("{decl} {cname} = {code};"));
@@ -2656,7 +2656,7 @@ impl<'a> Lowerer<'a> {
                 self.buf.extend(setup);
             }
             pending |= acts && !self.is_fixed(&val);
-            if self.is_raw(&val) {
+            if self.borrows_raw(&val.ty) {
                 raw.push((val.borrow.clone(), self.replaced.len()));
             }
             out.push(val);
@@ -2671,13 +2671,6 @@ impl<'a> Lowerer<'a> {
             self.still_valid(&borrow, since, at);
         }
         out
-    }
-
-    fn is_raw(&self, val: &Val) -> bool {
-        match &val.ty {
-            Ty::Owned(t) => val.lvalue && !self.is_guarded(t),
-            t => self.borrows_raw(t),
-        }
     }
 
     /// Refers to an object that nothing checks at run time.
@@ -2736,15 +2729,18 @@ impl<'a> Lowerer<'a> {
                 Ty::Struct(n) => paintable(n),
                 _ => false,
             };
+        // An object may be deleted before it is used.
+        let weak = self.is_weak(&val.ty);
         let kind = match &val.ty {
-            // It may be deleted before it is used.
-            Ty::Object(n) if self.sym.is_qobject(n) => format!("cute::Checked<{}> ", self.use_type(n)),
+            ty if self.is_guarded(ty) => format!("{} ", self.cpp_local(ty)),
             _ if by_name => "auto &&".into(),
             _ => "auto ".into(),
         };
         self.emit(format!("{kind}{tmp} = {};", val.code));
         val.code = if matches!(val.ty, Ty::Owned(_) | Ty::Task(_)) && !val.lvalue {
             format!("std::move({tmp})")
+        } else if weak {
+            format!("{tmp}.data()")
         } else {
             tmp
         };
@@ -4481,7 +4477,7 @@ impl<'a> Lowerer<'a> {
             self.hold_args = is_borrowed;
         }
         let since = self.replaced.len();
-        let raw = (is_borrowed && !self.is_guarded(&recv.ty)).then(|| self.borrow.clone());
+        let raw = self.borrows_raw(&recv.ty).then(|| self.borrow.clone());
         let own = self.replaces_of(&recv.ty, &name.text);
         let val = self.method_call(recv, obj, name, args, span);
         self.hold_args = false;
@@ -4946,7 +4942,7 @@ impl<'a> Lowerer<'a> {
             }
             if !gives_away {
                 given.add(&val.borrow);
-                if self.is_raw(&val) {
+                if self.borrows_raw(&val.ty) {
                     given_raw.add(&val.borrow);
                 }
             } else if param.transfer && val.lvalue {
@@ -5230,10 +5226,11 @@ impl<'a> Lowerer<'a> {
             join_codes(&vals)
         };
         let object = Ty::Object(name.to_string());
+        let new = new_object(self.sym, name, &class, &argv);
         let (code, ty) = if has_parent {
-            (format!("new {class}({argv})"), object)
+            (new, object)
         } else {
-            (format!("cute::own(new {class}({argv}))"), Ty::Owned(Box::new(object)))
+            (format!("cute::own({new})"), Ty::Owned(Box::new(object)))
         };
         let mut val = Val::new(code, ty);
         if !props.is_empty() {
@@ -5306,6 +5303,16 @@ fn show_case(name: &str, fields: &[String]) -> String {
         ("some", [only]) => only.clone(),
         (_, []) => name.to_string(),
         _ => format!("{name}({})", fields.join(", ")),
+    }
+}
+
+/// The C++ expression that creates an object. One that is not a QObject is
+/// created so that it records its deletion.
+pub fn new_object(sym: &Symbols, name: &str, class: &str, arguments: &str) -> String {
+    if sym.is_qobject(name) {
+        format!("new {class}({arguments})")
+    } else {
+        format!("static_cast<{class} *>(new cute::tracked_t<{class}>({arguments}))")
     }
 }
 

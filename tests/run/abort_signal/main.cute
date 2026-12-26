@@ -1,0 +1,17 @@
+// A signal handler deletes the object a name refers to.
+import Qt.Widgets
+
+object H: QObject {
+    owned var item: QListWidgetItem? = null
+    signal go()
+    on go() { item = QListWidgetItem("b") }
+    fn run() {
+        item = QListWidgetItem("a")
+        let i = item!
+        print(i.text())
+        go()
+        print(i.text())
+    }
+}
+
+fn main() { H().run() }
