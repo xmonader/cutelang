@@ -107,17 +107,63 @@ the objects QML can reach, and the structs in them, may use:
 
 - `Int` and the other numbers, `Bool`, `String`, Qt enums and enums without
   values;
-- Qt value types such as `QPoint`, `QColor`, `QDate`, `QUrl` and `QVariant`;
+- Qt value types such as `QPoint`, `QColor`, `QDate`, `QUrl`, `QVariant`,
+  `QImage` or `QKeySequence`: every bound `struct` that QML can create. QML can
+  pass along the ones it cannot look into. Views such as `QStringView` are
+  refused, because QML could keep one longer than the text it points at;
 - QObjects, structs, and lists of the above. The public fields of a struct can
   be read from QML;
+- `T?` of a value, which QML sees as the value or `null`, and `[String: V]`,
+  which it sees as an object: as properties, struct fields, parameters and
+  results of methods and slots, and signal arguments;
 - `Set<T>` only as a result or a signal argument: an array that QML passes
-  arrives as an empty set;
-- in a property or struct field only: `T?` of a value, which QML sees as the
-  value or `null`, and `[String: V]`, which it sees as an object.
+  arrives as an empty set.
 
-Anything else is an error, because QML could not read it. A slot's result
+Anything else is an error, because QML could not read it, and the message says
+what to write instead: enums with values, maps with other keys, lists of
+nullable values, `Result`, `owned` and `weak` parameters. A slot's result
 follows the same rules. `@invokable async fn` is an error: QML cannot wait for
 it, so report the outcome with a signal.
+
+A method that replaces a method of Qt keeps Qt's signature, so it cannot take
+or return a nullable value or a map.
+
+### What QML may pass to a method
+
+A value that does not fit its parameter is a JavaScript error that names the
+method and the parameter, and the method does not run:
+
+```
+cute: Backend.count: parameter `words` cannot take this array
+```
+
+This holds for `@invokable` methods and their numbers, `Bool`, `String`, enum,
+struct, list, map and nullable parameters. A list parameter also takes
+a list property of QML, such as `children`. Numbers are not rounded or cut off:
+`1.5` is not an `Int`, and `300` is not an `Int8`. `null` is not `0` or `""`.
+Strings that read as numbers are accepted for numbers, and numbers and URLs for
+`String`. Parameters of QObject and Qt value types are checked by QML itself,
+whose error does not name the method. A `null` object for a parameter that is
+not nullable stops the program.
+
+A slot that is not `@invokable` has checked lists, maps and nullable values.
+Its other parameters keep their C++ types, which C++ signals connect to, so
+QML converts to them as JavaScript does (`"a"` arrives as `0`).
+
+Elements of a list are converted by `QVariant`, not by the QML engine: pass
+`Qt.point(1, 2)` for a `[QPoint]`, not `{ x: 1, y: 2 }`.
+
+### What the generated C++ looks like
+
+For a method that needs converting, the Cute code is the C++ method
+`cute_do_name`, and `name` is a method that takes `QVariant`s, converts them
+and calls it. A signal with a nullable or map argument is two signals:
+`cute_sig_name` with the typed values, which `on`, `.connect` and `await` use,
+and `name` with `QVariant` and `QVariantMap`, which QML handles. Emitting it
+from Cute emits both, Cute handlers first. QML can emit it too: the values are
+converted and passed on to the Cute handlers. When one does not fit, the Cute
+handlers do not run, but QML handlers, which get what was emitted, do. Objects
+that QML cannot reach are not changed.
 
 A `@qml` object can be created from QML when its `init` can be called without
 arguments, and gets the defaults then. Otherwise it is uncreatable there, and
