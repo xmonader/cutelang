@@ -5,9 +5,7 @@ examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
 Four review rounds ran, the last one with QML; fixes have tests in tests/run, tests/qml, tests/fail.
 References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
-In progress: nullable values and maps in QML methods and signals.
-Next milestone, being designed: modules, function values, interfaces, generic functions,
-collections of objects in fields, a test framework.
+Next: milestone 2, proposed in docs/MILESTONE-2.md with designs in docs/design/; waits for approval.
 Open: crash dumps in commit fa5292f hold environment variables; purge them before any push.
 
 ## Map
