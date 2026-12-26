@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    @invokable fn table() -> [String: Int] { ["a": 1] } // error: the result of `Backend.table` has the type `[String: Int]`
+}

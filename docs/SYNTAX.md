@@ -100,6 +100,25 @@ reassignable.
   created without arguments. The parent is passed on by itself. The arguments
   can use the parameters of `init`, not `self`.
 
+### What QML can use
+
+In a program that runs QML, the properties, signals and `@invokable` methods of
+the objects QML can reach, and the structs in them, may use:
+
+- `Int` and the other numbers, `Bool`, `String`, Qt enums and enums without
+  values;
+- Qt value types such as `QPoint`, `QColor`, `QDate`, `QUrl` and `QVariant`;
+- QObjects, structs, and lists of the above. The public fields of a struct can
+  be read from QML;
+- `Set<T>` only as a result or a signal argument: an array that QML passes
+  arrives as an empty set;
+- in a property or struct field only: `T?` of a value, which QML sees as the
+  value or `null`, and `[String: V]`, which it sees as an object.
+
+Anything else is an error, because QML could not read it. A slot's result
+follows the same rules. `@invokable async fn` is an error: QML cannot wait for
+it, so report the outcome with a signal.
+
 ### Async functions
 
 - An `async fn` of an `object`, or one with a borrowed QObject parameter, stops

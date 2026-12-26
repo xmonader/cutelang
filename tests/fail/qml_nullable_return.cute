@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    @invokable fn index() -> Int? { null } // error: the result of `Backend.index` has the type `Int?`
+}

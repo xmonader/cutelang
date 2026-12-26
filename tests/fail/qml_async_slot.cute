@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    slot async fn load() { await sleep(5) } // error: QML cannot wait for an `async fn`
+}

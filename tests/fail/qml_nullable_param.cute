@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    @invokable fn nick(s: String?) { print(s ?? "") } // error: parameter `s` of `Backend.nick` has the type `String?`
+}

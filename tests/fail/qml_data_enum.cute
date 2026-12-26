@@ -1,0 +1,12 @@
+import Qt.Qml
+
+enum Shape { Dot, Circle(r: Float) }
+
+struct Figure {
+    shape: Shape = Shape.Dot // error: `Figure.shape` has the type `Shape`
+}
+
+@qml
+object Backend: QObject {
+    prop figure: Figure = Figure()
+}

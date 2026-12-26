@@ -1,0 +1,9 @@
+import Qt.Qml
+
+@qml
+object Item: QObject {}
+
+@qml
+object Backend: QObject {
+    @invokable fn give(i: owned Item) {} // error: parameter `i` of `Backend.give` has the type `owned Item`
+}

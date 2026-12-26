@@ -65,6 +65,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     }
     let includes = header_order(sym, programs, &mut out.errors);
     let interface = qml::interface(sym, programs);
+    out.errors.extend(interface.errors.iter().cloned());
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: Lowerer::new(sym, checked),
@@ -668,7 +669,9 @@ impl<'a> Emitter<'a> {
         let fields: Vec<(String, Ty)> = info.fields.iter().map(|f| (f.getter.clone(), f.ty.clone())).collect();
         let mut methods: Vec<String> = t.methods.iter().map(|m| self.prototype(t, m)).collect();
         let head = if self.qml.structs.contains(&t.name.text) {
-            self.gadget(&fields, &mut methods)
+            let public = info.fields.iter().filter(|f| !f.is_private);
+            let public: Vec<(String, Ty)> = public.map(|f| (f.getter.clone(), f.ty.clone())).collect();
+            self.gadget(&public, &mut methods)
         } else {
             Vec::new()
         };

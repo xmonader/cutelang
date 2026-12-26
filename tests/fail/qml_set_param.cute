@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    @invokable fn keep(tags: Set<String>) { print("{tags.size()}") } // error: parameter `tags` of `Backend.keep` has the type `Set<String>`
+}

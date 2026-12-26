@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    prop names: [Int: String] = [:] // error: `Backend.names` has the type `[Int: String]`
+}

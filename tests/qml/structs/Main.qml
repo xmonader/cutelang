@@ -16,6 +16,7 @@ Window {
             const s = b.shape()
             b.say("shape " + s.label.text + " " + s.points[0].x + " " + s.color + " " + s.corner.y)
             b.say("optional " + s.note + " " + s.area + " map " + s.tags["a"])
+            b.count(s.color, s.points, [3, 4])
             b.move(s.points[0])
             b.say("origin " + b.origin.x)
             Qt.quit()

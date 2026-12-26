@@ -1,0 +1,10 @@
+import Qt.Qml
+
+struct Entry {
+    delete: Bool = false // error: `Entry.delete` cannot be read from QML
+}
+
+@qml
+object Backend: QObject {
+    prop entry: Entry = Entry()
+}

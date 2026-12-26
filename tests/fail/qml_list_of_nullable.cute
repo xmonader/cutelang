@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    prop slots_: [Int?] = [] // error: `Backend.slots_` has the type `[Int?]`
+}

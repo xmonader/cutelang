@@ -1,5 +1,6 @@
 origin 1,2 all 7
 shape origin 5 1 4
 optional n null map 1
+got true 1 2 true
 moved 5,2
 origin 5

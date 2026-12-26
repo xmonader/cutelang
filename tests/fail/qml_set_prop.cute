@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    prop tags: Set<String> = [] // error: `Backend.tags` has the type `Set<String>`
+}

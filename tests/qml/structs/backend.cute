@@ -14,5 +14,8 @@ object Backend: QObject {
         origin = p
         moved(p)
     }
+    @invokable fn count(c: Color, ps: [Point], seen: [Int]) {
+        print("got {c == Color.Green} {ps.size()} {ps[0].y} {seen.contains(3)}")
+    }
     @invokable fn say(text: String) { print(text) }
 }
