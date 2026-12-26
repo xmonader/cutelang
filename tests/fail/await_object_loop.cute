@@ -1,0 +1,13 @@
+import Qt.Widgets
+
+async fn show(items: QListWidget) {
+    for i in [items.item(0)!] {   // error: `await` in a loop over objects
+        print(i.text())
+        await sleep(20)
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    show(QListWidget())
+}

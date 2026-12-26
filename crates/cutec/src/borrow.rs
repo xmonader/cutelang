@@ -75,6 +75,8 @@ pub struct State {
     pub unset: bool,
     /// The owner it referred to has been replaced or given away.
     pub stale: Option<String>,
+    /// An `await` happened since it got an object that nothing is sure to check.
+    pub awaited: bool,
     /// An owned object that a new parent keeps alive; `borrow` names it.
     pub kept: bool,
     pub borrow: Borrow,
@@ -87,6 +89,7 @@ impl State {
         self.moved |= other.moved;
         self.kept &= other.kept;
         self.unset |= other.unset;
+        self.awaited |= other.awaited;
         if self.stale.is_none() {
             self.stale.clone_from(&other.stale);
         }

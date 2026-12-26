@@ -1,0 +1,15 @@
+import Qt.Widgets
+
+async fn later() -> String {
+    await sleep(20)
+    "x"
+}
+
+async fn show(w: QListWidget) {
+    w.item(0)!.setText(await later())   // error: still used after `await`
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    show(QListWidget())
+}

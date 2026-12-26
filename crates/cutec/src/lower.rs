@@ -216,6 +216,8 @@ pub struct Lowerer<'a> {
     scopes: Vec<Scope>,
     slots: Vec<Slot>,
     counter: usize,
+    /// How many `await`s have been lowered.
+    awaits: usize,
     /// Calls lowered so far that may change something or be observed.
     effects: usize,
     /// What the expression being lowered depends on so far.
@@ -363,6 +365,7 @@ impl<'a> Lowerer<'a> {
             scopes: Vec::new(),
             slots: Vec::new(),
             counter: 0,
+            awaits: 0,
             effects: 0,
             borrow: Borrow::default(),
             given: Borrow::default(),
@@ -1010,6 +1013,14 @@ impl<'a> Lowerer<'a> {
         self.refs.push((span, var.def));
         if var.state.moved {
             self.error(format!("`{name}` was moved and can no longer be used"), span);
+        } else if var.state.awaited {
+            self.error(
+                format!(
+                    "`{name}` was taken before an `await`, where its object may have been deleted; \
+                     it is not a QObject, so get it again after the `await`"
+                ),
+                span,
+            );
         } else if let Some(owner) = &var.state.stale {
             self.error(
                 format!("`{name}` refers to an object of `{owner}`, which has been replaced or moved"),
@@ -1495,7 +1506,15 @@ impl<'a> Lowerer<'a> {
         self.declared_from(&source.borrow);
         let place = self.source_of(iter, &ty);
         self.set_source(&var.text, place);
+        let awaits = self.awaits;
         let (lines, _) = self.loop_body(body);
+        // Each round takes the next object from a list made before the loop.
+        if awaits != self.awaits && self.unwaitable(&ty) {
+            self.error(
+                "`await` in a loop over objects that are not QObjects: they may be deleted while it waits",
+                iter.span,
+            );
+        }
         let used = self.scopes.last().is_some_and(|s| s.vars[0].used);
         self.scopes.pop();
         let unused = if used { "" } else { "[[maybe_unused]] " };
@@ -2644,6 +2663,8 @@ impl<'a> Lowerer<'a> {
         let mut pending = false;
         let hold = std::mem::take(&mut self.hold_args);
         let mut raw = Vec::new();
+        // When each operand that an `await` would leave unchecked was lowered.
+        let mut unwaitable = Vec::new();
         for (i, item) in items.iter().enumerate() {
             let effects = self.effects;
             let (setup, val) = self.capture(|s| lower(s, i, item));
@@ -2656,6 +2677,9 @@ impl<'a> Lowerer<'a> {
                 self.buf.extend(setup);
             }
             pending |= acts && !self.is_fixed(&val);
+            if self.unwaitable(&val.ty) {
+                unwaitable.push(self.awaits);
+            }
             if self.borrows_raw(&val.ty) {
                 raw.push((val.borrow.clone(), self.replaced.len()));
             }
@@ -2670,6 +2694,9 @@ impl<'a> Lowerer<'a> {
         for (borrow, since) in raw {
             self.still_valid(&borrow, since, at);
         }
+        if unwaitable.iter().any(|since| *since != self.awaits) {
+            self.held_over_await(at);
+        }
         out
     }
 
@@ -2679,6 +2706,38 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Reports an operand whose owner a later operand may have replaced.
+    /// Refers to an object that may be unchecked across an `await`: one that
+    /// is not a QObject, which the run-time checks miss if Qt created it.
+    fn unwaitable(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Object(n) => !self.sym.is_qobject(n),
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.unwaitable(t),
+            Ty::Map(k, v) | Ty::Result(k, v) => self.unwaitable(k) || self.unwaitable(v),
+            Ty::Class(_, args) => args.iter().any(|t| self.unwaitable(t)),
+            _ => false,
+        }
+    }
+
+    /// Qt may delete objects while the function waits.
+    fn after_await(&mut self) {
+        self.awaits += 1;
+        for depth in 0..self.scopes.len() {
+            for index in 0..self.scopes[depth].vars.len() {
+                if self.unwaitable(&self.scopes[depth].vars[index].ty) {
+                    self.scopes[depth].vars[index].state.awaited = true;
+                }
+            }
+        }
+    }
+
+    fn held_over_await(&mut self, at: Span) {
+        self.error(
+            "an object that is not a QObject is still used after `await` here, where it may be deleted; \
+             store what `await` returns in a `let` first",
+            at,
+        );
+    }
+
     fn still_valid(&mut self, borrow: &Borrow, since: usize, at: Span) {
         let gone = self.replaced[since..].iter().find_map(|code| {
             let owner = borrow.owners.iter().find(|o| !o.code.is_empty() && o.code == *code)?;
@@ -3629,11 +3688,13 @@ impl<'a> Lowerer<'a> {
         if ty == Ty::Unit {
             self.emit(format!("co_await {code};"));
             self.check_guard();
+            self.after_await();
             return Val::new("", Ty::Unit);
         }
         let tmp = self.fresh();
         self.emit(format!("auto {tmp} = co_await {code};"));
         self.check_guard();
+        self.after_await();
         if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
             Val::new(format!("std::move({tmp})"), ty)
         } else {
@@ -4479,8 +4540,13 @@ impl<'a> Lowerer<'a> {
         let since = self.replaced.len();
         let raw = self.borrows_raw(&recv.ty).then(|| self.borrow.clone());
         let own = self.replaces_of(&recv.ty, &name.text);
+        let awaits = self.awaits;
+        let unwaitable = self.unwaitable(&recv.ty);
         let val = self.method_call(recv, obj, name, args, span);
         self.hold_args = false;
+        if unwaitable && awaits != self.awaits {
+            self.held_over_await(obj.span);
+        }
         if let Some(borrow) = raw.filter(|_| !own) {
             self.still_valid(&borrow, since, obj.span);
         }

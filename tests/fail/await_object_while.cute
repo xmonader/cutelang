@@ -1,0 +1,14 @@
+import Qt.Widgets
+
+async fn show(w: QListWidget) {
+    let i = w.item(0)!
+    while w.isVisible() {
+        print(i.text())   // error: taken before an `await`
+        await sleep(20)
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    show(QListWidget())
+}
