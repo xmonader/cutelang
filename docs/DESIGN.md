@@ -155,7 +155,7 @@ Reference kinds for QObject types:
 | `owned Foo` | sole owner, deletes on scope exit | `cute::Owned<Foo>` | locals, fields, returns |
 | `child Foo` | field whose object has `self` as its Qt parent (from `tree ... as name` or `child` declarations) | `cute::Child<Foo>`: aborts with a message when the object is gone | fields only |
 | `weak Foo?` | does not keep it alive, reads as null after deletion | `QPointer<Foo>` | locals, fields |
-| `Foo` | borrowed for the current call | `Foo*` | locals, parameters |
+| `Foo` | borrowed for the current call | `cute::Checked<Foo>` | locals, parameters |
 
 Rules the checker enforces:
 
@@ -179,8 +179,9 @@ Rules the checker enforces:
    When the owner is moved or gets a new object, the references to the old one
    can no longer be used. A function call is assumed to return something that
    depends on every object passed to it. An object owned by a `class` instance
-   depends on the variable that holds the instance. Calling a function of the
-   module that may replace an `owned` field ends the references to that field.
+   depends on the variable that holds the instance (see below for instances a
+   function handed out). Calling a function of the module that may replace an
+   `owned` field ends the references that lists and generic classes hold to it.
    Only an `owned var` field with a nullable type can be moved out of; it is
    null afterwards.
 6. Borrowed references cannot be stored in fields. A connection closure may
@@ -191,15 +192,46 @@ Rules the checker enforces:
    Generic non-QObject classes are fine and lower to templates.
 
 The compiler reports a replaced or moved owner when the same function does it.
-A call can also delete or replace an object. References to a QObject are
-therefore checked at run time: a local or parameter is a `cute::Checked<T>`, and
-using it after the object is gone stops the program with a message. A nullable
-one is a `QPointer` and reads as null. Other objects, such as
-`QListWidgetItem`, cannot be checked at run time, so for them the compiler
-rejects any use after a call that may replace the owner.
+A call, a signal, Qt itself or a `deinit` can also delete or replace an object.
+References are therefore checked at run time: a local or parameter is a
+`cute::Checked<T>`, and using it after the object is gone stops the program with
+a message. A nullable one is a `cute::Weak<T>` and reads as null. Functions of
+the module return these too, so an object that is deleted with a local of the
+function is noticed by the caller. For a QObject the check is a `QPointer`.
 
-Known hole: lists and generic classes hold plain pointers, and an object that a
-signal handler deletes while one of its own methods runs is not noticed.
+Other objects, such as `QListWidgetItem`, carry a liveness token. Cute creates
+them as `cute::Tracked<T>`, a subclass whose destructor marks the token dead,
+also when Qt is what deletes the object; `cute::Owned<T>` marks it before it
+deletes. A registry finds the token from a plain pointer. Qt may delete objects
+while a coroutine waits, and the next paragraph lists the ones without a token,
+so a reference to an object that is not a QObject cannot be used after `await`.
+
+A reference into an object of a `class` instance that a function or method
+handed out may be returned or stored in an outer scope. It is checked at run
+time: whether somebody else keeps the instance is not known to the compiler.
+This does not apply in closures, `async fn`, slots, invokable methods and
+overrides of Qt methods, which return plain pointers.
+
+Lists, sets, maps and generic classes hold plain pointers. For them the compiler
+also predicts, from the names of the functions called, which calls may replace
+an owner.
+
+Known holes, where a deleted object can be used without a message:
+
+- An object that is not a QObject and that Qt created has no token. After
+  `list.addItem("a")`, the reference `list.item(0)` is not checked. Items made
+  with `QListWidgetItem("a")` and then added are.
+- An object from a factory such as `clone()` has a token, which only Cute's own
+  deletion marks dead. Qt deleting it after a transfer is not noticed.
+- A QObject held as a base class that is not a QObject (`QLayoutItem`,
+  `QGraphicsItem`, `QPaintDevice`) is not checked. For these types the compiler
+  predicts replaced owners as it does for lists, and a reference of such a type
+  cannot outlive a handed-out instance.
+- Elements of lists and generic classes, as above.
+- A closure that captures a reference and is called after an `await`.
+- A closure, `async fn`, slot, invokable method or override of a Qt method that
+  returns an object which a `deinit` deletes as it returns.
+- An object that a signal handler deletes while one of its own methods runs.
 
 ### Objects that QML sees
 

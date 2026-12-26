@@ -1,0 +1,20 @@
+// The function that handed out the instance did not keep it.
+object Node: QObject { prop v: Int = 1 }
+
+class Track {
+    owned let node: Node
+    init() { node = Node() }
+}
+
+fn make() -> Track { Track() }
+
+fn node() -> Node {
+    let t = make()
+    print("{t.node.v}")
+    t.node
+}
+
+fn main() {
+    let n = node()
+    print("{n.v}")
+}

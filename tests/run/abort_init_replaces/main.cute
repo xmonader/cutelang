@@ -1,3 +1,4 @@
+// An `init` deletes the object a name refers to.
 import Qt.Widgets
 
 object H: QObject {
@@ -10,13 +11,15 @@ object H: QObject {
     }
 }
 
-fn show(i: QListWidgetItem, h: H) {
-    h.drop()
-    print(i.text())
+class Eater {
+    init(h: H) { h.item = null }
 }
 
 fn main() {
     let h = H()
     h.set("a")
-    show(h.item!, h)   // error: `show` may replace `item`
+    let i = h.item!
+    print("before")
+    let e = Eater(h)
+    print(i.text())
 }

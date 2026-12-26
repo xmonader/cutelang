@@ -1,0 +1,28 @@
+// A `deinit` deletes the object a name refers to.
+import Qt.Widgets
+
+class Row {
+    owned let item: QListWidgetItem
+    init(s: String) { item = QListWidgetItem(s) }
+}
+
+class Table {
+    var rows: [Row] = []
+}
+
+class Guard {
+    var t: Table
+    init(t: Table) { self.t = t }
+    deinit { t.rows = [] }
+}
+
+fn use(t: Table) { let g = Guard(t) }
+
+fn main() {
+    let t = Table()
+    t.rows.append(Row("a"))
+    let i = t.rows[0].item
+    print(i.text())
+    use(t)
+    print(i.text())
+}

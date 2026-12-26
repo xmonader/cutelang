@@ -1,0 +1,53 @@
+// Calls that only share a name with one that replaces an object, and local
+// variables named like a field, do not end references.
+import Qt.Widgets
+
+object Doc: QObject {
+    owned var item: QListWidgetItem? = null
+    owned var current: QListWidgetItem? = null
+    fn setText(s: String) { item = QListWidgetItem(s) }
+    fn reset() { current = null }
+    fn start() { current = QListWidgetItem("s") }
+    fn show() {
+        let other = QListWidgetItem("o")
+        reset()
+        print(other.text())
+        start()
+        let c = current!
+        print(describe(3))
+        print(c.text())
+    }
+}
+
+class Box {
+    var n: Int = 0
+    fn setText(t: String) { n = n + t.size() }
+}
+
+fn describe(n: Int) -> String {
+    var current = n
+    current += 1
+    "{current}"
+}
+
+fn count(xs: [Int]) -> Int {
+    var item = 0
+    for x in xs { item = item + x }
+    item
+}
+
+fn refresh(l: QLabel) { l.setText("r") }
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let d = Doc()
+    d.setText("a")
+    let i = d.item!
+    print("{count([1, 2])}")
+    let l = QLabel()
+    refresh(l)
+    let b = Box()
+    b.setText("q")
+    print(i.text())
+    d.show()
+}

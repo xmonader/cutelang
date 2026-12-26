@@ -54,6 +54,10 @@ pub struct Method {
     pub is_async: bool,
     pub is_invokable: bool,
     pub is_slot: bool,
+    /// The C++ function returns an object as a plain pointer. Otherwise it
+    /// returns a checked one, which also notices an object that a local of the
+    /// function takes with it.
+    pub raw_return: bool,
     pub is_static: bool,
     pub is_const: bool,
     /// Changes something other than its receiver.
@@ -187,6 +191,8 @@ pub struct Symbols {
     hidden: HashSet<String>,
     /// Classes that own objects, directly or through another class.
     owning: HashSet<String>,
+    /// Classes that are not QObjects but are a base of one (`QLayoutItem`).
+    qobject_bases: HashSet<String>,
     /// Functions of the module, by name, and the fields that calling them may
     /// replace or give away.
     pub replaces: HashMap<String, HashSet<String>>,
@@ -387,6 +393,7 @@ impl Symbols {
         sym.check_hierarchy();
         sym.find_hidden(programs);
         sym.find_owning();
+        sym.find_qobject_bases();
         sym.find_replaced(programs);
         Ok(sym)
     }
@@ -537,6 +544,22 @@ impl Symbols {
         }
     }
 
+    /// Whether a reference of this type may be to a QObject that the run-time
+    /// check, which looks for a token, cannot see.
+    pub fn hides_qobjects(&self, name: &str) -> bool {
+        self.qobject_bases.contains(name)
+    }
+
+    fn find_qobject_bases(&mut self) {
+        let objects = self.types.keys().filter(|n| self.is_qobject(n));
+        let bases = objects.flat_map(|n| self.ancestors(n));
+        let found: HashSet<String> = bases
+            .filter(|t| !self.is_qobject(&t.name))
+            .map(|t| t.name.clone())
+            .collect();
+        self.qobject_bases = found;
+    }
+
     fn find_owning(&mut self) {
         loop {
             let before = self.owning.len();
@@ -567,6 +590,13 @@ impl Symbols {
 
     /// Fields that `walk` may replace, and the functions it calls.
     fn replacements(&self, gives: bool, walk: &Walk) -> (HashSet<String>, Vec<String>) {
+        fn root_of(e: &Expr) -> Option<&str> {
+            match &e.kind {
+                ExprKind::Ident(n, _) => Some(n),
+                ExprKind::Index(e, _) | ExprKind::Force(e) => root_of(e),
+                _ => None,
+            }
+        }
         fn name_of(e: &Expr) -> Option<&str> {
             match &e.kind {
                 ExprKind::Ident(n, _) => Some(n),
@@ -578,20 +608,35 @@ impl Symbols {
         let mut names = HashSet::new();
         let mut emptied = HashSet::new();
         let mut calls = Vec::new();
+        // Variables of the body, block by block: changing one of them changes no
+        // field, whatever it is called.
+        let mut locals: Vec<String> = Vec::new();
+        let mut blocks: Vec<usize> = Vec::new();
         walk(&mut |node| match node {
-            Node::Assign(target) => names.extend(name_of(target).map(str::to_string)),
+            Node::Open => blocks.push(locals.len()),
+            Node::Close => locals.truncate(blocks.pop().unwrap_or_default()),
+            Node::Declare(name) => locals.push(name.to_string()),
+            Node::Assign(target) => {
+                if !root_of(target).is_some_and(|n| locals.iter().any(|l| l == n)) {
+                    names.extend(name_of(target).map(str::to_string));
+                }
+            }
             Node::Expr(e) => {
+                let field_of = |e: &Expr| {
+                    let local = root_of(e).is_some_and(|n| locals.iter().any(|l| l == n));
+                    name_of(e).filter(|_| !local).map(str::to_string)
+                };
                 if gives {
-                    names.extend(name_of(e).map(str::to_string));
+                    names.extend(field_of(e));
                 }
                 let ExprKind::Call(callee, args) = &e.kind else { return };
                 let Some(name) = name_of(callee) else { return };
                 calls.push(name.to_string());
                 if let ExprKind::Member { obj, .. } = &callee.kind {
-                    emptied.extend(name_of(obj).map(|n| (n.to_string(), name.to_string())));
+                    emptied.extend(field_of(obj).map(|n| (n, name.to_string())));
                 }
                 if self.takers.contains(name) {
-                    names.extend(args.iter().filter_map(|a| name_of(&a.value)).map(str::to_string));
+                    names.extend(args.iter().filter_map(|a| field_of(&a.value)));
                 }
             }
         });
@@ -1032,6 +1077,8 @@ impl Symbols {
             is_async: f.is_async,
             is_invokable: has("invokable"),
             is_slot: f.is_slot,
+            // Qt, moc and coroutines need the plain pointer.
+            raw_return: is_extern || f.is_async || f.is_slot || has("invokable"),
             is_static: has("static"),
             is_const: has("const"),
             acts: has("acts"),
@@ -1073,6 +1120,42 @@ impl Symbols {
         self.ancestors(class)
             .iter()
             .any(|t| t.methods.get(method).into_iter().flatten().any(|m| m.is_invokable))
+    }
+
+    /// A method returns what the methods it overrides, and those that override
+    /// it, return.
+    pub fn adapt_raw_returns(&mut self) {
+        loop {
+            let mut found = HashSet::new();
+            for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+                for m in t.methods.values().flatten() {
+                    for base in self.ancestors(name).iter().skip(1) {
+                        for b in base.methods.get(&m.name).into_iter().flatten() {
+                            if base.is_extern && !b.is_virtual {
+                                continue;
+                            }
+                            if b.raw_return && !m.raw_return {
+                                found.insert((name.clone(), m.name.clone()));
+                            }
+                            if m.raw_return && !b.raw_return {
+                                found.insert((base.name.clone(), b.name.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            if found.is_empty() {
+                return;
+            }
+            for (owner, method) in found {
+                let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
+                    continue;
+                };
+                for m in own {
+                    Rc::make_mut(m).raw_return = true;
+                }
+            }
+        }
     }
 
     /// Qt returns an owned object as a plain pointer, and so must an override

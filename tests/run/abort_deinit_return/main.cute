@@ -1,0 +1,19 @@
+// The `deinit` of a local deletes the object that the function returns.
+object N: QObject { prop v: Int = 1 }
+class Row { owned let n: N
+    init() { n = N() } }
+class Table { var rows: [Row] = [] }
+class Guard { var t: Table
+    init(t: Table) { self.t = t }
+    deinit { t.rows = [] } }
+fn first(t: Table) -> N {
+    let g = Guard(t)
+    t.rows[0].n
+}
+fn main(args: [String]) {
+    let t = Table()
+    t.rows.append(Row())
+    print("{t.rows[0].n.v}")
+    let n = first(t)
+    print("{n.v}")
+}

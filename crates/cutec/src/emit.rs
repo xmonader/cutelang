@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
-use crate::lower::{case_name, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
+use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
 use crate::qml::{self, Interface, View};
 use crate::symbols::*;
 use crate::types::Ty;
@@ -731,7 +731,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn signature(&mut self, info: &Method) -> Signature {
-        let ret = self.lw.cpp(&info.ret);
+        let ret = self.lw.cpp_return(&info.ret, info.raw_return);
         Signature {
             ret: if info.is_async {
                 format!("QCoro::Task<{ret}>")
@@ -763,7 +763,7 @@ impl<'a> Emitter<'a> {
         }
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
-                let ret = self.lw.cpp(&base.ret);
+                let ret = self.lw.cpp_return(&base.ret, info.raw_return);
                 let suffix = if base.is_const { " const" } else { "" };
                 return format!(
                     "{ret} {}({}){suffix} override;",
@@ -913,8 +913,10 @@ impl<'a> Emitter<'a> {
         let qml = self.sym.uses_qml && self.sym.qml_callable(&t.name.text, &m.name.text);
         self.lw.ctx.gives_ret = releases && qml;
         self.lw.ctx.keeps_ret = !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_));
+        self.lw.ctx.checked_ret = !info.raw_return;
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.releases_ret = false;
+        self.lw.ctx.checked_ret = false;
         self.lw.ctx.keeps_ret = false;
         self.lw.ctx.gives_ret = false;
         for ((text, param), by_ref) in plist.iter_mut().zip(&params).zip(by_ref) {
@@ -927,7 +929,7 @@ impl<'a> Emitter<'a> {
             let checks = self.null_checks(t, m, &params, &plist);
             body.splice(0..0, checks);
         }
-        let mut cpp_ret = self.lw.cpp(&ret);
+        let mut cpp_ret = self.lw.cpp_return(&ret, info.raw_return);
         if info.is_async {
             cpp_ret = format!("QCoro::Task<{cpp_ret}>");
         }
@@ -1075,7 +1077,9 @@ impl<'a> Emitter<'a> {
             self.lw.error(format!("`{}` needs a body", f.name.text), f.name.span);
             return;
         };
+        self.lw.ctx.checked_ret = !info.raw_return;
         let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
+        self.lw.ctx.checked_ret = false;
         let sig = self.signature(&info);
         self.defs.push(format!(
             "{} {FUNCTIONS}::{}({}) {{",
@@ -1153,8 +1157,9 @@ impl<'a> Emitter<'a> {
                 } else {
                     ""
                 };
+                // The parent goes to the base class, and is a plain pointer.
                 let ty = match &p.ty {
-                    t if t.non_null().is_some() => self.lw.cpp(t),
+                    t if p.parent && t.non_null().is_some() => self.lw.cpp(t),
                     t => self.lw.cpp_local(t),
                 };
                 format!("{ty} {}{default}", cpp_name(&p.name))
@@ -1854,13 +1859,13 @@ fn build_child<'t>(
     let var = match &node.name {
         Some(name) => {
             let var = format!("this->{}", cpp_name(&name.text));
-            lw.emit(format!("{var} = new {cpp}({argument});"));
+            lw.emit(format!("{var} = {};", new_object(sym, &class, &cpp, &argument)));
             var
         }
         None => {
             parts.count += 1;
             let var = format!("cute_node{}", parts.count);
-            lw.emit(format!("auto *{var} = new {cpp}({argument});"));
+            lw.emit(format!("auto *{var} = {};", new_object(sym, &class, &cpp, &argument)));
             var
         }
     };

@@ -1,0 +1,16 @@
+// A method of a generic class returns what its type argument is, a concrete
+// object type is returned checked.
+object N: QObject { prop v: Int = 1 }
+class Box<T> {
+    var items: [T] = []
+    fn first() -> T { items[0] }
+    fn last() -> T? { items.last() }
+    fn same(n: N) -> N { n }
+}
+fn main() {
+    let n = N()
+    let b = Box<N>()
+    b.items.append(n)
+    let x = b.first()
+    print("{x.v} {b.last()!.v} {b.same(x).v}")
+}

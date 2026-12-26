@@ -1,3 +1,4 @@
+// A function replaces the object its parameter refers to.
 import Qt.Widgets
 
 object H: QObject {
@@ -10,10 +11,14 @@ object H: QObject {
     }
 }
 
-fn show(i: QListWidgetItem, n: Int) { print("{i.text()} {n}") }
+fn show(i: QListWidgetItem, h: H) {
+    print("before")
+    h.drop()
+    print(i.text())
+}
 
 fn main() {
     let h = H()
     h.set("a")
-    show(h.item!, h.drop())   // error: a later argument may replace `item`
+    show(h.item!, h)
 }

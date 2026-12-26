@@ -1,0 +1,13 @@
+object N: QObject { prop v: Int = 1 }
+
+fn make() -> owned N { N() }
+
+fn main() {
+    let start = N()
+    var best: N = start
+    if true {
+        let n = make()
+        best = n   // error: which is deleted at the end of its scope
+    }
+    print("{best.v}")
+}

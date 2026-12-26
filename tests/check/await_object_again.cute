@@ -1,0 +1,17 @@
+import Qt.Widgets
+
+async fn show(w: QListWidget) {
+    var i = w.item(0)!
+    print(i.text())
+    await sleep(20)
+    i = w.item(0)!
+    print(i.text())
+    await sleep(20)
+    let j = w.item(0)!
+    print(j.text())
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    show(QListWidget())
+}

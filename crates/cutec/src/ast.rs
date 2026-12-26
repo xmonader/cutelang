@@ -323,13 +323,22 @@ pub enum Node<'a> {
     Expr(&'a Expr),
     /// Target of an assignment.
     Assign(&'a Expr),
+    /// A block starts or ends.
+    Open,
+    Close,
+    /// A `let` or `var`, after its initialiser.
+    Declare(&'a str),
 }
 
 /// Calls `f` for every expression and assignment in a block, outermost first.
 pub fn walk_block<'a>(block: &'a Block, f: &mut dyn FnMut(Node<'a>)) {
+    f(Node::Open);
     for stmt in &block.stmts {
         match &stmt.kind {
-            StmtKind::Let { init, .. } => walk_expr(init, f),
+            StmtKind::Let { name, init, .. } => {
+                walk_expr(init, f);
+                f(Node::Declare(&name.text));
+            }
             StmtKind::Assign { target, value, .. } => {
                 f(Node::Assign(target));
                 walk_expr(target, f);
@@ -353,6 +362,7 @@ pub fn walk_block<'a>(block: &'a Block, f: &mut dyn FnMut(Node<'a>)) {
             }
         }
     }
+    f(Node::Close);
 }
 
 pub fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {

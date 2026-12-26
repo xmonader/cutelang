@@ -10,11 +10,16 @@
 #include <QtCore/QString>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -132,6 +137,132 @@ template <class T> bool same(const T &a, const T &b) {
 /// `a == id(a)`: compares a value with itself without a compiler warning.
 template <class T> const T &id(const T &v) { return v; }
 
+// ----- which objects are still there -----
+
+/// Liveness of one object that is not a QObject.
+struct Life {
+    std::atomic<bool> alive{true};
+};
+using Token = std::shared_ptr<Life>;
+
+/// The objects Cute code created or owns, by the memory they occupy, so that a
+/// pointer to any base of an object finds it. Never destroyed: objects with
+/// static storage may be deleted after everything else.
+class Registry {
+public:
+    static Registry &instance() {
+        static Registry *const registry = new Registry;
+        return *registry;
+    }
+
+    /// A new object. Whatever was recorded in this memory is gone.
+    void add(const void *object, std::size_t size) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto begin = address(object);
+        auto it = entries_.lower_bound(begin);
+        if (it != entries_.begin() && std::prev(it)->second.end > begin) --it;
+        while (it != entries_.end() && it->first < begin + size) it = drop(it);
+        entries_.emplace(begin, Entry{begin + size, std::make_shared<Life>()});
+        count_ = entries_.size();
+    }
+    /// The token of the object `pointer` points into, if it is recorded.
+    Token find(const void *pointer) {
+        if (count_ == 0) return {};
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = entry(address(pointer));
+        return it == entries_.end() ? Token() : it->second.life;
+    }
+    /// For an object that may have been recorded when it was created.
+    Token find_or_add(const void *object, std::size_t size) {
+        if (Token life = find(object)) return life;
+        add(object, size);
+        return find(object);
+    }
+    /// The object that starts at `object` is being deleted.
+    void retire(const void *object) {
+        if (count_ == 0) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = entries_.find(address(object));
+        if (it != entries_.end()) drop(it);
+        count_ = entries_.size();
+    }
+
+private:
+    struct Entry {
+        std::uintptr_t end;
+        Token life;
+    };
+    using Entries = std::map<std::uintptr_t, Entry>;
+
+    static std::uintptr_t address(const void *pointer) { return reinterpret_cast<std::uintptr_t>(pointer); }
+    Entries::iterator entry(std::uintptr_t at) {
+        auto it = entries_.upper_bound(at);
+        if (it == entries_.begin()) return entries_.end();
+        --it;
+        return at < it->second.end ? it : entries_.end();
+    }
+    Entries::iterator drop(Entries::iterator it) {
+        it->second.life->alive = false;
+        return entries_.erase(it);
+    }
+
+    std::mutex mutex_;
+    Entries entries_;
+    /// Lets programs without such objects skip the lock.
+    std::atomic<std::size_t> count_{0};
+};
+
+/// Records an object for as long as this member of it lives.
+class Registration {
+public:
+    Registration(const void *object, std::size_t size) : object_(object) { Registry::instance().add(object, size); }
+    ~Registration() { Registry::instance().retire(object_); }
+    Registration(const Registration &) = delete;
+    Registration &operator=(const Registration &) = delete;
+
+private:
+    const void *object_;
+};
+
+/// A `T` that records that it is gone, also when Qt is what deletes it.
+template <class T> class Tracked final : public T {
+public:
+    using T::T;
+
+private:
+    Registration cute_registration_{static_cast<T *>(this), sizeof(Tracked)};
+};
+
+/// What to create for a `T` that is not a QObject. Without a virtual destructor
+/// only `Owned` can tell when it is deleted.
+template <class T>
+using tracked_t = typename std::conditional_t<std::has_virtual_destructor_v<T> && !std::is_final_v<T>,
+                                              std::type_identity<Tracked<T>>, std::type_identity<T>>::type;
+
+/// Notices when one object is gone: a `QPointer` for a QObject, the token of
+/// the object otherwise. An object with neither, one that Qt created itself,
+/// always counts as there.
+class Watch {
+public:
+    Watch() = default;
+    template <class T> explicit Watch(T *object) {
+        if (object == nullptr) return;
+        if constexpr (std::is_base_of_v<QObject, T>) {
+            object_ = object;
+            is_qobject_ = true;
+        } else {
+            life_ = Registry::instance().find(object);
+        }
+    }
+    explicit Watch(Token life) : life_(std::move(life)) {}
+    bool gone() const { return is_qobject_ ? object_.isNull() : life_ != nullptr && !life_->alive; }
+
+private:
+    QPointer<const QObject> object_;
+    Token life_;
+    bool is_qobject_ = false;
+};
+
 // ----- object ownership -----
 
 /// Sole owner of an object. After `release()` it keeps pointing at the object
@@ -146,8 +277,9 @@ public:
     explicit Owned(T *object, bool delete_later = false) : object_(object), whole_(object), later_(delete_later) {
         owns_ = object != nullptr;
         if constexpr (std::is_base_of_v<QObject, T>) {
-            guard_ = object;
-            guarded_ = owns_;
+            watch_ = Watch(object);
+        } else if (owns_) {
+            watch_ = Watch(Registry::instance().find_or_add(object, sizeof(T)));
         }
         drop_ = [](void *whole, bool later) {
             T *object = static_cast<T *>(whole);
@@ -157,6 +289,8 @@ public:
                     object->deleteLater();
                     return;
                 }
+            } else {
+                Registry::instance().retire(whole);
             }
             delete object;
         };
@@ -164,13 +298,13 @@ public:
     template <class U>
         requires std::is_convertible_v<U *, T *>
     Owned(Owned<U> &&other)
-        : object_(other.get()), whole_(other.whole_), drop_(other.drop_), guard_(other.guard_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {
+        : object_(other.get()), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
+          owns_(std::exchange(other.owns_, false)), later_(other.later_) {
         other.object_ = nullptr;
     }
     Owned(Owned &&other) noexcept
-        : object_(other.object_), whole_(other.whole_), drop_(other.drop_), guard_(other.guard_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_), guarded_(other.guarded_) {
+        : object_(other.object_), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
+          owns_(std::exchange(other.owns_, false)), later_(other.later_) {
         other.object_ = nullptr;
     }
     Owned &operator=(Owned &&other) noexcept {
@@ -179,10 +313,9 @@ public:
             object_ = std::exchange(other.object_, nullptr);
             whole_ = other.whole_;
             drop_ = other.drop_;
-            guard_ = other.guard_;
+            watch_ = other.watch_;
             owns_ = std::exchange(other.owns_, false);
             later_ = other.later_;
-            guarded_ = other.guarded_;
         }
         return *this;
     }
@@ -192,7 +325,7 @@ public:
         if (std::exchange(owns_, false) && get() != nullptr) drop_(whole_, later_);
     }
 
-    T *get() const { return guarded_ && guard_.isNull() ? nullptr : object_; }
+    T *get() const { return watch_.gone() ? nullptr : object_; }
     T *operator->() const {
         if (get() == nullptr) fail("used an object that was already deleted");
         return get();
@@ -210,10 +343,9 @@ private:
     /// The object as the type it was created with, for `drop_`.
     void *whole_ = nullptr;
     void (*drop_)(void *, bool) = nullptr;
-    QPointer<QObject> guard_;
+    Watch watch_;
     bool owns_ = false;
     bool later_ = false;
-    bool guarded_ = false;
 };
 
 template <class T> Owned<T> own(T *object) { return Owned<T>(object); }
@@ -226,16 +358,11 @@ public:
     Child(std::nullptr_t) {}
     template <class U>
         requires std::is_convertible_v<U *, T *>
-    Child(U *object) : object_(object) {
-        if constexpr (std::is_base_of_v<QObject, U>) {
-            guard_ = object;
-            guarded_ = object != nullptr;
-        }
-    }
+    Child(U *object) : object_(object), watch_(object) {}
     /// Null when the object is gone.
-    T *data() const { return guarded_ && guard_.isNull() ? nullptr : object_; }
+    T *data() const { return watch_.gone() ? nullptr : object_; }
     T *get() const {
-        if (guarded_ && guard_.isNull()) fail("used a child object that was already deleted");
+        if (watch_.gone()) fail("used a child object that was already deleted");
         if (object_ == nullptr) fail("used a child object before `init` created it");
         return object_;
     }
@@ -243,8 +370,7 @@ public:
 
 private:
     T *object_ = nullptr;
-    QPointer<const QObject> guard_;
-    bool guarded_ = false;
+    Watch watch_;
 };
 
 /// Connections that run code of an object. As its last member this is destroyed
@@ -282,18 +408,49 @@ template <class T> std::shared_ptr<T> self(T *object) {
 /// Borrowed object: every use asserts that it is alive.
 template <class T> class Checked {
 public:
-    Checked(T *object) : object_(object) {}
+    Checked(T *object) : object_(object), watch_(object) {}
     template <class U>
         requires(std::is_convertible_v<U *, T *> && !std::is_same_v<U, T>)
-    Checked(const Checked<U> &other) : object_(static_cast<U *>(other)) {}
+    Checked(const Checked<U> &other) : Checked(static_cast<T *>(static_cast<U *>(other))) {}
     operator T *() const {
-        if (object_.isNull()) fail("used a borrowed object that was already deleted");
-        return object_.data();
+        if (object_ == nullptr || watch_.gone()) fail("used a borrowed object that was already deleted");
+        return object_;
     }
     T *operator->() const { return *this; }
+    T &operator*() const { return *static_cast<T *>(*this); }
 
 private:
-    QPointer<T> object_;
+    T *object_;
+    Watch watch_;
+};
+
+/// Borrowed object that may be null. It reads as null once the object is gone.
+template <class T> class Weak {
+public:
+    Weak() = default;
+    Weak(std::nullptr_t) {}
+    Weak(T *object) : object_(object), watch_(object) {}
+    template <class U>
+        requires std::is_convertible_v<U *, T *>
+    Weak(const Checked<U> &other) : Weak(static_cast<T *>(static_cast<U *>(other))) {}
+    Weak &operator=(T *object) { return *this = Weak(object); }
+    template <class U>
+        requires std::is_convertible_v<U *, T *>
+    Weak &operator=(const Checked<U> &other) {
+        return *this = Weak(other);
+    }
+    T *data() const { return watch_.gone() ? nullptr : object_; }
+    /// For a value that may not be null: it stops the program if the object is gone.
+    T *value() const {
+        if (data() == nullptr) fail("used a borrowed object that was already deleted");
+        return object_;
+    }
+    operator T *() const { return data(); }
+    T *operator->() const { return data(); }
+
+private:
+    T *object_ = nullptr;
+    Watch watch_;
 };
 
 template <class T> T *unwrap(T *v, const char *what) {
@@ -427,6 +584,9 @@ template <class T> struct Nullable<T *> {
     using type = T *;
 };
 template <class T> struct Nullable<QPointer<T>> {
+    using type = T *;
+};
+template <class T> struct Nullable<Weak<T>> {
     using type = T *;
 };
 template <class T> struct Nullable<std::shared_ptr<T>> {

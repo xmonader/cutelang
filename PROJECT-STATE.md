@@ -3,8 +3,11 @@ Milestones M0 to M7 of docs/PLAN.md are implemented on `master`. `make verify` i
 full check: unit, golden and diagnostics tests, LSP session, bindings comparison, all
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
-Three independent reviews ran; their fixes have regression tests in tests/run and tests/fail.
-Next: a fourth review of the run-time checks (`cute::Checked`, `Symbols::replaces`), with QML.
+Four review rounds ran, the last one with QML; fixes have tests in tests/run, tests/qml, tests/fail.
+References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
+In progress: nullable values and maps in QML methods and signals.
+Next milestone, being designed: modules, function values, interfaces, generic functions,
+collections of objects in fields, a test framework.
 Open: crash dumps in commit fa5292f hold environment variables; purge them before any push.
 
 ## Map
@@ -28,6 +31,7 @@ Open: crash dumps in commit fa5292f hold environment variables; purge them befor
   where they are stored: `let`, assignment, containers, block results, `return`.
 - Fields that `init` must set are tracked as hidden variables of the same flow analysis.
 - Every connection of an object goes through its `cute_links` member, destroyed first.
+- All object references are checked at run time; only lists and generics rely on prediction.
 - Known limit: a field cannot hold a list of owned or borrowed objects.
 
 ## Environment Notes

@@ -1,0 +1,36 @@
+// Qt deletes items that Cute code created.
+import Qt.Widgets
+
+fn first(w: QListWidget) -> String {
+    let i = w.item(0)
+    i?.text() ?? "gone"
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = QListWidget()
+    let item = QListWidgetItem("a")
+    w.addItem(item)
+    var kept: QListWidgetItem? = w.item(0)
+    print(first(w))
+    print(kept?.text() ?? "gone")
+    w.clear()
+    print(first(w))
+    print(kept?.text() ?? "gone")
+    let tree = QTreeWidget()
+    let top = QTreeWidgetItem()
+    tree.addTopLevelItem(top)
+    top.setText(0, "top")
+    tree.clear()
+    let table = QTableWidget(1, 1)
+    table.setItem(0, 0, QTableWidgetItem("x"))
+    let cell = table.item(0, 0)!
+    print(cell.text())
+    table.setItem(0, 0, QTableWidgetItem("y"))
+    print(table.item(0, 0)!.text())
+    let model = QStandardItemModel()
+    let row = QStandardItem("r")
+    model.appendRow(row)
+    model.removeRow(0)
+    print(row.text())
+}
