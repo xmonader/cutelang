@@ -1,0 +1,6 @@
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    @invokable fn keep(tags: [String: Set<Int>]) {} // error: parameter `tags` of `Backend.keep` has the type `[String: Set<Int>]`, which QML cannot use; use numbers
+}

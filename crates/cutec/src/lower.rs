@@ -216,6 +216,8 @@ pub struct Lowerer<'a> {
     pub uses_async: bool,
     /// Generated code calls the QML part of the runtime.
     pub uses_qml_runtime: bool,
+    /// The methods that have another name for Cute code.
+    pub qml: Option<&'a crate::qml::Interface>,
     checked: bool,
     /// The assigned value runs code, so an index in the target is stored first.
     hold_index: bool,
@@ -365,6 +367,7 @@ impl<'a> Lowerer<'a> {
             headers: BTreeSet::new(),
             uses_async: false,
             uses_qml_runtime: false,
+            qml: None,
             checked,
             hold_index: false,
             scopes: Vec::new(),
@@ -4749,7 +4752,13 @@ impl<'a> Lowerer<'a> {
                 self.error(format!("`{name}` is called before `init` sets `{field}`"), at);
             }
         }
-        let code = format!("{recv}{}({})", member_name(name, method.is_extern), join_codes(&vals));
+        let key = (method.owner.clone(), name.to_string());
+        let cpp = if self.qml.is_some_and(|q| q.methods.contains_key(&key)) {
+            crate::qml::method_name(name)
+        } else {
+            member_name(name, method.is_extern)
+        };
+        let code = format!("{recv}{cpp}({})", join_codes(&vals));
         let ret = map(&method.ret);
         if method.is_async {
             return Val::new(code, Ty::Task(Box::new(ret)));

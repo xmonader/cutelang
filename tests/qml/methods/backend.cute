@@ -1,0 +1,91 @@
+// Invokable methods and slots that use nullable values and string maps work
+// from QML and from Cute, which still sees `Int?` and `[String: Int]`.
+import Qt.Qml
+
+struct Point {
+    x: Int = 1
+}
+
+@qml
+object Item: QObject {
+    prop name: String = "item"
+}
+
+object Base: QObject {
+    // Not callable from QML here; `Backend` makes its override callable.
+    fn plain(n: Int?) -> String { "base plain {n ?? -1}" }
+
+    fn ping() -> String { "base ping" }
+    @invokable fn describe(n: Int?, names: [String: Int]) -> String {
+        "base {n ?? -1} {names.size()}"
+    }
+    @invokable fn twice(n: Int32?) -> Int32? {
+        if let v = n { return v + v }
+        null
+    }
+}
+
+@qml
+object Backend: Base {
+    prop log: String = ""
+    child let spare: Item = Item(parent: self)
+
+    override fn describe(n: Int?, names: [String: Int]) -> String {
+        "backend {super.describe(n, names)}"
+    }
+    @invokable override fn ping() -> String { "backend ping" }
+    @invokable override fn plain(n: Int?) -> String { "over {super.plain(n)}" }
+
+    @invokable fn find(name: String? = "d") -> Int? {
+        if let s = name { return s.size() }
+        null
+    }
+    @invokable fn count(words: [String]) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for w in words { out[w] = (out[w] ?? 0) + 1 }
+        out
+    }
+    @invokable fn move(p: Point?) -> Point? {
+        if let q = p { return Point(x: q.x + 1) }
+        null
+    }
+    @invokable fn pick(item: Item, label: String?) -> Item? {
+        print("pick {item.name} {label ?? "-"}")
+        spare
+    }
+    @invokable fn make(label: String?) -> owned Item {
+        Item(name: label ?? "made")
+    }
+    @invokable fn maybe(label: String?) -> owned Item? {
+        if let s = label { return Item(name: s) }
+        null
+    }
+    @invokable fn sum(ns: [Int], objects: [Item?]) -> Int {
+        ns.size() + objects.size()
+    }
+    @invokable fn objects(list: [QObject]) -> Int { list.size() }
+    @invokable fn sparse(list: [QObject?]?) -> Int {
+        if let l = list { return l.size() }
+        return -1
+    }
+    slot fn store(tag: String?) { log = tag ?? "nothing" }
+    @invokable fn say(text: String) { print(text) }
+
+    @invokable fn fromCute() {
+        print(describe(4, ["a": 1]))
+        print(describe(null, [:]))
+        print(plain(2))
+        print("twice {twice(21) ?? -1} {twice(null) ?? -1}")
+        print("find {find() ?? -1} {find("abc") ?? -1} {find(null) ?? -1}")
+        print("count {count(["a", "b", "a"])["a"] ?? 0}")
+        print("move {move(Point(x: 8))?.x ?? -1} {move(null)?.x ?? -1}")
+        print("pick {pick(Item(), null)?.name ?? "none"}")
+        print("make {make(null).name} {maybe("m")?.name ?? "none"} {maybe(null)?.name ?? "none"}")
+        store("cute")
+        print(log)
+        store(null)
+        print(log)
+    }
+
+    on objectNameChanged { store(objectName) }
+}

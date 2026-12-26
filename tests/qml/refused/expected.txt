@@ -1,0 +1,62 @@
+cute: Backend.ints: parameter `ns` cannot take this array
+cute: Backend.ints: parameter `ns` cannot take this array
+cute: Backend.ints: parameter `ns` cannot take this array
+cute: Backend.floats: parameter `ns` cannot take this array
+cute: Backend.nested: parameter `ns` cannot take this array
+cute: Backend.points: parameter `ps` cannot take this array
+cute: Backend.items: parameter `list` cannot take this array
+cute: Backend.items: parameter `list` cannot take this array
+cute: Backend.point: parameter `p` cannot take this object
+cute: Backend.number: parameter `n` cannot take this string
+cute: Backend.number: parameter `n` cannot take this null
+cute: Backend.number: parameter `n` cannot take this undefined
+cute: Backend.number: parameter `n` cannot take this number
+cute: Backend.small: parameter `n` cannot take this number
+cute: Backend.real: parameter `f` cannot take this string
+cute: Backend.flag: parameter `b` cannot take this string
+cute: Backend.text: parameter `s` cannot take this null
+cute: Backend.text: parameter `s` cannot take this object
+cute: Backend.color: parameter `c` cannot take this string
+cute: Backend.colors: parameter `cs` cannot take this array
+cute: Backend.maybe: parameter `n` cannot take this string
+cute: Backend.table: parameter `t` cannot take this object
+cute: Backend.table: parameter `t` cannot take this array
+cute: Backend.result: parameter `n` cannot take this string
+cute: Backend.words: parameter `list` cannot take this array
+cute: Backend.words: parameter `list` cannot take this string
+cute: Backend.wide: parameter `a` cannot take this number
+cute: Backend.wide: parameter `bytes` cannot take this array
+cute: Backend.align: parameter `a` cannot take this string
+cute: Backend.align: parameter `cs` cannot take this array
+cute: Backend.named: parameter `points` cannot take this object
+-- accepted
+ran ints 2 1
+ran ints 2 4
+ran floats 2 4
+ran nested 2
+ran points 1 9
+ran points 2 8
+ran point 9
+ran items 1
+ran holes 2
+ran number 7
+ran number 12
+ran small -128
+ran real 2
+ran flag false
+ran text 3
+ran text file:///tmp/a
+ran color true
+ran colors 2
+ran maybe -1
+ran maybe 3
+ran table 1
+ran words x,y
+ran wide 5 6 1
+ran align 2
+ran named 1
+ran json 4
+result 6
+origin 9
+cute: Backend.origin cannot be set to this object
+origin 9

@@ -1,7 +1,8 @@
 //! What QML can see of a program: the members of the objects it can reach, and
 //! the structs that appear in them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
@@ -50,6 +51,8 @@ enum Place {
     In,
     /// Inside a list, set, map or nullable value.
     Element,
+    /// A nullable value or a map that a QML-facing method converts.
+    Converted,
 }
 
 #[derive(Default)]
@@ -59,6 +62,34 @@ pub struct Interface {
     /// Structs whose fields QML reads, so they need `Q_GADGET`.
     pub structs: HashSet<String>,
     pub errors: Vec<Diagnostic>,
+    /// Method declarations, `(type, name)`, whose Cute code goes by the name
+    /// `method_name`, because QML gets a method that converts its values. The
+    /// value is there when the declaring type also declares that method.
+    pub methods: HashMap<(String, String), Option<Adapter>>,
+}
+
+/// The method QML calls in place of one it cannot.
+#[derive(Clone)]
+pub struct Adapter {
+    /// The parameters it takes as a `QVariant` and converts.
+    pub converted: Vec<bool>,
+}
+
+/// The C++ name of the Cute implementation of an adapted method.
+pub fn method_name(name: &str) -> String {
+    format!("cute_do_{name}")
+}
+
+/// Whether a list or map holds, at any depth, objects that may be null.
+pub fn has_nullable_objects(ty: &Ty) -> bool {
+    match ty {
+        Ty::Optional(t) => has_nullable_objects(t),
+        Ty::List(t) | Ty::Map(_, t) => match &**t {
+            Ty::Optional(o) if o.is_pointer() => true,
+            t => has_nullable_objects(t),
+        },
+        _ => false,
+    }
 }
 
 /// How QML gets at a value of a nullable or map type, which it cannot read.
@@ -76,6 +107,24 @@ pub fn view(ty: &Ty) -> Option<View> {
         Ty::Optional(t) if !t.is_pointer() => Some(View::Variant),
         Ty::Map(k, _) if **k == Ty::String => Some(View::Map),
         _ => None,
+    }
+}
+
+/// What to write in place of a type that QML cannot use.
+fn instead(ty: &Ty, place: Place) -> &'static str {
+    match ty {
+        Ty::Set(_) if place == Place::In => "a set that QML passes arrives empty, so use a list `[T]`",
+        Ty::Set(_) => "use a list `[T]`",
+        Ty::Map(k, _) if **k != Ty::String => "use `[String: V]` and turn the keys into strings",
+        Ty::List(t) if matches!(&**t, Ty::Optional(o) if !o.is_pointer()) => "leave the nulls out of the list",
+        Ty::Enum(_) => "use an enum without values, and pass the values on their own",
+        Ty::Owned(_) => "QML keeps what it passes, so take a borrowed `T`",
+        Ty::Weak(_) => "use `T?`",
+        Ty::Result(..) => "return `T?`, or report the error through a signal",
+        Ty::Optional(_) | Ty::Map(..) if matches!(place, Place::In | Place::Out) => {
+            "this method replaces one of Qt, so its types cannot change: give it another name"
+        }
+        _ => "use numbers, `String`, Qt value types, structs, QObjects, or lists of these",
     }
 }
 
@@ -109,6 +158,7 @@ pub fn interface(sym: &Symbols, programs: &[Program]) -> Interface {
         } else if let Some(name) = walk.structs.pop() {
             walk.struct_fields(&name);
         } else {
+            walk.adapt();
             return walk.out;
         }
     }
@@ -143,21 +193,105 @@ impl Walk<'_> {
             // `@invokable async fn` is reported where it is declared.
             if m.is_async {
                 if !m.is_invokable {
-                    let message = "QML cannot wait for an `async fn`, and it can call every slot of this object";
+                    let message = "QML cannot wait for an `async fn`, and it can call every slot of this object; \
+                                   make it a plain `slot fn` that reports through a signal";
                     self.error(message.to_string(), m.def);
                 }
                 continue;
             }
-            self.check(&m.ret, Place::Out, &format!("the result of `{name}.{}`", m.name), m.def);
+            // A Qt method keeps its signature, so it cannot be adapted.
+            let fixed = self.overrides_qt(name, &m.name);
+            let place = |ty: &Ty, otherwise| {
+                if view(ty).is_some() && !fixed {
+                    Place::Converted
+                } else {
+                    otherwise
+                }
+            };
+            let what = format!("the result of `{name}.{}`", m.name);
+            self.check(&m.ret, place(&m.ret, Place::Out), &what, m.def);
             // Slots also serve C++ signals, whose arguments QML never sees; a
             // QML call with the wrong argument already fails loudly.
-            let errors = self.out.errors.len();
             for p in &m.params {
+                let errors = self.out.errors.len();
                 let what = format!("parameter `{}` of `{name}.{}`", p.name, m.name);
-                self.check(&p.ty, Place::In, &what, m.def);
+                self.check(&p.ty, place(&p.ty, Place::In), &what, m.def);
+                if !m.is_invokable && view(&p.ty).is_none() {
+                    self.out.errors.truncate(errors);
+                }
             }
-            if !m.is_invokable {
-                self.out.errors.truncate(errors);
+        }
+    }
+
+    /// `name.method` replaces or hides a method of Qt.
+    fn overrides_qt(&self, name: &str, method: &str) -> bool {
+        self.sym
+            .ancestors(name)
+            .iter()
+            .any(|t| t.is_extern && t.methods.contains_key(method))
+    }
+
+    /// The topmost type that declares `method`, seen from `name`.
+    fn first_declaration(&self, name: &str, method: &str) -> String {
+        let chain = self.sym.ancestors(name);
+        let first = chain.iter().rev().find(|t| t.methods.contains_key(method));
+        first.map_or_else(|| name.to_string(), |t| t.name.clone())
+    }
+
+    /// Whether the QML-facing method takes this parameter as a `QVariant`.
+    fn converts(&mut self, ty: &Ty, invokable: bool) -> bool {
+        // QML converts no value into these without checking it. A plain slot
+        // keeps its scalar types, which C++ signals may be connected to.
+        let unchecked = match ty {
+            Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool | Ty::String => true,
+            Ty::Enum(_) | Ty::QtEnum(_) | Ty::Flags(_) => true,
+            Ty::Struct(n) => self.sym.types.get(n).is_some_and(|t| !t.is_extern),
+            _ => false,
+        };
+        if view(ty).is_some() {
+            self.usable(ty, Place::Converted)
+        } else if matches!(ty, Ty::List(_)) || unchecked && invokable {
+            self.usable(ty, Place::In)
+        } else {
+            false
+        }
+    }
+
+    /// Decides which methods get a QML-facing form. A method and its overrides
+    /// are one: all of them are renamed, or none.
+    fn adapt(&mut self) {
+        let sym = self.sym;
+        let callable = |m: &Rc<Method>| m.is_invokable || m.is_slot;
+        // Whether a declaration that QML can reach is `@invokable`.
+        let mut reached: HashMap<(String, String), bool> = HashMap::new();
+        for name in &self.out.objects {
+            for (method, decls) in &sym.types[name].methods {
+                for m in decls.iter().filter(|m| callable(m) && !m.is_async) {
+                    if !self.overrides_qt(name, method) {
+                        let key = (self.first_declaration(name, method), method.clone());
+                        *reached.entry(key).or_default() |= m.is_invokable;
+                    }
+                }
+            }
+        }
+        for (name, info) in sym.types.iter().filter(|(_, t)| !t.is_extern) {
+            for (method, decls) in &info.methods {
+                let key = (self.first_declaration(name, method), method.clone());
+                let (Some(&invokable), Some(m)) = (reached.get(&key), decls.first()) else {
+                    continue;
+                };
+                let converted: Vec<bool> = m.params.iter().map(|p| self.converts(&p.ty, invokable)).collect();
+                if !converted.contains(&true) && view(&m.ret).is_none() {
+                    continue;
+                }
+                let above = sym.ancestors(name);
+                let inherited = above
+                    .iter()
+                    .skip(1)
+                    .any(|a| a.methods.get(method).into_iter().flatten().any(callable));
+                let declares = callable(m) && self.out.objects.contains(name) && !inherited;
+                let adapter = declares.then_some(Adapter { converted });
+                self.out.methods.insert((name.clone(), method.clone()), adapter);
             }
         }
     }
@@ -184,14 +318,8 @@ impl Walk<'_> {
     /// that a usable one mentions.
     fn check(&mut self, ty: &Ty, place: Place, what: &str, at: Span) {
         if !self.usable(ty, place) {
-            let passed = matches!(place, Place::In | Place::Out);
-            let hint = match view(ty) {
-                Some(View::Variant) if passed => "; a nullable value reaches QML only as a property",
-                Some(View::Map) if passed => "; a map reaches QML only as a property",
-                _ if matches!(ty, Ty::Set(_)) => "; a set that QML passes arrives empty, so use a list",
-                _ => "",
-            };
-            self.error(format!("{what} has the type `{ty}`, which QML cannot use{hint}"), at);
+            let hint = instead(ty, place);
+            self.error(format!("{what} has the type `{ty}`, which QML cannot use; {hint}"), at);
         }
     }
 
@@ -224,8 +352,10 @@ impl Walk<'_> {
             // QML reads a set as an array, but converts no array into a set.
             Ty::Set(t) => place == Place::Out && self.usable(t, Place::Element),
             Ty::Optional(t) if t.is_pointer() => self.usable(t, place),
-            Ty::Optional(t) => place == Place::Stored && self.usable(t, Place::Element),
-            Ty::Map(k, v) => place == Place::Stored && **k == Ty::String && self.usable(v, Place::Element),
+            Ty::Optional(t) => matches!(place, Place::Stored | Place::Converted) && self.usable(t, Place::Element),
+            Ty::Map(k, v) => {
+                matches!(place, Place::Stored | Place::Converted) && **k == Ty::String && self.usable(v, Place::Element)
+            }
             _ => false,
         }
     }
