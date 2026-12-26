@@ -4,7 +4,8 @@ full check: unit, golden and diagnostics tests, LSP session, bindings comparison
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
 Three independent reviews ran; their fixes have regression tests in tests/run and tests/fail.
-Next: a fourth review of the run-time checks (`cute::Checked`, `Symbols::replaces`), with QML.
+Next: a review of the object tokens (`cute::Tracked`, `cute::Watch`), with QML. The known
+holes are listed in docs/DESIGN.md, ownership model.
 Open: crash dumps in commit fa5292f hold environment variables; purge them before any push.
 
 ## Map
@@ -28,6 +29,7 @@ Open: crash dumps in commit fa5292f hold environment variables; purge them befor
   where they are stored: `let`, assignment, containers, block results, `return`.
 - Fields that `init` must set are tracked as hidden variables of the same flow analysis.
 - Every connection of an object goes through its `cute_links` member, destroyed first.
+- All object references are checked at run time; only lists and generics rely on prediction.
 - Known limit: a field cannot hold a list of owned or borrowed objects.
 
 ## Environment Notes

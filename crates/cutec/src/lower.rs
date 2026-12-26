@@ -109,7 +109,7 @@ struct Var {
     group: usize,
     /// A C++ reference to what `match` looks at: moving it moves that.
     part_of: Option<String>,
-    /// Stored as a `QPointer`.
+    /// Stored as a reference that reads as null after deletion.
     weak: bool,
     child_of_self: bool,
     /// The class instances in it came from a function or method, so somebody
@@ -940,8 +940,9 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Ends the borrows of what `code` owns. `base` is the object whose field
-    /// changes, `None` when a call may change it. References to QObjects are
-    /// checked at run time, so only a certain change is an error for them.
+    /// changes, `None` when a call may change it. References to objects are
+    /// checked at run time, so only a certain change is an error for them;
+    /// lists and generic classes hold plain pointers.
     fn invalidate(&mut self, code: &str, name: &str, base: Option<&str>) {
         self.replaced.push(code.to_string());
         for depth in 0..self.scopes.len() {
@@ -4910,7 +4911,7 @@ impl<'a> Lowerer<'a> {
     /// The result may be something that a field of the callee's object owns.
     fn returned_from(&mut self, name: &str, ret: &Ty, base: &str) {
         if !self.borrows_raw(ret) {
-            // A QObject is checked at run time.
+            // An object is checked at run time.
             return;
         }
         for field in self.sym.returns.get(name).cloned().unwrap_or_default() {
