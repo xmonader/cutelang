@@ -1,0 +1,38 @@
+// QML can create an object whose `init` has a default for everything. Other
+// objects can still be handed to QML.
+import Qt.Qml
+
+@qml
+object Store: QObject {
+    prop path: String = ""
+    prop size: Int = 0
+
+    init(path: String = "data", size: Int = 2 * 8, @parent parent: QObject? = null) {
+        self.path = path
+        self.size = size
+    }
+}
+
+@qml
+object Parented: QObject {
+    prop depth: Int = 0
+
+    init(@parent parent: QObject?, depth: Int = 3) {
+        self.depth = depth
+    }
+}
+
+@qml
+object Needs: QObject {
+    prop size: Int = 0
+
+    init(size: Int, @parent parent: QObject? = null) {
+        self.size = size
+    }
+}
+
+@qml
+object Backend: QObject {
+    @invokable fn needs() -> owned Needs { Needs(5) }
+    @invokable fn say(text: String) { print(text) }
+}

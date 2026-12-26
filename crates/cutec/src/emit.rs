@@ -453,6 +453,15 @@ fn view_type(view: View) -> &'static str {
     }
 }
 
+enum Creation {
+    /// The constructor of `init` already takes no arguments, or QML is not
+    /// told about the type.
+    AsDeclared,
+    /// Every parameter has a default, or is a parent that may be null.
+    WithDefaults(Vec<ParamInfo>),
+    Never,
+}
+
 struct Signature {
     ret: String,
     params: Vec<String>,
@@ -1153,6 +1162,50 @@ impl<'a> Emitter<'a> {
             .collect()
     }
 
+    /// QML creates a type with its default constructor.
+    fn qml_creation(&mut self, t: &TypeDecl) -> Creation {
+        let Some(init) = self.lw.inits_of(&t.name.text).first().cloned() else {
+            return Creation::AsDeclared;
+        };
+        // The one C++ default: a last, optional parent.
+        if let []
+        | [ParamInfo {
+            parent: true,
+            optional: true,
+            ..
+        }] = init.params.as_slice()
+        {
+            return Creation::AsDeclared;
+        }
+        let nullable_parent = |p: &ParamInfo| p.parent && p.ty.non_null().is_some();
+        if init.params.iter().all(|p| p.default.is_some() || nullable_parent(p)) {
+            Creation::WithDefaults(init.params.clone())
+        } else {
+            Creation::Never
+        }
+    }
+
+    /// The constructor QML uses, which passes every default on.
+    fn default_constructor(&mut self, t: &TypeDecl, params: &[ParamInfo]) {
+        let args: Vec<String> = params
+            .iter()
+            .map(|p| {
+                let Some(default) = &p.default else {
+                    return "nullptr".to_string();
+                };
+                let (mut lines, val) = self.lw.capture(|lw| lw.default_value(default, &p.ty));
+                if lines.is_empty() {
+                    return plain_literal(&val.code).to_string();
+                }
+                lines.push(format!("return {};", val.code));
+                format!("[] {{\n{}\n}}()", lines.join("\n"))
+            })
+            .collect();
+        let name = cpp_name(&t.name.text);
+        let head = format!("{name}::{name}() : {name}({}) {{", args.join(", "));
+        self.define(t, head, Vec::new());
+    }
+
     fn field_decl(&mut self, f: &Field) -> String {
         let ty = if f.ref_kind == RefKind::Owned {
             Ty::Owned(Box::new(f.ty.clone()))
@@ -1312,8 +1365,19 @@ impl<'a> Emitter<'a> {
         let name = cpp_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
         let mut lines = vec![format!("class {name} : public {base} {{"), "Q_OBJECT".into()];
-        if attr(&t.attrs, "qml").is_some() {
+        let is_element = attr(&t.attrs, "qml").is_some();
+        let creation = if is_element {
             lines.push("QML_ELEMENT".into());
+            self.qml_creation(t)
+        } else {
+            Creation::AsDeclared
+        };
+        if matches!(creation, Creation::Never) {
+            let reason = format!(
+                "{} needs arguments: its init(...) cannot be called without them",
+                t.name.text
+            );
+            lines.push(format!("QML_UNCREATABLE({})", c_string(&reason)));
         }
         let props: Vec<_> = info
             .fields
@@ -1349,6 +1413,9 @@ impl<'a> Emitter<'a> {
         lines.push("public:".into());
         let params = self.init_params(t).join(", ");
         lines.push(format!("explicit {name}({params});"));
+        if matches!(creation, Creation::WithDefaults(_)) {
+            lines.push(format!("{name}();"));
+        }
         if t.deinit.is_some() {
             lines.push(format!("~{name}() override;"));
         }
@@ -1503,6 +1570,11 @@ impl<'a> Emitter<'a> {
             format!("{name}::{name}({}) : {base}({base_args}) {{", params.join(", ")),
             lines,
         );
+        if attr(&t.attrs, "qml").is_some() {
+            if let Creation::WithDefaults(params) = self.qml_creation(t) {
+                self.default_constructor(t, &params);
+            }
+        }
         self.deinit(t);
         for p in info.fields.iter().filter(|f| f.kind == FieldKind::Prop) {
             let ty = self.property_type(&p.ty);

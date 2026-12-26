@@ -119,6 +119,10 @@ Anything else is an error, because QML could not read it. A slot's result
 follows the same rules. `@invokable async fn` is an error: QML cannot wait for
 it, so report the outcome with a signal.
 
+A `@qml` object can be created from QML when its `init` can be called without
+arguments, and gets the defaults then. Otherwise it is uncreatable there, and
+methods can still hand it to QML.
+
 ### Async functions
 
 - An `async fn` of an `object`, or one with a borrowed QObject parameter, stops
