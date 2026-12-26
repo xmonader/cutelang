@@ -4893,7 +4893,8 @@ impl<'a> Lowerer<'a> {
         let code = if method.raw_return {
             code
         } else {
-            self.checked_result(code, &ret)
+            // As declared: a generic method returns what `T` is.
+            self.checked_result(code, &method.ret)
         };
         let val = Val::new(code, ret);
         self.read(val)
