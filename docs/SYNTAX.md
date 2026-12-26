@@ -11,8 +11,8 @@ rules they follow so the parser and checker have one place to look.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. `_` alone is the discard pattern.
 - Integer literals: `42`, `0x2A`, `1_000`. Float literals need a digit on both
   sides of the point: `1.0`, `2.5e3`.
-- Strings: `"..."` with escapes `\n \t \\ \" \{ \u{1F600}`. `{expr}` inside a
-  string interpolates; `\{` is a literal brace. An interpolated expression may
+- Strings: `"..."` with escapes `\n \t \\ \" \{ \} \u{1F600}`. `{expr}` inside a
+  string interpolates; `\{` and `\}` are literal braces. An interpolated expression may
   contain string literals: `"{m["a"] ?? 1}"`.
 - Reserved words: `fn let var if else for in while break continue return match
   struct enum class object import extern async await true false null self
