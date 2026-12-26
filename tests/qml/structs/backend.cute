@@ -1,0 +1,18 @@
+// The fields of structs in the QML interface can be read from QML.
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    prop origin: Point = Point()
+    prop all: [Point] = [Point(x: 7)]
+    signal moved(to: Point)
+
+    @invokable fn shape() -> Shape {
+        Shape(points: [Point(x: 5)], note: "n", tags: ["a": 1])
+    }
+    @invokable fn move(p: Point) {
+        origin = p
+        moved(p)
+    }
+    @invokable fn say(text: String) { print(text) }
+}

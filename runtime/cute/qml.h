@@ -2,7 +2,11 @@
 // QtQml.
 #pragma once
 
+#include <QtCore/QHash>
+#include <QtCore/QVariant>
 #include <QtQml/QJSEngine>
+
+#include <optional>
 
 namespace cute {
 
@@ -26,6 +30,20 @@ template <class T> T *give(T *object) {
 template <class T> T *reclaim(T *object) {
     if (object != nullptr) QJSEngine::setObjectOwnership(object, QJSEngine::CppOwnership);
     return object;
+}
+
+// QML cannot read `std::optional` or `QHash`, so properties of those types go
+// through a `QVariant` holding the value or null, and a `QVariantMap`.
+
+template <class T> QVariant to_qml(const T &value) { return QVariant::fromValue(value); }
+inline QVariant to_qml(const QVariant &value) { return value; }
+template <class T> QVariant to_qml(const std::optional<T> &value) {
+    return value.has_value() ? to_qml(*value) : QVariant::fromValue(nullptr);
+}
+template <class T> QVariantMap to_qml(const QHash<QString, T> &map) {
+    QVariantMap out;
+    for (auto it = map.cbegin(); it != map.cend(); ++it) out.insert(it.key(), to_qml(it.value()));
+    return out;
 }
 
 } // namespace cute

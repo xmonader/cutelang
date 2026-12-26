@@ -1,0 +1,21 @@
+enum Color { Red, Green }
+
+struct Point {
+    x: Int = 1
+    y: Int = 2
+}
+
+// Reached only as a field of another struct.
+struct Label {
+    text: String = "origin"
+}
+
+struct Shape {
+    label: Label = Label()
+    points: [Point] = []
+    color: Color = Color.Green
+    corner: QPoint = QPoint(3, 4)
+    note: String? = null
+    area: Float? = null
+    tags: [String: Int] = [:]
+}

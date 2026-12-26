@@ -9,6 +9,7 @@ mod lexer;
 mod lower;
 mod lsp;
 mod parser;
+mod qml;
 mod symbols;
 mod types;
 

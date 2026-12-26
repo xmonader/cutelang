@@ -1,0 +1,8 @@
+import Qt.Quick
+
+fn main(args: [String]) -> Int {
+    let app = QGuiApplication(args)
+    let engine = QQmlApplicationEngine()
+    engine.loadFromModule("Demo", "Main")
+    app.exec()
+}

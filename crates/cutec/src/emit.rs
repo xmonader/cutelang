@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::ast::*;
 use crate::diag::Diagnostic;
 use crate::lower::{case_name, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
+use crate::qml::{self, Interface, View};
 use crate::symbols::*;
 use crate::types::Ty;
 
@@ -28,6 +29,7 @@ const LINE_RESET: &str = "\u{2}";
 struct Emitter<'a> {
     lw: Lowerer<'a>,
     sym: &'a Symbols,
+    qml: &'a Interface,
     /// User methods that some `override fn` replaces: `(owner, name)`.
     virtuals: HashSet<(String, String)>,
     decls: Vec<String>,
@@ -62,10 +64,12 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         }
     }
     let includes = header_order(sym, programs, &mut out.errors);
+    let interface = qml::interface(sym, programs);
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: Lowerer::new(sym, checked),
             sym,
+            qml: &interface,
             virtuals: virtuals.clone(),
             decls: Vec::new(),
             templates: Vec::new(),
@@ -280,6 +284,9 @@ fn render_file(
     if em.lw.uses_async {
         h.push("#include \"cute/async.h\"".into());
     }
+    if em.lw.uses_qml_runtime {
+        h.push("#include \"cute/qml.h\"".into());
+    }
     h.extend(includes.iter().map(|i| format!("#include \"{}.cute.h\"", stems[*i])));
     h.push(String::new());
     // Pointers and shared pointers only need the names.
@@ -308,9 +315,6 @@ fn render_file(
     }
 
     let mut c = vec![note, format!("#include \"{stem}.cute.h\"")];
-    if em.lw.uses_qml_runtime {
-        c.push("#include \"cute/qml.h\"".into());
-    }
     let others = stems.iter().enumerate().filter(|(i, _)| *i != index);
     c.extend(others.map(|(_, s)| format!("#include \"{s}.cute.h\"")));
     c.extend(
@@ -438,6 +442,14 @@ fn is_constant(e: &Expr) -> bool {
 /// A C++ narrow string literal.
 fn c_string(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The C++ type QML reads in place of one it cannot.
+fn view_type(view: View) -> &'static str {
+    match view {
+        View::Variant => "QVariant",
+        View::Map => "QVariantMap",
+    }
 }
 
 struct Signature {
@@ -588,7 +600,7 @@ impl<'a> Emitter<'a> {
         self.decls.push(format!("struct {name} {{"));
         for case in &info.cases {
             let fields: Vec<(String, Ty)> = case.fields.iter().map(|(n, t)| (cpp_name(n), t.clone())).collect();
-            self.value_struct(&case_name(&info.name, &case.name), &fields, &[], "");
+            self.value_struct(&case_name(&info.name, &case.name), &fields, &[], &[], "");
         }
         let names: Vec<String> = info.cases.iter().map(|c| case_name(&info.name, &c.name)).collect();
         self.decls
@@ -612,8 +624,9 @@ impl<'a> Emitter<'a> {
     /// `zero` is the initialiser of the fields. The case structs of an enum have
     /// none: Clang cannot use it before the end of the enclosing class, and
     /// `std::variant` clears its first alternative anyway.
-    fn value_struct(&mut self, name: &str, fields: &[(String, Ty)], methods: &[String], zero: &str) {
+    fn value_struct(&mut self, name: &str, fields: &[(String, Ty)], head: &[String], methods: &[String], zero: &str) {
         self.decls.push(format!("struct {name} {{"));
+        self.decls.extend_from_slice(head);
         for (field, ty) in fields {
             let cpp = self.lw.cpp(ty);
             self.decls.push(format!("{cpp} {field}{zero};"));
@@ -653,9 +666,41 @@ impl<'a> Emitter<'a> {
             return;
         };
         let fields: Vec<(String, Ty)> = info.fields.iter().map(|f| (f.getter.clone(), f.ty.clone())).collect();
-        let methods: Vec<String> = t.methods.iter().map(|m| self.prototype(t, m)).collect();
-        self.value_struct(&cpp_name(&t.name.text), &fields, &methods, "{}");
+        let mut methods: Vec<String> = t.methods.iter().map(|m| self.prototype(t, m)).collect();
+        let head = if self.qml.structs.contains(&t.name.text) {
+            self.gadget(&fields, &mut methods)
+        } else {
+            Vec::new()
+        };
+        self.value_struct(&cpp_name(&t.name.text), &fields, &head, &methods, "{}");
         self.decls.push(String::new());
+    }
+
+    /// What makes the fields of a struct readable from QML: the lines for the
+    /// start of the struct, and accessors added to `methods`.
+    fn gadget(&mut self, fields: &[(String, Ty)], methods: &mut Vec<String>) -> Vec<String> {
+        let mut head = vec!["Q_GADGET".to_string()];
+        for (field, ty) in fields {
+            let accessor = format!("cute_qml_{field}");
+            let (qt, body) = match (ty, qml::view(ty)) {
+                (Ty::Weak(n), _) => (format!("{}*", self.lw.use_type(n)), format!("{field}.data()")),
+                (_, Some(view)) => (view_type(view).to_string(), self.qml_value(field)),
+                _ => {
+                    head.push(format!("Q_PROPERTY({} {field} MEMBER {field})", self.lw.cpp(ty)));
+                    continue;
+                }
+            };
+            head.push(format!("Q_PROPERTY({qt} {field} READ {accessor})"));
+            methods.push(format!("{qt} {accessor}() const {{ return {body}; }}"));
+        }
+        // `Q_GADGET` leaves the struct private.
+        head.push("public:".into());
+        head
+    }
+
+    fn qml_value(&mut self, value: &str) -> String {
+        self.lw.uses_qml_runtime = true;
+        format!("cute::to_qml({value})")
     }
 
     fn enter(&mut self, t: &TypeDecl) {
