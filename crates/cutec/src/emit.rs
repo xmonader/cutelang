@@ -691,6 +691,10 @@ impl<'a> Emitter<'a> {
         };
         if info.is_async {
             self.lw.uses_async = true;
+            if attr(&m.attrs, "invokable").is_some() {
+                let message = "QML cannot wait for an `async fn`; make it a plain `fn` that reports through a signal";
+                self.lw.error(message, m.name.span);
+            }
         }
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
