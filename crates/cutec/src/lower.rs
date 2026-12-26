@@ -112,6 +112,9 @@ struct Var {
     /// Stored as a `QPointer`.
     weak: bool,
     child_of_self: bool,
+    /// The class instances in it came from a function or method, so somebody
+    /// else may keep them.
+    lent: bool,
     def: Span,
 }
 
@@ -168,6 +171,8 @@ pub struct Ctx {
     pub ret: Option<Ty>,
     /// The C++ function returns the owned object as a plain pointer.
     pub releases_ret: bool,
+    /// The C++ function returns a borrowed object as a checked reference.
+    pub checked_ret: bool,
     pub is_async: bool,
     pub in_handler: bool,
     pub in_closure: bool,
@@ -536,7 +541,16 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// Type of a local or parameter; `--checked` guards borrowed objects.
+    /// The C++ return type of a function of the module.
+    pub fn cpp_return(&mut self, ty: &Ty, raw: bool) -> String {
+        if raw {
+            self.cpp(ty)
+        } else {
+            self.cpp_local(ty)
+        }
+    }
+
+    /// Type of a local or parameter; borrowed objects are checked.
     pub fn cpp_local(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Object(n) => format!("cute::Checked<{}>", self.use_type(n)),
@@ -632,6 +646,7 @@ impl<'a> Lowerer<'a> {
                 part_of: None,
                 weak,
                 child_of_self: false,
+                lent: false,
                 def: name.span,
             });
         }
@@ -660,6 +675,7 @@ impl<'a> Lowerer<'a> {
                 part_of: None,
                 weak: false,
                 child_of_self: false,
+                lent: false,
                 def: f.def,
             });
         }
@@ -779,6 +795,27 @@ impl<'a> Lowerer<'a> {
         (!source.owners.is_empty() && source.depth() != TEMPORARY).then_some(source)
     }
 
+    /// Whether the value of `e` is handed out by a function or method, which
+    /// may keep the class instances in it; a constructor's result is new.
+    fn is_handed_out(&mut self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Call(callee, _) => {
+                !matches!(&callee.kind, ExprKind::Ident(name, _) if self.sym.types.contains_key(name))
+            }
+            ExprKind::Ident(name, _) => self.var_mut(name).is_some_and(|v| v.lent),
+            ExprKind::Force(e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Else(e, _) => self.is_handed_out(e),
+            ExprKind::Coalesce(a, b) => self.is_handed_out(a) && self.is_handed_out(b),
+            _ => false,
+        }
+    }
+
+    fn set_lent(&mut self, name: &str, value: &Expr) {
+        let lent = self.is_handed_out(value);
+        if let Some(var) = self.var_mut(name) {
+            var.lent = lent;
+        }
+    }
+
     fn set_source(&mut self, name: &str, source: Option<Borrow>) {
         if let Some(var) = self.var_mut(name) {
             if source.as_ref().is_none_or(|s| !s.depends_on(&var.cname)) {
@@ -788,13 +825,18 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Replaces owners that die before `depth` by what also keeps them alive.
-    fn settled(&self, borrow: &Borrow, depth: usize) -> Borrow {
+    /// A reference that is `checked` at run time may also outlive an instance
+    /// that somebody else may keep.
+    fn settled(&self, borrow: &Borrow, depth: usize, checked: bool) -> Borrow {
         let mut out = borrow.clone();
         for _ in 0..self.scopes.len() + 1 {
             let mut next = Borrow::default();
             for owner in &out.owners {
                 let vars = self.scopes.iter().flat_map(|s| &s.vars);
                 let found = vars.into_iter().find(|v| v.cname == owner.code);
+                if checked && owner.depth > depth && found.is_some_and(|v| v.lent && v.state.source.is_none()) {
+                    continue;
+                }
                 match found
                     .and_then(|v| v.state.source.as_ref())
                     .filter(|_| owner.depth > depth)
@@ -974,7 +1016,11 @@ impl<'a> Lowerer<'a> {
         let Some(limit) = self.root_var(place).map(|v| v.limit) else {
             return;
         };
-        let borrow = &self.settled(borrow, limit);
+        let checked = self
+            .root_var(place)
+            .map(|v| v.ty.clone())
+            .is_some_and(|t| self.is_guarded(&t));
+        let borrow = &self.settled(borrow, limit, checked);
         let Some(var) = self.root_var(place) else { return };
         var.state.borrow.add(borrow);
         let (limit, name, group) = (var.limit, format!("`{}`", var.name), var.group);
@@ -1433,6 +1479,7 @@ impl<'a> Lowerer<'a> {
         }
         let source = self.source_of(init, &ty);
         self.set_source(&name.text, source);
+        self.set_lent(&name.text, init);
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
             var.child_of_self = val.child_of_self;
         }
@@ -1506,6 +1553,7 @@ impl<'a> Lowerer<'a> {
         self.declared_from(&source.borrow);
         let place = self.source_of(iter, &ty);
         self.set_source(&var.text, place);
+        self.set_lent(&var.text, iter);
         let awaits = self.awaits;
         let (lines, _) = self.loop_body(body);
         // Each round takes the next object from a list made before the loop.
@@ -1656,7 +1704,8 @@ impl<'a> Lowerer<'a> {
                 }
                 let limit = self.scopes.iter().rposition(|s| s.closure.is_some()).unwrap_or(0);
                 if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
-                    let borrow = self.settled(&val.borrow, limit);
+                    let checked = self.ctx.checked_ret && !self.ctx.in_closure && self.is_guarded(&ty);
+                    let borrow = self.settled(&val.borrow, limit, checked);
                     if let Some(owner) = borrow.outlived_by(limit) {
                         let what = owner.text.clone();
                         self.error(
@@ -1714,7 +1763,7 @@ impl<'a> Lowerer<'a> {
             self.error("a closure cannot be the value of a block", span);
         }
         if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
-            let borrow = self.settled(borrow, self.slots[i].depth);
+            let borrow = self.settled(borrow, self.slots[i].depth, self.is_guarded(ty));
             self.check_outlives(&borrow, self.slots[i].depth, "the value", span);
             self.slots[i].borrow.add(&borrow);
         }
@@ -1762,6 +1811,12 @@ impl<'a> Lowerer<'a> {
                 ) {
                     self.buf[decl] = format!("std::optional<{cpp}> {name};");
                     Val::new(format!("std::move(*{name})"), ty)
+                } else if self.is_guarded(&ty) {
+                    // It may outlive what the block deletes at its end.
+                    let weak = ty.clone().optional();
+                    self.buf[decl] = format!("{} {name};", self.cpp_local(&weak));
+                    let read = if self.is_weak(&ty) { "data" } else { "value" };
+                    Val::new(format!("{name}.{read}()"), ty)
                 } else {
                     self.buf[decl] = format!("{cpp} {name}{{}};");
                     if matches!(ty, Ty::Owned(_)) {
@@ -1834,6 +1889,7 @@ impl<'a> Lowerer<'a> {
             if let Cond::Let(_, e) = cond {
                 let source = self.source_of(e, &ty);
                 self.set_source(&name.text, source);
+                self.set_lent(&name.text, e);
             }
             self.declared_here();
             let cpp = self.cpp_local(&ty);
@@ -1954,6 +2010,7 @@ impl<'a> Lowerer<'a> {
                 self.declared_from(&val.borrow);
                 let source = self.source_of(scrutinee, &ty);
                 self.set_source(&bound.text, source);
+                self.set_lent(&bound.text, scrutinee);
                 self.declared_here();
                 let decl = match &ty {
                     _ if self.is_guarded(&ty) => self.cpp_local(&ty),
@@ -2608,6 +2665,7 @@ impl<'a> Lowerer<'a> {
                 if self.is_local(name) {
                     let source = self.source_of(value, &ty);
                     self.set_source(name, source);
+                    self.set_lent(name, value);
                 }
             }
             self.kept_in(value, target);
@@ -4149,12 +4207,15 @@ impl<'a> Lowerer<'a> {
             };
             self.after_call(name, at);
             self.returned_from(name, &f.ret, "");
-            let ret = if f.is_async {
-                Ty::Task(Box::new(f.ret.clone()))
+            let code = format!("{FUNCTIONS}::{}({})", cpp_name(name), join_codes(&vals));
+            let (code, ret) = if f.is_async {
+                (code, Ty::Task(Box::new(f.ret.clone())))
+            } else if f.raw_return {
+                (code, f.ret.clone())
             } else {
-                f.ret.clone()
+                (self.checked_result(code, &f.ret), f.ret.clone())
             };
-            return Val::new(format!("{FUNCTIONS}::{}({})", cpp_name(name), join_codes(&vals)), ret);
+            return Val::new(code, ret);
         }
         if self.sym.types.contains_key(name) {
             let val = self.construct(name, type_args, args, expected, at, span);
@@ -4798,8 +4859,22 @@ impl<'a> Lowerer<'a> {
         if !method.is_extern {
             self.returned_from(name, &ret, recv.trim_end_matches("->").trim_start_matches("this"));
         }
+        let code = if method.raw_return {
+            code
+        } else {
+            self.checked_result(code, &ret)
+        };
         let val = Val::new(code, ret);
         self.read(val)
+    }
+
+    /// Reads the plain pointer out of what a function of the module returns.
+    fn checked_result(&mut self, code: String, ret: &Ty) -> String {
+        match ret {
+            _ if self.is_weak(ret) => format!("{code}.data()"),
+            Ty::Object(n) => format!("static_cast<{}*>({code})", self.use_type(n)),
+            _ => code,
+        }
     }
 
     /// The result may be something that a field of the callee's object owns.

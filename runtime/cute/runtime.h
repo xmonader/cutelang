@@ -435,6 +435,11 @@ public:
     Weak(const Checked<U> &other) : Weak(static_cast<T *>(static_cast<U *>(other))) {}
     Weak &operator=(T *object) { return *this = Weak(object); }
     T *data() const { return watch_.gone() ? nullptr : object_; }
+    /// For a value that may not be null: it stops the program if the object is gone.
+    T *value() const {
+        if (data() == nullptr) fail("used a borrowed object that was already deleted");
+        return object_;
+    }
     operator T *() const { return data(); }
     T *operator->() const { return data(); }
 

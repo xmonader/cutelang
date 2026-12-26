@@ -1,0 +1,50 @@
+// References to objects of class instances that a function or method hands
+// out can leave the scope: they are checked at run time.
+object Node: QObject { prop v: Int = 1 }
+class Track {
+    owned let node: Node
+    let id: String
+    init(id: String, v: Int) {
+        self.id = id
+        node = Node(v: v)
+    }
+}
+class Mixer {
+    var tracks: [Track] = []
+    var byId: [String: Track] = [:]
+    var subs: [Mixer] = []
+    fn add(id: String, v: Int) {
+        let t = Track(id, v)
+        tracks.append(t)
+        byId[id] = t
+    }
+    fn all() -> [Track] { tracks }
+    fn find(id: String) -> Track? { byId[id] }
+    fn pick(id: String) -> Node? {
+        if let t = find(id) { return t.node }
+        null
+    }
+    fn deep() -> Node? {
+        for s in subs { if let n = s.deep() { return n } }
+        for t in all() { return t.node }
+        null
+    }
+}
+
+fn main() {
+    let m = Mixer()
+    m.add("a", 1)
+    m.add("b", 2)
+    var best: Node? = null
+    for t in m.tracks { best = t.node }
+    print("{best!.v}")
+    for t in m.byId.values() { best = t.node }
+    print("{best!.v > 0}")
+    for t in m.all() { best = t.node }
+    print("{best!.v}")
+    for t in m.tracks.filter(|t| t.node.v > 1) { best = t.node }
+    print("{best!.v} {m.pick("a")!.v} {m.deep()!.v}")
+    let outer = Mixer()
+    outer.subs.append(m)
+    print("{outer.deep()!.v}")
+}

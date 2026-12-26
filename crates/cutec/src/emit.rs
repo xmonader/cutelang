@@ -666,7 +666,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn signature(&mut self, info: &Method) -> Signature {
-        let ret = self.lw.cpp(&info.ret);
+        let ret = self.lw.cpp_return(&info.ret, info.raw_return);
         Signature {
             ret: if info.is_async {
                 format!("QCoro::Task<{ret}>")
@@ -694,7 +694,7 @@ impl<'a> Emitter<'a> {
         }
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
-                let ret = self.lw.cpp(&base.ret);
+                let ret = self.lw.cpp_return(&base.ret, info.raw_return);
                 let suffix = if base.is_const { " const" } else { "" };
                 return format!(
                     "{ret} {}({}){suffix} override;",
@@ -841,15 +841,17 @@ impl<'a> Emitter<'a> {
             ret.clone()
         };
         self.lw.ctx.releases_ret = releases;
+        self.lw.ctx.checked_ret = !info.raw_return;
         let (body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.releases_ret = false;
+        self.lw.ctx.checked_ret = false;
         for ((text, param), by_ref) in plist.iter_mut().zip(&params).zip(by_ref) {
             if by_ref {
                 let ty = self.lw.cpp(&param.ty);
                 *text = text.replacen(&format!("{ty} "), &format!("const {ty} &"), 1);
             }
         }
-        let mut cpp_ret = self.lw.cpp(&ret);
+        let mut cpp_ret = self.lw.cpp_return(&ret, info.raw_return);
         if info.is_async {
             cpp_ret = format!("QCoro::Task<{cpp_ret}>");
         }
@@ -975,7 +977,9 @@ impl<'a> Emitter<'a> {
             self.lw.error(format!("`{}` needs a body", f.name.text), f.name.span);
             return;
         };
+        self.lw.ctx.checked_ret = !info.raw_return;
         let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
+        self.lw.ctx.checked_ret = false;
         let sig = self.signature(&info);
         self.defs.push(format!(
             "{} {FUNCTIONS}::{}({}) {{",

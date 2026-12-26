@@ -52,6 +52,10 @@ pub struct Method {
     pub ret: Ty,
     pub ret_ownership: Ownership,
     pub is_async: bool,
+    /// The C++ function returns an object as a plain pointer. Otherwise it
+    /// returns a checked one, which also notices an object that a local of the
+    /// function takes with it.
+    pub raw_return: bool,
     pub is_static: bool,
     pub is_const: bool,
     /// Changes something other than its receiver.
@@ -1048,6 +1052,8 @@ impl Symbols {
             ret,
             ret_ownership,
             is_async: f.is_async,
+            // Qt, moc and coroutines need the plain pointer.
+            raw_return: is_extern || f.is_async || f.is_slot || has("invokable"),
             is_static: has("static"),
             is_const: has("const"),
             acts: has("acts"),
@@ -1060,6 +1066,42 @@ impl Symbols {
             call: attr_value(&f.attrs, "call", ""),
             def: f.name.span,
         })
+    }
+
+    /// A method returns what the methods it overrides, and those that override
+    /// it, return.
+    pub fn adapt_raw_returns(&mut self) {
+        loop {
+            let mut found = HashSet::new();
+            for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+                for m in t.methods.values().flatten() {
+                    for base in self.ancestors(name).iter().skip(1) {
+                        for b in base.methods.get(&m.name).into_iter().flatten() {
+                            if base.is_extern && !b.is_virtual {
+                                continue;
+                            }
+                            if b.raw_return && !m.raw_return {
+                                found.insert((name.clone(), m.name.clone()));
+                            }
+                            if m.raw_return && !b.raw_return {
+                                found.insert((base.name.clone(), b.name.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            if found.is_empty() {
+                return;
+            }
+            for (owner, method) in found {
+                let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
+                    continue;
+                };
+                for m in own {
+                    Rc::make_mut(m).raw_return = true;
+                }
+            }
+        }
     }
 
     /// Qt returns an owned object as a plain pointer, and so must an override
