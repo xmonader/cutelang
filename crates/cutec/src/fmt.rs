@@ -13,6 +13,9 @@ struct Piece<'a> {
     line: usize,
     end_line: usize,
     span: Span,
+    /// The newline before it ends a statement, so it does not continue the
+    /// expression on the line above.
+    starts_statement: bool,
 }
 
 /// Keywords after which an expression or name starts.
@@ -31,6 +34,14 @@ fn tokens(text: &str) -> PResult<(Tokens, Vec<Span>)> {
     Ok((significant.map(|t| (t.tok, t.span)).collect(), lexer.comments))
 }
 
+/// Offsets of the tokens that follow a newline which ends a statement.
+fn statement_starts(text: &str) -> PResult<Vec<usize>> {
+    let tokens = Lexer::new(text, 0).tokenize()?;
+    let pairs = tokens.windows(2);
+    let after_newline = pairs.filter(|w| matches!(w[0].tok, Tok::Newline));
+    Ok(after_newline.map(|w| w[1].span.start).collect())
+}
+
 pub fn format(text: &str) -> PResult<String> {
     let (toks, comments) = tokens(text)?;
     let starts: Vec<usize> = std::iter::once(0)
@@ -43,10 +54,15 @@ pub fn format(text: &str) -> PResult<String> {
         line: line_of(span.start),
         end_line: line_of(span.end.saturating_sub(1).max(span.start)),
         span,
+        starts_statement: false,
     };
     let mut pieces: Vec<Piece> = toks.iter().map(|(t, s)| piece(*s, Some(t.clone()))).collect();
     pieces.extend(comments.iter().map(|s| piece(*s, None)));
     pieces.sort_by_key(|p| p.span.start);
+    let statements = statement_starts(text)?;
+    for p in &mut pieces {
+        p.starts_statement = statements.binary_search(&p.span.start).is_ok();
+    }
 
     let out = Printer::default().run(text, &pieces);
     // A formatter must never change a program: compare what the parser sees.
@@ -95,6 +111,11 @@ fn is_operand(p: &Piece) -> bool {
         Some(Tok::Punct(t)) => matches!(*t, ")" | "]" | "}" | "?" | "!"),
         _ => false,
     }
+}
+
+/// `pieces[i]` comes after an operand of its own expression.
+fn follows_operand(pieces: &[Piece], i: usize) -> bool {
+    !pieces[i].starts_statement && i.checked_sub(1).is_some_and(|b| is_operand(&pieces[b]))
 }
 
 impl Printer {
@@ -172,7 +193,7 @@ impl Printer {
             "<" if self.opens_generics(pieces, i) => self.generics += 1,
             ">" if self.generics > 0 => self.generics -= 1,
             "|" if self.in_closure_params => self.in_closure_params = false,
-            "|" if !pieces[..i].last().is_some_and(is_operand) => self.in_closure_params = true,
+            "|" if !follows_operand(pieces, i) => self.in_closure_params = true,
             _ => {}
         }
     }
@@ -187,7 +208,7 @@ impl Printer {
     /// Whether a space goes before `pieces[i]`, which follows another token.
     fn space(&self, pieces: &[Piece], i: usize, had_space: bool) -> bool {
         let (b, p) = (&pieces[i - 1], &pieces[i]);
-        let before_that = i.checked_sub(2).map(|k| &pieces[k]);
+        let left_is_infix = follows_operand(pieces, i - 1);
         let left = match &b.tok {
             Some(Tok::Punct(t)) => *t,
             _ => "",
@@ -197,7 +218,7 @@ impl Printer {
             _ => "",
         };
         // Prefix operators sit on their operand.
-        let prefix = matches!(left, "-" | "!") && !before_that.is_some_and(is_operand);
+        let prefix = matches!(left, "-" | "!") && !left_is_infix;
         if prefix {
             return false;
         }
@@ -207,8 +228,8 @@ impl Printer {
         }
         if left == "|" {
             // After the parameters: `|x| x`. Inside: `|x`. Flags: `a | b`.
-            let closes = !self.in_closure_params && before_that.is_some_and(is_operand);
-            return closes || !before_that.is_some_and(is_operand) && !self.in_closure_params;
+            let closes = !self.in_closure_params && left_is_infix;
+            return closes || !left_is_infix && !self.in_closure_params;
         }
         if right == "|" {
             return !self.in_closure_params && !matches!(left, "(" | "[");
@@ -260,6 +281,22 @@ mod tests {
         );
         check("if !a&&b!=null{x!.y( )}", "if !a && b != null { x!.y() }\n");
         check("for i in 0 .. 4{ }\nlet r=g()?", "for i in 0..4 {}\nlet r = g()?\n");
+    }
+
+    #[test]
+    fn prefix_operators_that_start_a_line() {
+        let block = "fn f(n: Int) -> Int {\n    if n > 0 {\n        print(\"a\")\n    }\n";
+        for last in ["-1", "-n", "!done", "(n - 1)", "[-1]", "|x| -x"] {
+            let program = format!("{block}    {last}\n}}\n");
+            check(&program, &program);
+        }
+        // After the name on the line above, the newline ends the statement.
+        check("a\n- 1", "a\n-1\n");
+        check("x!\n// why\n! done", "x!\n// why\n!done\n");
+        // Still binary: on one line, after the operator, and inside brackets.
+        check("let b = a-1", "let b = a - 1\n");
+        check("let b = a -\n1", "let b = a -\n    1\n");
+        check("f(a\n-1)", "f(a\n    - 1)\n");
     }
 
     #[test]
