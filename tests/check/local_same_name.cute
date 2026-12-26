@@ -1,0 +1,22 @@
+// Changing a local variable changes no field, also when they share a name.
+import Qt.Widgets
+
+object H: QObject {
+    owned var item: QListWidgetItem? = null
+    fn set(t: String) { item = QListWidgetItem(t) }
+}
+
+fn count(xs: [Int]) -> Int {
+    var item = 0
+    for x in xs { item = item + x }
+    item
+}
+
+fn main() {
+    let h = H()
+    h.set("a")
+    // A list holds plain pointers, so this is still predicted.
+    let kept = [h.item!]
+    print("{count([1, 2])}")
+    print(kept[0].text())
+}

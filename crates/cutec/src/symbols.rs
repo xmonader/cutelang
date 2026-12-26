@@ -563,6 +563,13 @@ impl Symbols {
 
     /// Fields that `walk` may replace, and the functions it calls.
     fn replacements(&self, gives: bool, walk: &Walk) -> (HashSet<String>, Vec<String>) {
+        fn root_of(e: &Expr) -> Option<&str> {
+            match &e.kind {
+                ExprKind::Ident(n, _) => Some(n),
+                ExprKind::Index(e, _) | ExprKind::Force(e) => root_of(e),
+                _ => None,
+            }
+        }
         fn name_of(e: &Expr) -> Option<&str> {
             match &e.kind {
                 ExprKind::Ident(n, _) => Some(n),
@@ -574,20 +581,35 @@ impl Symbols {
         let mut names = HashSet::new();
         let mut emptied = HashSet::new();
         let mut calls = Vec::new();
+        // Variables of the body, block by block: changing one of them changes no
+        // field, whatever it is called.
+        let mut locals: Vec<String> = Vec::new();
+        let mut blocks: Vec<usize> = Vec::new();
         walk(&mut |node| match node {
-            Node::Assign(target) => names.extend(name_of(target).map(str::to_string)),
+            Node::Open => blocks.push(locals.len()),
+            Node::Close => locals.truncate(blocks.pop().unwrap_or_default()),
+            Node::Declare(name) => locals.push(name.to_string()),
+            Node::Assign(target) => {
+                if !root_of(target).is_some_and(|n| locals.iter().any(|l| l == n)) {
+                    names.extend(name_of(target).map(str::to_string));
+                }
+            }
             Node::Expr(e) => {
+                let field_of = |e: &Expr| {
+                    let local = root_of(e).is_some_and(|n| locals.iter().any(|l| l == n));
+                    name_of(e).filter(|_| !local).map(str::to_string)
+                };
                 if gives {
-                    names.extend(name_of(e).map(str::to_string));
+                    names.extend(field_of(e));
                 }
                 let ExprKind::Call(callee, args) = &e.kind else { return };
                 let Some(name) = name_of(callee) else { return };
                 calls.push(name.to_string());
                 if let ExprKind::Member { obj, .. } = &callee.kind {
-                    emptied.extend(name_of(obj).map(|n| (n.to_string(), name.to_string())));
+                    emptied.extend(field_of(obj).map(|n| (n, name.to_string())));
                 }
                 if self.takers.contains(name) {
-                    names.extend(args.iter().filter_map(|a| name_of(&a.value)).map(str::to_string));
+                    names.extend(args.iter().filter_map(|a| field_of(&a.value)));
                 }
             }
         });
