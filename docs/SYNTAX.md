@@ -410,8 +410,11 @@ closure and a connected one may capture an interface value; they get a copy.
 `on feed.updated(n) { }`, `on feed.updated in context`, and `.connect` with a
 closure or function work through the value; the context is `self` in a method of
 an object and the sender elsewhere, and the connection ends when either is
-destroyed. A handler that uses the value it is connected to does not keep the
-object alive. A function value made from it (`feed.poke` passed to `connect`)
+destroyed. They work the same on a value of a `T: Iface`. A handler that names
+the value it is connected to does not keep the object alive. Only that name is
+treated so: a handler that reaches the same object by another one (a copy of the
+value, or the struct that holds it) keeps it as any closure would, so an object
+taken over by that value is then never deleted. A function value made from it (`feed.poke` passed to `connect`)
 does, as any stored closure keeps what it holds. Only the object emits: neither
 a holder of the value nor a default method can, and `await` and `Test.spy` do
 not take a signal through an interface. A signal of an interface cannot carry

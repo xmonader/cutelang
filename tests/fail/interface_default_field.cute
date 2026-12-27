@@ -1,0 +1,9 @@
+interface A {
+    fn a() -> Int { 1 }
+}
+
+object K: QObject, A { // error: `K` already has a field or property `a`, so it cannot take the default method of `A`
+    prop a: Int = 2
+}
+
+fn main() {}

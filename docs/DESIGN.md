@@ -414,7 +414,7 @@ virtual destructor and no `Q_OBJECT`. A `prop name` requirement is
 `cute_get_name()`. A conforming `class` or `object` derives from it, an object
 after its one QObject base. A `struct` has no base, so it stays an aggregate.
 
-A default method is one template, `cute_Store_summary(Self *)`, checked once
+A default method is one template, `cute_5Store_summary(Self *)`, checked once
 against the interface. A conforming type gets members that answer for what it
 does not declare itself: the defaults, the `prop` getters, and methods that a
 base of an object declares, which C++ does not count for another base. A method

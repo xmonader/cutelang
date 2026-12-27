@@ -6,7 +6,8 @@ use super::*;
 
 /// The C++ name of the template behind a default method.
 fn default_name(interface: &str, method: &str) -> String {
-    format!("cute_{interface}_{}", cpp_name(method))
+    // The length keeps `A_b.c` and `A.b_c` apart.
+    format!("cute_{}{interface}_{}", interface.len(), cpp_name(method))
 }
 
 /// A member that a conforming type gets without declaring it.
@@ -223,6 +224,14 @@ impl<'a> Emitter<'a> {
                     }
                     // A base declares it, which C++ does not count.
                     None => {
+                        // Where QML gets a method that converts, Cute code
+                        // goes by another name.
+                        let key = (own.owner.clone(), required.name.clone());
+                        let method = if self.qml.methods.contains_key(&key) {
+                            qml::method_name(&required.name)
+                        } else {
+                            method.clone()
+                        };
                         let base = self.lw.use_type(&own.owner);
                         format!("{base}::{method}({})", args.join(", "))
                     }

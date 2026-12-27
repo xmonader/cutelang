@@ -28,11 +28,33 @@ fn seed(s: Store) {
     @invokable fn say(text: String) { print(text) }
     @invokable fn start() {
         seed(self)
+        tallyUp()
     }
     @invokable fn report() {
         let s: Store = self
         print("cute: {s.summary()}, {s.all().join(",")}")
     }
+}
+
+// A requirement met by a base whose method QML reaches through a conversion.
+interface Adder {
+    fn bump(n: Int?)
+    fn total() -> Int?
+}
+
+@qml object Tally: QObject {
+    var sum: Int = 0
+    @invokable fn bump(n: Int?) { sum += n ?? 100 }
+    @invokable fn total() -> Int? { sum }
+}
+
+object Counted: Tally, Adder {}
+
+fn tallyUp() {
+    let a: Adder = Counted()
+    a.bump(2)
+    a.bump(null)
+    print("tally {a.total() ?? 0}")
 }
 
 fn main(args: [String]) -> Int {

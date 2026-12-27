@@ -1,0 +1,5 @@
+interface A { fn x() }
+
+extern class Z: A {} // error: an `extern` type cannot conform to an interface
+
+fn main() {}

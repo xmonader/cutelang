@@ -1565,17 +1565,25 @@ impl<'a> Lowerer<'a> {
         self.sym.is_interface(name).then_some(name)
     }
 
-    /// A value of a constrained `T` has the members of its interfaces.
-    fn through_constraint(&mut self, recv: Val, member: &str) -> Val {
-        let Ty::Param(param) = &recv.ty else { return recv };
+    /// The interface bounding `ty`, a type parameter, that has `member`.
+    fn bound_of(&self, ty: &Ty, member: &str) -> Option<String> {
+        let Ty::Param(param) = ty else { return None };
         let found = self.ctx.bounds.iter().find(|(p, interface)| {
             let info = &self.sym.types[interface];
-            p == param && (info.methods.contains_key(member) || info.fields.iter().any(|f| f.name == member))
+            p == param
+                && (info.methods.contains_key(member)
+                    || info.signals.contains_key(member)
+                    || info.fields.iter().any(|f| f.name == member))
         });
-        match found {
-            Some((_, interface)) => Val {
+        found.map(|(_, interface)| interface.clone())
+    }
+
+    /// A value of a constrained `T` has the members of its interfaces.
+    fn through_constraint(&mut self, recv: Val, member: &str) -> Val {
+        match self.bound_of(&recv.ty, member) {
+            Some(interface) => Val {
                 code: format!("cute::via({})", recv.code),
-                ty: Ty::Interface(interface.clone()),
+                ty: Ty::Interface(interface),
                 lvalue: false,
                 atom: true,
                 ..recv
@@ -4638,7 +4646,12 @@ impl<'a> Lowerer<'a> {
                 if self.scope_path(obj).is_some() {
                     return None;
                 }
-                let ty = self.probe(obj);
+                let mut ty = self.probe(obj);
+                // A constrained `T` has the signals of its interfaces.
+                let bound = self.bound_of(&ty, &name.text);
+                if let Some(interface) = &bound {
+                    ty = Ty::Interface(interface.clone());
+                }
                 let interface = match ty.non_null().as_ref().unwrap_or(&ty) {
                     Ty::Interface(n) => Some(n.clone()),
                     _ => None,
@@ -4650,6 +4663,9 @@ impl<'a> Lowerer<'a> {
                 }
                 let sender = self.expr(obj, None);
                 let mut sender = self.require_non_null(sender, obj);
+                if bound.is_some() {
+                    sender.code = format!("cute::via({})", sender.code);
+                }
                 // The connection is made through the value, which is read twice.
                 if interface.is_some() && !matches!(obj.kind, ExprKind::Ident(..)) {
                     self.spill(&mut sender);
@@ -5972,7 +5988,20 @@ impl<'a> Lowerer<'a> {
                         .filter(|p| names && p.ty.signature().is_some())
                         .map(|p| &p.ty)
                         .next();
-                    s.expr(&a.value, list.map(|p| &p.ty).or(function))
+                    // A new object is only taken over where an interface
+                    // value is expected.
+                    let taken = fitting.iter().map(|(c, slots)| &candidates[*c][slots[i]]);
+                    let mut holders = taken.filter(|p| s.sym.carries_interface(&p.ty)).peekable();
+                    let value = if holders.peek().is_some() {
+                        let many = is_array || matches!(s.probe(&a.value), Ty::List(_));
+                        holders
+                            .find(|p| matches!(p.ty, Ty::List(_)) == many)
+                            .filter(|_| is_array || !many)
+                            .map(|p| &p.ty)
+                    } else {
+                        None
+                    };
+                    s.expr(&a.value, list.map(|p| &p.ty).or(function).or(value))
                 });
                 self.keeper = keeper;
                 self.borrow = receiver;

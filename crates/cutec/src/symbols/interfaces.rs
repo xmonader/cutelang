@@ -94,7 +94,16 @@ impl Symbols {
     pub(super) fn split_bases(&mut self, programs: &[Program]) {
         for t in programs.iter().flat_map(|p| &p.items) {
             let Item::Type(t) = t else { continue };
-            if t.is_extern || t.kind == TypeKind::Interface {
+            if t.is_extern {
+                for name in t.base.iter().chain(&t.more) {
+                    if self.is_interface(&name.text) {
+                        let message = "an `extern` type cannot conform to an interface";
+                        self.errors.push(Diagnostic::new(message, name.span));
+                    }
+                }
+                continue;
+            }
+            if t.kind == TypeKind::Interface {
                 continue;
             }
             let Some(first) = &t.base else { continue };
@@ -242,7 +251,13 @@ impl Symbols {
                 let found = self.methods_of(name, &required.name);
                 let Some(found) = found.first() else {
                     if self.defaults.contains(&(interface.clone(), required.name.clone())) {
-                        self.give_default(name, &required);
+                        match self.member_in_the_way(name, &required.name) {
+                            Some(what) => errors.push(format!(
+                                "`{name}` already has a {what} `{}`, so it cannot take the default method of `{interface}`",
+                                required.name
+                            )),
+                            None => self.give_default(name, &required),
+                        }
                     } else {
                         errors.push(format!(
                             "`{name}` does not have `{}`, which `{interface}` requires",
@@ -270,6 +285,8 @@ impl Symbols {
                         "`{}` of `{name}` is private, so it cannot meet a requirement of `{interface}`",
                         required.name
                     )),
+                    // Already reported where it was declared.
+                    Some(f) if f.ty == Ty::Error || required.ty == Ty::Error => {}
                     Some(f) if f.ty != required.ty => errors.push(format!(
                         "`{}` of `{name}` is `{}`, but `{interface}.{}` is `{}`",
                         required.name, f.ty, required.name, required.ty
@@ -359,6 +376,19 @@ impl Symbols {
                 ));
             }
         }
+    }
+
+    /// What a default method called `member` would collide with.
+    fn member_in_the_way(&self, ty: &str, member: &str) -> Option<&'static str> {
+        if !self.signals_of(ty, member).is_empty() {
+            return Some("signal");
+        }
+        let chain = self.ancestors(ty);
+        let field = chain
+            .iter()
+            .flat_map(|t| &t.fields)
+            .any(|f| f.name == member || f.getter == member);
+        field.then_some("field or property")
     }
 
     /// The conforming type has the default method from now on.
