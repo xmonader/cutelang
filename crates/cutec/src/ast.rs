@@ -55,6 +55,12 @@ pub enum TypeBase {
     List(Box<TypeRef>),
     Map(Box<TypeRef>, Box<TypeRef>),
     Optional(Box<TypeRef>),
+    /// `fn(A, B) -> R`, or `async fn(...)`.
+    Fn {
+        is_async: bool,
+        params: Vec<TypeRef>,
+        ret: Option<Box<TypeRef>>,
+    },
 }
 
 #[derive(Clone, Debug, Default)]

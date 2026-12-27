@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::diag::{Diagnostic, SourceFile};
 use crate::parser;
-use crate::types::{Ty, SIZED_INTS};
+use crate::types::{FnSig, Ty, SIZED_INTS};
 
 /// Importable modules: name, binding file, modules it re-exports.
 const MODULES: &[(&str, &str, &[&str])] = &[
@@ -1371,6 +1371,31 @@ impl Symbols {
                 }
                 t.optional()
             }
+            TypeBase::Fn { is_async, params, ret } => {
+                let mut types = Vec::new();
+                for p in params {
+                    let ty = self.resolve(p, type_params)?;
+                    if matches!(ty, Ty::Owned(_)) {
+                        return Err(Diagnostic::new(
+                            "a parameter of a function type cannot be `owned`",
+                            p.span,
+                        ));
+                    }
+                    if ty == Ty::Unit {
+                        return Err(Diagnostic::new("a parameter cannot be `Unit`", p.span));
+                    }
+                    types.push(ty);
+                }
+                let ret = match ret {
+                    Some(t) => self.resolve(t, type_params)?,
+                    None => Ty::Unit,
+                };
+                Ty::Fn(FnSig {
+                    is_async: *is_async,
+                    params: types,
+                    ret: Box::new(ret),
+                })
+            }
             TypeBase::Named(name, args) => match (name.as_str(), args.len()) {
                 ("Set", 1) => {
                     let elem = inner(&args[0])?;
@@ -1469,7 +1494,7 @@ impl Symbols {
 
     fn comparable_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
-            Ty::Fn(..) | Ty::Task(_) | Ty::Result(..) | Ty::Range | Ty::Unit | Ty::Never => false,
+            Ty::Fn(_) | Ty::LocalFn(_) | Ty::Task(_) | Ty::Result(..) | Ty::Range | Ty::Unit | Ty::Never => false,
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.comparable_in(t, seen),
             Ty::Map(k, v) => self.comparable_in(k, seen) && self.comparable_in(v, seen),
             Ty::Struct(n) | Ty::Enum(n) => {

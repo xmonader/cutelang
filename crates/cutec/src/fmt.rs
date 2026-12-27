@@ -263,6 +263,7 @@ impl Printer {
         }
         match (left, right) {
             ("(" | "[" | "." | "?." | "@" | ".." | "..=", _) => false,
+            _ if right == "(" && matches!(&b.tok, Some(Tok::Ident(w)) if w == "fn") => false,
             (_, ")" | "]" | "," | "." | "?." | "?" | ".." | "..=" | ";") => false,
             (_, "!") => !is_operand(b),
             ("{", "}") => false,
@@ -349,6 +350,14 @@ mod tests {
         check(
             "fn f() {\n\n\nlet a = g(|x| {\nx\n})\n\n\n\nlet b = a\n.c()\n}\n",
             "fn f() {\n    let a = g(|x| {\n        x\n    })\n\n    let b = a\n        .c()\n}\n",
+        );
+    }
+
+    #[test]
+    fn function_types() {
+        check(
+            "fn f(g:fn ( Int,Int )->Bool,@stored h:async fn( )->Int?)->( fn( ) )?{\nlet m:[String:fn(fn())->fn()]=[:]\nlet s=Stack<fn(Int)>( )\n}",
+            "fn f(g: fn(Int, Int) -> Bool, @stored h: async fn() -> Int?) -> (fn())? {\n    let m: [String: fn(fn()) -> fn()] = [:]\n    let s = Stack<fn(Int)>()\n}\n",
         );
     }
 

@@ -11,7 +11,7 @@ use crate::ast::*;
 use crate::borrow::{join, Borrow, Flow, Owner, State, TEMPORARY};
 use crate::diag::Diagnostic;
 use crate::symbols::*;
-use crate::types::{Ty, SIZED_INTS};
+use crate::types::{FnSig, Ty, SIZED_INTS};
 
 mod testing;
 
@@ -580,9 +580,25 @@ impl<'a> Lowerer<'a> {
             }
             Ty::Weak(n) => format!("QPointer<{}>", self.use_type(n)),
             Ty::Param(n) => n.clone(),
-            Ty::Fn(..) => "auto".into(),
+            Ty::Fn(sig) => self.cpp_fn(sig),
+            Ty::LocalFn(_) => "auto".into(),
             Ty::Task(t) => format!("QCoro::Task<{}>", self.cpp(t)),
         }
+    }
+
+    /// `cute::Fn<R(A...)>`, with references to objects checked, as the closure
+    /// that is called declares them.
+    pub fn cpp_fn(&mut self, sig: &FnSig) -> String {
+        let raw = std::mem::replace(&mut self.raw_types, false);
+        let params: Vec<String> = sig.params.iter().map(|t| self.cpp_local(t)).collect();
+        let ret = self.cpp_local(&sig.ret);
+        self.raw_types = raw;
+        let ret = if sig.is_async {
+            format!("QCoro::Task<{ret}>")
+        } else {
+            ret
+        };
+        format!("cute::Fn<{ret}({})>", params.join(", "))
     }
 
     fn cpp_class(&mut self, name: &str, args: &[Ty]) -> String {
@@ -711,7 +727,7 @@ impl<'a> Lowerer<'a> {
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.unchecked(t),
             Ty::Map(k, v) | Ty::Result(k, v) => self.unchecked(k) || self.unchecked(v),
             Ty::Class(_, args) => args.iter().any(|t| self.unchecked(t)),
-            Ty::Fn(..) | Ty::Task(_) => true,
+            Ty::Fn(_) | Ty::LocalFn(_) | Ty::Task(_) => true,
             _ => false,
         }
     }
@@ -1688,7 +1704,7 @@ impl<'a> Lowerer<'a> {
         }
         if !matches!(ty, Ty::Owned(_)) && ty.borrows() {
             // A closure or call may use temporaries; its result is checked.
-            let limit = if matches!(ty, Ty::Fn(..)) {
+            let limit = if ty.signature().is_some() {
                 TEMPORARY
             } else {
                 self.scopes.len()
@@ -2009,7 +2025,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn fill_slot(&mut self, i: usize, ty: &Ty, borrow: &Borrow, span: Span) {
-        if matches!(ty, Ty::Fn(..)) {
+        if matches!(ty, Ty::LocalFn(_)) {
             self.error("a closure cannot be the value of a block", span);
         }
         if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
@@ -2077,7 +2093,7 @@ impl<'a> Lowerer<'a> {
                 // No default constructor to rely on.
                 if matches!(
                     ty,
-                    Ty::Result(..) | Ty::Struct(_) | Ty::Param(_) | Ty::Task(_) | Ty::Fn(..)
+                    Ty::Result(..) | Ty::Struct(_) | Ty::Param(_) | Ty::Task(_) | Ty::LocalFn(_)
                 ) {
                     self.buf[decl] = format!("std::optional<{cpp}> {name};");
                     Val::new(format!("std::move(*{name})"), ty)
@@ -2905,7 +2921,7 @@ impl<'a> Lowerer<'a> {
             let span = target.span.to(value.span);
             val = self.arithmetic(&op[..1], current, val, span);
         }
-        if matches!(ty, Ty::Fn(..)) {
+        if matches!(ty, Ty::LocalFn(_)) {
             self.error("a closure variable cannot be assigned again", target.span);
         }
         if let Some(field) = self.own_field(target).filter(|_| op == "=") {
@@ -3913,8 +3929,8 @@ impl<'a> Lowerer<'a> {
                     t
                 }
             };
-            if matches!(ty, Ty::Task(_) | Ty::Fn(..)) {
-                let hint = if matches!(ty, Ty::Fn(..)) {
+            if matches!(ty, Ty::Task(_) | Ty::LocalFn(_)) {
+                let hint = if matches!(ty, Ty::LocalFn(_)) {
                     "closures"
                 } else {
                     "async calls; `await` them first"
@@ -4451,7 +4467,14 @@ impl<'a> Lowerer<'a> {
         );
         Val {
             captures_nothing,
-            ..Val::new(code, Ty::Fn(param_types, Box::new(ret)))
+            ..Val::new(
+                code,
+                Ty::LocalFn(FnSig {
+                    is_async: false,
+                    params: param_types,
+                    ret: Box::new(ret),
+                }),
+            )
         }
     }
 
@@ -4489,12 +4512,13 @@ impl<'a> Lowerer<'a> {
     }
 
     fn call_value(&mut self, val: Val, args: &[Arg], callee: &Expr) -> Val {
-        let Ty::Fn(params, ret) = val.ty.clone() else {
+        let (Ty::Fn(sig) | Ty::LocalFn(sig)) = val.ty.clone() else {
             if val.ty == Ty::Error {
                 return val;
             }
             return self.fail(format!("`{}` is not a function", expr_text(callee)), callee.span);
         };
+        let FnSig { params, ret, .. } = sig;
         let infos: Vec<ParamInfo> = params
             .into_iter()
             .map(|ty| ParamInfo {
@@ -5149,7 +5173,7 @@ impl<'a> Lowerer<'a> {
                 _ => s.expr(arg, None),
             };
             match val.ty.clone() {
-                Ty::Fn(_, ret) => Some((val.code, *ret, arg.span)),
+                Ty::Fn(sig) | Ty::LocalFn(sig) => Some((val.code, *sig.ret, arg.span)),
                 Ty::Error => None,
                 t => {
                     s.error(format!("`{what}` needs a closure, found `{t}`"), arg.span);
@@ -5161,7 +5185,7 @@ impl<'a> Lowerer<'a> {
             "map" => match closure(self, &[read], "map") {
                 Some((_, Ty::Unit, at)) => self.fail("the closure for `map` returns nothing", at),
                 Some((_, Ty::Owned(_), at)) => self.fail("a list cannot own objects; give them a parent", at),
-                Some((_, Ty::Fn(..), at)) => self.fail("a list cannot hold closures", at),
+                Some((_, Ty::LocalFn(_), at)) => self.fail("a list cannot hold closures", at),
                 Some((code, ret, _)) => {
                     let element = self.cpp_element(&ret);
                     Val::new(
@@ -5524,7 +5548,7 @@ impl<'a> Lowerer<'a> {
             if self.sym.owns(&val.ty) {
                 anchors.add(&self.anchor(&arg.value));
             }
-            if matches!(val.ty, Ty::Fn(..)) {
+            if matches!(val.ty, Ty::LocalFn(_)) {
                 self.after_closures(span);
             }
             if !gives_away {

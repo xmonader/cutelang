@@ -1,0 +1,2 @@
+fn f(x: fn()?) {} // error: put a function type in parentheses to make it nullable
+fn main() {}

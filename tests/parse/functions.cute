@@ -1,0 +1,22 @@
+fn every_form(
+    a: fn(Int, String) -> Bool,
+    b: fn(),
+    c: fn(Int) -> Int?,
+    d: (fn(Int) -> Int)?,
+    e: async fn(String) -> Int,
+    f: fn(String) -> Result<Int, String>,
+    @stored g: fn() -> owned QWidget,
+    h: [fn(Int) -> Int],
+    i: [String: fn()],
+    j: fn(Int) -> fn(Int) -> Int,
+    k: (fn())?,
+    l: [(fn(fn(Int)))?],
+) -> (fn())? {
+    let s = Stack<fn(Int)>()
+    let add: fn(Int) -> Int = |x| x + 1
+    let bump = || n += 1
+}
+
+object Keeper: QObject {
+    var onDone: (fn(String))? = null
+}
