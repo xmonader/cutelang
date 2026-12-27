@@ -1,0 +1,9 @@
+import Qt.Qml
+
+// `main` is no keyword, but C++ has taken the name all the same.
+struct S { main: Int = 1 }   // error: because C++ reserves the name `main`
+
+@qml
+object B: QObject {
+    prop s: S = S()
+}

@@ -1,0 +1,26 @@
+// A signal with a nullable argument has a typed form for Cute and one for QML.
+// When QML emits it, every argument is checked, the nullable one or not.
+import Qt.Qml
+
+struct Dim { w: Int = 7 }
+
+object Item: QObject {
+    prop name: String = "item"
+}
+
+@qml
+object Backend: QObject {
+    child var item: Item
+    init(@parent parent: QObject? = null) { self.item = Item(parent: self) }
+
+    signal nums(a: [Int], b: Int?)
+    signal many(ints: [Int], dims: [Dim], items: [Item], dim: Dim, s: String, n: Int8, on: Bool, none: Int?)
+
+    on nums(a, b) { print("cute nums {a.size()} {b ?? -1}") }
+    on many(ints, dims, items, dim, s, n, flag, none) {
+        print("cute many {ints.size()} {dims[0].w} {items[0].name} {dim.w} {s} {n} {flag}")
+    }
+
+    @invokable fn start() { many([1, 2], [Dim(w: 3)], [self.item], Dim(w: 4), "s", 5, true, null) }
+    @invokable fn say(line: String) { print(line) }
+}

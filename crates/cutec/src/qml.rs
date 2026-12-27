@@ -46,8 +46,12 @@ pub struct Interface {
     /// `method_name`, because QML gets a method that converts its values. The
     /// value is there when the declaring type also declares that method.
     pub methods: HashMap<(String, String), Option<Adapter>>,
-    /// Signals that have a second, typed form for Cute code.
-    pub signals: HashSet<(String, String)>,
+    /// Signals that have a second, typed form for Cute code. The value says
+    /// which arguments of the form QML emits are a `QVariant` to convert.
+    pub signals: HashMap<(String, String), Vec<bool>>,
+    /// Properties, `(type, name)`, that keep their C++ type because QML cannot
+    /// use them, in a type that is only here as a subclass.
+    pub hidden: HashSet<(String, String)>,
 }
 
 /// The method QML calls in place of one it cannot.
@@ -102,6 +106,22 @@ pub fn view(ty: &Ty) -> Option<View> {
     }
 }
 
+/// Whether a value of this type holds an enum of the program. QML passes any
+/// number for one, so the interface has to check what it is given.
+fn has_enum(ty: &Ty) -> bool {
+    match ty {
+        Ty::Enum(_) => true,
+        Ty::Optional(t) | Ty::List(t) | Ty::Map(_, t) => has_enum(t),
+        _ => false,
+    }
+}
+
+/// The accessor for a place that QML can also write: a property, a struct
+/// field, or an argument of a signal. Unlike `view`, it covers enums.
+pub fn stored_view(ty: &Ty) -> Option<View> {
+    view(ty).or_else(|| has_enum(ty).then_some(View::Variant))
+}
+
 /// What to write in place of a type that QML cannot use.
 fn instead(ty: &Ty, place: Place) -> &'static str {
     match ty {
@@ -124,6 +144,12 @@ struct Walk<'a> {
     sym: &'a Symbols,
     objects: Vec<String>,
     structs: Vec<String>,
+    /// The objects that the interface names, as opposed to those it has only
+    /// as an ancestor. A subclass of one can arrive where it is named.
+    named: HashSet<String>,
+    /// Whether the objects being walked are only here as subclasses.
+    subclasses: bool,
+    hidden_methods: HashSet<(String, String)>,
     out: Interface,
 }
 
@@ -135,6 +161,9 @@ pub fn interface(sym: &Symbols, programs: &[Program]) -> Interface {
         sym,
         objects: Vec::new(),
         structs: Vec::new(),
+        named: HashSet::new(),
+        subclasses: false,
+        hidden_methods: HashSet::new(),
         out: Interface::default(),
     };
     for item in programs.iter().flat_map(|p| &p.items) {
@@ -144,21 +173,28 @@ pub fn interface(sym: &Symbols, programs: &[Program]) -> Interface {
             walk.object(&t.name.text);
         }
     }
+    walk.drain();
+    // Everything that was asked for is checked. What derives from it comes
+    // along, as far as QML can use it.
+    walk.subclasses = true;
     loop {
-        if let Some(name) = walk.objects.pop() {
-            walk.object_members(&name);
-        } else if let Some(name) = walk.structs.pop() {
-            walk.struct_fields(&name);
-        } else {
-            walk.adapt();
-            return walk.out;
+        let subclasses = walk.missing_subclasses();
+        if subclasses.is_empty() {
+            break;
         }
+        for name in subclasses {
+            walk.object(&name);
+        }
+        walk.drain();
     }
+    walk.adapt();
+    walk.out
 }
 
 impl Walk<'_> {
     /// Queues an object of the program and the ones it inherits from.
     fn object(&mut self, name: &str) {
+        self.named.insert(name.to_string());
         for t in self.sym.ancestors(name) {
             if !t.is_extern && self.out.objects.insert(t.name.clone()) {
                 self.objects.push(t.name.clone());
@@ -166,57 +202,132 @@ impl Walk<'_> {
         }
     }
 
+    fn drain(&mut self) {
+        loop {
+            if let Some(name) = self.objects.pop() {
+                self.object_members(&name);
+            } else if let Some(name) = self.structs.pop() {
+                self.struct_fields(&name);
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// Objects of the program that derive from one the interface names.
+    fn missing_subclasses(&self) -> Vec<String> {
+        let sym = self.sym;
+        let mut out: Vec<String> = sym
+            .types
+            .iter()
+            .filter(|(name, t)| !t.is_extern && t.kind == TypeKind::Object && !self.out.objects.contains(*name))
+            .filter(|(name, _)| sym.ancestors(name).iter().any(|a| self.named.contains(&a.name)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Checks one member. In a subclass that nobody asked for, a member that
+    /// QML cannot use is no error: whatever the check found is dropped, and
+    /// the result is false.
+    fn member(&mut self, check: impl FnOnce(&mut Self)) -> bool {
+        if !self.subclasses {
+            check(self);
+            return true;
+        }
+        let errors = self.out.errors.len();
+        let structs = self.out.structs.clone();
+        let objects = self.out.objects.clone();
+        let named = self.named.clone();
+        let queued = self.objects.len();
+        check(self);
+        while let Some(name) = self.structs.pop() {
+            self.struct_fields(&name);
+        }
+        if self.out.errors.len() == errors {
+            return true;
+        }
+        self.out.errors.truncate(errors);
+        self.out.structs = structs;
+        self.out.objects = objects;
+        self.named = named;
+        self.objects.truncate(queued);
+        false
+    }
+
     fn object_members(&mut self, name: &str) {
         let Some(info) = self.sym.types.get(name) else { return };
         for f in info.fields.iter().filter(|f| f.kind == FieldKind::Prop) {
-            self.check(&f.ty, Place::Stored, &format!("`{name}.{}`", f.name), f.def);
+            let what = format!("`{name}.{}`", f.name);
+            if !self.member(|w| w.check(&f.ty, Place::Stored, &what, f.def)) {
+                self.out.hidden.insert((name.to_string(), f.name.clone()));
+            }
         }
         let mut signals: Vec<_> = info.signals.values().flatten().collect();
         signals.sort_by_key(|s| s.def.start);
         for s in signals {
-            for p in &s.params {
-                let what = format!("parameter `{}` of `{name}.{}`", p.name, s.name);
-                let place = if view(&p.ty).is_some() {
-                    self.out.signals.insert((name.to_string(), s.name.clone()));
-                    Place::Converted
-                } else {
-                    Place::Out
-                };
-                self.check(&p.ty, place, &what, s.def);
+            let adapted = s.params.iter().any(|p| stored_view(&p.ty).is_some());
+            let usable = self.member(|w| {
+                for p in &s.params {
+                    let what = format!("parameter `{}` of `{name}.{}`", p.name, s.name);
+                    let place = if stored_view(&p.ty).is_some() {
+                        Place::Converted
+                    } else {
+                        Place::Out
+                    };
+                    w.check(&p.ty, place, &what, s.def);
+                }
+            });
+            if adapted && usable {
+                // In the form QML emits, what it would convert without
+                // checking is converted by the interface.
+                let converted = s
+                    .params
+                    .iter()
+                    .map(|p| stored_view(&p.ty).is_some() || matches!(p.ty, Ty::List(_)) || self.unchecked(&p.ty))
+                    .collect();
+                self.out.signals.insert((name.to_string(), s.name.clone()), converted);
             }
         }
         let mut methods: Vec<_> = info.methods.values().flatten().collect();
         methods.sort_by_key(|m| m.def.start);
         for m in methods.into_iter().filter(|m| m.is_invokable || m.is_slot) {
-            // `@invokable async fn` is reported where it is declared.
-            if m.is_async {
-                if !m.is_invokable {
-                    let message = "QML cannot wait for an `async fn`, and it can call every slot of this object; \
-                                   make it a plain `slot fn` that reports through a signal";
-                    self.error(message.to_string(), m.def);
-                }
-                continue;
+            if !self.member(|w| w.method(name, m)) {
+                self.hidden_methods.insert((name.to_string(), m.name.clone()));
             }
-            // A Qt method keeps its signature, so it cannot be adapted.
-            let fixed = self.overrides_qt(name, &m.name);
-            let place = |ty: &Ty, otherwise| {
-                if view(ty).is_some() && !fixed {
-                    Place::Converted
-                } else {
-                    otherwise
-                }
-            };
-            let what = format!("the result of `{name}.{}`", m.name);
-            self.check(&m.ret, place(&m.ret, Place::Out), &what, m.def);
-            // Slots also serve C++ signals, whose arguments QML never sees; a
-            // QML call with the wrong argument already fails loudly.
-            for p in &m.params {
-                let errors = self.out.errors.len();
-                let what = format!("parameter `{}` of `{name}.{}`", p.name, m.name);
-                self.check(&p.ty, place(&p.ty, Place::In), &what, m.def);
-                if !m.is_invokable && view(&p.ty).is_none() {
-                    self.out.errors.truncate(errors);
-                }
+        }
+    }
+
+    fn method(&mut self, name: &str, m: &Method) {
+        // `@invokable async fn` is reported where it is declared.
+        if m.is_async {
+            if !m.is_invokable {
+                let message = "QML cannot wait for an `async fn`, and it can call every slot of this object; \
+                               make it a plain `slot fn` that reports through a signal";
+                self.error(message.to_string(), m.def);
+            }
+            return;
+        }
+        // A Qt method keeps its signature, so it cannot be adapted.
+        let fixed = self.overrides_qt(name, &m.name);
+        let place = |ty: &Ty, otherwise| {
+            if view(ty).is_some() && !fixed {
+                Place::Converted
+            } else {
+                otherwise
+            }
+        };
+        let what = format!("the result of `{name}.{}`", m.name);
+        self.check(&m.ret, place(&m.ret, Place::Out), &what, m.def);
+        // Slots also serve C++ signals, whose arguments QML never sees; a
+        // QML call with the wrong argument already fails loudly.
+        for p in &m.params {
+            let errors = self.out.errors.len();
+            let what = format!("parameter `{}` of `{name}.{}`", p.name, m.name);
+            self.check(&p.ty, place(&p.ty, Place::In), &what, m.def);
+            if !m.is_invokable && view(&p.ty).is_none() {
+                self.out.errors.truncate(errors);
             }
         }
     }
@@ -236,19 +347,24 @@ impl Walk<'_> {
         first.map_or_else(|| name.to_string(), |t| t.name.clone())
     }
 
-    /// Whether the QML-facing method takes this parameter as a `QVariant`.
-    fn converts(&mut self, ty: &Ty, invokable: bool) -> bool {
-        // QML converts no value into these without checking it. A plain slot
-        // keeps its scalar types, which C++ signals may be connected to.
-        let unchecked = match ty {
+    /// QML converts any value into one of this type, without saying that it
+    /// does not fit.
+    fn unchecked(&self, ty: &Ty) -> bool {
+        match ty {
             Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool | Ty::String => true,
             Ty::Enum(_) | Ty::QtEnum(_) | Ty::Flags(_) => true,
             Ty::Struct(n) => self.sym.types.get(n).is_some_and(|t| !t.is_extern),
             _ => false,
-        };
+        }
+    }
+
+    /// Whether the QML-facing method takes this parameter as a `QVariant`.
+    fn converts(&mut self, ty: &Ty, invokable: bool) -> bool {
+        // A plain slot keeps its scalar types, which C++ signals may be
+        // connected to.
         if view(ty).is_some() {
             self.usable(ty, Place::Converted)
-        } else if matches!(ty, Ty::List(_)) || unchecked && invokable {
+        } else if matches!(ty, Ty::List(_)) || has_enum(ty) || self.unchecked(ty) && invokable {
             self.usable(ty, Place::In)
         } else {
             false
@@ -264,6 +380,9 @@ impl Walk<'_> {
         let mut reached: HashMap<(String, String), bool> = HashMap::new();
         for name in &self.out.objects {
             for (method, decls) in &sym.types[name].methods {
+                if self.hidden_methods.contains(&(name.clone(), method.clone())) {
+                    continue;
+                }
                 for m in decls.iter().filter(|m| callable(m) && !m.is_async) {
                     if !self.overrides_qt(name, method) {
                         let key = (self.first_declaration(name, method), method.clone());
@@ -298,10 +417,16 @@ impl Walk<'_> {
         let Some(info) = self.sym.types.get(name) else { return };
         for f in info.fields.iter().filter(|f| !f.is_private) {
             if f.getter != f.name {
-                let message = format!(
-                    "`{name}.{}` cannot be read from QML, because it is a C++ keyword; rename it",
-                    f.name
-                );
+                // Keywords are not the only such names: `main` or `std` are taken too.
+                let why = if f.getter == cpp_name(&f.name) {
+                    format!(
+                        "C++ reserves the name `{}`, so the field is `{}` there; rename it",
+                        f.name, f.getter
+                    )
+                } else {
+                    format!("`@getter` calls it `{}` in C++; leave out the `@getter`", f.getter)
+                };
+                let message = format!("`{name}.{}` cannot be read from QML, because {why}", f.name);
                 self.error(message, f.def);
             }
             self.check(&f.ty, Place::Stored, &format!("`{name}.{}`", f.name), f.def);

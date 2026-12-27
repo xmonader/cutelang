@@ -1,0 +1,45 @@
+// QML gets an object by the type that is declared, and can use what the
+// object's own type adds. What QML cannot use there stays as it is in C++.
+import Qt.Qml
+
+enum Kind { Low, High }
+enum Token { Word(String), End }
+
+struct Dim { w: Int = 7 }
+
+/// A struct that QML cannot read, so no member that holds one is offered.
+struct Private { token: Token = Token.End
+    dim: Dim = Dim() }
+
+object Shape: QObject {
+    prop name: String = "shape"
+}
+
+object Round: Shape {
+    prop kind: Kind = Kind.High
+}
+
+object Circle: Round {
+    prop radius: Int? = 5
+    prop dims: [String: Int] = ["a": 1]
+    prop dim: Dim = Dim()
+    prop secret: Private = Private()
+    prop tokens: [String: Token] = [:]
+    prop last: Token? = null
+    weak prop next: Shape? = null
+    signal lexed(token: Token, kind: Kind?)
+    signal grew(by: Int?)
+
+    on grew(by) { print("grew {by ?? -1}") }
+    slot fn feed(t: Token) { print("fed") }
+    slot fn resize(dims: [String: Int]) { self.dims = dims }
+}
+
+@qml
+object Backend: QObject {
+    child var c: Circle
+    signal made(shape: Shape)
+    init(@parent parent: QObject? = null) { self.c = Circle(parent: self) }
+    @invokable fn shape() -> Shape { self.c }
+    @invokable fn say(line: String) { print(line) }
+}

@@ -1,0 +1,35 @@
+// A struct with a `weak` field, built from borrowed objects of every kind.
+object Item: QObject {
+    prop name: String = "item"
+}
+
+object Sword: Item {}
+
+struct Box {
+    weak item: Item? = null
+}
+
+fn boxed(i: Item) -> Box { Box(item: i) }
+fn maybe(i: Item?) -> Box { Box(item: i) }
+fn upcast(s: Sword) -> Box { Box(item: s) }
+
+fn main(args: [String]) -> Int {
+    let i = Item()
+    let s = Sword(objectName: "sword")
+    let a = boxed(i)
+    let b = maybe(null)
+    let c = maybe(i)
+    let d = upcast(s)
+    let e = Box(item: a.item)
+    let f = Box()
+    print("{a.item?.name ?? "-"} {b.item != null} {c.item != null} {d.item?.objectName ?? "-"}")
+    print("{e.item != null} {f.item != null} {a == c} {a == d}")
+    var gone = Box()
+    if true {
+        let short = Item()
+        gone = boxed(short)
+        print("{gone.item != null}")
+    }
+    print("{gone.item != null}")
+    0
+}

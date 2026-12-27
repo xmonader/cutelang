@@ -1,0 +1,32 @@
+// The object types that moc has to know in full are declared in other files,
+// and `nodes.cute` names this one in turn.
+import Qt.Qml
+
+struct Pick {
+    weak node: Node? = null
+}
+
+@qml
+object Backend: QObject {
+    child var root: Node
+    weak prop current: Node? = null
+    weak prop leaf: Leaf? = null
+    owned var spare: Spare? = null
+    signal got(n: Node, all: [Node], tag: Tag?)
+
+    init(@parent parent: QObject? = null) {
+        self.root = Node(parent: self)
+        self.root.owner = self
+        self.current = self.root
+        self.spare = Spare()
+    }
+
+    on got(n, all, tag) { print("cute got {n.name} {all.size()} {tag?.text ?? "-"}") }
+
+    @invokable fn node() -> Node? { self.root }
+    @invokable fn nodes() -> [Node] { [self.root] }
+    @invokable fn take(n: Node) { got(n, [n], Tag()) }
+    @invokable fn pick() -> Pick { Pick(node: self.root) }
+    slot fn keep(t: Tag) { print("kept {t.text}") }
+    @invokable fn say(line: String) { print(line) }
+}

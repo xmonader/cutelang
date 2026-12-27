@@ -113,7 +113,8 @@ the objects QML can reach, and the structs in them, may use:
   pass along the ones it cannot look into. Views such as `QStringView` are
   refused, because QML could keep one longer than the text it points at;
 - QObjects, structs, and lists of the above. The public fields of a struct can
-  be read from QML;
+  be read from QML. Such a field cannot have a name that C++ has taken, such as
+  `int`, `main`, `std` or `errno`;
 - `T?` of a value, which QML sees as the value or `null`, and `[String: V]`,
   which it sees as an object: as properties, struct fields, parameters and
   results of methods and slots, and signal arguments;
@@ -129,6 +130,16 @@ it, so report the outcome with a signal.
 A method that replaces a method of Qt keeps Qt's signature, so it cannot take
 or return a nullable value or a map.
 
+QML can reach the `@qml` objects, the objects with `@invokable` methods, and the
+objects that their properties, signals and methods name. An object that derives
+from one of these is part of the interface too, because a method declared to
+return the base can return it. Nobody asked for such a subclass by name, so a
+member of it that QML cannot use is not an error: a property keeps its C++ type,
+which QML cannot read, a slot keeps its C++ parameters, and a signal has the one
+form. The rest of the subclass works as usual. Name the subclass in the
+interface, or make one of its methods `@invokable`, to have every member
+checked.
+
 ### What QML may pass to a method
 
 A value that does not fit its parameter is a JavaScript error that names the
@@ -143,12 +154,28 @@ struct, list, map and nullable parameters. A list parameter also takes
 a list property of QML, such as `children`. Numbers are not rounded or cut off:
 `1.5` is not an `Int`, and `300` is not an `Int8`. `null` is not `0` or `""`.
 Strings that read as numbers are accepted for numbers, and numbers and URLs for
-`String`. Parameters of QObject and Qt value types are checked by QML itself,
-whose error does not name the method. A `null` object for a parameter that is
-not nullable stops the program.
+`String`. A `Float32` does not take a finite number outside its range, which
+would become infinity.
 
-A slot that is not `@invokable` has checked lists, maps and nullable values.
-Its other parameters keep their C++ types, which C++ signals connect to, so
+An enum of the program takes the numbers of its cases only, so `7`, `-1` and
+`1.5` are errors for an enum with three cases, and so is `true`. An enum of Qt
+takes any whole number that its C++ type can hold, because Qt leaves many of
+them open (`Qt.UserRole + 1`); a `QFlags` type such as `Qt.Alignment` takes any
+whole 32-bit number, so combined flags work.
+
+A write from QML to a property or a struct field that holds an enum of the
+program is checked the same way. A value that does not fit is not stored, and a
+warning names the property: `cute: Backend.kind cannot be set to this number`.
+
+Parameters of QObject and Qt value types are checked by QML itself,
+whose error does not name the method. A `null` object for a parameter that is
+not nullable stops the program with a message that names the method or signal,
+the parameter and the line. That holds for `@invokable` methods, for slots of
+objects QML can reach, and for signals QML emits, whose Cute handlers then do
+not run.
+
+A slot that is not `@invokable` has checked enums of the program, lists, maps
+and nullable values. Its other parameters keep their C++ types, which C++ signals connect to, so
 QML converts to them as JavaScript does (`"a"` arrives as `0`).
 
 Elements of a list are converted by `QVariant`, not by the QML engine: pass
@@ -158,12 +185,16 @@ Elements of a list are converted by `QVariant`, not by the QML engine: pass
 
 For a method that needs converting, the Cute code is the C++ method
 `cute_do_name`, and `name` is a method that takes `QVariant`s, converts them
-and calls it. A signal with a nullable or map argument is two signals:
+and calls it. A signal with a nullable, map or enum argument is two signals:
 `cute_sig_name` with the typed values, which `on`, `.connect` and `await` use,
-and `name` with `QVariant` and `QVariantMap`, which QML handles. Emitting it
-from Cute emits both, Cute handlers first. QML can emit it too: the values are
-converted and passed on to the Cute handlers. When one does not fit, the Cute
-handlers do not run, but QML handlers, which get what was emitted, do. Objects
+and `name`, which QML handles. It takes a `QVariant` for each argument that
+QML would otherwise convert without checking: numbers, `Bool`, `String`,
+enums, structs, lists, maps and nullable values. Emitting it from Cute emits
+both. QML can emit it too: every such value is checked as for a method,
+converted and passed on to the Cute handlers. When one does not fit, that is a
+JavaScript error, the Cute handlers do not run, and QML handlers, which get
+what was emitted, do. A signal without a nullable, map or enum argument has one
+form, and QML converts what it emits as JavaScript does. Objects
 that QML cannot reach are not changed.
 
 A `@qml` object can be created from QML when its `init` can be called without
@@ -402,7 +433,10 @@ Test files can use these without an import. The widget functions need
 (parameter takes ownership), `@owned` (return value is owned by the caller),
 `@owned(deleteLater)` (owned, deleted with `deleteLater()`), `@tree_child`,
 `@cpp(header: "...", name: "...")`, `@qml`, `@invokable`. The attributes that
-occur only in generated bindings are described in `crates/cute-bindgen`.
+occur only in generated bindings are described in `crates/cute-bindgen`. One of
+them is `@static`, which marks a static function of Qt, called as
+`QDate.currentDate()`. A type of the program has no static functions: write a
+function outside the type. `cutec` refuses `@static` there.
 
 ## Built-ins
 

@@ -135,6 +135,8 @@ struct Frame {
     uses_this: bool,
     /// The body names a variable declared outside the closure.
     uses_outer: bool,
+    /// Uses a closure from outside that captures nothing.
+    uses_closure: bool,
     /// What the returned value depends on.
     returned: Borrow,
 }
@@ -1133,7 +1135,13 @@ impl<'a> Lowerer<'a> {
             let Some(frame) = &mut self.scopes[d].closure else {
                 continue;
             };
-            frame.uses_outer = true;
+            // A closure that refers to nothing can be copied, and using one is
+            // not referring to the variables around.
+            if var.ty.holds_closure() && var.captures_nothing {
+                frame.uses_closure = true;
+            } else {
+                frame.uses_outer = true;
+            }
             let Some(allowed) = &frame.allowed else { continue };
             // The connection gets a copy of the closure, not of what it refers to.
             if var.ty.holds_closure() && !var.captures_nothing {
@@ -3967,7 +3975,7 @@ impl<'a> Lowerer<'a> {
 
     fn is_adapted_signal(&self, owner: &str, name: &str) -> bool {
         let key = (owner.to_string(), name.to_string());
-        self.qml.is_some_and(|q| q.signals.contains(&key))
+        self.qml.is_some_and(|q| q.signals.contains_key(&key))
     }
 
     /// Lowers an `on` block to a `connect` call.
@@ -4160,6 +4168,7 @@ impl<'a> Lowerer<'a> {
                 captures: Vec::new(),
                 uses_this: false,
                 uses_outer: false,
+                uses_closure: false,
                 returned: Borrow::default(),
             }),
         });
@@ -4228,6 +4237,9 @@ impl<'a> Lowerer<'a> {
                 list.extend(f.captures.into_iter().map(|(_, init)| init));
                 list.join(", ")
             }
+            // It may outlive the closures around it that it uses, so it takes
+            // copies of them.
+            Some(f) if captures_nothing && f.uses_closure => "=".into(),
             _ => "&".into(),
         };
         let arrow = if connection || ret == Ty::Unit {
@@ -5410,9 +5422,16 @@ impl<'a> Lowerer<'a> {
                         by_ref: false,
                     });
                 }
-                let Some(vals) = self.arguments(&params, args, name, false, at) else {
+                let Some(mut vals) = self.arguments(&params, args, name, false, at) else {
                     return Val::error();
                 };
+                // A borrowed parameter is a wrapper around the pointer, and
+                // C++ makes one conversion on the way into a `QPointer`, not two.
+                for (val, param) in vals.iter_mut().zip(&params) {
+                    if matches!(param.ty, Ty::Weak(_)) {
+                        val.code = format!("{}({})", self.cpp(&param.ty), val.code);
+                    }
+                }
                 let cpp = self.use_type(name);
                 Val::new(format!("{cpp}{{{}}}", join_codes(&vals)), Ty::Struct(name.to_string()))
             }

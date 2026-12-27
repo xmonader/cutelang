@@ -1,0 +1,8 @@
+// `@static` describes functions of Qt; a type of the program has none.
+object Backend: QObject {
+    @static fn twice(k: Int) -> Int { k * 2 }   // error: `@static` is only for bindings
+}
+
+fn main() {
+    print("{Backend.twice(1)}")
+}

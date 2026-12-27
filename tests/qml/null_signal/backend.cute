@@ -1,0 +1,15 @@
+// QML emits a signal with null for an object that is not nullable.
+import Qt.Qml
+
+object Item: QObject {
+    fn kind() -> String { "item" }
+}
+
+@qml
+object Backend: QObject {
+    child var item: Item
+    signal picked(item: Item, label: String)
+    init(@parent parent: QObject? = null) { self.item = Item(parent: self) }
+    on picked(i, l) { print("picked {i.kind()} {l}") }
+    @invokable fn start() { picked(self.item, "from Cute") }
+}

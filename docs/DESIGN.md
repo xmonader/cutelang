@@ -245,22 +245,33 @@ or `import Qt.Qml` or `Qt.Quick`) the declared type decides who owns what an
 - `owned T`, `owned T?`: QML gets the object and collects it when nothing refers
   to it. A Cute caller of the same method owns the result as usual.
 
-QML can also pass `null` for any object parameter. An `@invokable` whose
-parameter is not nullable stops the program with the method, parameter and line.
+QML can also pass `null` for any object parameter. An `@invokable`, a slot of an
+object QML can reach, or a signal that QML emits stops the program when the
+parameter is not nullable, with the name, parameter and line. For a signal that
+is a connection made first in the constructor, ahead of the Cute handlers.
 
 QML also converts what it passes without saying so: `"a"` becomes `0`, and
 `[{ x: 4 }]` a list with a default struct. So a method that QML calls with
 such a parameter takes a `QVariant` and converts it itself
 (`cute::from_variant`), and reports what does not fit with
 `QJSEngine::throwError`. The same method carries the values QML cannot read,
-`std::optional` and `QHash`. It cannot be an overload: two methods that differ
+`std::optional` and `QHash`. An enum of the program is converted the same way,
+because QML passes any number for one; the header of the enum says how many
+cases it has (`cute_cases`). A property or struct field that holds such an enum
+is a `QVariant` in the meta-object, so that writes are checked too. It cannot be an overload: two methods that differ
 only in their result do not compile, and moc clones methods with default
 arguments. The Cute implementation therefore has another name, under the
 `cute_` prefix that user code cannot use, and Cute calls it directly, with no
 conversion. A method and its overrides are renamed together.
 
-A signal cannot be converted on the way, so one with such arguments exists
-twice, and `cute_emit_name` emits the typed one and then the QML one. So that
+The interface is what the `@qml` and `@invokable` objects name, checked in
+full, and then the subclasses of those, because C++ can hand QML one where the
+base is declared. In a subclass that only came along, a member that QML cannot
+use is left as it is, so that such a class stays valid.
+
+A signal cannot be converted on the way, so one with a nullable, map or enum
+argument exists twice (the QML one takes a `QVariant` for every argument that
+needs checking), and `cute_emit_name` emits the typed one and then the QML one. So that
 an emission by QML reaches Cute handlers, the constructor first connects the
 QML signal back to the typed one; a flag makes that connection skip the
 emissions that come from Cute.
@@ -354,6 +365,12 @@ Pipeline:
 - The compiler does not generate moc output itself. moc's output format changes
   between Qt versions (`Q_MOC_OUTPUT_REVISION`), and running the real moc keeps
   Cute compatible with Qt Creator, qmltyperegistrar and the QML tooling.
+- moc and the QML type registration compile a header on its own, and need the
+  objects that its members refer to defined. A header whose members refer to
+  types of another file therefore starts by including those headers. Two files
+  can refer to each other: the headers included this way skip that first part,
+  and moc, which reads includes for macros, skips it too. Value types are still
+  included after it, and two files that store each other's values are an error.
 - Emitted code carries `#line` directives so gdb, lldb and compiler errors point
   at `.cute` lines.
 - Emitted code must build with `-Wall -Wextra -Werror` under both GCC and Clang.

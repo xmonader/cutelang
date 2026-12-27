@@ -6,9 +6,22 @@ fn hook(n: N) {
     on n.vChanged { print("handler {double(n.v)} {again(3)}") }
 }
 
+// Closures that use only closures that capture nothing capture nothing either,
+// and their connection runs after this function has returned.
+fn chain(n: N) {
+    let twice = |x: Int| x * 2
+    let quad = |x: Int| twice(twice(x))
+    let more = |x: Int| {
+        let inner = |y: Int| quad(y) + twice(y)
+        inner(x)
+    }
+    on n.vChanged { print("chain {quad(3)} {more(1)}") }
+}
+
 fn main() {
     let n = N()
     hook(n)
+    chain(n)
     var base = 40
     let add = |x: Int| x + base
     let twice = |x: Int| add(add(x))

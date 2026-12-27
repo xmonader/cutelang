@@ -1072,6 +1072,13 @@ impl Symbols {
             Some(t) => self.resolve_param(t, type_params),
         };
         let has = |name: &str| attr(&f.attrs, name).is_some();
+        if has("static") && !is_extern {
+            let message = format!(
+                "`@static` is only for bindings: `{owner}` cannot have a static function; \
+                 write a function outside the type"
+            );
+            self.errors.push(Diagnostic::new(message, f.name.span));
+        }
         let ret_ownership = match attr(&f.attrs, "owned") {
             None => Ownership::Borrowed,
             Some(a) if a.args.iter().any(|(_, v)| v == "deleteLater") => Ownership::OwnedDeleteLater,

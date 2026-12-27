@@ -1,0 +1,9 @@
+cute many 2 3 item 4 s 5 true
+qml many 2 2 1 3 item 4 s1 6 true 
+strings: cute: Backend.nums: parameter `a` cannot take this array
+fraction: cute: Backend.nums: parameter `a` cannot take this array
+string: cute: Backend.nums: parameter `a` cannot take this string
+cute nums 3 2
+wide: cute: Backend.many: parameter `n` cannot take this number
+fraction: cute: Backend.many: parameter `n` cannot take this number
+struct: cute: Backend.many: parameter `dim` cannot take this null
