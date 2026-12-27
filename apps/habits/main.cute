@@ -1,8 +1,24 @@
+// Start-up: the file to use, the store, the controller, and the QML window.
+// `--file PATH` keeps the habits in another file, which the tests and screenshots use.
+
 import Qt.Quick
+
+fn habitsFile(args: [String]) -> String {
+    let i = args.indexOf("--file")
+    if i >= 0 && i + 1 < args.size() {
+        return args[i + 1]
+    }
+    let folder = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+    "{folder}/habits.json"
+}
 
 fn main(args: [String]) -> Int {
     let app = QGuiApplication(args)
+    let clock = SystemClock()
+    let store = JsonFileStore(habitsFile(args), clock)
+    let controller = HabitController(store, clock)
     let engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("habits", controller)
     engine.loadFromModule("Habits", "Main")
     app.exec()
 }

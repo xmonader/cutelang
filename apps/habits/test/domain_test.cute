@@ -109,10 +109,10 @@ test "a habit has no rate before its creation week" {
     assert weekRate(h, day("2026-12-21"), day("2026-12-27")) == 0
 }
 
-test "weekly rates average the habits that had a goal" {
+test "completion by week averages the habits that had a goal" {
     let a = habitWith(Schedule.TimesPerWeek(1), "2026-12-01", ["2026-12-21"])
     let b = habitWith(Schedule.TimesPerWeek(2), "2026-12-01", ["2026-12-21"])
-    let rates = weeklyRates([a, b], day("2026-12-27"), 2)
+    let rates = completionByWeek([a, b], day("2026-12-27"), 2)
     assert rates == [0, 75], "last week: a missed 0 for the habit with a goal; this week: 100 and 50, averaged"
 }
 

@@ -1,0 +1,219 @@
+// The habit list that QML shows, and every change the user makes to it.
+// Each change first saves a copy of the list for undo, then writes the file.
+// The store and the clock come in through the constructor, so tests pass fakes.
+
+fn undoLimit() -> Int {
+    30
+}
+
+// Empty when the form can be saved, otherwise the reason in plain words.
+fn checkForm(name: String, colour: String, kind: Int, value: Int) -> Result<Schedule, String> {
+    let problem = nameProblem(name)
+    if !problem.isEmpty() {
+        return Err(problem)
+    }
+    if colour.size() != 7 || !colour.startsWith("#") {
+        return Err("the colour is not #rrggbb")
+    }
+    scheduleFromChoice(kind, value)
+}
+
+// The list before one change, with the label that the undo button shows.
+struct Snapshot {
+    label: String
+    habits: [Habit]
+}
+
+@qml
+object HabitController: QAbstractListModel {
+    let store: HabitStore
+    let clock: Clock
+    var habits: [Habit] = []
+    var undoStack: [Snapshot] = []
+    var nextId: Int = 1
+    prop lastError: String = ""
+    prop undoLabel: String = ""
+
+    init(store: HabitStore, clock: Clock, @parent parent: QObject? = null) {
+        self.store = store
+        self.clock = clock
+        match store.load() {
+            Ok(list) => {
+                habits = list
+                for h in list {
+                    nextId = max(nextId, h.id + 1)
+                }
+            }
+            Err(problem) => lastError = describeProblem(problem)
+        }
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { habits.size() }
+    }
+
+    override fn roleNames() -> [Int32: QByteArray] {
+        var names: [Int32: QByteArray] = [:]
+        names[Qt.UserRole + 1] = "name".toUtf8()
+        names[Qt.UserRole + 2] = "colour".toUtf8()
+        names[Qt.UserRole + 3] = "scheduleText".toUtf8()
+        names[Qt.UserRole + 4] = "currentStreak".toUtf8()
+        names[Qt.UserRole + 5] = "longestStreak".toUtf8()
+        names[Qt.UserRole + 6] = "archived".toUtf8()
+        names[Qt.UserRole + 7] = "focusSessions".toUtf8()
+        names[Qt.UserRole + 8] = "doneToday".toUtf8()
+        names
+    }
+
+    override fn data(index: QModelIndex, role: Int = Qt.DisplayRole) -> QVariant {
+        if !index.isValid() || index.row() >= habits.size() { return QVariant() }
+        let h = habits[index.row()]
+        if role == Qt.UserRole + 1 { return QVariant(h.name) }
+        if role == Qt.UserRole + 2 { return QVariant(h.colour) }
+        if role == Qt.UserRole + 3 { return QVariant(scheduleText(h.schedule)) }
+        if role == Qt.UserRole + 4 { return QVariant(streakOf(h, clock.today()).current) }
+        if role == Qt.UserRole + 5 { return QVariant(streakOf(h, clock.today()).longest) }
+        if role == Qt.UserRole + 6 { return QVariant(h.archived) }
+        if role == Qt.UserRole + 7 { return QVariant(h.focusSessions) }
+        if role == Qt.UserRole + 8 { return QVariant(h.ticks.contains(isoKey(clock.today()))) }
+        QVariant()
+    }
+
+    fn validRow(row: Int) -> Bool {
+        row >= 0 && row < habits.size()
+    }
+
+    // Saves the list as it is before a change, so that undo can bring it back.
+    fn rememberForUndo(label: String) {
+        undoStack.append(Snapshot(label: label, habits: habits))
+        if undoStack.size() > undoLimit() {
+            undoStack.removeAt(0)
+        }
+        undoLabel = label
+    }
+
+    fn persist() {
+        match store.save(habits) {
+            Ok() => lastError = ""
+            Err(problem) => lastError = describeProblem(problem)
+        }
+    }
+
+    fn replaceAll(list: [Habit]) {
+        beginResetModel()
+        habits = list
+        endResetModel()
+        persist()
+    }
+
+    fn refreshRow(row: Int) {
+        let i = index(row, 0)
+        dataChanged(i, i, [])
+        persist()
+    }
+
+    @invokable fn todayIso() -> String {
+        isoKey(clock.today())
+    }
+
+    @invokable fn addHabit(name: String, colour: String, kind: Int, value: Int) -> String {
+        match checkForm(name, colour, kind, value) {
+            Err(problem) => problem
+            Ok(schedule) => {
+                rememberForUndo("Undo adding {name.trimmed()}")
+                var list = habits
+                list.append(Habit(id: nextId, name: name.trimmed(), colour: colour, schedule: schedule, createdOn: isoKey(clock.today())))
+                nextId += 1
+                replaceAll(list)
+                ""
+            }
+        }
+    }
+
+    @invokable fn editHabit(row: Int, name: String, colour: String, kind: Int, value: Int) -> String {
+        if !validRow(row) {
+            return "that habit no longer exists"
+        }
+        match checkForm(name, colour, kind, value) {
+            Err(problem) => problem
+            Ok(schedule) => {
+                rememberForUndo("Undo editing {name.trimmed()}")
+                var h = habits[row]
+                h.name = name.trimmed()
+                h.colour = colour
+                h.schedule = schedule
+                var list = habits
+                list.replace(row, h)
+                replaceAll(list)
+                ""
+            }
+        }
+    }
+
+    @invokable fn setArchived(row: Int, archived: Bool) {
+        if !validRow(row) {
+            return
+        }
+        rememberForUndo(if archived { "Undo archiving {habits[row].name}" } else { "Undo restoring {habits[row].name}" })
+        var h = habits[row]
+        h.archived = archived
+        var list = habits
+        list.replace(row, h)
+        replaceAll(list)
+    }
+
+    @invokable fn deleteHabit(row: Int) {
+        if !validRow(row) {
+            return
+        }
+        rememberForUndo("Undo deleting {habits[row].name}")
+        var list = habits
+        list.removeAt(row)
+        replaceAll(list)
+    }
+
+    @invokable fn undo() {
+        if undoStack.isEmpty() {
+            return
+        }
+        let last = undoStack.size() - 1
+        let before = undoStack[last].habits
+        undoStack.removeAt(last)
+        undoLabel = if undoStack.isEmpty() { "" } else { undoStack[undoStack.size() - 1].label }
+        replaceAll(before)
+    }
+
+    @invokable fn isDoneOn(row: Int, iso: String) -> Bool {
+        validRow(row) && habits[row].ticks.contains(iso)
+    }
+
+    // Ticks or unticks a day. A day after today cannot be ticked.
+    @invokable fn toggleDay(row: Int, iso: String) -> String {
+        if !validRow(row) {
+            return "that habit no longer exists"
+        }
+        let day = parseDay(iso)
+        if !day.isValid() {
+            return "\"{iso}\" is not a date"
+        }
+        if day > clock.today() {
+            return "a day that has not come yet cannot be ticked"
+        }
+        rememberForUndo("Undo the tick of {habits[row].name} on {iso}")
+        var h = habits[row]
+        if h.ticks.contains(iso) {
+            h.ticks.remove(iso)
+        } else {
+            h.ticks.insert(iso)
+        }
+        var list = habits
+        list.replace(row, h)
+        habits = list
+        refreshRow(row)
+        ""
+    }
+
+    @invokable fn weeklyCompletion(weeks: Int) -> [Int] {
+        completionByWeek(habits, clock.today(), weeks)
+    }
+}

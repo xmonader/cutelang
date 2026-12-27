@@ -8,18 +8,14 @@ ApplicationWindow {
     width: 480
     height: 640
     title: "Habits"
-
-    HabitModel {
-        id: habits
-        Component.onCompleted: habits.add("Read", "#3366cc")
-    }
+    color: "#ffffff"
 
     ListView {
         anchors.fill: parent
         model: habits
         delegate: ItemDelegate {
             width: ListView.view.width
-            text: model.name
+            text: model.name + "  " + model.scheduleText
         }
     }
 }

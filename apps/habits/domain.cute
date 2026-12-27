@@ -198,8 +198,8 @@ fn weekRate(h: Habit, monday: QDate, today: QDate) -> Int {
 }
 
 // Mean completion per week over the habits that have a goal in it, oldest first.
-// A week that no habit has a goal in is -1.
-fn weeklyRates(habits: [Habit], today: QDate, weeks: Int) -> [Int] {
+// Each value is 0 to 100, or -1 when no habit has a goal in that week.
+fn completionByWeek(habits: [Habit], today: QDate, weeks: Int) -> [Int] {
     var out: [Int] = []
     let thisMonday = weekStart(today)
     for w in 0..weeks {
@@ -216,4 +216,34 @@ fn weeklyRates(habits: [Habit], today: QDate, weeks: Int) -> [Int] {
         out.append(if goal == 0 { -1 } else { met / (goal / 100) })
     }
     out
+}
+
+fn dayName(bit: Int) -> String {
+    match bit {
+        0 => "Mon"
+        1 => "Tue"
+        2 => "Wed"
+        3 => "Thu"
+        4 => "Fri"
+        5 => "Sat"
+        _ => "Sun"
+    }
+}
+
+// The schedule as one line for the list, such as "Every day" or "Mon, Wed, Fri".
+fn scheduleText(s: Schedule) -> String {
+    match s {
+        EveryDay => "Every day"
+        Weekdays(mask) => {
+            var text = ""
+            for bit in 0..7 {
+                if bitSet(mask, bit) {
+                    text = if text.isEmpty() { dayName(bit) } else { "{text}, {dayName(bit)}" }
+                }
+            }
+            text
+        }
+        TimesPerWeek(1) => "Once a week"
+        TimesPerWeek(times) => "{times} times a week"
+    }
 }
