@@ -1,0 +1,7 @@
+interface Store { fn add(item: String) }
+
+class MemoryStore: Store { // error: `add` of `MemoryStore` takes `Int`, but `Store.add` takes `String`
+    fn add(item: Int) {}
+}
+
+fn main() {}

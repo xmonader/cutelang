@@ -1,0 +1,65 @@
+// An object that conforms to an interface and is used from QML.
+import Qt.Quick
+
+interface Store {
+    signal changed(total: Int)
+    fn add(item: String)
+    fn all() -> [String]
+    fn count() -> Int
+    fn summary() -> String { "{count()} items" }
+}
+
+/// The interface is used from Cute, the methods and the signal from QML too.
+fn seed(s: Store) {
+    on s.changed(n) { print("cute saw {n}") }
+    s.add("from cute")
+}
+
+@qml object Backend: QObject, Store {
+    signal changed(total: Int)
+    var items: [String] = []
+
+    @invokable fn add(item: String) {
+        items.append(item)
+        changed(items.size())
+    }
+    @invokable fn all() -> [String] { items }
+    @invokable fn count() -> Int { items.size() }
+    @invokable fn say(text: String) { print(text) }
+    @invokable fn start() {
+        seed(self)
+        tallyUp()
+    }
+    @invokable fn report() {
+        let s: Store = self
+        print("cute: {s.summary()}, {s.all().join(",")}")
+    }
+}
+
+// A requirement met by a base whose method QML reaches through a conversion.
+interface Adder {
+    fn bump(n: Int?)
+    fn total() -> Int?
+}
+
+@qml object Tally: QObject {
+    var sum: Int = 0
+    @invokable fn bump(n: Int?) { sum += n ?? 100 }
+    @invokable fn total() -> Int? { sum }
+}
+
+object Counted: Tally, Adder {}
+
+fn tallyUp() {
+    let a: Adder = Counted()
+    a.bump(2)
+    a.bump(null)
+    print("tally {a.total() ?? 0}")
+}
+
+fn main(args: [String]) -> Int {
+    let app = QGuiApplication(args)
+    let engine = QQmlApplicationEngine()
+    engine.loadFromModule("Demo", "Main")
+    app.exec()
+}

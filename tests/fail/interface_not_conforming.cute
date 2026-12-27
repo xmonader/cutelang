@@ -1,0 +1,8 @@
+interface Store { fn count() -> Int }
+class Logger {}
+
+fn use(s: Store) {}
+
+fn main() {
+    use(Logger()) // error: expected `Store`, found `Logger`
+}

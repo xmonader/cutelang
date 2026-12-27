@@ -1,0 +1,370 @@
+Program {
+    imports: [],
+    items: [
+        Type(
+            TypeDecl {
+                kind: Interface,
+                name: Name {
+                    text: "Feed",
+                },
+                attrs: [],
+                is_extern: false,
+                type_params: [],
+                base: None,
+                more: [],
+                fields: [
+                    FieldDecl {
+                        kind: Prop,
+                        is_private: false,
+                        attrs: [],
+                        name: Name {
+                            text: "name",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Named(
+                                "String",
+                                [],
+                            ),
+                        },
+                        default: None,
+                    },
+                ],
+                methods: [
+                    FnDecl {
+                        name: Name {
+                            text: "poke",
+                        },
+                        is_async: false,
+                        is_override: false,
+                        is_slot: false,
+                        is_private: false,
+                        is_test: false,
+                        attrs: [],
+                        type_params: [],
+                        params: [],
+                        ret: None,
+                        body: None,
+                    },
+                ],
+                signals: [
+                    SignalDecl {
+                        attrs: [],
+                        name: Name {
+                            text: "updated",
+                        },
+                        params: [
+                            Param {
+                                attrs: [],
+                                name: Name {
+                                    text: "n",
+                                },
+                                ty: TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "Int",
+                                        [],
+                                    ),
+                                },
+                                default: None,
+                            },
+                        ],
+                    },
+                ],
+                inits: [],
+                deinit: None,
+                handlers: [],
+                tree: None,
+            },
+        ),
+        Type(
+            TypeDecl {
+                kind: Interface,
+                name: Name {
+                    text: "Shape",
+                },
+                attrs: [],
+                is_extern: false,
+                type_params: [],
+                base: None,
+                more: [],
+                fields: [],
+                methods: [
+                    FnDecl {
+                        name: Name {
+                            text: "area",
+                        },
+                        is_async: false,
+                        is_override: false,
+                        is_slot: false,
+                        is_private: false,
+                        is_test: false,
+                        attrs: [],
+                        type_params: [],
+                        params: [],
+                        ret: Some(
+                            TypeRef {
+                                kind: Plain,
+                                base: Named(
+                                    "Int",
+                                    [],
+                                ),
+                            },
+                        ),
+                        body: None,
+                    },
+                    FnDecl {
+                        name: Name {
+                            text: "describe",
+                        },
+                        is_async: false,
+                        is_override: false,
+                        is_slot: false,
+                        is_private: false,
+                        is_test: false,
+                        attrs: [],
+                        type_params: [],
+                        params: [],
+                        ret: Some(
+                            TypeRef {
+                                kind: Plain,
+                                base: Named(
+                                    "String",
+                                    [],
+                                ),
+                            },
+                        ),
+                        body: Some(
+                            Block {
+                                stmts: [
+                                    Stmt {
+                                        kind: Expr(
+                                            Expr {
+                                                kind: Str(
+                                                    [
+                                                        Lit(
+                                                            "area ",
+                                                        ),
+                                                        Expr(
+                                                            Expr {
+                                                                kind: Call(
+                                                                    Expr {
+                                                                        kind: Ident(
+                                                                            "area",
+                                                                            [],
+                                                                        ),
+                                                                    },
+                                                                    [],
+                                                                ),
+                                                            },
+                                                        ),
+                                                    ],
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                ],
+                            },
+                        ),
+                    },
+                ],
+                signals: [],
+                inits: [],
+                deinit: None,
+                handlers: [],
+                tree: None,
+            },
+        ),
+        Type(
+            TypeDecl {
+                kind: Struct,
+                name: Name {
+                    text: "Square",
+                },
+                attrs: [],
+                is_extern: false,
+                type_params: [],
+                base: Some(
+                    Name {
+                        text: "Shape",
+                    },
+                ),
+                more: [],
+                fields: [
+                    FieldDecl {
+                        kind: Var,
+                        is_private: false,
+                        attrs: [],
+                        name: Name {
+                            text: "side",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Named(
+                                "Int",
+                                [],
+                            ),
+                        },
+                        default: None,
+                    },
+                ],
+                methods: [
+                    FnDecl {
+                        name: Name {
+                            text: "area",
+                        },
+                        is_async: false,
+                        is_override: false,
+                        is_slot: false,
+                        is_private: false,
+                        is_test: false,
+                        attrs: [],
+                        type_params: [],
+                        params: [],
+                        ret: Some(
+                            TypeRef {
+                                kind: Plain,
+                                base: Named(
+                                    "Int",
+                                    [],
+                                ),
+                            },
+                        ),
+                        body: Some(
+                            Block {
+                                stmts: [
+                                    Stmt {
+                                        kind: Expr(
+                                            Expr {
+                                                kind: Binary(
+                                                    "*",
+                                                    Expr {
+                                                        kind: Ident(
+                                                            "side",
+                                                            [],
+                                                        ),
+                                                    },
+                                                    Expr {
+                                                        kind: Ident(
+                                                            "side",
+                                                            [],
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                ],
+                            },
+                        ),
+                    },
+                ],
+                signals: [],
+                inits: [],
+                deinit: None,
+                handlers: [],
+                tree: None,
+            },
+        ),
+        Type(
+            TypeDecl {
+                kind: Object,
+                name: Name {
+                    text: "A",
+                },
+                attrs: [],
+                is_extern: false,
+                type_params: [],
+                base: Some(
+                    Name {
+                        text: "QObject",
+                    },
+                ),
+                more: [
+                    Name {
+                        text: "Feed",
+                    },
+                    Name {
+                        text: "Shape",
+                    },
+                ],
+                fields: [],
+                methods: [],
+                signals: [],
+                inits: [],
+                deinit: None,
+                handlers: [],
+                tree: None,
+            },
+        ),
+        Fn(
+            FnDecl {
+                name: Name {
+                    text: "main",
+                },
+                is_async: false,
+                is_override: false,
+                is_slot: false,
+                is_private: false,
+                is_test: false,
+                attrs: [],
+                type_params: [],
+                params: [],
+                ret: None,
+                body: Some(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "interface",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Int(
+                                            1,
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Expr(
+                                    Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Ident(
+                                                    "print",
+                                                    [],
+                                                ),
+                                            },
+                                            [
+                                                Arg {
+                                                    name: None,
+                                                    value: Expr {
+                                                        kind: Str(
+                                                            [
+                                                                Expr(
+                                                                    Expr {
+                                                                        kind: Ident(
+                                                                            "interface",
+                                                                            [],
+                                                                        ),
+                                                                    },
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    },
+                                                },
+                                            ],
+                                        ),
+                                    },
+                                ),
+                            },
+                        ],
+                    },
+                ),
+            },
+        ),
+    ],
+}

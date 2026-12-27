@@ -1,0 +1,7 @@
+interface Feed { signal updated(n: Int) }
+
+async fn wait(f: Feed) {
+    await f.updated // error: `await` of a signal of an interface is not supported; connect to it
+}
+
+fn main() {}

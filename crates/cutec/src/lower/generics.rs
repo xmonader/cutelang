@@ -44,6 +44,17 @@ fn collect(pattern: &Ty, found: &Ty, arg: usize, out: &mut Findings) {
     }
 }
 
+/// An argument whose type could not be found, and for a closure the types its
+/// parameters were given.
+type Unreadable<'a> = (&'a Expr, Option<(Vec<Ty>, bool)>);
+
+/// The type parameters that `ty` mentions, also in a function type.
+fn parameters(ty: &Ty) -> Vec<String> {
+    let mut all = Findings::new();
+    collect(ty, ty, 0, &mut all);
+    all.into_keys().collect()
+}
+
 /// Replaces the type parameters in `ty`.
 fn substitute(ty: &Ty, known: &HashMap<String, Ty>) -> Ty {
     ty.map(&|t| match t {
@@ -237,42 +248,22 @@ impl Lowerer<'_> {
         ty
     }
 
-    /// Finds the type arguments from the arguments and, for what they leave
-    /// open, from the type the result has to have.
-    fn infer(
-        &mut self,
-        name: &str,
-        f: &Method,
-        args: &[Arg],
-        expected: Option<&Ty>,
-        at: Span,
-    ) -> Option<HashMap<String, Ty>> {
-        let slots = match Self::assign_args(&f.params, args, name, at) {
-            Ok(slots) => slots,
-            Err(diag) => {
-                self.errors.push(diag);
-                return None;
+    /// The type of an argument that is not a closure. A function name has the
+    /// type of the function.
+    fn probe_argument(&mut self, expr: &Expr) -> Ty {
+        if matches!(expr.kind, ExprKind::Ident(..) | ExprKind::Member { .. }) {
+            let before = self.checkpoint();
+            let (_, val) = self.capture(|s| s.function_value(expr, Want::Infer));
+            self.roll_back(before);
+            if let Some(val) = val.filter(|v| v.ty != Ty::Error) {
+                return val.ty;
             }
-        };
-        let mut found = Findings::new();
-        let mut unreadable = Vec::new();
-        for (i, (arg, slot)) in args.iter().zip(&slots).enumerate() {
-            let pattern = &f.params[*slot].ty;
-            // A closure needs the types of its parameters first, so it says
-            // nothing in this pass.
-            if !pattern.has_param() || matches!(arg.value.kind, ExprKind::Closure(..)) {
-                continue;
-            }
-            let ty = match self.probe_once(&arg.value).widened() {
-                // A type parameter borrows objects, it never owns them.
-                Ty::Owned(t) => *t,
-                t => t,
-            };
-            if ty == Ty::Error {
-                unreadable.push(&arg.value);
-            }
-            collect(pattern, &ty, i, &mut found);
         }
+        self.probe_once(expr)
+    }
+
+    /// The answer for each type parameter that its arguments agree on.
+    fn solve(&mut self, f: &Method, found: &Findings, args: &[Arg]) -> Option<HashMap<String, Ty>> {
         let mut known = HashMap::new();
         for generic in &f.generics {
             let Some(list) = found.get(&generic.name) else {
@@ -305,6 +296,120 @@ impl Lowerer<'_> {
                 }
             }
         }
+        Some(known)
+    }
+
+    /// The second pass: types each closure whose parameter types are known by
+    /// now, and learns from its result. One closure may supply what the next
+    /// one takes.
+    fn infer_closures<'a>(
+        &mut self,
+        f: &Method,
+        args: &'a [Arg],
+        waiting: &mut Vec<(usize, usize)>,
+        found: &mut Findings,
+        known: &mut HashMap<String, Ty>,
+        unreadable: &mut Vec<Unreadable<'a>>,
+    ) -> Option<()> {
+        let open = |ty: &Ty, known: &HashMap<String, Ty>| parameters(ty).iter().any(|p| !known.contains_key(p));
+        loop {
+            let next = waiting.iter().position(|(_, slot)| {
+                let sig = f.params[*slot].ty.signature();
+                sig.is_some_and(|s| !s.params.iter().any(|p| open(p, known)))
+            });
+            let Some(next) = next else { return Some(()) };
+            let (i, slot) = waiting.remove(next);
+            let ExprKind::Closure(params, body) = &args[i].value.kind else {
+                continue;
+            };
+            let Some(sig) = f.params[slot].ty.signature().cloned() else {
+                continue;
+            };
+            // A result that nothing is to be learnt from, or a count that is
+            // wrong, is left to the call itself.
+            if !open(&sig.ret, known) {
+                continue;
+            }
+            let types: Vec<Ty> = sig.params.iter().map(|p| substitute(p, known)).collect();
+            if params.len() != types.len() {
+                unreadable.push((&args[i].value, Some((types, sig.is_async))));
+                continue;
+            }
+            let ret = self.probe_closure(params, body, &types, sig.is_async);
+            if ret == Ty::Error {
+                unreadable.push((&args[i].value, Some((types, sig.is_async))));
+                continue;
+            }
+            collect(&sig.ret, &ret.widened(), i, found);
+            // What the expected type said stands.
+            for (name, ty) in self.solve(f, found, args)? {
+                known.insert(name, ty);
+            }
+        }
+    }
+
+    /// What a closure returns when it takes `types`.
+    fn probe_closure(&mut self, params: &[(Name, Option<TypeRef>)], body: &Expr, types: &[Ty], is_async: bool) -> Ty {
+        let at = (body.span.file, body.span.start, types.to_vec());
+        if let Some(ty) = self.probed_closures.get(&at) {
+            return ty.clone();
+        }
+        let before = self.checkpoint();
+        let outer = std::mem::replace(&mut self.probe_async, is_async);
+        let (_, val) = self.capture(|s| s.closure(params, body, Some(types), None, None));
+        self.probe_async = outer;
+        self.roll_back(before);
+        let ret = match val.ty.signature() {
+            Some(sig) => (*sig.ret).clone(),
+            None => Ty::Error,
+        };
+        self.probed_closures.insert(at, ret.clone());
+        ret
+    }
+
+    /// Finds the type arguments from the arguments and, for what they leave
+    /// open, from the type the result has to have.
+    fn infer(
+        &mut self,
+        name: &str,
+        f: &Method,
+        args: &[Arg],
+        expected: Option<&Ty>,
+        at: Span,
+    ) -> Option<HashMap<String, Ty>> {
+        let slots = match Self::assign_args(&f.params, args, name, at) {
+            Ok(slots) => slots,
+            Err(diag) => {
+                self.errors.push(diag);
+                return None;
+            }
+        };
+        let mut found = Findings::new();
+        let mut unreadable = Vec::new();
+        // Closures, which need the types of their parameters first.
+        let mut waiting = Vec::new();
+        for (i, (arg, slot)) in args.iter().zip(&slots).enumerate() {
+            let pattern = &f.params[*slot].ty;
+            // `has_param` does not look into function types.
+            if parameters(pattern).is_empty() {
+                continue;
+            }
+            if matches!(arg.value.kind, ExprKind::Closure(..)) {
+                waiting.push((i, *slot));
+                continue;
+            }
+            let ty = match self.probe_argument(&arg.value).widened() {
+                // A type parameter borrows objects, it never owns them.
+                Ty::Owned(t) => *t,
+                t => t,
+            };
+            if ty == Ty::Error {
+                unreadable.push((&arg.value, None));
+            }
+            collect(pattern, &ty, i, &mut found);
+        }
+        let mut known = self.solve(f, &found, args)?;
+        self.infer_closures(f, args, &mut waiting, &mut found, &mut known, &mut unreadable)?;
         if let Some(expected) = expected.filter(|t| **t != Ty::Error) {
             let mut from_result = Findings::new();
             collect(&f.ret, expected, 0, &mut from_result);
@@ -313,15 +418,24 @@ impl Lowerer<'_> {
                     known.entry(param).or_insert(ty);
                 }
             }
+            // The expected type may say what a closure takes.
+            self.infer_closures(f, args, &mut waiting, &mut found, &mut known, &mut unreadable)?;
         }
         let Some(open) = f.generics.iter().find(|g| !known.contains_key(&g.name)) else {
             return Some(known);
         };
         // An argument that is wrong on its own is the better message.
         let before = self.errors.len();
-        for arg in unreadable {
+        for (arg, takes) in unreadable {
             let checkpoint = self.checkpoint();
-            let _ = self.capture(|s| s.expr(arg, None));
+            let _ = self.capture(|s| match (&arg.kind, takes) {
+                // A closure is read again with what it was taken to take.
+                (ExprKind::Closure(params, body), Some((types, is_async))) => {
+                    s.probe_async = is_async;
+                    s.closure(params, body, Some(&types), None, None)
+                }
+                _ => s.expr(arg, None),
+            });
             let errors = self.errors.split_off(before);
             self.roll_back(checkpoint);
             self.errors.extend(errors);

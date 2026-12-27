@@ -1,0 +1,8 @@
+interface Store { prop name: String }
+interface Titled { prop name: Int }
+
+class Both: Store, Titled { // error: `Store.name` and `Titled.name` have different types
+    var name: String = ""
+}
+
+fn main() {}

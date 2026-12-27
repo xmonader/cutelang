@@ -1,0 +1,11 @@
+interface Store { fn count() -> Int }
+object SqlStore: QObject, Store { fn count() -> Int { 1 } }
+
+fn all() -> [Store] {
+    var out: [Store] = []
+    let db = SqlStore()
+    out.append(db)
+    out // error: returns a borrowed reference to `db`
+}
+
+fn main() {}

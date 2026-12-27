@@ -1,0 +1,12 @@
+interface Sized { fn size() -> Int }
+
+interface Remote {
+    fn ping(n: Int) -> String
+    fn twice() -> String { ping(2) + ping(2) }
+}
+
+object Base: QObject {
+    fn ping(n: Int) -> String { "ping {n}" }
+}
+
+fn remote<T: Remote>(x: T) -> String { x.twice() }

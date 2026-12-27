@@ -1,0 +1,50 @@
+// The journal against a store that keeps its entries in memory and can be told
+// to fail, which a real disk cannot.
+
+object FakeStore: QObject, Store {
+    signal saved(total: Int)
+    var kept: [String] = []
+    var full: Bool = false
+
+    fn save(entry: String) -> Bool {
+        if full {
+            return false
+        }
+        kept.append(entry)
+        saved(kept.size())
+        true
+    }
+
+    fn entries() -> [String] { kept }
+}
+
+test "an entry is trimmed and saved once" {
+    let fake = FakeStore()
+    let journal = Journal(fake)
+    let grew = Test.spy(journal.grew)
+    assert explain(journal.write("  beans ")) == "wrote beans"
+    assert fake.kept == ["beans"]
+    assert grew.count == 1
+}
+
+test "a blank entry never reaches the store" {
+    let fake = FakeStore()
+    let journal = Journal(fake)
+    assert explain(journal.write(" \t ")) == "nothing to write"
+    assert fake.kept.isEmpty()
+}
+
+test "a store that fails is reported" {
+    let fake = FakeStore()
+    fake.full = true
+    let journal = Journal(fake)
+    assert explain(journal.write("beans")) == "could not save beans"
+    assert journal.summary() == "0 entries, latest: nothing yet"
+}
+
+test "the summary shows the latest entry" {
+    let fake = FakeStore()
+    fake.kept = ["one", "two"]
+    let journal = Journal(fake)
+    assert journal.summary() == "2 entries, latest: two"
+}

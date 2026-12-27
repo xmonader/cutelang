@@ -1,0 +1,326 @@
+//! Interfaces in C++: a class of pure virtual functions, a template for each
+//! default method, and in each conforming type the members that answer for the
+//! ones it does not declare itself.
+
+use super::*;
+
+/// The C++ name of the template behind a default method.
+fn default_name(interface: &str, method: &str) -> String {
+    // The length keeps `A_b.c` and `A.b_c` apart.
+    format!("cute_{}{interface}_{}", interface.len(), cpp_name(method))
+}
+
+/// A member that a conforming type gets without declaring it.
+struct Forward {
+    ret: String,
+    name: String,
+    params: Vec<String>,
+    body: String,
+}
+
+impl<'a> Emitter<'a> {
+    fn requirements(&self, interface: &str) -> (Vec<Method>, Vec<Field>) {
+        let info = &self.sym.types[interface];
+        let mut methods: Vec<Method> = info.methods.values().flatten().map(|m| (**m).clone()).collect();
+        methods.sort_by_key(|m| m.def.start);
+        let fields = info.fields.iter().map(|f| (**f).clone()).collect();
+        (methods, fields)
+    }
+
+    fn required_signals(&self, interface: &str) -> Vec<Signal> {
+        let signals = self.sym.types[interface].signals.values().flatten();
+        let mut signals: Vec<Signal> = signals.map(|s| (**s).clone()).collect();
+        signals.sort_by_key(|s| s.def.start);
+        signals
+    }
+
+    fn slot_type(&mut self, signal: &Signal) -> String {
+        let params: Vec<String> = signal.params.iter().map(|p| self.lw.cpp(&p.ty)).collect();
+        format!("std::function<void({})>", params.join(", "))
+    }
+
+    pub(super) fn interface_decl(&mut self, t: &TypeDecl) {
+        let name = cpp_name(&t.name.text);
+        let (methods, fields) = self.requirements(&t.name.text);
+        let mut lines = vec![format!("struct {name} {{"), format!("virtual ~{name}() = default;")];
+        for (member, what) in [
+            (
+                "cute_gone",
+                "used a borrowed object that was already deleted, through a",
+            ),
+            ("cute_unset", "used a value that holds nothing, of type"),
+        ] {
+            lines.push(format!(
+                "static constexpr const char *{member} = \"{what} `{}`\";",
+                t.name.text
+            ));
+        }
+        let signals = self.required_signals(&t.name.text);
+        if !signals.is_empty() {
+            lines.push("virtual QObject *cute_object() = 0;".into());
+        }
+        for s in &signals {
+            let slot = self.slot_type(s);
+            lines.push(format!(
+                "virtual QMetaObject::Connection cute_on_{}(const QObject *context, {slot} f) = 0;",
+                s.name
+            ));
+        }
+        let mut defaults = Vec::new();
+        for f in &fields {
+            let ty = self.lw.cpp(&f.ty);
+            lines.push(format!("virtual {ty} {}() = 0;", f.getter));
+        }
+        for m in &methods {
+            let sig = self.signature(m);
+            let method = cpp_name(&m.name);
+            lines.push(format!("virtual {} {method}({}) = 0;", sig.ret, sig.params.join(", ")));
+            if self.sym.defaults.contains(&(t.name.text.clone(), m.name.clone())) {
+                let params = [vec!["Self *cute_this".to_string()], sig.params].concat();
+                defaults.push(format!(
+                    "template <class Self> {} {}({});",
+                    sig.ret,
+                    default_name(&t.name.text, &m.name),
+                    params.join(", ")
+                ));
+            }
+        }
+        lines.push("};".into());
+        lines.extend(defaults);
+        lines.push(String::new());
+        self.interfaces.extend(lines);
+    }
+
+    /// The bodies of the default methods, checked once against the interface.
+    pub(super) fn interface_bodies(&mut self, t: &TypeDecl) {
+        self.enter(t);
+        for m in &t.methods {
+            let Some(body) = &m.body else { continue };
+            let Some(info) = self.method_info(t, m) else { continue };
+            let releases = info.ret_ownership != Ownership::Borrowed;
+            let ret = if releases {
+                Ty::Owned(Box::new(info.ret.clone()))
+            } else {
+                info.ret.clone()
+            };
+            self.lw.ctx.releases_ret = releases;
+            self.lw.ctx.checked_ret = !info.raw_return;
+            let (lines, params) = self.function_body(&m.params, &info.params, &ret, false, body, m.name.span);
+            self.lw.ctx.releases_ret = false;
+            self.lw.ctx.checked_ret = false;
+            let ret = self.method_return(&info, &info.ret);
+            let params = [vec!["[[maybe_unused]] Self *cute_this".to_string()], params].concat();
+            self.templates.push("template <class Self>".into());
+            self.templates.push(format!(
+                "{ret} {}({}) {{",
+                default_name(&t.name.text, &m.name.text),
+                params.join(", ")
+            ));
+            self.templates.extend(lines);
+            self.templates.push(LINE_RESET.into());
+            self.templates.push("}".into());
+            self.templates.push(String::new());
+        }
+        self.leave();
+    }
+
+    /// The base classes that `t` has for its interfaces. A `struct` has none:
+    /// it is only used as a type argument, and stays an aggregate.
+    pub(super) fn interface_bases(&self, info: &TypeInfo) -> Vec<String> {
+        info.interfaces
+            .iter()
+            .map(|i| format!("public {}", cpp_name(i)))
+            .collect()
+    }
+
+    /// The name under which the type declares a method that an interface
+    /// requires, when it declares it in its source.
+    fn declared_as(&self, t: &TypeDecl, method: &str) -> Option<String> {
+        let declared = t.methods.iter().any(|m| m.name.text == method);
+        declared.then(|| {
+            if self.adapted(t, method) {
+                qml::method_name(method)
+            } else {
+                cpp_name(method)
+            }
+        })
+    }
+
+    fn forwards(&mut self, t: &TypeDecl) -> Vec<Forward> {
+        let name = &t.name.text;
+        let Some(info) = self.sym.types.get(name) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Forward> = Vec::new();
+        for interface in &info.interfaces {
+            let (methods, fields) = self.requirements(interface);
+            for f in fields {
+                let Some(own) = self.sym.field_of(name, &f.name) else {
+                    continue;
+                };
+                if out.iter().any(|o| o.name == f.getter) {
+                    continue;
+                }
+                let read = if own.kind == FieldKind::Prop {
+                    format!("{}()", own.getter)
+                } else {
+                    own.getter.clone()
+                };
+                out.push(Forward {
+                    ret: self.lw.cpp(&f.ty),
+                    name: f.getter.clone(),
+                    params: Vec::new(),
+                    body: format!("return {read};"),
+                });
+            }
+            for required in self.required_signals(interface) {
+                if !out.iter().any(|o| o.name == "cute_object") {
+                    out.push(Forward {
+                        ret: "QObject *".into(),
+                        name: "cute_object".into(),
+                        params: Vec::new(),
+                        body: "return this;".into(),
+                    });
+                }
+                let method = format!("cute_on_{}", required.name);
+                if out.iter().any(|o| o.name == method) {
+                    continue;
+                }
+                let found = self.sym.signals_of(name, &required.name);
+                let Some(own) = found.first() else { continue };
+                let class = self.lw.use_type(&own.owner);
+                let reference = self.lw.signal_ref(&own.owner, &own.name, &class);
+                let slot = self.slot_type(&required);
+                out.push(Forward {
+                    ret: "QMetaObject::Connection".into(),
+                    name: method,
+                    params: vec!["const QObject *context".into(), format!("{slot} f")],
+                    body: format!("return QObject::connect(this, {reference}, context, std::move(f));"),
+                });
+            }
+            for required in methods {
+                let method = cpp_name(&required.name);
+                let declared = self.declared_as(t, &required.name);
+                // Qt declares it `const`, and an interface method is not: the
+                // object has both, and this one calls the other.
+                let qt_const = self.sym.qt_const_virtual(name, &required.name);
+                if declared.as_ref() == Some(&method) && qt_const.is_none() || out.iter().any(|o| o.name == method) {
+                    continue;
+                }
+                let found = self.sym.methods_of(name, &required.name);
+                let Some(own) = found.first().cloned() else { continue };
+                let args: Vec<String> = required
+                    .params
+                    .iter()
+                    .map(|p| format!("std::move({})", cpp_name(&p.name)))
+                    .collect();
+                let call = match declared.filter(|_| qt_const.is_none()) {
+                    // Renamed, because QML calls a method that converts.
+                    Some(renamed) => format!("{renamed}({})", args.join(", ")),
+                    // The type got the default method.
+                    None if own.owner == *name => {
+                        let this = [vec!["this".to_string()], args.clone()].concat();
+                        format!("{}({})", default_name(interface, &required.name), this.join(", "))
+                    }
+                    // A base declares it, which C++ does not count.
+                    None => {
+                        // Where QML gets a method that converts, Cute code
+                        // goes by another name.
+                        let key = (own.owner.clone(), required.name.clone());
+                        let method = if self.qml.methods.contains_key(&key) {
+                            qml::method_name(&required.name)
+                        } else {
+                            method.clone()
+                        };
+                        let base = self.lw.use_type(&own.owner);
+                        format!("{base}::{method}({})", args.join(", "))
+                    }
+                };
+                let call = match &qt_const {
+                    Some(class) => {
+                        let class = self.lw.use_type(class);
+                        format!("static_cast<const {class} *>(this)->{method}({})", args.join(", "))
+                    }
+                    None => call,
+                };
+                let sig = self.signature(&required);
+                let body = if required.ret == Ty::Unit {
+                    format!("{call};")
+                } else {
+                    format!("return {call};")
+                };
+                out.push(Forward {
+                    ret: sig.ret,
+                    name: method,
+                    params: sig.params,
+                    body,
+                });
+            }
+        }
+        out
+    }
+
+    /// Declarations of the members that answer for requirements.
+    pub(super) fn forward_decls(&mut self, t: &TypeDecl) -> Vec<String> {
+        for name in t.base.iter().chain(&t.more) {
+            if let Some(info) = self.sym.types.get(&name.text).filter(|i| i.kind == TypeKind::Interface) {
+                self.lw.refs.push((name.span, info.def));
+            }
+        }
+        let suffix = if t.kind == TypeKind::Struct {
+            " const"
+        } else {
+            " override"
+        };
+        let forwards = self.forwards(t);
+        let mut out = Vec::new();
+        for f in &forwards {
+            // Without this the new declaration would hide Qt's.
+            if let Some(class) = self.sym.qt_const_virtual(&t.name.text, &f.name) {
+                if !t.methods.iter().any(|m| m.name.text == f.name) {
+                    out.push(format!("using {}::{};", self.lw.use_type(&class), f.name));
+                }
+            }
+            out.push(format!("{} {}({}){suffix};", f.ret, f.name, f.params.join(", ")));
+        }
+        out
+    }
+
+    pub(super) fn forward_bodies(&mut self, t: &TypeDecl) {
+        self.enter(t);
+        let class = qualified(t);
+        let suffix = if t.kind == TypeKind::Struct { " const" } else { "" };
+        for f in self.forwards(t) {
+            let head = format!("{} {class}::{}({}){suffix} {{", f.ret, f.name, f.params.join(", "));
+            self.define(t, head, vec![f.body]);
+        }
+        self.leave();
+    }
+
+    /// What `prototype` appends to a declared method that an interface
+    /// requires. A base type's requirement can only be replaced by `override`.
+    pub(super) fn override_mark(&mut self, t: &TypeDecl, m: &FnDecl) -> &'static str {
+        if t.kind == TypeKind::Struct || m.is_override {
+            return "";
+        }
+        let has = |interface: &String| self.sym.types[interface].methods.contains_key(&m.name.text);
+        let chain = self.sym.ancestors(&t.name.text);
+        let inherited = chain.iter().skip(1).find_map(|a| {
+            let interface = a.interfaces.iter().find(|i| has(i))?;
+            Some((a.name.clone(), interface.clone()))
+        });
+        let own = chain.first().is_some_and(|a| a.interfaces.iter().any(has));
+        if let Some((base, interface)) = inherited {
+            let message = format!(
+                "`{}` implements `{interface}` for `{base}`; write `override fn` to replace it",
+                m.name.text
+            );
+            self.lw.error(message, m.name.span);
+        }
+        if own {
+            " override"
+        } else {
+            ""
+        }
+    }
+}

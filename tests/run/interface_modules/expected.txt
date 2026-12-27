@@ -1,0 +1,8 @@
+hi, point.
+hi, box! / box
+hi, thing? / thing
+hi, thing??
+box 0
+yo, p.
+direct, thing?
+ping 2ping 2

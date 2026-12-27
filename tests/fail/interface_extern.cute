@@ -1,0 +1,10 @@
+import Qt.Widgets
+
+interface Clickable { signal clicked() }
+
+fn press(c: Clickable) {}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    press(QPushButton()) // error: the Qt class `QPushButton` does not conform to `Clickable`; declare `object Name: QPushButton, Clickable`
+}

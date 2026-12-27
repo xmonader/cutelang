@@ -185,7 +185,8 @@ Rules the checker enforces:
    held as a base class that is not a QObject, and local closures), calling a
    function of the module that may replace an `owned` field ends them. Only an `owned var` field with a nullable type can be moved out of; it is
    null afterwards.
-6. Borrowed references cannot be stored in fields. A connection closure
+6. Borrowed references cannot be stored in fields, except inside an interface
+   value, whose every use is checked (see "Interfaces"). A connection closure
    captures the sender and the connection context (`on obj.sig in ctx`) as
    plain pointers: Qt drops the connection when either dies, so those cannot
    dangle. Every other object it captures, and every object a stored closure
@@ -423,6 +424,48 @@ would instantiate it without end.
 A generic function never owns a `T`. The result of a call depends on every
 object passed to it (rule 5 above), and a generic class among the arguments
 counts as keeping the others.
+
+## Interfaces
+
+An interface lowers to a plain C++ struct of pure virtual functions with a
+virtual destructor and no `Q_OBJECT`. A `prop name` requirement is
+`cute_get_name()`. A conforming `class` or `object` derives from it, an object
+after its one QObject base. A `struct` has no base, so it stays an aggregate.
+
+A default method is one template, `cute_5Store_summary(Self *)`, checked once
+against the interface. A conforming type gets members that answer for what it
+does not declare itself: the defaults, the `prop` getters, and methods that a
+base of an object declares, which C++ does not count for another base. A method
+that QML calls has another C++ name, so it gets such a member too.
+
+Where Qt declares a `const` virtual of the required name (`sizeHint`), the
+object gets a non-const forwarder that calls it and a `using` declaration so the
+Qt one is not hidden.
+
+A signal requirement is `cute_on_<signal>(context, std::function)`, which the
+object answers with `QObject::connect`, and the interface then also has
+`cute_object()`. A connection holds a `borrowed()` copy of its own sender or
+context, one that does not keep a taken-over object alive.
+
+`<T: Store>` uses no virtual call: the body reaches the object through
+`cute::via`, which works for a struct value and for every kind of reference.
+
+A value of an interface type is a `cute::Any<I>`: the pointer to the object,
+a `shared_ptr` that holds a class instance or the `cute::Owned` of an object
+that was taken over, and a `cute::Watch` that notices a deleted object. Its
+constructors tell the three cases apart by the C++ type of what is put in, and
+an `Owned` temporary is moved in while an `Owned` variable is borrowed.
+`operator->` checks the object and returns a proxy that holds a copy of the
+`shared_ptr` until the end of the call, so a call costs that copy and the
+check. Arguments with effects are stored before the check. Because every call
+checks, the borrow checker does not end such a borrow when its owner is
+replaced; it still rejects a value that certainly outlives its owner. A test
+file prints a failing comparison with the object's class and name, or the
+interface.
+
+Interface structs come first in their header, before the headers it includes.
+Two files may then refer to each other: what an interface mentions only has to
+be declared by then, and what derives from it needs it defined.
 
 ## Errors
 

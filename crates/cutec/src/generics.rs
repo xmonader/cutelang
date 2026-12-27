@@ -8,6 +8,7 @@
 //! other generic declarations pass the needs on until nothing changes.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use crate::ast::{Span, TypeKind};
 use crate::diag::Diagnostic;
@@ -25,9 +26,28 @@ pub enum Kind {
     Guardable,
     /// What it may be given inside a list and the like: no object.
     Plain,
+    /// Conforms to the interface of that name.
+    Interface(&'static str),
 }
 
 impl Kind {
+    /// The constraint that the interface `name` is.
+    pub fn interface(name: &str) -> Kind {
+        // There are as many of these as interfaces in the program, and a
+        // constraint is copied around like the built-in ones.
+        static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+        let mut names = NAMES
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = names.get(name) {
+            return Kind::Interface(known);
+        }
+        let known: &'static str = Box::leak(name.into());
+        names.insert(known);
+        Kind::Interface(known)
+    }
+
     /// The constraints a function can name.
     pub fn named(name: &str) -> Option<Kind> {
         match name {
@@ -47,6 +67,7 @@ impl Kind {
             Kind::Printable => "Printable",
             Kind::Guardable => "Guardable",
             Kind::Plain => "Plain",
+            Kind::Interface(name) => name,
         }
     }
 
@@ -134,6 +155,9 @@ fn collect(sym: &Symbols, kind: Kind, ty: &Ty, out: &mut Vec<(String, Kind)>) ->
             out.push((p.clone(), kind));
             Ok(())
         }
+        (Kind::Interface(i), Ty::Struct(n) | Ty::Object(n) | Ty::Class(n, _)) if sym.conforms(n, i) => Ok(()),
+        (Kind::Interface(i), Ty::Interface(n)) if n == i => Ok(()),
+        (Kind::Interface(_), Ty::Owned(t)) => collect(sym, kind, t, out),
         (Kind::Equatable, Ty::List(t) | Ty::Set(t) | Ty::Optional(t)) => collect(sym, kind, t, out),
         (Kind::Equatable, Ty::Map(k, v) | Ty::Result(k, v)) => {
             for part in [k, v] {

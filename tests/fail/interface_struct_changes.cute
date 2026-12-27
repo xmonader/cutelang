@@ -1,0 +1,8 @@
+interface Counter { fn bump() }
+
+struct Tally: Counter {
+    var n: Int
+    fn bump() { n += 1 } // error: `bump` of `Tally` changes `self`, so it cannot meet a requirement of `Counter`
+}
+
+fn main() {}

@@ -24,6 +24,7 @@ Program {
                         text: "QWidget",
                     },
                 ),
+                more: [],
                 fields: [
                     FieldDecl {
                         kind: Prop,
@@ -373,6 +374,7 @@ Program {
                     },
                 ],
                 base: None,
+                more: [],
                 fields: [
                     FieldDecl {
                         kind: Let,

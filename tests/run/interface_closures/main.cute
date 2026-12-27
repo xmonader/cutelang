@@ -1,0 +1,38 @@
+// Stored closures and method values that hold interface values.
+interface Store { fn count() -> Int
+    fn add(s: String) }
+object Mem: QObject, Store {
+    var items: [String] = []
+    fn add(s: String) { items.append(s) }
+    fn count() -> Int { items.size() }
+    deinit { print("mem gone") }
+}
+fn counter(s: Store) -> fn() -> Int { || s.count() }
+fn run(f: fn() -> Int) { print("{f()}") }
+object Hub: QObject {
+    var f: (fn() -> Int)? = null
+    var all: [Store] = []
+    var s: Store? = null
+    fn keep(x: Store) { s = x
+        f = || x.count()
+        all.append(x) }
+    deinit { print("hub gone") }
+}
+fn main() {
+    if true {
+        let c = counter(Mem())
+        run(c)
+    }
+    print("--")
+    let m = Mem()
+    let c = counter(m)
+    m.add("a")
+    run(c)
+    let h = Hub()
+    h.keep(Mem())
+    h.keep(m)
+    let add = (h.all[0]).add
+    add("z")
+    print("{h.all[0].count()} {h.all.size()}")
+    run(h.f!)
+}

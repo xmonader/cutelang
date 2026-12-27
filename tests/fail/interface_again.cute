@@ -1,0 +1,9 @@
+interface Named { fn label() -> String }
+
+object Base: QObject, Named {
+    fn label() -> String { "base" }
+}
+
+object Derived: Base, Named {} // error: `Derived` already conforms to `Named`
+
+fn main() {}

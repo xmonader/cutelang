@@ -1,0 +1,5 @@
+interface Holder {
+    prop item: QObject // error: a `prop` of an interface cannot hold an object; use a method
+}
+
+fn main() {}

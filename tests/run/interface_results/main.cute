@@ -1,0 +1,65 @@
+interface Named {
+    fn name() -> String
+    fn rename(to: String)
+}
+object Sql: QObject, Named {
+    var label: String = "sql"
+    signal tick()
+    fn name() -> String { label }
+    fn rename(to: String) { label = to }
+    deinit { print("sql gone {label}") }
+}
+class Mem: Named {
+    var label: String = "mem"
+    fn name() -> String { label }
+    fn rename(to: String) { label = to }
+}
+enum Slot { Empty, Full(value: Named) }
+fn pick(c: Bool) -> Named { if c { Mem() } else { Sql() } }
+fn choose(n: Int) -> Named {
+    match n {
+        0 => Mem()
+        _ => Sql()
+    }
+}
+fn res() -> Result<Named, String> { Ok(Sql()) }
+fn forward() -> Result<String, String> {
+    let r = res()?
+    Ok(r.name()) }
+object Watcher: QObject {
+    var seen: Named? = null
+    fn watch(t: Named) {
+        seen = t
+        on objectNameChanged { print("changed " + t.name()) }
+    }
+}
+fn show(s: Named?) { s?.rename("shown")
+    print(s?.name() ?? "nobody") }
+fn main() {
+    print(pick(true).name() + pick(false).name())
+    print(choose(0).name() + choose(1).name())
+    print(forward() else { "err" })
+    let e = Slot.Full(Sql())
+    match e {
+        Full(v) => print(v.name())
+        Empty => print("empty")
+    }
+    var n: Named? = null
+    show(n)
+    n = Mem()
+    show(n)
+    var many: [Named?] = [null, Mem(), Sql()]
+    for x in many { show(x) }
+    var m: [Int: Named] = [:]
+    m[1] = Sql()
+    m[1]!.rename("in map")
+    print(m[1]!.name())
+    m = [:]
+    print("cleared")
+    let w = Watcher()
+    let db = Sql()
+    w.watch(db)
+    w.objectName = "w1"
+    let pending: fn() -> String = || db.name()
+    print(pending())
+}

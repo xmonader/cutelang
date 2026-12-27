@@ -1,0 +1,45 @@
+interface Named {
+    prop name: String
+    fn greet(greeting: String) -> String { "{greeting}, {name}{suffix()}" }
+    fn suffix() -> String
+}
+
+struct Point: Named {
+    name: String
+    fn suffix() -> String { "." }
+}
+
+class Box<T>: Named, Sized {
+    var name: String = "box"
+    var items: [T] = []
+    fn suffix() -> String { "!" }
+    fn size() -> Int { items.size() }
+}
+
+object Thing: QObject, Named {
+    prop name: String = "thing"
+    fn suffix() -> String { "?" }
+}
+
+object Special: Thing {
+    override fn suffix() -> String { "??" }
+}
+
+object Far: Base, Remote {
+}
+
+fn hello<T: Named>(x: T) -> String { x.greet("hi") }
+fn both<T: Named + Sized>(x: T) -> String { "{x.name} {x.size()}" }
+fn forward<T: Named>(x: T) -> String { hello(x) + " / " + x.name }
+
+fn main() {
+    print(hello(Point("point")))
+    print(forward(Box<Int>()))
+    let t = Thing()
+    print(forward(t))
+    print(hello(Special()))
+    print(both(Box<String>()))
+    print(Point("p").greet("yo"))
+    print(t.greet("direct"))
+    print(remote(Far()))
+}

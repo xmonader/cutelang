@@ -1,0 +1,5 @@
+interface Shape { fn area() -> Int }
+
+fn main() {
+    let s = Shape() // error: `Shape` is an interface: create a type that conforms to it
+}
