@@ -1,0 +1,11 @@
+object N: QObject {
+    init(@parent parent: QObject? = null) {}
+}
+object H: QObject {
+    var kids: [child N] = []
+    fn add(other: QObject) {
+        var x = N(parent: self)
+        x = N(parent: other)
+        kids.append(x) // error: a `child` field can only hold an object created with `parent: self`
+    }
+}

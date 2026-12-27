@@ -3175,6 +3175,13 @@ impl<'a> Lowerer<'a> {
             Target::Prop { field, .. } => field.ty.clone(),
             Target::Element { .. } => Ty::Error,
         };
+        if ty.is_owner() && op == "=" && expr_text(target) == expr_text(value) {
+            self.error(
+                format!("`{}` cannot be moved into itself", expr_text(target)),
+                value.span,
+            );
+            return false;
+        }
         let effects = self.effects;
         let (setup, mut val) = self.capture(|s| s.expr(value, Some(&ty)));
         let runs_code = !setup.is_empty() || self.effects != effects;
@@ -4053,6 +4060,7 @@ impl<'a> Lowerer<'a> {
             let recv = s.expr(e, None);
             let recv = s.require_non_null(recv, e);
             let owned = recv.ty.owns_elements();
+            let recv = if owned { s.keep_temporary(recv) } else { recv };
             let view = recv.ty.view_of_owned();
             types = match view.as_ref().unwrap_or(&recv.ty) {
                 Ty::List(t) => Some((Ty::Int, (**t).clone())),
@@ -4260,6 +4268,10 @@ impl<'a> Lowerer<'a> {
     }
 
     fn arithmetic(&mut self, op: &str, left: Val, right: Val, span: Span) -> Val {
+        if left.ty.owns_elements() || right.ty.owns_elements() {
+            let message = format!("`{op}` would copy a list that owns objects; move them with `append`");
+            return self.fail(message, span);
+        }
         let (mut left, mut right) = (self.widen(left), self.widen(right));
         // `Qt.UserRole + 1`: a Qt enum next to an integer counts as that integer.
         if matches!(op, "+" | "-" | "*" | "/" | "%") {
@@ -4377,6 +4389,9 @@ impl<'a> Lowerer<'a> {
         let gives = std::mem::take(&mut self.gives_elements);
         let vals = self.sequence(items, span, |s, _, item| {
             let mut val = s.expr(item, elem.as_ref());
+            if gives {
+                s.check_item_given(item, &val);
+            }
             if let Ty::Owned(t) = val.ty.clone().widened() {
                 if gives {
                     if let ExprKind::Ident(name, _) = &item.kind {
@@ -5371,6 +5386,7 @@ impl<'a> Lowerer<'a> {
                 return self.fail(owned::unknown_change(&recv.ty, &name.text), name.span);
             }
             let view = recv.ty.view_of_owned().unwrap_or(Ty::Error);
+            let recv = self.keep_temporary(recv);
             let recv = self.borrowed_view(recv, &view);
             return self.method_call(recv, obj, name, args, span);
         }
@@ -6008,6 +6024,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let mut anchors = Borrow::default();
+        let vals = self.read_before_moves(params, vals, slots);
         for ((arg, val), slot) in args.iter().zip(vals).zip(slots) {
             let param = &params[*slot];
             if self.deps.is_some() && val.ty.object().is_some() {
@@ -6023,6 +6040,9 @@ impl<'a> Lowerer<'a> {
             }
             if param.transfer {
                 self.check_still_owned(&arg.value, &val);
+                if matches!(val.ty, Ty::Owned(_)) {
+                    self.check_item_given(&arg.value, &val);
+                }
             }
             let gives_away = param.ty.is_unique() || param.transfer && matches!(val.ty, Ty::Owned(_));
             if self.sym.owns(&val.ty) {

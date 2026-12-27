@@ -1,0 +1,5 @@
+import Qt.Widgets
+fn main() {
+    var a: [owned QListWidgetItem] = []
+    a = a // error: `a` cannot be moved into itself
+}

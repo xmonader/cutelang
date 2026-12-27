@@ -298,6 +298,12 @@ Known holes, where a deleted object can be used without a message:
 - An object that a signal handler deletes while one of its own methods runs.
 - An element of an owned list that removes itself from one of its own methods
   with `removeOne` or `removeAt` and then uses `self`. `removeLater` is safe.
+- A class empties its own owned lists. Those of a base class go after the
+  fields of the derived class, as `owned` fields of a base class do, so a
+  `deinit` that reaches a derived field through a `weak` reference reads a
+  destroyed one.
+- A borrowed element that a function passes to a Qt call which takes it over,
+  while the caller's list still owns it, is deleted twice.
 
 ### Collections that own their objects
 

@@ -321,26 +321,33 @@ private:
 
 // ----- changes of borrowed and child lists -----
 
+// `before` and `list` share their data until `list` is changed, assigned or
+// destroyed with the object that holds it. `list` must not be read to find
+// out: it may be gone. So its data is made its own first, and `before` is the
+// only other holder.
+
 /// Sorts `list` in place. Stops the program if `less` changes it.
 template <class T, class Less> void sort(QList<T> &list, Less &&less) {
+    if (list.size() < 2) return;
+    list.detach();
     const QList<T> before = list;
     QList<T> out = list;
+    out.detach();
     std::stable_sort(out.begin(), out.end(), [&](const T &a, const T &b) {
         const bool result = less(a, b);
-        // A changed list no longer shares the data of `before`.
-        if (list.constData() != before.constData() || list.size() != before.size())
-            fail("a list changed while it was being sorted");
+        if (before.isDetached()) fail("a list changed while it was being sorted");
         return result;
     });
     list = std::move(out);
 }
 template <class T, class Test> qint64 remove_if(QList<T> &list, Test &&doomed) {
+    if (list.isEmpty()) return 0;
+    list.detach();
     const QList<T> before = list;
     QList<T> kept;
     for (const T &element : before) {
         const bool picked = doomed(element);
-        if (list.constData() != before.constData() || list.size() != before.size())
-            fail("a list changed while it was being filtered");
+        if (before.isDetached()) fail("a list changed while it was being filtered");
         if (!picked) kept.append(element);
     }
     const qint64 count = list.size() - kept.size();

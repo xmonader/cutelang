@@ -116,6 +116,37 @@ impl Lowerer<'_> {
         self.emit(format!("return {out};"));
     }
 
+    /// Puts an owned list that nothing names into a variable. What is read
+    /// from it may be used by later statements, such as the test of `?.`.
+    pub(super) fn keep_temporary(&mut self, mut val: Val) -> Val {
+        if !val.lvalue {
+            let tmp = self.fresh();
+            self.emit(format!("auto {tmp} = {};", val.code));
+            val.code = tmp;
+            val.atom = true;
+            val.borrow.add(&Borrow::temporary());
+        }
+        val
+    }
+
+    /// The arguments of a call are read left to right, which C++ does not
+    /// promise. When one of them moves a list or an object away, the others
+    /// are read into variables first.
+    pub(super) fn read_before_moves(&mut self, params: &[ParamInfo], mut vals: Vec<Val>, slots: &[usize]) -> Vec<Val> {
+        let moves = |val: &Val, param: &ParamInfo| {
+            val.lvalue && (val.ty.is_owner() && (param.ty.is_unique() || param.transfer))
+        };
+        let moved: Vec<bool> = vals.iter().zip(slots).map(|(v, s)| moves(v, &params[*s])).collect();
+        if moved.contains(&true) && vals.len() > 1 {
+            for (val, moved) in vals.iter_mut().zip(moved) {
+                if !moved {
+                    self.spill(val);
+                }
+            }
+        }
+        vals
+    }
+
     /// Reads an owned list or map as the borrowed `[T]` or `[K: T]` that `to`
     /// says, which does not live longer than the owner.
     pub(super) fn borrowed_view(&mut self, val: Val, to: &Ty) -> Val {
@@ -426,7 +457,16 @@ impl Lowerer<'_> {
     }
 
     fn is_owned_list(&mut self, e: &Expr) -> bool {
-        matches!(e.kind, ExprKind::Array(_)) || matches!(self.probe(e), t @ Ty::List(_) if t.owns_elements())
+        match &e.kind {
+            ExprKind::Array(_) => true,
+            // Looking at the type lowers the expression. For an `if` or a
+            // `match` with further appends inside, that would double the work
+            // at every level, so those are taken to give one object.
+            ExprKind::Ident(..) | ExprKind::Member { .. } | ExprKind::Call(..) => {
+                matches!(self.probe(e), t @ Ty::List(_) if t.owns_elements())
+            }
+            _ => false,
+        }
     }
 
     /// The closure of `sort` or `removeIf` on a list of objects.
@@ -547,6 +587,33 @@ impl Lowerer<'_> {
             return self.fail(message, e.span);
         }
         val
+    }
+
+    /// An item written in a literal that a Qt call takes over: nothing that
+    /// Cute deletes may be in it twice or stay owned.
+    pub(super) fn check_item_given(&mut self, e: &Expr, val: &Val) {
+        let inner = match &val.ty {
+            Ty::Owned(t) => (**t).clone(),
+            t => t.clone(),
+        };
+        let Some(class) = inner.non_null().as_ref().unwrap_or(&inner).object().map(str::to_string) else {
+            return;
+        };
+        if self.sym.is_qobject(&class) {
+            return;
+        }
+        if let ExprKind::Ident(name, _) = &e.kind {
+            let given = self
+                .var_mut(name)
+                .and_then(|v| Some((v.state.given.clone()?, v.state.kept)));
+            if let Some((list, always)) = given {
+                self.error(already_given(name, &list, always), e.span);
+                return;
+            }
+        }
+        if !matches!(val.ty, Ty::Owned(_)) {
+            self.check_still_owned(e, val);
+        }
     }
 
     /// Reports an element of an owned list that is passed to something that
@@ -684,15 +751,16 @@ impl Lowerer<'_> {
 
     /// Checks what goes into a `child` list or map: only objects made with
     /// `parent: self` by the object that holds it.
-    fn child_value(&mut self, e: &Expr, field: &Field, element: &Ty) -> Val {
+    fn child_value(&mut self, e: &Expr, element: &Ty) -> Val {
         let val = self.expr(e, Some(element));
-        if !val.child_of_self && val.ty != Ty::Error {
+        // A `var` may have been given another object since it was made.
+        let reassigned = matches!(&e.kind, ExprKind::Ident(name, _) if self.var_mut(name).is_some_and(|v| v.mutable));
+        if (!val.child_of_self || reassigned) && val.ty != Ty::Error {
             self.error(
                 "a `child` field can only hold an object created with `parent: self`",
                 e.span,
             );
         }
-        let _ = field;
         self.coerce(val, element, e.span)
     }
 
@@ -736,7 +804,7 @@ impl Lowerer<'_> {
             if wanted == 2 && i == 0 {
                 s.expr_as(e, &key)
             } else {
-                s.child_value(e, field, &element)
+                s.child_value(e, &element)
             }
         });
         let Some(code) = self.changed_place(obj) else {
