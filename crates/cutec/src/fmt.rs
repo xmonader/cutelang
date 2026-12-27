@@ -91,8 +91,11 @@ pub fn format(text: &str) -> PResult<String> {
 #[derive(Default)]
 struct Printer {
     out: String,
-    /// Line on which each open bracket started.
+    /// For each open bracket, the indentation level of the line it is on, so
+    /// that brackets opened on one line indent once: `f(|x| {`.
     open: Vec<usize>,
+    /// Level of the line being printed, without that of a continuation.
+    level: usize,
     /// Open `<` of type arguments.
     generics: usize,
     in_closure_params: bool,
@@ -164,7 +167,8 @@ impl Printer {
                 let below = self.comment_column.filter(|(old, _)| {
                     p.tok.is_none() && before.is_some_and(|b| b.tok.is_none()) && *old == column(text, p.span.start)
                 });
-                let width = below.map_or_else(|| 4 * self.indent(pieces, i), |(_, new)| new);
+                let indent = self.indent(pieces, i);
+                let width = below.map_or(4 * indent, |(_, new)| new);
                 self.out.push_str(&" ".repeat(width));
             } else if let Some(b) = before {
                 let gap = &text[b.span.end.min(p.span.start)..p.span.start];
@@ -178,7 +182,7 @@ impl Printer {
                     self.out.push(' ');
                 }
             }
-            self.track(pieces, i, starts_line);
+            self.track(pieces, i);
             self.out.push_str(p.text);
             previous_line = p.end_line;
         }
@@ -188,15 +192,19 @@ impl Printer {
         self.out
     }
 
-    fn indent(&self, pieces: &[Piece], i: usize) -> usize {
-        // Brackets opened on one line indent once: `f(|x| {`.
+    /// Sets the level of the line that `pieces[i]` starts and returns its
+    /// indentation.
+    fn indent(&mut self, pieces: &[Piece], i: usize) -> usize {
         let closers = pieces[i..]
             .iter()
             .take_while(|p| p.line == pieces[i].line && (is(p, "}") || is(p, ")") || is(p, "]")))
             .count();
-        let still_open = &self.open[..self.open.len().saturating_sub(closers)];
-        let mut lines: Vec<usize> = still_open.to_vec();
-        lines.dedup();
+        // A line that closes brackets goes back to where the outermost of them
+        // was opened, also when more follows: `}, 1)`.
+        self.level = match closers {
+            0 => self.open.last().map_or(0, |level| level + 1),
+            n => self.open.get(self.open.len().saturating_sub(n)).copied().unwrap_or(0),
+        };
         let continues = is(&pieces[i], ".") || is(&pieces[i], "?.") || {
             let last = pieces[..i].iter().rev().find(|p| p.tok.is_some());
             last.is_some_and(|p| {
@@ -206,14 +214,14 @@ impl Printer {
                 )) && closers == 0
             })
         };
-        lines.len() + usize::from(continues)
+        self.level + usize::from(continues)
     }
 
-    fn track(&mut self, pieces: &[Piece], i: usize, _starts_line: bool) {
+    fn track(&mut self, pieces: &[Piece], i: usize) {
         let p = &pieces[i];
         let Some(Tok::Punct(t)) = &p.tok else { return };
         match *t {
-            "(" | "[" | "{" => self.open.push(p.line),
+            "(" | "[" | "{" => self.open.push(self.level),
             ")" | "]" | "}" => {
                 self.open.pop();
             }
@@ -353,6 +361,17 @@ mod tests {
         check(
             "fn f() {\n\n\nlet a = g(|x| {\nx\n})\n\n\n\nlet b = a\n.c()\n}\n",
             "fn f() {\n    let a = g(|x| {\n        x\n    })\n\n    let b = a\n        .c()\n}\n",
+        );
+    }
+
+    #[test]
+    fn arguments_after_a_closure() {
+        let program =
+            "run(|x| {\n    x\n}, 1)\nrun(|x| {\n    x\n}, |y| {\n    y\n})\nlet a = f([\n    1,\n], {\n    2\n}, 3)\n";
+        check(program, program);
+        check(
+            "g(a,\nh(|y| {\ny\n}, 1),\n2)",
+            "g(a,\n    h(|y| {\n        y\n    }, 1),\n    2)\n",
         );
     }
 
