@@ -1,0 +1,14 @@
+class Show<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn text() -> String { "{v}" }
+}
+
+struct Q {
+    x: Int
+}
+
+fn main() {
+    let s = Show(Q(3)) // error: `Show<Q>` needs `Q` to be `Printable`, because `Show.text` puts `v` into a string
+    print(s.text())
+}

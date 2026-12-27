@@ -1,0 +1,20 @@
+class Show<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn text() -> String { "{v}" }
+}
+
+class Wrap<U> {
+    var u: U
+    init(u: U) { self.u = u }
+    fn text() -> String { Show(u).text() }
+}
+
+struct Q {
+    x: Int
+}
+
+fn main() {
+    let w = Wrap(Q(1)) // error: `Wrap<Q>` needs `Q` to be `Printable`, because `Show.text` puts `v` into a string
+    print(w.text())
+}

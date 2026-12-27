@@ -1,0 +1,14 @@
+struct Q {
+    x: Int
+}
+
+class Least<T> {
+    fn of(a: T, b: T) -> T {
+        if a < b { a } else { b }
+    }
+}
+
+fn main() {
+    let least: Least<Q> = Least() // error: `Least<Q>` needs `Q` to be `Comparable`, because `Least.of` orders values with `<`
+    print("{least.of(Q(1), Q(2)).x}")
+}

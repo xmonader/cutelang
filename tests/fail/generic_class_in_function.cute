@@ -1,0 +1,11 @@
+class Show<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn text() -> String { "{v}" }
+}
+
+fn show<T>(x: T) -> String {
+    Show(x).text() // error: `Show<T>` needs `T: Printable`, because `Show.text` puts `v` into a string
+}
+
+fn main() {}

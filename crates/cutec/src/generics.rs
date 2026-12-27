@@ -76,6 +76,13 @@ impl Body {
         }
     }
 
+    pub fn member(class: &str, member: &str) -> Body {
+        Body {
+            decl: class.to_string(),
+            member: member.to_string(),
+        }
+    }
+
     fn is_function(&self) -> bool {
         self.member.is_empty()
     }

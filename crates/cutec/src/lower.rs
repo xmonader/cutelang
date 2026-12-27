@@ -4,7 +4,7 @@
 //! to the current buffer first, so `return` and `co_await` never end up inside
 //! a helper lambda.
 
-use crate::generics::Kind;
+use crate::generics::{Body, Kind};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -4677,6 +4677,10 @@ impl<'a> Lowerer<'a> {
                 if self.deps.is_some() {
                     return self.untracked_call(name, at);
                 }
+                if !self.ctx.type_params.is_empty() {
+                    let types = self.ctx.type_params.iter().cloned().map(Ty::Param).collect();
+                    self.record_use(Body::member(&owner, name), types, at);
+                }
                 return self.invoke(format!("{this}->"), &methods, name, args, &Ty::clone, at, span);
             }
             let signals = self.sym.signals_of(&owner, name);
@@ -5190,6 +5194,11 @@ impl<'a> Lowerer<'a> {
         }
         if is_reference && self.deps.is_some() {
             return self.untracked_call(&name.text, name.span);
+        }
+        if let Ty::Class(n, types) = &recv.ty {
+            if !types.is_empty() {
+                self.record_use(Body::member(n, &name.text), types.clone(), name.span);
+            }
         }
         let protected = methods.iter().all(|m| m.is_protected);
         if protected && !matches!(obj.kind, ExprKind::SelfExpr) {
@@ -5927,6 +5936,11 @@ impl<'a> Lowerer<'a> {
         };
         let args: Vec<Ty> = params.iter().map(|p| known[p].clone()).collect();
         self.instances.push((name.to_string(), args.clone(), at));
+        if !args.is_empty() {
+            for member in ["init", "deinit"] {
+                self.record_use(Body::member(name, member), args.clone(), at);
+            }
+        }
         let cpp = self.cpp_class(name, &args);
         Val::new(
             format!("std::make_shared<{cpp}>({})", join_codes(&vals)),

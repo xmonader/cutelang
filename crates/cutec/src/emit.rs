@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
-use crate::generics::{self, Body};
+use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
 use crate::qml::{self, Interface, View};
 use crate::symbols::*;
@@ -126,6 +126,21 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             if key_uses.contains(&(class.clone(), param.clone())) {
                 out.errors.extend(sym.check_key(arg, at).err());
             }
+        }
+    }
+    // A generic class that hashes a parameter does so for every instance.
+    for (class, info) in &sym.types {
+        let keys = sym.key_params(class);
+        let used = |(i, p): &(usize, &String)| keys.contains(i) || key_uses.contains(&(class.clone(), (*p).clone()));
+        for (_, param) in info.type_params.iter().enumerate().filter(used) {
+            needs.push(Need {
+                owner: Body::member(class, "init"),
+                param: param.clone(),
+                kind: Kind::Hashable,
+                span: info.def,
+                what: format!("using `{param}` as a key"),
+                why: format!("uses `{param}` as a key"),
+            });
         }
     }
     out.errors.extend(generics::check(sym, &needs, &uses, &out.errors));
@@ -875,6 +890,12 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.param_defs = defs.collect();
     }
 
+    /// Says whose body is lowered next, when it is a generic one.
+    fn owned_by(&mut self, t: &TypeDecl, member: &str) {
+        let generic = !t.type_params.is_empty();
+        self.lw.ctx.owner = generic.then(|| Body::member(&t.name.text, member));
+    }
+
     fn leave(&mut self) {
         self.lw.ctx = Default::default();
         self.lw.bound.clear();
@@ -1128,6 +1149,7 @@ impl<'a> Emitter<'a> {
             self.lw.error(format!("`{}` needs a body", m.name.text), m.name.span);
             return;
         };
+        self.owned_by(t, &m.name.text);
         let mut params = info.params.clone();
         let mut ret = info.ret.clone();
         let mut suffix = if info.is_const { " const" } else { "" };
@@ -1681,6 +1703,7 @@ impl<'a> Emitter<'a> {
         self.enter(t);
         let fields = self.sym.types[&t.name.text].fields.clone();
         self.lw.track_fields(&fields);
+        self.owned_by(t, "init");
         let mut lines = self.field_defaults(t);
         let (body, params) = self.init_body(t);
         lines.extend(body);
@@ -1694,6 +1717,7 @@ impl<'a> Emitter<'a> {
 
     fn deinit(&mut self, t: &TypeDecl) {
         if let Some(block) = &t.deinit {
+            self.owned_by(t, "deinit");
             self.lw.ctx.in_deinit = true;
             let (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
