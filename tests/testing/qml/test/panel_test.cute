@@ -1,0 +1,59 @@
+import Qt.Quick
+
+test "a click reaches the object given from Cute" {
+    let model = Model(Five())
+    let ui = Test.qml()
+    ui.setContextProperty("model", model)
+    ui.load("Panel", "Main")
+    ui.click(ui.find("add"))
+    ui.click(ui.find("add"))
+    assert model.count == 10
+    assert countShown(ui) == "10"
+}
+
+test "typing goes to the field with the focus" {
+    let model = Model(Five())
+    let ui = Test.qml()
+    ui.setContextProperty("model", model)
+    ui.load("Panel", "Main")
+    ui.click(ui.find("name"))
+    ui.type("Ada é")
+    assert model.name == "Ada é"
+    ui.key(Qt.Key_Backspace)
+    assert model.name == "Ada "
+}
+
+test "waiting for a condition" {
+    let model = Model(Five())
+    let ui = Test.qml()
+    ui.setContextProperty("model", model)
+    ui.load("Panel", "Main")
+    ui.click(ui.find("later"))
+    assert ui.waitUntil(2000, || model.count == 5)
+    assert !ui.waitUntil(50, || model.count == 6)
+}
+
+test "delegates are found and the shortcut asks to quit" {
+    let model = Model(Five())
+    let ui = Test.qml()
+    ui.setContextProperty("model", model)
+    ui.load("Panel", "Main")
+    assert ui.find("row2").property("text").toString() == "row 2"
+    assert ui.findAll("row1").size() == 1
+    assert ui.exists("hidden")
+    assert !ui.exists("row3")
+    assert !ui.quitRequested()
+    ui.key(Qt.Key_Q, Qt.ControlModifier)
+    assert ui.quitRequested()
+}
+
+test "one component with its required properties can be grabbed" {
+    let ui = Test.qml()
+    let badge = ui.load("Panel", "Badge", ["label": QVariant("new")])
+    assert ui.find("badgeText").property("text").toString() == "new"
+    let image = ui.grab(badge)
+    assert image.width() == 120
+    assert image.height() == 40
+    assert image.pixelColor(3, 3).name() == "#336699"
+    assert ui.grab().width() == 120
+}

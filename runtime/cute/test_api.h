@@ -33,7 +33,12 @@ struct SignalSpy {
     void clear() { spy->clear(); }
 };
 
+class QmlTest;
+
 struct Test {
+    /// Defined in "cute/test_qml.h".
+    static QmlTest qml();
+
     template <class Signal>
     static SignalSpy spy(const typename QtPrivate::FunctionPointer<Signal>::Object *sender, Signal signal) {
         return {std::make_shared<QSignalSpy>(sender, signal)};

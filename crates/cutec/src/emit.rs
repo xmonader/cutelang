@@ -90,7 +90,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             sym,
             qml: &interface,
             virtuals: virtuals.clone(),
-            testing: sym.files.iter().any(|f| f.is_test),
+            testing: sym.testing,
             decls: Vec::new(),
             interfaces: Vec::new(),
             templates: Vec::new(),
@@ -99,7 +99,10 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         let (mut decl_headers, has_qml) = em.program(program);
         let is_test = sym.files[i].is_test;
         em.check_test_file(program, is_test);
-        if is_test {
+        if sym.files[i].is_helper {
+            em.helper_file(program, programs);
+            decl_headers.insert("cute/test.h".into());
+        } else if is_test {
             em.test_class(program, programs);
             decl_headers.insert("cute/test.h".into());
             if program.items.iter().any(|i| matches!(i, Item::Test(t) if t.is_async)) {
@@ -109,7 +112,10 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         out.errors.append(&mut em.lw.errors);
         out.refs.append(&mut em.lw.refs);
         key_uses.extend(em.lw.key_uses.drain());
-        applications.extend(em.lw.applications.drain());
+        // The application of the program does not depend on what tests construct.
+        if !is_test || sym.files.iter().all(|f| f.is_test) {
+            applications.extend(em.lw.applications.drain());
+        }
         instances.append(&mut em.lw.instances);
         needs.append(&mut em.lw.needs);
         uses.append(&mut em.lw.uses);
@@ -177,16 +183,33 @@ fn set_application(outputs: &mut [Output], constructed: &HashSet<String>) {
     }
 }
 
+/// The name of the generated files. CMake's automoc and autouic read an include
+/// of `ui_*`, `moc_*` or `qrc_*` as their own, so such a name gets a prefix, as
+/// `_cute_stem` in `CuteConfig.cmake` expects.
 fn stem(path: &str) -> String {
-    std::path::Path::new(path)
+    let name = std::path::Path::new(path)
         .file_stem()
-        .map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned())
+        .map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned());
+    match ["ui_", "moc_", "qrc_"].iter().any(|p| name.starts_with(p)) {
+        true => format!("cute_{name}"),
+        false => name,
+    }
 }
 
 fn find_virtuals(sym: &Symbols, programs: &[Program]) -> HashSet<(String, String)> {
     let mut out = HashSet::new();
-    for item in programs.iter().flat_map(|p| &p.items) {
+    for (file, item) in programs
+        .iter()
+        .zip(&sym.files)
+        .flat_map(|(p, f)| p.items.iter().map(move |i| (f, i)))
+    {
         let Item::Type(t) = item else { continue };
+        // A test may override any method of the program, so a build for tests
+        // makes them all virtual.
+        if sym.testing && !file.is_test && t.kind == TypeKind::Object && t.type_params.is_empty() {
+            let own = t.methods.iter().filter(|m| !m.is_override && m.type_params.is_empty());
+            out.extend(own.map(|m| (t.name.text.clone(), m.name.text.clone())));
+        }
         for m in t.methods.iter().filter(|m| m.is_override) {
             for ancestor in sym.ancestors(&t.name.text).iter().skip(1).filter(|a| !a.is_extern) {
                 if ancestor.methods.contains_key(&m.name.text) {
@@ -534,9 +557,12 @@ fn render_file(
         h.push("#include \"cute/qml.h\"".into());
     }
     let own_includes = includes.iter().map(|i| format!("#include \"{}.cute.h\"", stems[*i]));
+    // An application file never names a type of a test or helper file.
+    let seen = |file: usize| !sym.files[file].is_test || sym.files[index].is_test;
+    let visible = || programs.iter().enumerate().filter(|(i, _)| seen(*i)).map(|(_, p)| p);
     // Pointers and shared pointers only need the names.
     let mut names = Vec::new();
-    for program in programs {
+    for program in visible() {
         for item in &program.items {
             let Item::Type(t) = item else { continue };
             let name = cpp_name(&t.name.text);
@@ -560,7 +586,7 @@ fn render_file(
         // What an interface mentions is only declared by them.
         h.push(String::new());
         h.extend(names);
-        h.extend(value_names(sym, programs));
+        h.extend(value_names(sym, visible()));
         h.push(String::new());
         h.extend(em.interfaces);
         h.extend(own_includes);
@@ -592,7 +618,8 @@ fn render_file(
     }
 
     let mut c = vec![note, format!("#include \"{stem}.cute.h\"")];
-    let others = stems.iter().enumerate().filter(|(i, _)| *i != index);
+    // A file of the program is compiled the same with and without tests.
+    let others = stems.iter().enumerate().filter(|(i, _)| *i != index && seen(*i));
     c.extend(others.map(|(_, s)| format!("#include \"{s}.cute.h\"")));
     c.extend(
         em.lw
@@ -605,6 +632,9 @@ fn render_file(
     let generic_files: Vec<&String> = programs
         .iter()
         .zip(stems)
+        .enumerate()
+        .filter(|(i, _)| seen(*i))
+        .map(|(_, pair)| pair)
         .filter(|(p, _)| {
             p.items.iter().any(|i| match i {
                 Item::Type(t) if t.kind == TypeKind::Interface => t.methods.iter().any(|m| m.body.is_some()),
@@ -712,8 +742,8 @@ fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
 }
 
 /// Declares the structs and enums of the module without defining them.
-fn value_names(sym: &Symbols, programs: &[Program]) -> Vec<String> {
-    let items = programs.iter().flat_map(|p| &p.items);
+fn value_names<'a>(sym: &Symbols, programs: impl Iterator<Item = &'a Program>) -> Vec<String> {
+    let items = programs.flat_map(|p| &p.items);
     items
         .filter_map(|item| match item {
             Item::Type(t) if t.kind == TypeKind::Struct => Some(format!("struct {};", cpp_name(&t.name.text))),

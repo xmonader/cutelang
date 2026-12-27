@@ -210,12 +210,38 @@ private to the type.
 - **Library target:** the test links the library and compiles only the test
   file, against the module's headers. Needs user modules (see `modules.md`).
 - **Executable target:** an executable cannot be linked, so the target's `.cute`
-  files are compiled again into one object library per tested target, without
-  `fn main`. The test copies the target's link libraries. Needs no modules.
+  files are compiled once more, without `fn main`, into the library
+  `<target>_testlib`, which every test executable of the target links. The test
+  copies the target's link libraries. Needs no modules.
 
-Limit: `@qml` types declared in an executable are not registered for QML in the
-test binary. Move them to a library module to test them through QML. C++ sources
-of the target that Cute code calls must be in a library the test can link.
+The shared library is compiled with `cutec compile --for-tests`, which makes
+every method of the program virtual so that any test may override one. A test
+file and its helpers are then compiled with `--tests-only`, which refuses tests
+that would change the C++ of an application file, since the other test files
+share it. C++ sources of the target that Cute code calls must be in a library
+the test can link.
+
+For a `qt_add_qml_module` target the library is a QML module with the same URI,
+files and source file properties, linked whole so that the type registration is
+kept. Its `@qml` types and QML files are therefore loaded as in the program.
+
+## QML
+
+`Test.qml()` (`runtime/cute/test_qml.h`, `bindings/qt6/TestQml.qapi`, loaded when
+a test file imports `Qt.Quick`) owns a `QQmlEngine` and the objects it created.
+`setContextProperty` passes objects made in Cute, such as a fake clock, to the
+QML. `load` uses `QQmlComponent::loadFromModule`; a root item is put into a
+window of its size. Input goes through `QTest` and key events, so it takes the
+path a user's input takes. The window is drawn with the software renderer of Qt
+Quick, which needs no GPU and lets `grab` return an image.
+
+A message that QML reports (the categories `qml` warnings, `default` messages
+with a `.qml` file, and `qt.qml.*`) fails the running test with its text, at the
+next call that lets the event loop run and at the end of the test. A QML test
+that expects a warning has no way to say so.
+
+`cute_add_test` takes `HELPERS` for `.cute` files that several test files share.
+They may hold types and `test fn` helpers, and no tests.
 
 ## Running and filtering
 

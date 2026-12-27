@@ -1,0 +1,10 @@
+import Qt.Quick
+
+fn main(args: [String]) -> Int {
+    let app = QGuiApplication(args)
+    let model = Model(One())
+    let engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("model", model)
+    engine.loadFromModule("Panel", "Main")
+    app.exec()
+}

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QtCore/QDebug>
+#include <QtCore/QMutex>
 #include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
@@ -118,7 +119,12 @@ template <class T> QString repr(T *object) {
     if (object == nullptr) return QStringLiteral("null");
     if constexpr (std::is_convertible_v<T *, const QObject *>) {
         const QObject *base = object;
-        return QString::fromUtf8(base->metaObject()->className()) + u' ' + quoted(base->objectName());
+        // QML numbers the classes it makes, as in `Label_QMLTYPE_8`.
+        QString type = QString::fromUtf8(base->metaObject()->className());
+        for (const auto marker : {QLatin1String("_QMLTYPE_"), QLatin1String("_QML_")}) {
+            if (const qsizetype at = type.indexOf(marker); at >= 0) type.truncate(at);
+        }
+        return type + u' ' + quoted(base->objectName());
     } else {
         return u'<' + type_name<T>() + u'>';
     }
@@ -210,6 +216,50 @@ inline QString described(const QString &condition, const QString &note) {
            file, line);
 }
 
+// ----- what QML complains about -----
+
+/// Warnings of QML since they were last taken. A test with any fails.
+struct QmlMessages {
+    QMutex mutex;
+    QStringList texts;
+    QtMessageHandler previous = nullptr;
+    bool watching = false;
+};
+
+inline QmlMessages &qml_messages() {
+    static QmlMessages value;
+    return value;
+}
+
+/// Errors of QML itself and of its JavaScript name their `.qml` file;
+/// `console.warn` and `qmlWarning` have categories of their own.
+inline bool from_qml(const QMessageLogContext &context, const QString &message) {
+    const QLatin1StringView category(context.category != nullptr ? context.category : "");
+    if (category == QLatin1String("qml") || category == QLatin1String("js") ||
+        category.startsWith(QLatin1String("qt.qml")) || category.startsWith(QLatin1String("qt.quick"))) {
+        return true;
+    }
+    const QString file = QString::fromUtf8(context.file != nullptr ? context.file : "");
+    if (file.endsWith(u".qml") || file.endsWith(u".js") || file.endsWith(u".mjs")) return true;
+    return (message.startsWith(u"qrc:") || message.startsWith(u"file:")) && message.contains(u".qml");
+}
+
+inline void watch_messages(QtMsgType type, const QMessageLogContext &context, const QString &message) {
+    QmlMessages &seen = qml_messages();
+    if ((type == QtWarningMsg || type == QtCriticalMsg) && from_qml(context, message)) {
+        const QMutexLocker lock(&seen.mutex);
+        seen.texts.append(message);
+        return;
+    }
+    if (seen.previous != nullptr) seen.previous(type, context, message);
+}
+
+inline QStringList take_qml_messages() {
+    QmlMessages &seen = qml_messages();
+    const QMutexLocker lock(&seen.mutex);
+    return std::exchange(seen.texts, {});
+}
+
 // ----- the life of one test -----
 
 /// Exit code of a second run whose `assert stops` block did not stop.
@@ -264,11 +314,22 @@ template <class F> void run(F body) {
 inline void begin(void (*cleanup)()) {
     state().cleanup = cleanup;
     state().met.clear();
+    // Qt Test has put its own handler in place by now.
+    take_qml_messages();
+    if (!std::exchange(qml_messages().watching, true)) {
+        qml_messages().previous = qInstallMessageHandler(watch_messages);
+    }
 }
 
 inline void end() {
     if (auto *cleanup = std::exchange(state().cleanup, nullptr)) run(cleanup);
     state().dirs.clear();
+    if (std::exchange(qml_messages().watching, false)) qInstallMessageHandler(qml_messages().previous);
+    const QStringList messages = take_qml_messages();
+    if (!messages.isEmpty()) {
+        const QString text = QStringLiteral("QML reported:\n  ") + messages.join(u"\n  ");
+        QTest::qFail(text.toUtf8().constData(), "", 0);
+    }
 }
 
 // ----- assert stops -----

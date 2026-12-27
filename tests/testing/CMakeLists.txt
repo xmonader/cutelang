@@ -12,3 +12,5 @@ cute_target_sources(shop app.cute)
 target_link_libraries(shop PRIVATE Qt6::Widgets)
 
 cute_add_test(shop TARGET shop FILES basics_test.cute setup_test.cute repr_test.cute async_test.cute stops_test.cute result_test.cute deleted_test.cute generic_test.cute)
+cute_add_test(shop_stock TARGET shop HELPERS stock.cute FILES price_test.cute scale_test.cute)
+add_subdirectory(qml)

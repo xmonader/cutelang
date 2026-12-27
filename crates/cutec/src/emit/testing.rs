@@ -113,6 +113,17 @@ impl Emitter<'_> {
         }
     }
 
+    /// A file of `HELPERS`: test code that several test files share.
+    pub(super) fn helper_file(&mut self, program: &Program, programs: &[Program]) {
+        self.printers(programs);
+        for item in &program.items {
+            if let Item::Test(t) = item {
+                let message = "a helper file has no tests: list this file under `FILES`";
+                self.lw.error(message, t.span);
+            }
+        }
+    }
+
     /// The test class of one test file. `programs` is the whole module, whose
     /// structs and enums get printers for failure messages.
     pub(super) fn test_class(&mut self, program: &Program, programs: &[Program]) {

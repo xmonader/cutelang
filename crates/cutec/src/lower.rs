@@ -868,13 +868,19 @@ impl<'a> Lowerer<'a> {
     }
 
     /// C++ name for a new local that hides nothing its initialiser may use.
-    fn local_name(&self, name: &str) -> String {
+    fn local_name(&self, name: &str, file: usize) -> String {
         let base = cpp_name(name);
+        // Code of the application cannot name what a test or helper file
+        // declares, and has to come out the same without those files.
+        let hidden = |def: Span| {
+            self.sym.files.get(def.file).is_some_and(|f| f.is_test)
+                && !self.sym.files.get(file).is_some_and(|f| f.is_test)
+        };
         let taken = |candidate: &str| {
             self.scopes.iter().flat_map(|s| &s.vars).any(|v| v.cname == candidate)
-                || self.sym.functions.contains_key(candidate)
-                || self.sym.types.contains_key(candidate)
-                || self.sym.enums.contains_key(candidate)
+                || self.sym.functions.get(candidate).is_some_and(|f| !hidden(f.def))
+                || self.sym.types.get(candidate).is_some_and(|t| !hidden(t.def))
+                || self.sym.enums.get(candidate).is_some_and(|e| !hidden(e.def))
                 // A local may not hide a template parameter.
                 || self.ctx.type_params.iter().any(|p| p == candidate)
                 || self.ctx.self_ty.as_ref().is_some_and(|t| {
@@ -899,7 +905,7 @@ impl<'a> Lowerer<'a> {
     }
 
     pub fn declare(&mut self, name: &Name, ty: Ty, mutable: bool) -> String {
-        let cname = self.local_name(&name.text);
+        let cname = self.local_name(&name.text, name.span.file);
         let repeated = self
             .scopes
             .last()
@@ -6850,7 +6856,7 @@ impl<'a> Lowerer<'a> {
     /// Whether the generated `main` runs an `async fn main` on an application
     /// it creates itself. A test program has its own.
     fn async_main(&self) -> bool {
-        self.sym.functions.get("main").is_some_and(|m| m.is_async) && !self.sym.files.iter().any(|f| f.is_test)
+        self.sym.functions.get("main").is_some_and(|m| m.is_async) && !self.sym.testing
     }
 
     fn construct_object(&mut self, name: &str, args: &[Arg], at: Span, span: Span) -> Val {

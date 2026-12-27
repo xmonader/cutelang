@@ -145,8 +145,38 @@ FAIL!  : CuteTests::a_generic_helper_fails() assert got == want: got 2, wanted 3
    right: 3
    Loc: [generic_test.cute(10)]
 
+shop_stock.price_test.the_shared_stock_has_a_total Passed
+shop_stock.scale_test.the_shared_stock_can_be_scaled Passed
+panel.panel_test.a_click_reaches_the_object_given_from_Cute Passed
+panel.panel_test.typing_goes_to_the_field_with_the_focus Passed
+panel.panel_test.waiting_for_a_condition Passed
+panel.panel_test.delegates_are_found_and_the_shortcut_asks_to_quit Passed
+panel.panel_test.one_component_with_its_required_properties_can_be_grabbed Passed
+panel.warnings_test.an_error_in_a_handler ***Failed
+FAIL!  : CuteTests::an_error_in_a_handler() QML reported:
+  qrc:/qt/qml/Panel/Main.qml:40: TypeError: Property 'nothing' of object Model(0x0) is not a function
+   Loc: [qml/test/warnings_test.cute(15)]
 
-30% tests passed, 23 tests failed out of 33
+panel.warnings_test.a_missing_context_object ***Failed
+FAIL!  : CuteTests::a_missing_context_object() QML reported:
+  qrc:/qt/qml/Panel/Main.qml:21: ReferenceError: model is not defined
+   Loc: [qml/test/warnings_test.cute(20)]
+
+panel.warnings_test.a_component_that_does_not_exist ***Failed
+FAIL!  : CuteTests::a_component_that_does_not_exist() cannot create Panel.Missing:
+:-1 Module "Panel" contains no type named "Missing"
+   Loc: [qml/test/warnings_test.cute(25)]
+
+panel.warnings_test.a_name_nothing_has ***Failed
+FAIL!  : CuteTests::a_name_nothing_has() no object is called "nothing"
+   Loc: [qml/test/warnings_test.cute(31)]
+
+panel.warnings_test.a_click_on_a_hidden_item ***Failed
+FAIL!  : CuteTests::a_click_on_a_hidden_item() cannot click Label "hidden": it is not visible
+   Loc: [qml/test/warnings_test.cute(37)]
+
+
+38% tests passed, 28 tests failed out of 45
 
 
 The following tests FAILED:
@@ -173,3 +203,8 @@ The following tests FAILED:
   - shop.result_test.nothing_in_the_Ok (Failed)
   - shop.deleted_test.prints_deleted (Failed)
   - shop.generic_test.a_generic_helper_fails (Failed)
+  - panel.warnings_test.an_error_in_a_handler (Failed)
+  - panel.warnings_test.a_missing_context_object (Failed)
+  - panel.warnings_test.a_component_that_does_not_exist (Failed)
+  - panel.warnings_test.a_name_nothing_has (Failed)
+  - panel.warnings_test.a_click_on_a_hidden_item (Failed)

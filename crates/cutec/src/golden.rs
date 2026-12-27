@@ -74,7 +74,7 @@ fn generated_code() {
         let text = std::fs::read_to_string(&path).expect("read test");
         let name = path.file_name().expect("file name").to_string_lossy().into_owned();
         let file = SourceFile::new(name, text);
-        let (files, checked) = analyze(vec![file], &root().join("bindings/qt6"), false).expect("bindings");
+        let (files, checked) = analyze(vec![file], &root().join("bindings/qt6"), false, false).expect("bindings");
         let errors: Vec<String> = checked.errors.iter().map(|d| files[d.span.file].render(d)).collect();
         assert!(errors.is_empty(), "{}", errors.join("\n"));
         wrong.extend(compare(&path.with_extension("h"), &checked.outputs[0].header));

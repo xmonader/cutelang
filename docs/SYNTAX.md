@@ -739,7 +739,7 @@ ctest --test-dir build --output-on-failure  # with what failing tests printed
 ```
 
 Each file of `FILES` becomes a Qt Test executable `<name>.<file>`, built from the
-file and the `.cute` sources of the target without their `fn main`. Each `test`
+file and linked with the `.cute` sources of the target without their `fn main`. Each `test`
 is a CTest test `<name>.<file>.<function>`, where the function name is the test's
 name with every character other than a letter, digit or `_` turned into `_`. A
 name that starts with a digit gets `_` in front, and one that is a C++ keyword,
@@ -851,13 +851,60 @@ Test files can use these without an import. The widget functions need
 `await object.signal` misses a signal emitted before it, which every synchronous
 `emit` is. Create a spy first, act, then read `count` or call `wait`.
 
+### Helper files
+
+`HELPERS` names `.cute` files that the test files of one `cute_add_test` call
+share, such as fakes. They hold types, functions and `test fn` helpers, and no
+tests.
+
+```cmake
+cute_add_test(todo TARGET todo HELPERS test/fakes.cute FILES test/store_test.cute test/window_test.cute)
+```
+
+The `.cute` files of the application are compiled once for all the tests of the
+target. A test file that would need different C++ for one of them is refused,
+with the name of the file.
+
+### QML
+
+A test file that imports `Qt.Quick` can load the QML of a `qt_add_qml_module`
+target and use it as a user would:
+
+```cute
+import Qt.Quick
+
+test "adding a habit shows it" {
+    let ui = Test.qml()
+    ui.setContextProperty("habits", HabitController(MemoryStore(), ManualClock()))
+    ui.load("Habits", "Main")
+    ui.click(ui.find("newHabit"))
+    ui.type("Read")
+    ui.click(ui.find("saveHabit"))
+    assert ui.find("summary0").property("text").toString().contains("Read")
+}
+```
+
+| Call | Does |
+|------|------|
+| `Test.qml() -> QmlTest` | a QML engine of its own, gone at the end of the test |
+| `ui.setContextProperty("name", object)` | gives QML a QObject made in Cute; call it before `load` |
+| `ui.load("Module", "Type")`, `ui.load(m, t, ["p": QVariant(1)])` | creates the window or component, with initial properties |
+| `ui.find("objectName")`, `ui.findAll(name)`, `ui.exists(name)` | the one object of that name; all of them; whether there is one |
+| `ui.click(item)`, `ui.doubleClick(item)` | a click in the middle of the item |
+| `ui.type("text")`, `ui.key(Qt.Key_Return)`, `ui.key(key, modifiers)` | keys to the item with the focus |
+| `ui.waitUntil(ms, \|\| cond) -> Bool`, `ui.wait(ms)` | runs the event loop |
+| `ui.quitRequested() -> Bool` | whether QML called `Qt.quit()` or `Qt.exit()` |
+| `ui.grab()`, `ui.grab(item) -> QImage` | a picture of the window or of one item |
+
+Properties are read and written with `property` and `setProperty`. A QML error
+or warning fails the test with its text.
+
 ### Limits
 
 - Only executables can be tested, and a test sees what the app's `.cute` files
   declare. A `private` member of a type stays private.
-- C++ sources, resources and QML modules of the target are not part of the test
-  executable. C++ that Cute calls must be in a library the target links, and
-  `@qml` types of the executable are not registered for QML in a test.
+- C++ sources and `qt_add_resources` files of the target are not part of the
+  test executable. C++ that Cute calls must be in a library the target links.
 - An `async` call that a test does not `await` can fail after the test has ended,
   and is then reported for a later one or not at all.
 - The list of tests is made by running the executable after each build, which

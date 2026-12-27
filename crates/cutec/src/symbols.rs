@@ -265,6 +265,9 @@ pub struct Symbols {
     pub files: Vec<SourceFile>,
     /// The program runs QML: a `@qml` object, or an import of a module with it.
     pub uses_qml: bool,
+    /// The program is compiled for its tests: without `fn main`, and with
+    /// methods that a test can override.
+    pub testing: bool,
     pub types: HashMap<String, TypeInfo>,
     pub enums: HashMap<String, EnumInfo>,
     /// `QFlags` type name to enum name.
@@ -501,6 +504,9 @@ impl Symbols {
         externs.push(sym.load_binding(bindings_dir, "QtCoreExtra")?);
         if tests && loaded.contains("Qt.Widgets") {
             externs.push(sym.load_binding(bindings_dir, "TestWidgets")?);
+        }
+        if tests && loaded.contains("Qt.Quick") {
+            externs.push(sym.load_binding(bindings_dir, "TestQml")?);
         }
         for program in programs.iter().chain(&externs) {
             sym.declare_names(program);
@@ -1413,7 +1419,12 @@ impl Symbols {
         let mut out: Vec<ParamInfo> = Vec::new();
         for p in params {
             let ty = if is_extern {
-                self.resolve(&p.ty, type_params).ok()?
+                let ty = self.resolve(&p.ty, type_params).ok()?;
+                // A binding says when it only calls a function it is given.
+                match ty {
+                    Ty::Fn(sig) if attr(&p.attrs, "called").is_some() => Ty::LocalFn(sig),
+                    ty => ty,
+                }
             } else {
                 let ty = self.resolve_param(&p.ty, type_params);
                 self.param_kind(p, ty)
@@ -1587,7 +1598,12 @@ impl Symbols {
     }
 
     pub fn find_qml(&mut self, programs: &[Program]) {
-        self.uses_qml = programs.iter().any(|p| {
+        let tests_alone = self.files.iter().all(|f| f.is_test);
+        let own = programs
+            .iter()
+            .zip(&self.files)
+            .filter(|(_, f)| !f.is_test || tests_alone);
+        self.uses_qml = own.map(|(p, _)| p).any(|p| {
             let imports = p.imports.iter().any(|i| i.text == "Qt.Qml" || i.text == "Qt.Quick");
             let objects = p
                 .items

@@ -234,35 +234,57 @@ fn target_files(dir: &Path, target: &str) -> Vec<PathBuf> {
     Vec::new()
 }
 
-/// For a file listed in a `cute_add_test`: the sources of the tested target.
-/// The CMakeLists.txt may be in the file's directory or in one above it.
-fn tested_by(path: &Path) -> Option<Vec<PathBuf>> {
-    let same = |other: PathBuf| {
-        other == path || std::fs::canonicalize(&other).is_ok_and(|o| std::fs::canonicalize(path).is_ok_and(|p| o == p))
+/// What a file is compiled as, besides its text.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Program,
+    /// Listed under `HELPERS`.
+    Helper,
+    /// Listed under `FILES`.
+    Test,
+}
+
+/// For a file of a `cute_add_test`: the sources of the tested target and the
+/// helper files of that call, then the file itself. The CMakeLists.txt may be in
+/// the file's directory or in one above it.
+fn tested_by(path: &Path) -> Option<Vec<(PathBuf, Part)>> {
+    let same = |other: &PathBuf| {
+        other == path || std::fs::canonicalize(other).is_ok_and(|o| std::fs::canonicalize(path).is_ok_and(|p| o == p))
     };
     for dir in path.ancestors().skip(1) {
         let Some(cmake) = cmake_lists(dir) else { continue };
         for args in cmake_calls(&cmake, "cute_add_test") {
             let target = args.iter().position(|a| a == "TARGET").and_then(|i| args.get(i + 1));
-            let files = args.iter().skip_while(|a| *a != "FILES").skip(1);
-            let listed = files.take_while(|a| *a != "TARGET").any(|f| same(dir.join(f)));
-            if let (Some(target), true) = (target, listed) {
-                return Some(target_files(dir, target));
-            }
+            let of = |keyword: &str| {
+                let after = args.iter().skip_while(|a| *a != keyword).skip(1);
+                let words = after.take_while(|a| !["TARGET", "FILES", "HELPERS"].contains(&a.as_str()));
+                words.map(|f| dir.join(f)).collect::<Vec<_>>()
+            };
+            let (tests, helpers) = (of("FILES"), of("HELPERS"));
+            let part = if tests.iter().any(&same) {
+                Part::Test
+            } else if helpers.iter().any(&same) {
+                Part::Helper
+            } else {
+                continue;
+            };
+            let Some(target) = target else { continue };
+            let program = target_files(dir, target).into_iter().map(|f| (f, Part::Program));
+            let others = helpers.into_iter().filter(|f| !same(f)).map(|f| (f, Part::Helper));
+            return Some(program.chain(others).chain([(path.to_path_buf(), part)]).collect());
         }
     }
     None
 }
 
-/// Files compiled together with `path`, and whether it is a test file. For a
-/// test file they are the sources of the tested target, otherwise those of the
-/// same `cute_target_sources` call of the CMakeLists.txt next to it.
-fn module_of(path: &Path) -> (Vec<PathBuf>, bool) {
-    if let Some(mut files) = tested_by(path) {
-        files.push(path.to_path_buf());
-        return (files, true);
+/// The files compiled together with `path`. For a test or helper file they are
+/// the sources of the tested target, otherwise those of the same
+/// `cute_target_sources` call of the CMakeLists.txt next to it.
+fn module_of(path: &Path) -> Vec<(PathBuf, Part)> {
+    if let Some(files) = tested_by(path) {
+        return files;
     }
-    let alone = (vec![path.to_path_buf()], false);
+    let alone = vec![(path.to_path_buf(), Part::Program)];
     let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
         return alone;
     };
@@ -272,7 +294,7 @@ fn module_of(path: &Path) -> (Vec<PathBuf>, bool) {
     for args in cmake_calls(&cmake, "cute_target_sources") {
         let files: Vec<&String> = args.iter().filter(|a| a.ends_with(".cute")).collect();
         if files.iter().any(|f| *f == name) {
-            return (files.into_iter().map(|f| dir.join(f)).collect(), false);
+            return files.into_iter().map(|f| (dir.join(f), Part::Program)).collect();
         }
     }
     alone
@@ -281,8 +303,7 @@ fn module_of(path: &Path) -> (Vec<PathBuf>, bool) {
 impl Server {
     fn analyze(&self, path: &Path) -> Result<(Vec<SourceFile>, Checked), String> {
         let mut files = Vec::new();
-        let (module, is_test) = module_of(path);
-        for file in module {
+        for (file, part) in module_of(path) {
             let text = match self.open.get(&file) {
                 Some(text) => text.clone(),
                 None => match std::fs::read_to_string(&file) {
@@ -292,10 +313,11 @@ impl Server {
                 },
             };
             let mut source = SourceFile::new(file.display().to_string(), text);
-            source.is_test = is_test && file == path;
+            source.is_test = part != Part::Program;
+            source.is_helper = part == Part::Helper;
             files.push(source);
         }
-        analyze(files, &self.bindings, false)
+        analyze(files, &self.bindings, false, false)
     }
 
     fn update(&mut self, uri: &Value, text: &Value) -> Result<(), String> {

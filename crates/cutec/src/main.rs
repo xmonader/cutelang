@@ -23,13 +23,17 @@ use crate::emit::{emit_module, Checked};
 use crate::symbols::Symbols;
 
 const USAGE: &str = "\
-usage: cutec compile <file.cute>... [--test FILE] --out-dir DIR [--bindings DIR] [--checked]
+usage: cutec compile <file.cute>... [--test FILE] [--helper FILE] --out-dir DIR [--bindings DIR] [--checked]
+                     [--for-tests | --tests-only]
        cutec check <file.cute>... [--bindings DIR]
        cutec fmt [--check] <file.cute>...
        cutec lsp [--bindings DIR]
 
 All files of one command form one module and see each other's declarations.
 `--test FILE` adds a file of tests to it; `fn main` is then left out.
+`--helper FILE` adds test code without tests of its own.
+`--for-tests` compiles the program as its tests link it, without `fn main`.
+`--tests-only` writes only the test files, which use a `--for-tests` build.
 fmt rewrites files in place; with --check it only lists files that would change.
   --checked   guard borrowed objects and integer narrowing at run time";
 
@@ -39,6 +43,9 @@ type Failure = String;
 struct Options {
     files: Vec<String>,
     tests: Vec<String>,
+    helpers: Vec<String>,
+    for_tests: bool,
+    tests_only: bool,
     out_dir: Option<PathBuf>,
     bindings: PathBuf,
     checked: bool,
@@ -48,6 +55,9 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
     let mut opts = Options {
         files: Vec::new(),
         tests: Vec::new(),
+        helpers: Vec::new(),
+        for_tests: false,
+        tests_only: false,
         out_dir: None,
         bindings: default_bindings(),
         checked: false,
@@ -60,6 +70,9 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
             "--bindings" => opts.bindings = value()?.into(),
             "--checked" => opts.checked = true,
             "--test" => opts.tests.push(value()?.clone()),
+            "--helper" => opts.helpers.push(value()?.clone()),
+            "--for-tests" => opts.for_tests = true,
+            "--tests-only" => opts.tests_only = true,
             flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             file => opts.files.push(file.to_string()),
         }
@@ -83,7 +96,12 @@ fn default_bindings() -> PathBuf {
 }
 
 /// Parses and checks one module. Syntax errors are returned like others.
-pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result<(Vec<SourceFile>, Checked), Failure> {
+pub fn analyze(
+    files: Vec<SourceFile>,
+    bindings: &Path,
+    checked: bool,
+    for_tests: bool,
+) -> Result<(Vec<SourceFile>, Checked), Failure> {
     let mut programs = Vec::new();
     let mut errors = Vec::new();
     // The app's files first: a `fn assert` of theirs decides how the test
@@ -115,7 +133,9 @@ pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result
         };
         return Ok((files, checked));
     }
+    let testing = for_tests || files.iter().any(|f| f.is_test);
     let mut sym = Symbols::build(files, &programs, bindings)?;
+    sym.testing = testing;
     sym.find_qml(&programs);
     sym.mark_const_methods(&programs);
     sym.adapt_owned_returns();
@@ -142,14 +162,28 @@ fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
         _ => None,
     };
     let mut files = Vec::new();
-    let tests = opts.tests.iter().map(|p| (p, true));
-    for (path, is_test) in opts.files.iter().map(|p| (p, false)).chain(tests) {
+    let app = opts.files.iter().map(|p| (p, false, false));
+    let helpers = opts.helpers.iter().map(|p| (p, true, true));
+    let tests = opts.tests.iter().map(|p| (p, true, false));
+    for (path, is_test, is_helper) in app.chain(helpers).chain(tests) {
         let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
         let mut file = SourceFile::new(path.clone(), text);
         file.is_test = is_test;
+        file.is_helper = is_helper;
         files.push(file);
     }
-    let (files, result) = analyze(files, &opts.bindings, opts.checked)?;
+    let shared: Vec<SourceFile> = files.iter().filter(|f| !f.is_test).cloned().collect();
+    let (files, mut result) = analyze(files, &opts.bindings, opts.checked, opts.for_tests)?;
+    if opts.tests_only && result.errors.is_empty() {
+        let (_, alone) = analyze(shared, &opts.bindings, opts.checked, true)?;
+        result.errors = changed_by_tests(&files, &result, &alone);
+        result.outputs = result
+            .outputs
+            .into_iter()
+            .zip(&files)
+            .filter_map(|(output, file)| file.is_test.then_some(output))
+            .collect();
+    }
     if !result.errors.is_empty() {
         for d in &result.errors {
             eprint!("{}", files[d.span.file].render(d));
@@ -164,6 +198,27 @@ fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The tests of a program link one build of it, made without the test files.
+/// Each test file must see the same declarations that build was made from.
+fn changed_by_tests(files: &[SourceFile], with: &Checked, alone: &Checked) -> Vec<diag::Diagnostic> {
+    let test = files.iter().position(|f| f.is_test && !f.is_helper);
+    let differs = |(a, b): &(&emit::Output, &emit::Output)| a.header != b.header || a.source != b.source;
+    let changed = with.outputs.iter().zip(&alone.outputs).find(differs);
+    let (Some(test), Some((output, _))) = (test, changed) else {
+        return Vec::new();
+    };
+    let message = format!(
+        "these tests change the C++ of `{}.cute`, which all test files share",
+        output.stem
+    );
+    let span = ast::Span {
+        file: test,
+        start: 0,
+        end: 0,
+    };
+    vec![diag::Diagnostic::new(message, span)]
 }
 
 fn format_files(args: &[String]) -> Result<ExitCode, Failure> {

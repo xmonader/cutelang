@@ -20,11 +20,12 @@ if ! cmake -S "$SRC" -B "$BUILD" "${flags[@]}" >"$LOG" 2>&1 || ! cmake --build "
 fi
 
 rm -f "$BUILD/second-run-marker"
-# Banners and times change from run to run; paths differ from tree to tree.
+# Banners, times and addresses change from run to run; paths differ from tree to tree.
 ctest --test-dir "$BUILD" --output-on-failure 2>&1 |
   sed -E -e "s|$SRC/||g" -e "s|$BUILD/|<build>/|g" \
     -e '/^(\*{5,}|Config:|Totals:|Test project|Total Test time)/d' \
     -e '/^ +Start +[0-9]+:/d' -e 's/ +[0-9.]+ sec$//' -e 's/^ *[0-9]+\/[0-9]+ Test +#[0-9]+: //' \
+    -e 's/\(0x[0-9a-f]+\)/(0x0)/g' \
     -e '/^(PASS   :|Errors while running CTest|Output from these tests|Use "--rerun)/d' \
     -e 's/ \.{2,} */ /' -e 's/^[[:space:]]+[0-9]+ - (.*) \((.*)\)$/  - \1 (\2)/' \
     >"$ACTUAL"

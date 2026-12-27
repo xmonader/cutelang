@@ -1,0 +1,3 @@
+test "the shared stock can be scaled" {
+    assert total(stock()) * Scale().factor == 320
+}

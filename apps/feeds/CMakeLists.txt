@@ -26,8 +26,6 @@ cute_target_sources(feeds
 target_link_libraries(feeds PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network QCoro::Core QCoro::Network)
 
 # `cmake --build <dir> --target check` builds and runs the tests. The HTTP test
-# server is compiled into the tests that need it: cute_add_test takes one file
-# per test program, so the shared file is added to the list of sources first.
+# server is a helper of the tests that need it.
 cute_add_test(feeds TARGET feeds FILES test/domain_test.cute test/storage_test.cute)
-set_property(TARGET feeds APPEND PROPERTY CUTE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/test/server.cute")
-cute_add_test(feeds TARGET feeds FILES test/network_test.cute test/window_test.cute)
+cute_add_test(feeds TARGET feeds HELPERS test/server.cute FILES test/network_test.cute test/window_test.cute)

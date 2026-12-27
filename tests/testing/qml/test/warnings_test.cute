@@ -1,0 +1,38 @@
+// Meant to fail: each test is one way in which the QML or the test is wrong.
+
+import Qt.Quick
+
+test fn opened(model: Model) -> QmlTest {
+    let ui = Test.qml()
+    ui.setContextProperty("model", model)
+    ui.load("Panel", "Main")
+    ui
+}
+
+test "an error in a handler" {
+    let model = Model(Five())
+    let ui = opened(model)
+    ui.click(ui.find("broken"))
+}
+
+test "a missing context object" {
+    let ui = Test.qml()
+    ui.load("Panel", "Main")
+}
+
+test "a component that does not exist" {
+    let ui = Test.qml()
+    ui.load("Panel", "Missing")
+}
+
+test "a name nothing has" {
+    let model = Model(Five())
+    let ui = opened(model)
+    ui.click(ui.find("nothing"))
+}
+
+test "a click on a hidden item" {
+    let model = Model(Five())
+    let ui = opened(model)
+    ui.click(ui.find("hidden"))
+}

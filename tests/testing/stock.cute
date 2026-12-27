@@ -1,0 +1,11 @@
+// Shared by the two test files that name it under HELPERS.
+
+class Scale {
+    let factor: Int = 10
+}
+
+test fn stock() -> [Item] {
+    let items = [Item(name: "nail", price: 2), Item(name: "saw", price: 30)]
+    assert items.size() == 2
+    items
+}

@@ -1,0 +1,29 @@
+// What the window shows. The source of the step is given from outside, so that
+// a test can set it.
+
+interface Step {
+    fn size() -> Int
+}
+
+class One: Step {
+    fn size() -> Int { 1 }
+}
+
+@qml
+object Model {
+    let step: Step
+    prop count: Int = 0
+    prop name: String = ""
+
+    init(step: Step, @parent parent: QObject? = null) {
+        self.step = step
+    }
+
+    @invokable fn add() {
+        count += step.size()
+    }
+
+    @invokable fn addLater() {
+        QTimer.singleShot(20, self, || add())
+    }
+}

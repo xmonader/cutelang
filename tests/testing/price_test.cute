@@ -1,0 +1,3 @@
+test "the shared stock has a total" {
+    assert total(stock()) == 32
+}

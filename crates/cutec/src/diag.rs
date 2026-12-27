@@ -24,6 +24,8 @@ pub struct SourceFile {
     pub text: String,
     /// Listed in `cute_add_test`: it may hold tests.
     pub is_test: bool,
+    /// Test code shared by several test files: it has no tests of its own.
+    pub is_helper: bool,
     line_starts: Vec<usize>,
 }
 
@@ -40,6 +42,7 @@ impl SourceFile {
             path: path.into(),
             text,
             is_test: false,
+            is_helper: false,
             line_starts,
         }
     }

@@ -1,0 +1,9 @@
+// Shared by the test files.
+
+class Five: Step {
+    fn size() -> Int { 5 }
+}
+
+test fn countShown(ui: QmlTest) -> String {
+    ui.find("count").property("text").toString()
+}

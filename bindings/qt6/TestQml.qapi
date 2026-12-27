@@ -1,0 +1,27 @@
+// QML in test files, hand-written. Loaded with `Test.qapi` when the module
+// imports Qt.Quick. `Test.qml()` makes one engine for one test.
+
+extern struct Test {
+    @static fn qml() -> QmlTest
+}
+
+// Objects are `QObject`s here; read and write them with `property` and
+// `setProperty`. A method that cannot do what it says fails the test, and so
+// does a warning from QML.
+@cpp(name: "cute::test::QmlTest", header: "cute/test_qml.h")
+extern struct QmlTest {
+    @const fn setContextProperty(name: String, object_: QObject)
+    @const fn load(module: String, type: String, @optional properties: [String: QVariant]) -> QObject
+    @const fn find(name: String) -> QObject
+    @const fn findAll(name: String) -> [QObject]
+    @const fn exists(name: String) -> Bool
+    @const fn click(item: QObject)
+    @const fn doubleClick(item: QObject)
+    @const fn type(text: String)
+    @const fn key(key: Qt.Key, @optional modifiers: Qt.KeyboardModifiers)
+    @const fn waitUntil(ms: Int, @called done: fn() -> Bool) -> Bool
+    @const fn wait(ms: Int)
+    // Whether the QML has called `Qt.quit()` or `Qt.exit()`.
+    @const fn quitRequested() -> Bool
+    @const fn grab(@optional item: QObject) -> QImage
+}

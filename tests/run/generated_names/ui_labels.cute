@@ -1,0 +1,4 @@
+// CMake treats files named `ui_*`, `moc_*` and `qrc_*` specially.
+object Labels {
+    prop title: String = "labels"
+}
