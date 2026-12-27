@@ -1,0 +1,5 @@
+interface Named { prop name: String }
+
+class Nameless: Named {} // error: `Nameless` does not have `name: String`, which `Named` requires
+
+fn main() {}

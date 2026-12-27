@@ -1,0 +1,27 @@
+interface Named { prop name: String }
+class Field: Named {
+    var name: String = "field"
+}
+object Prop: QObject, Named {
+    prop name: String = "prop"
+}
+object Std: QObject, Named2 {}
+interface Named2 { prop objectName: String }
+struct S: Named { name: String }
+fn show<T: Named>(x: T) { print(x.name) }
+fn main() {
+    let all: [Named] = [Field(), Prop()]
+    for n in all { print(n.name) }
+    let none: Named? = null
+    print(none?.name ?? "nobody")
+    let p = Prop()
+    let v: Named = p
+    p.name = "changed"
+    print(v.name)
+    show(S("struct"))
+    show(Field())
+    show(v)
+    let o = Std(objectName: "std")
+    let w: Named2 = o
+    print(w.objectName)
+}
