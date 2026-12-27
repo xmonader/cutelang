@@ -42,6 +42,8 @@ object HabitController: QAbstractListModel {
     var nextId: Int = 1
     prop lastError: String = ""
     prop undoLabel: String = ""
+    // True while the last change could not be written to the file.
+    prop unsaved: Bool = false
     var focus: Focus = Focus()
     var focusWorkMs: Int = 0
     var focusBreakMs: Int = 0
@@ -122,8 +124,14 @@ object HabitController: QAbstractListModel {
 
     fn persist() {
         match store.save(habits) {
-            Ok() => lastError = ""
-            Err(problem) => lastError = describeProblem(problem)
+            Ok() => {
+                lastError = ""
+                unsaved = false
+            }
+            Err(problem) => {
+                lastError = describeProblem(problem)
+                unsaved = true
+            }
         }
     }
 

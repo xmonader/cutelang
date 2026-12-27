@@ -184,9 +184,11 @@ test "a failed save is shown and cleared by the next good save" {
     store.saveError = "disk full"
     c.addHabit("Read", "#3366cc", 0, 0)
     assert c.lastError == "could not use memory: disk full"
+    assert c.unsaved, "the change is only in memory"
     store.saveError = ""
     c.toggleDay(0, "2026-12-27")
     assert c.lastError == ""
+    assert !c.unsaved
 }
 
 test "a list that cannot be loaded is reported and starts empty" {
@@ -194,6 +196,7 @@ test "a list that cannot be loaded is reported and starts empty" {
     store.loadError = "permission denied"
     let c = HabitController(store, ManualClock())
     assert c.lastError == "could not use memory: permission denied"
+    assert !c.unsaved, "nothing was lost by a failed load"
     assert c.rowCount() == 0
 }
 

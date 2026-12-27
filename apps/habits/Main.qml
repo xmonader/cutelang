@@ -123,7 +123,7 @@ ApplicationWindow {
 
     // Closing with a focus session running, or with a save that failed, asks first.
     onClosing: function (close) {
-        if (habits.focusRunning || habits.lastError !== "") {
+        if (habits.focusRunning || habits.unsaved) {
             close.accepted = false
             quitDialog.open()
         }
