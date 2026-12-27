@@ -9,7 +9,11 @@ Window {
         running: true
         onTriggered: {
             b.show(b.rows())
-            b.show([null])
+            try {
+                b.show([null])
+            } catch (e) {
+                b.say(e.message)
+            }
             Qt.quit()
         }
     }

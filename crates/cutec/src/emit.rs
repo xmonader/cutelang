@@ -546,22 +546,6 @@ fn braces(line: &str) -> (usize, usize, usize) {
     (opens, closes, leading)
 }
 
-/// The names behind the `std::move(..)` of converted arguments.
-fn args_of(args: &[String]) -> Vec<String> {
-    let name = |a: &String| {
-        a.strip_prefix("std::move(")
-            .and_then(|a| a.strip_suffix(')'))
-            .unwrap_or(a)
-            .to_string()
-    };
-    args.iter().map(name).collect()
-}
-
-/// `[T]` and `[String: T]` of objects that cannot be null.
-fn lists_objects(ty: &Ty) -> bool {
-    matches!(ty, Ty::List(t) | Ty::Map(_, t) if matches!(**t, Ty::Object(_)))
-}
-
 /// The member names of the lists and maps that own objects.
 fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
     fields
@@ -1057,9 +1041,7 @@ impl<'a> Emitter<'a> {
         self.lw.uses_qml_runtime = true;
         // What QML passes holds plain pointers.
         let cpp = self.lw.cpp_raw(ty);
-        // A null in a list of objects is let through, for `null_checks` to
-        // report like any other null object.
-        let nulls = qml::has_nullable_objects(ty) || lists_objects(ty);
+        let nulls = qml::has_nullable_objects(ty);
         vec![
             format!("{cpp} cute_in_{name}{{}};"),
             format!("if (!cute::from_variant({name}, cute_in_{name}, {nulls})) {{"),
@@ -1302,17 +1284,13 @@ impl<'a> Emitter<'a> {
         params
             .iter()
             .zip(cpp)
-            .filter_map(|(p, name)| {
-                let null = match &p.ty {
-                    Ty::Object(_) => format!("{name} == nullptr"),
-                    ty if lists_objects(ty) => format!("cute::has_null({name})"),
-                    _ => return None,
-                };
+            .filter(|(p, _)| matches!(p.ty, Ty::Object(_)))
+            .map(|(p, name)| {
                 let message = format!(
                     "{}.{}: parameter `{}` cannot be null, but the call passed null ({at})",
                     t.name.text, member.text, p.name
                 );
-                Some(format!("if ({null}) cute::fail({});", c_string(&message)))
+                format!("if ({name} == nullptr) cute::fail({});", c_string(&message))
             })
             .collect()
     }
@@ -1972,11 +1950,9 @@ impl<'a> Emitter<'a> {
                     .map(|(p, name)| {
                         // As `signal_params` declares it: QML is in the program.
                         let ty = self.lw.cpp_raw(&p.ty);
-                        // Only the checked ones are named.
-                        if matches!(p.ty, Ty::Object(_)) || lists_objects(&p.ty) {
-                            format!("{ty} {name}")
-                        } else {
-                            ty
+                        match p.ty {
+                            Ty::Object(_) => format!("{ty} {name}"),
+                            _ => ty,
                         }
                     })
                     .collect();
@@ -2006,8 +1982,6 @@ impl<'a> Emitter<'a> {
                     views.push(name);
                 }
             }
-            // A converted list is in its `cute_in_` variable by now.
-            let null_checks = self.null_checks(t, &member, &s.params, &args_of(&args));
             body.extend(null_checks);
             body.push(format!("Q_EMIT {sig}({});", args.join(", ")));
             connections.push(format!(
