@@ -1,0 +1,271 @@
+// Where subscriptions, articles and the download list are kept. The interface
+// lets tests keep them in memory; JsonStorage keeps them as JSON files, one for
+// the subscriptions, one per feed for its articles and one for the downloads.
+// Every file is written through QSaveFile, so a crash leaves the old version.
+
+struct Settings {
+    var refreshMinutes: Int = 30     // 0 switches the timer off
+    var articleLimit: Int = 200
+    var parallelDownloads: Int = 2
+    var downloadDir: String = ""
+}
+
+class Loaded {
+    var library: Library
+    var settings: Settings = Settings()
+    var downloads: [SavedDownload] = []
+    /// What could not be read, each with the file and the reason.
+    var problems: [String] = []
+    init() { library = Library() }
+}
+
+struct SavedDownload {
+    url: String
+    path: String
+    state: String = "queued"
+    total: Int = 0
+    validator: String = ""
+    message: String = ""
+}
+
+interface Storage {
+    fn load() -> Loaded
+    /// Each returns what went wrong, or null.
+    fn saveSubscriptions(lib: Library, settings: Settings) -> String?
+    fn saveArticles(feed: Feed) -> String?
+    fn removeArticles(feedId: Int)
+    fn saveDownloads(list: [SavedDownload]) -> String?
+}
+
+class JsonStorage: Storage {
+    var dir: String = ""
+    /// Files that are there but could not be read. They are never written.
+    var protected: Set<String> = []
+
+    init(dir: String) {
+        self.dir = dir
+    }
+
+    fn path(name: String) -> String {
+        dir + "/" + name
+    }
+
+    fn articlePath(feedId: Int) -> String {
+        path("articles-{feedId}.json")
+    }
+
+    fn load() -> Loaded {
+        let result = Loaded()
+        match readObject(path("subscriptions.json")) {
+            Ok(found) => if let root = found { loadSubscriptions(root, result) }
+            Err(problem) => result.problems.append(problem)
+        }
+        for f in result.library.feeds {
+            match readObject(articlePath(f.id)) {
+                Ok(found) => if let root = found {
+                    let list = root.value("articles").toArray()
+                    for i in 0..list.size() {
+                        let a = articleFromJson(list.at(i).toObject())
+                        if !a.id.isEmpty() { f.articles.append(a) }
+                    }
+                }
+                Err(problem) => result.problems.append(problem)
+            }
+        }
+        match readObject(path("downloads.json")) {
+            Ok(found) => if let root = found {
+                let list = root.value("downloads").toArray()
+                for i in 0..list.size() {
+                    let o = list.at(i).toObject()
+                    let d = SavedDownload(textOf(o, "url"), textOf(o, "path"), textOf(o, "state"),
+                        intOf(o, "total"), textOf(o, "validator"), textOf(o, "message"))
+                    if !d.url.isEmpty() && !d.path.isEmpty() { result.downloads.append(d) }
+                }
+            }
+            Err(problem) => result.problems.append(problem)
+        }
+        result
+    }
+
+    fn loadSubscriptions(root: QJsonObject, result: Loaded) {
+        let settings = root.value("settings").toObject()
+        var s = result.settings
+        s.refreshMinutes = max(0, intOf(settings, "refreshMinutes", s.refreshMinutes))
+        s.articleLimit = max(1, intOf(settings, "articleLimit", s.articleLimit))
+        s.parallelDownloads = max(1, min(8, intOf(settings, "parallelDownloads", s.parallelDownloads)))
+        s.downloadDir = textOf(settings, "downloadDir")
+        result.settings = s
+        let lib = result.library
+        lib.articleLimit = s.articleLimit
+        let folders = root.value("folders").toArray()
+        for i in 0..folders.size() {
+            lib.addFolder(folders.at(i).toString())
+        }
+        let feeds = root.value("feeds").toArray()
+        for i in 0..feeds.size() {
+            let o = feeds.at(i).toObject()
+            let f = Feed()
+            f.id = intOf(o, "id")
+            f.url = textOf(o, "url")
+            if f.id <= 0 || f.url.isEmpty() || lib.feed(f.id) != null { continue }
+            f.title = textOf(o, "title")
+            f.folder = cleanFolder(textOf(o, "folder"))
+            f.link = textOf(o, "link")
+            f.etag = textOf(o, "etag")
+            f.lastModified = textOf(o, "lastModified")
+            f.lastError = textOf(o, "lastError")
+            f.lastFetched = intOf(o, "lastFetched")
+            lib.addFolder(f.folder)
+            lib.feeds.append(f)
+            lib.nextId = max(lib.nextId, f.id + 1)
+        }
+    }
+
+    /// The object in a file, or null when there is no file. A file that cannot
+    /// be used is set aside, so that saving does not destroy what is in it.
+    fn readObject(name: String) -> Result<QJsonObject?, String> {
+        let file = QFile(name)
+        if !file.exists() { return Ok(null) }
+        if !file.open(QIODevice.ReadOnly) {
+            protected.insert(name)
+            return Err("Cannot read {name}: {file.errorString()}. It will not be overwritten.")
+        }
+        let doc = QJsonDocument.fromJson(file.readAll())
+        file.close()
+        if doc.isObject() { return Ok(doc.object()) }
+        let aside = name + ".damaged"
+        QFile.remove(aside)
+        if file.rename(aside) {
+            Err("{name} was damaged and has been moved to {aside}.")
+        } else {
+            protected.insert(name)
+            Err("{name} is damaged and could not be moved aside. It will not be overwritten.")
+        }
+    }
+
+    fn saveSubscriptions(lib: Library, settings: Settings) -> String? {
+        var feeds = QJsonArray()
+        for f in lib.feeds {
+            var o = QJsonObject()
+            o.insert("id", QJsonValue(f.id))
+            o.insert("url", f.url)
+            o.insert("title", f.title)
+            o.insert("folder", f.folder)
+            o.insert("link", f.link)
+            o.insert("etag", f.etag)
+            o.insert("lastModified", f.lastModified)
+            o.insert("lastError", f.lastError)
+            o.insert("lastFetched", QJsonValue(f.lastFetched))
+            feeds.append(QJsonValue(o))
+        }
+        var folders = QJsonArray()
+        for folder in lib.folders {
+            folders.append(QJsonValue(folder))
+        }
+        var s = QJsonObject()
+        s.insert("refreshMinutes", QJsonValue(settings.refreshMinutes))
+        s.insert("articleLimit", QJsonValue(settings.articleLimit))
+        s.insert("parallelDownloads", QJsonValue(settings.parallelDownloads))
+        s.insert("downloadDir", settings.downloadDir)
+        var root = QJsonObject()
+        root.insert("settings", QJsonValue(s))
+        root.insert("folders", QJsonValue(folders))
+        root.insert("feeds", QJsonValue(feeds))
+        writeObject(path("subscriptions.json"), root)
+    }
+
+    fn saveArticles(feed: Feed) -> String? {
+        var list = QJsonArray()
+        for a in feed.articles {
+            list.append(QJsonValue(articleToJson(a)))
+        }
+        var root = QJsonObject()
+        root.insert("articles", QJsonValue(list))
+        writeObject(articlePath(feed.id), root)
+    }
+
+    fn removeArticles(feedId: Int) {
+        QFile.remove(articlePath(feedId))
+    }
+
+    fn saveDownloads(list: [SavedDownload]) -> String? {
+        var array = QJsonArray()
+        for d in list {
+            var o = QJsonObject()
+            o.insert("url", d.url)
+            o.insert("path", d.path)
+            o.insert("state", d.state)
+            o.insert("total", QJsonValue(d.total))
+            o.insert("validator", d.validator)
+            o.insert("message", d.message)
+            array.append(QJsonValue(o))
+        }
+        var root = QJsonObject()
+        root.insert("downloads", QJsonValue(array))
+        writeObject(path("downloads.json"), root)
+    }
+
+    fn writeObject(name: String, root: QJsonObject) -> String? {
+        if protected.contains(name) {
+            return "{name} could not be read at start, so it is not written."
+        }
+        if !QDir().mkpath(dir) {
+            return "Cannot create the folder {dir}."
+        }
+        writeFile(name, QJsonDocument(root).toJson(QJsonDocument.Compact))
+    }
+}
+
+/// Replaces a file as a whole. Returns what went wrong, or null.
+fn writeFile(name: String, bytes: QByteArray) -> String? {
+    let file = QSaveFile(name)
+    if !file.open(QIODevice.WriteOnly) {
+        return "Cannot write {name}: {file.errorString()}."
+    }
+    if file.write(bytes) != bytes.size() || !file.commit() {
+        return "Cannot write {name}: {file.errorString()}."
+    }
+    null
+}
+
+fn textOf(o: QJsonObject, key: String) -> String {
+    o.value(key).toString()
+}
+
+fn intOf(o: QJsonObject, key: String, fallback: Int = 0) -> Int {
+    o.value(key).toInteger(fallback)
+}
+
+fn articleToJson(a: Article) -> QJsonObject {
+    var o = QJsonObject()
+    o.insert("id", a.id)
+    o.insert("title", a.title)
+    o.insert("link", a.link)
+    o.insert("author", a.author)
+    o.insert("content", a.content)
+    o.insert("published", QJsonValue(a.published))
+    o.insert("read", QJsonValue(a.read))
+    o.insert("starred", QJsonValue(a.starred))
+    var files = QJsonArray()
+    for e in a.enclosures {
+        var f = QJsonObject()
+        f.insert("url", e.url)
+        f.insert("mime", e.mime)
+        f.insert("length", QJsonValue(e.length))
+        files.append(QJsonValue(f))
+    }
+    o.insert("enclosures", QJsonValue(files))
+    o
+}
+
+fn articleFromJson(o: QJsonObject) -> Article {
+    var enclosures: [Enclosure] = []
+    let files = o.value("enclosures").toArray()
+    for i in 0..files.size() {
+        let f = files.at(i).toObject()
+        enclosures.append(Enclosure(textOf(f, "url"), textOf(f, "mime"), intOf(f, "length")))
+    }
+    Article(textOf(o, "id"), textOf(o, "title"), textOf(o, "link"), textOf(o, "author"),
+        textOf(o, "content"), intOf(o, "published"), enclosures,
+        o.value("read").toBool(), o.value("starred").toBool())
+}

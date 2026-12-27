@@ -1,0 +1,406 @@
+// Refreshing and downloading against a local server that misbehaves.
+
+import Qt.Network
+
+/// A session with real files and the real client, set up for short waits.
+fn impatient() -> owned NetworkHttp {
+    let http = NetworkHttp()
+    http.timeoutMs = 600
+    http
+}
+
+test fn open(dir: String) -> owned Session {
+    // The session takes the client over, so it is made where it is given.
+    let session = Session(JsonStorage(dir), impatient())
+    session.refresher.retryDelayMs = 60
+    session.downloads.timeoutMs = 2000
+    var settings = session.settings
+    settings.downloadDir = dir + "/files"
+    session.applySettings(settings)
+    session
+}
+
+test async fn until(@stored condition: fn() -> Bool, what: String) {
+    for i in 0..500 {
+        if condition() { return }
+        await sleep(10)
+    }
+    assert false, "timed out waiting for {what}"
+}
+
+test async fn settle(session: Session) {
+    let r = session.refresher
+    await until(|| !r.isBusy(), "the refresh to end")
+}
+
+test fn readAll(path: String) -> QByteArray {
+    let file = QFile(path)
+    assert file.open(QIODevice.ReadOnly), "cannot open {path}"
+    file.readAll()
+}
+
+test fn subscribed(session: Session, url: String) -> Int {
+    match session.subscribe(url, "") {
+        Ok(id) => id
+        Err(problem) => {
+            assert false, problem
+            0
+        }
+    }
+}
+
+test fn feedOf(session: Session, id: Int) -> Feed {
+    let found = session.library.feed(id)
+    assert found != null
+    found!
+}
+
+test fn queued(session: Session, url: String) -> Download {
+    match session.download(url) {
+        Ok(id) => session.downloads.item(id)!
+        Err(problem) => {
+            assert false, problem
+            session.downloads.item(0)!
+        }
+    }
+}
+
+@timeout(10000) async test "at most four requests at a time" {
+    let server = TestServer()
+    let body = rssWith("Slow", ["one"])
+    let session = open(Test.tempDir())
+    for i in 0..10 {
+        server.route("/feed{i}", |r| Reply(200, [:], body.toUtf8(), delayMs: 120))
+        subscribed(session, server.url("/feed{i}"))
+    }
+    await settle(session)
+    assert server.requests.size() == 10
+    assert server.mostOpen == 4
+    assert session.library.unreadIn(Scope.Everything) == 10
+}
+
+@timeout(10000) async test "etag and date are sent back and 304 keeps the articles" {
+    let server = TestServer()
+    let body = rssWith("Cached", ["one", "two"])
+    server.route("/feed", |r| {
+        if r.header("if-none-match") == "\"v1\"" { return Reply(304) }
+        Reply(200, ["ETag": "\"v1\"", "Last-Modified": "Tue, 10 Jun 2003 04:00:00 GMT"], body.toUtf8())
+    })
+    let session = open(Test.tempDir())
+    let id = subscribed(session, server.url("/feed"))
+    await settle(session)
+    session.refresher.refreshAll()
+    await settle(session)
+    let second = server.asked("/feed")[1]
+    assert second.header("if-none-match") == "\"v1\""
+    assert second.header("if-modified-since") == "Tue, 10 Jun 2003 04:00:00 GMT"
+    assert feedOf(session, id).articles.size() == 2
+    assert feedOf(session, id).lastError == ""
+}
+
+@timeout(10000) async test "temporary errors are retried with growing waits, others are not" {
+    let server = TestServer()
+    let body = rssWith("Flaky", ["one"])
+    server.route("/flaky", |r| if r.number < 2 { text("busy", 503) } else { text(body) })
+    server.route("/gone", |r| text("no", 404))
+    server.route("/down", |r| text("broken", 500))
+    let session = open(Test.tempDir())
+    let clock = QElapsedTimer()
+    var time = clock
+    time.start()
+    let flaky = subscribed(session, server.url("/flaky"))
+    await settle(session)
+    assert time.elapsed() >= 60 + 120, "two waits, the second twice as long"
+    assert server.asked("/flaky").size() == 3
+    assert feedOf(session, flaky).articles.size() == 1
+
+    let gone = subscribed(session, server.url("/gone"))
+    await settle(session)
+    assert server.asked("/gone").size() == 1
+    assert feedOf(session, gone).lastError.contains("404")
+
+    let down = subscribed(session, server.url("/down"))
+    await settle(session)
+    assert server.asked("/down").size() == 3
+    assert feedOf(session, down).lastError.contains(server.url("/down"))
+}
+
+@timeout(10000) async test "a server that does not answer is given up on, a cut answer too" {
+    let server = TestServer()
+    server.route("/silent", |r| Reply(hang: true))
+    let body = rssWith("Cut", ["one"]).toUtf8()
+    server.route("/cut", |r| Reply(200, [:], body, cutAfter: 30))
+    let session = open(Test.tempDir())
+    session.refresher.attempts = 2
+    let silent = subscribed(session, server.url("/silent"))
+    let cut = subscribed(session, server.url("/cut"))
+    await settle(session)
+    assert feedOf(session, silent).lastError.contains("no answer"), feedOf(session, silent).lastError
+    assert server.asked("/silent").size() == 2
+    assert !feedOf(session, cut).lastError.isEmpty()
+    assert feedOf(session, cut).articles.isEmpty()
+    assert server.asked("/cut").size() >= 2
+}
+
+@timeout(10000) async test "redirects are followed up to a limit and permanent ones move the feed" {
+    let server = TestServer()
+    server.route("/old", |r| Reply(301, ["Location": "/new"]))
+    server.route("/temporary", |r| Reply(302, ["Location": "/other"]))
+    server.page("/new", rssWith("Moved", ["one"]))
+    server.page("/other", rssWith("Elsewhere", ["one"]))
+    server.route("/loop", |r| Reply(302, ["Location": "/loop"]))
+    server.route("/file", |r| Reply(302, ["Location": "file:///etc/passwd"]))
+    let session = open(Test.tempDir())
+    let old = subscribed(session, server.url("/old"))
+    let temporary = subscribed(session, server.url("/temporary"))
+    let looping = subscribed(session, server.url("/loop"))
+    let file = subscribed(session, server.url("/file"))
+    await settle(session)
+    assert feedOf(session, old).url == server.url("/new")
+    assert feedOf(session, temporary).url == server.url("/temporary")
+    assert feedOf(session, temporary).title == "Elsewhere"
+    assert feedOf(session, looping).lastError.contains("redirects")
+    assert server.asked("/loop").size() == 6, "the first request and five redirects"
+    assert feedOf(session, file).lastError.contains("cannot be fetched")
+}
+
+@timeout(10000) async test "a page that is no feed is not kept, a large one is refused" {
+    let server = TestServer()
+    server.page("/page", "<!DOCTYPE html><html><body>Hello</body></html>")
+    let session = open(Test.tempDir())
+    let problems = Test.spy(session.notice)
+    subscribed(session, server.url("/page"))
+    await settle(session)
+    assert session.library.feeds.isEmpty()
+    assert problems.arg(0, 0).toString().contains("web page, not a feed")
+
+    server.page("/huge", rssWith("Huge", ["x"]) + " ".repeated(4000))
+    let http = NetworkHttp()
+    http.maxBytes = 1000
+    let fetch = http.get(server.url("/huge"), "", "")
+    await fetch.done
+    assert fetch.response.failure.contains("larger than")
+}
+
+@timeout(10000) async test "cancelling a refresh ends the requests and records no error" {
+    let server = TestServer()
+    for i in 0..8 {
+        server.route("/slow{i}", |r| Reply(hang: true))
+    }
+    let session = open(Test.tempDir())
+    for i in 0..8 {
+        subscribed(session, server.url("/slow{i}"))
+    }
+    await until(|| server.requests.size() == 4, "four requests")
+    session.refresher.cancel()
+    await settle(session)
+    assert server.requests.size() == 4
+    for f in session.library.feeds {
+        assert f.lastError == ""
+    }
+    // And it works again afterwards.
+    server.page("/slow0", rssWith("Back", ["one"]))
+    session.refresher.refresh([session.library.feeds[0].id])
+    await settle(session)
+    assert session.library.feeds[0].articles.size() == 1
+}
+
+@timeout(10000) async test "cancelling while waiting to retry" {
+    let server = TestServer()
+    server.route("/down", |r| text("broken", 503))
+    let session = open(Test.tempDir())
+    session.refresher.retryDelayMs = 60000
+    subscribed(session, server.url("/down"))
+    await until(|| server.requests.size() == 1, "the first attempt")
+    await sleep(50)
+    session.refresher.cancel()
+    await settle(session)
+    assert server.requests.size() == 1
+}
+
+@timeout(10000) async test "a download goes to a part file and is renamed when complete" {
+    let server = TestServer()
+    let data = pattern(100000)
+    server.route("/show.mp3", |r| fileReply(r, data, "\"a\""))
+    let session = open(Test.tempDir())
+    let d = queued(session, server.url("/show.mp3"))
+    await until(|| d.state == DownloadState.Done, "the download")
+    assert d.name() == "show.mp3"
+    assert readAll(d.path) == data
+    assert !QFile.exists(d.path + ".part")
+    assert d.total == 100000 && d.received == 100000
+    // The same address again gets another name.
+    let again = queued(session, server.url("/show.mp3"))
+    assert again.name() == "show (2).mp3"
+    await until(|| again.state == DownloadState.Done, "the second download")
+}
+
+/// Starts a slow download and pauses it half way.
+test async fn halfway(session: Session, server: TestServer, data: QByteArray) -> Download {
+    server.route("/big.bin", |r| {
+        var reply = fileReply(r, data, "\"a\"")
+        if r.number == 0 {
+            reply.chunk = 2000
+            reply.everyMs = 20
+        }
+        reply
+    })
+    let d = queued(session, server.url("/big.bin"))
+    await until(|| d.received >= 4000, "some bytes")
+    session.downloads.pause(d.id)
+    assert d.state == DownloadState.Paused
+    assert QFileInfo(d.path + ".part").size() == d.received
+    assert d.received < data.size()
+    d
+}
+
+@timeout(10000) async test "a paused download resumes by range" {
+    let server = TestServer()
+    let data = pattern(60000)
+    let session = open(Test.tempDir())
+    let d = await halfway(session, server, data)
+    let kept = d.received
+    session.downloads.resume(d.id)
+    await until(|| d.state == DownloadState.Done, "the rest")
+    let second = server.asked("/big.bin")[1]
+    assert second.header("range") == "bytes={kept}-"
+    assert second.header("if-range") == "\"a\""
+    assert second.header("accept-encoding") == "identity"
+    assert readAll(d.path) == data
+}
+
+@timeout(10000) async test "a server that ignores the range makes it start from zero" {
+    let server = TestServer()
+    let data = pattern(60000)
+    let session = open(Test.tempDir())
+    let d = await halfway(session, server, data)
+    server.route("/big.bin", |r| Reply(200, ["ETag": "\"a\""], data))
+    session.downloads.resume(d.id)
+    await until(|| d.state == DownloadState.Done, "the file")
+    assert readAll(d.path) == data
+    assert d.message.contains("from the beginning")
+}
+
+@timeout(10000) async test "a changed file starts over, also when the server still sends a range" {
+    let server = TestServer()
+    let data = pattern(60000)
+    let other = pattern(50000).toHex()
+    let session = open(Test.tempDir())
+    let d = await halfway(session, server, data)
+    // This server ignores If-Range and answers 206 with another ETag.
+    server.route("/big.bin", |r| {
+        var reply = fileReply(r, other, "\"b\"")
+        let range = r.header("range")
+        if !range.isEmpty() {
+            let from = range.mid(6).split("-")[0].toInt() ?? 0
+            reply.status = 206
+            reply.headers["Content-Range"] = "bytes {from}-{other.size() - 1}/{other.size()}"
+            reply.body = other.mid(from)
+        }
+        reply
+    })
+    session.downloads.resume(d.id)
+    await until(|| d.state == DownloadState.Done, "the new file")
+    assert readAll(d.path) == other
+    assert d.message.contains("changed")
+    assert server.asked("/big.bin").size() == 3
+}
+
+@timeout(10000) async test "a cut connection fails and keeps the part for later" {
+    let server = TestServer()
+    let data = pattern(60000)
+    server.route("/cut.bin", |r| {
+        var reply = fileReply(r, data, "\"a\"")
+        if r.number == 0 { reply.cutAfter = 20000 }
+        reply
+    })
+    let session = open(Test.tempDir())
+    let d = queued(session, server.url("/cut.bin"))
+    await until(|| d.state == DownloadState.Failed, "the failure")
+    assert !d.message.isEmpty()
+    assert QFileInfo(d.path + ".part").size() == 20000
+    session.downloads.resume(d.id)
+    await until(|| d.state == DownloadState.Done, "the rest")
+    assert readAll(d.path) == data
+}
+
+@timeout(10000) async test "a part that already has everything is finished on 416" {
+    let server = TestServer()
+    let data = pattern(3000)
+    server.route("/all.bin", |r| fileReply(r, data, "\"a\""))
+    let dir = Test.tempDir()
+    let session = open(dir)
+    QDir().mkpath(dir + "/files")
+    assert writeFile(dir + "/files/all.bin.part", data) == null
+    session.downloads.restore([SavedDownload(server.url("/all.bin"), dir + "/files/all.bin")])
+    let d = session.downloads.items[0]
+    await until(|| d.state == DownloadState.Done, "the download")
+    assert readAll(d.path) == data
+}
+
+@timeout(10000) async test "errors, the parallel limit and cancel" {
+    let server = TestServer()
+    for i in 0..4 {
+        server.route("/slow{i}", |r| Reply(hang: true))
+    }
+    let session = open(Test.tempDir())
+    let missing = queued(session, server.url("/missing.bin"))
+    await until(|| missing.state == DownloadState.Failed, "the 404")
+    assert missing.message.contains("404")
+    assert !QFile.exists(missing.path + ".part")
+
+    session.downloads.clearFinished()
+    session.downloads.cancel(missing.id)
+    for i in 0..4 {
+        queued(session, server.url("/slow{i}"))
+    }
+    await sleep(100)
+    assert session.downloads.activeCount() == 2
+    assert server.asked("/slow2").isEmpty()
+    session.downloads.cancel(session.downloads.items[0].id)
+    await until(|| server.asked("/slow2").size() == 1, "the next in line")
+    assert session.downloads.items.size() == 3
+    assert session.download(server.url("/slow1")) == Err("slow1 is already in the download list.")
+}
+
+@timeout(10000) async test "closing stops transfers and the next start continues them" {
+    let server = TestServer()
+    let data = pattern(60000)
+    server.route("/big.bin", |r| {
+        var reply = fileReply(r, data, "\"a\"")
+        if r.number == 0 {
+            reply.chunk = 2000
+            reply.everyMs = 20
+        }
+        reply
+    })
+    server.route("/feed", |r| Reply(hang: true))
+    let dir = Test.tempDir()
+    let session = open(dir)
+    subscribed(session, server.url("/feed"))
+    let d = queued(session, server.url("/big.bin"))
+    await until(|| d.received >= 4000, "some bytes")
+    session.close()
+    assert !session.unsaved()
+    await settle(session)
+
+    let next = open(dir)
+    assert next.problems.isEmpty()
+    assert next.library.feeds.size() == 1
+    let restored = next.downloads.items[0]
+    await until(|| restored.state == DownloadState.Done, "the rest")
+    assert readAll(restored.path) == data
+    assert server.asked("/big.bin")[1].header("range").startsWith("bytes=")
+}
+
+test "file names for downloads are safe" {
+    assert fileNameFor("http://a.test/x/ep%201.mp3?sig=1") == "ep 1.mp3"
+    assert fileNameFor("http://a.test/") == "download"
+    assert fileNameFor("http://a.test/..%2F..%2Fetc") == "etc", "an encoded slash does not leave the folder"
+    assert fileNameFor("http://a.test/.hidden") == "hidden"
+    let long = fileNameFor("http://a.test/" + "n".repeated(300) + ".ogg")
+    assert long.size() == 120 && long.endsWith(".ogg")
+    assert parseContentRange("bytes 5-9/10") == ContentRange(5, 10)
+    assert parseContentRange("bytes */10") == ContentRange(-1, 10)
+    assert parseContentRange("junk") == ContentRange()
+}

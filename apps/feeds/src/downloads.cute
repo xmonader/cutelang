@@ -1,0 +1,491 @@
+import Qt.Network
+
+// The download queue. A file is written to "<name>.part" and renamed when it is
+// complete. A part is continued with an HTTP range request; the server's ETag
+// or Last-Modified goes along as If-Range, so a changed file starts over.
+
+enum DownloadState {
+    Queued
+    Active
+    Paused
+    Done
+    Failed
+}
+
+fn stateName(state: DownloadState) -> String {
+    match state {
+        DownloadState.Queued => "queued"
+        DownloadState.Active => "active"
+        DownloadState.Paused => "paused"
+        DownloadState.Done => "done"
+        DownloadState.Failed => "failed"
+    }
+}
+
+fn stateFromName(name: String) -> DownloadState {
+    match name {
+        "paused" => DownloadState.Paused
+        "done" => DownloadState.Done
+        "failed" => DownloadState.Failed
+        _ => DownloadState.Queued      // what was running continues
+    }
+}
+
+struct ContentRange {
+    start: Int = -1
+    total: Int = -1
+}
+
+/// "bytes 100-199/200", or "bytes */200" of a 416 answer.
+fn parseContentRange(text: String) -> ContentRange {
+    let m = QRegularExpression("^\\s*bytes\\s+(?:(\\d+)-\\d+|\\*)/(\\d+|\\*)").match(text)
+    if !m.hasMatch() { return ContentRange() }
+    ContentRange(m.captured(1).toInt() ?? -1, m.captured(2).toInt() ?? -1)
+}
+
+/// A name for the file of an address that is safe on any file system.
+fn fileNameFor(url: String) -> String {
+    var name = QUrl(url).fileName()
+    name.replace(QRegularExpression("[\\x00-\\x1f/\\\\:*?\"<>|]"), "_")
+    name = name.trimmed()
+    while name.startsWith(".") {
+        name = name.mid(1)
+    }
+    if name.size() > 120 {
+        let dot = name.lastIndexOf(".")
+        let suffix = if dot >= 0 && name.size() - dot <= 10 { name.mid(dot) } else { "" }
+        name = name.left(120 - suffix.size()) + suffix
+    }
+    if name.isEmpty() { "download" } else { name }
+}
+
+/// `name` in `dir`, numbered until neither the file, its part nor a queued
+/// download has it.
+fn freePath(dir: String, name: String, taken: Set<String>) -> String {
+    let dot = name.lastIndexOf(".")
+    let stem = if dot > 0 { name.left(dot) } else { name }
+    let suffix = if dot > 0 { name.mid(dot) } else { "" }
+    var path = dir + "/" + name
+    var n = 2
+    while QFile.exists(path) || QFile.exists(path + ".part") || taken.contains(path) {
+        path = "{dir}/{stem} ({n}){suffix}"
+        n += 1
+    }
+    path
+}
+
+object Download: QObject {
+    signal changed()
+    /// The size and validator are known, which a later run needs to resume.
+    signal identified()
+    /// The transfer is over: done or failed.
+    signal ended()
+
+    var id: Int = 0
+    var url: String = ""
+    var path: String = ""
+    var state: DownloadState = DownloadState.Queued
+    var received: Int = 0
+    var total: Int = 0              // 0 when unknown
+    var validator: String = ""
+    var message: String = ""
+    var speed: Int = 0              // bytes per second
+    var timeoutMs: Int = 30000
+
+    owned var reply: QNetworkReply? = null
+    owned var file: QFile
+    weak var manager: QNetworkAccessManager? = null
+    var stopping: Bool = false
+    var accepted: Bool = false      // the headers allow writing
+    var restarted: Bool = false
+    var clock: QElapsedTimer = QElapsedTimer()
+    var sampled: Int = 0
+
+    init(url: String, path: String, @parent parent: QObject? = null) {
+        self.url = url
+        self.path = path
+        file = QFile(path + ".part")
+        received = if QFile.exists(path + ".part") { QFileInfo(path + ".part").size() } else { 0 }
+    }
+
+    fn name() -> String {
+        QFileInfo(path).fileName()
+    }
+
+    fn start(network: QNetworkAccessManager) {
+        manager = network
+        state = DownloadState.Active
+        message = ""
+        restarted = false
+        request()
+    }
+
+    fn request() {
+        stopping = false
+        accepted = false
+        speed = 0
+        received = if file.exists() { QFileInfo(path + ".part").size() } else { 0 }
+        var req = QNetworkRequest(QUrl(url))
+        req.setTransferTimeout(timeoutMs)
+        req.setRawHeader("User-Agent".toUtf8(), "CuteFeeds/1.0".toUtf8())
+        // Ranges count the bytes of the file, so no compression on the way.
+        req.setRawHeader("Accept-Encoding".toUtf8(), "identity".toUtf8())
+        if received > 0 {
+            req.setRawHeader("Range".toUtf8(), "bytes={received}-".toUtf8())
+            if !validator.isEmpty() {
+                req.setRawHeader("If-Range".toUtf8(), validator.toUtf8())
+            }
+        }
+        if let network = manager {
+            let started = network.get(req)
+            on started.metaDataChanged in self { headersArrived() }
+            on started.readyRead in self { dataArrived() }
+            on started.finished in self { replyFinished() }
+            reply = started
+        }
+        clock.start()
+        sampled = received
+        changed()
+    }
+
+    fn status() -> Int {
+        if let r = reply {
+            return r.attribute(QNetworkRequest.HttpStatusCodeAttribute).toInt()
+        }
+        0
+    }
+
+    fn header(name: String) -> String {
+        if let r = reply {
+            return String.fromUtf8(r.rawHeader(name))
+        }
+        ""
+    }
+
+    /// Opens the part for appending or for starting over, as the answer says.
+    fn headersArrived() {
+        if stopping || accepted { return }
+        let code = status()
+        if code != 200 && code != 206 { return }
+        let tag = header("ETag")
+        let current = if !tag.isEmpty() && !tag.startsWith("W/") { tag } else { header("Last-Modified") }
+        var mode = QIODevice.WriteOnly | QIODevice.Truncate
+        if code == 206 {
+            let range = parseContentRange(header("Content-Range"))
+            // Without a validator only an unchanged size says it is the same file.
+            let same = if validator.isEmpty() {
+                total > 0 && range.total == total
+            } else {
+                current.isEmpty() || current == validator
+            }
+            if range.start != received || !same {
+                startOver("the file on the server has changed")
+                return
+            }
+            total = max(range.total, 0)
+            mode = QIODevice.WriteOnly | QIODevice.Append
+        } else {
+            if received > 0 {
+                message = "the server sent the whole file, so it starts from the beginning"
+            }
+            received = 0
+            sampled = 0
+            let length = header("Content-Length").toInt() ?? 0
+            total = max(length, 0)
+        }
+        validator = current
+        if !file.open(mode) {
+            fail("cannot write {path}.part: {file.errorString()}")
+            return
+        }
+        accepted = true
+        identified()
+        changed()
+    }
+
+    fn dataArrived() {
+        headersArrived()
+        if stopping || !accepted { return }
+        if let r = reply {
+            let bytes = r.readAll()
+            if bytes.isEmpty() { return }
+            if file.write(bytes) != bytes.size() {
+                fail("cannot write {path}.part: {file.errorString()}")
+                return
+            }
+            received += bytes.size()
+        }
+        let elapsed = clock.elapsed()
+        if elapsed >= 500 {
+            speed = (received - sampled) * 1000 / elapsed
+            sampled = received
+            clock.restart()
+        }
+        changed()
+    }
+
+    fn replyFinished() {
+        if stopping { return }
+        dataArrived()
+        if stopping { return }
+        let code = status()
+        if code == 416 {
+            let range = parseContentRange(header("Content-Range"))
+            if range.total == received && received > 0 {
+                complete()
+            } else {
+                startOver("the part is longer than the file on the server")
+            }
+            return
+        }
+        var error = ""
+        if let r = reply {
+            if isTimeout(r.error()) {
+                error = "no data for {timeoutMs / 1000} seconds"
+            } else if r.error() != QNetworkReply.NoError {
+                error = if code >= 400 { "the server answered {code}{reason(r)}" } else { r.errorString() }
+            }
+        }
+        if error.isEmpty() && code != 200 && code != 206 {
+            error = "unexpected answer {code}"
+        }
+        if error.isEmpty() && total > 0 && received < total {
+            error = "the connection ended after {received} of {total} bytes"
+        }
+        if error.isEmpty() {
+            complete()
+        } else {
+            fail(error)
+        }
+    }
+
+    /// Deletes the part and asks for the whole file, once per start.
+    fn startOver(why: String) {
+        abandon()
+        file.remove()
+        validator = ""
+        total = 0
+        if restarted {
+            fail(why)
+            return
+        }
+        restarted = true
+        message = why + ", so it starts from the beginning"
+        QTimer.singleShot(0, self, || resumeRequest())
+    }
+
+    fn resumeRequest() {
+        if state == DownloadState.Active { request() }
+    }
+
+    fn complete() {
+        file.close()
+        var target = path
+        if QFile.exists(target) {
+            let info = QFileInfo(path)
+            target = freePath(info.absolutePath(), info.fileName(), [])
+        }
+        if !file.rename(target) {
+            fail("cannot rename the finished file to {target}: {file.errorString()}")
+            return
+        }
+        path = target
+        state = DownloadState.Done
+        total = received
+        speed = 0
+        stopping = true
+        changed()
+        ended()
+    }
+
+    fn fail(why: String) {
+        abandon()
+        state = DownloadState.Failed
+        message = why
+        changed()
+        ended()
+    }
+
+    /// Ends the request and closes the part, which stays.
+    fn abandon() {
+        stopping = true
+        speed = 0
+        if let r = reply { r.abort() }
+        if file.isOpen() { file.close() }
+    }
+
+    fn pause() {
+        if state != DownloadState.Active && state != DownloadState.Queued { return }
+        abandon()
+        state = DownloadState.Paused
+        changed()
+    }
+
+    fn deletePart() {
+        abandon()
+        file.remove()
+    }
+}
+
+object DownloadQueue: QObject {
+    /// A row was added or removed.
+    signal listChanged()
+    /// The progress or state of one download changed.
+    signal itemChanged(id: Int)
+    /// Something that must be saved changed.
+    signal stateChanged()
+
+    var items: [owned Download] = []
+    var limit: Int = 2
+    var nextId: Int = 1
+    var closed: Bool = false
+    var timeoutMs: Int = 30000
+    child var manager: QNetworkAccessManager
+
+    init(@parent parent: QObject? = null) {
+        manager = QNetworkAccessManager(parent: self)
+    }
+
+    fn item(id: Int) -> Download? {
+        for d in items {
+            if d.id == id { return d }
+        }
+        null
+    }
+
+    fn activeCount() -> Int {
+        var n = 0
+        for d in items {
+            if d.state == DownloadState.Active { n += 1 }
+        }
+        n
+    }
+
+    fn create(url: String, path: String) -> Download {
+        let d = Download(url, path)
+        d.id = nextId
+        nextId += 1
+        d.timeoutMs = timeoutMs
+        let id = d.id
+        on d.changed in self { itemChanged(id) }
+        on d.identified in self { stateChanged() }
+        on d.ended in self { finished() }
+        items.append(d)
+        items[items.size() - 1]
+    }
+
+    /// Queues `url` for the folder `dir`. Returns the id of the download.
+    fn add(url: String, dir: String) -> Result<Int, String> {
+        if !isWebScheme(QUrl(url).scheme()) {
+            return Err("{url}: only http and https files can be downloaded.")
+        }
+        var taken: Set<String> = []
+        for d in items {
+            if d.url == url && d.state != DownloadState.Done {
+                return Err("{d.name()} is already in the download list.")
+            }
+            taken.insert(d.path)
+        }
+        if !QDir().mkpath(dir) {
+            return Err("Cannot create the download folder {dir}.")
+        }
+        let added = create(url, freePath(dir, fileNameFor(url), taken))
+        let id = added.id
+        listChanged()
+        pump()
+        stateChanged()
+        Ok(id)
+    }
+
+    /// Takes over the list of the last run; what was running continues.
+    fn restore(saved: [SavedDownload]) {
+        for s in saved {
+            let d = create(s.url, s.path)
+            d.state = stateFromName(s.state)
+            d.total = s.total
+            d.validator = s.validator
+            d.message = s.message
+            if d.state == DownloadState.Done {
+                d.received = s.total
+            }
+        }
+        listChanged()
+        pump()
+    }
+
+    fn saved() -> [SavedDownload] {
+        var list: [SavedDownload] = []
+        for d in items {
+            list.append(SavedDownload(d.url, d.path, stateName(d.state), d.total, d.validator, d.message))
+        }
+        list
+    }
+
+    fn pump() {
+        if closed { return }
+        var running = activeCount()
+        for d in items {
+            if running >= limit { break }
+            if d.state == DownloadState.Queued {
+                running += 1
+                d.start(manager)
+                itemChanged(d.id)
+            }
+        }
+    }
+
+    fn finished() {
+        stateChanged()
+        pump()
+    }
+
+    fn pause(id: Int) {
+        if let d = item(id) {
+            d.pause()
+            finished()
+        }
+    }
+
+    fn resume(id: Int) {
+        if let d = item(id) {
+            if d.state == DownloadState.Paused || d.state == DownloadState.Failed {
+                d.state = DownloadState.Queued
+                d.message = ""
+                itemChanged(id)
+                finished()
+            }
+        }
+    }
+
+    /// Takes the download off the list; the part of an unfinished one is deleted.
+    fn cancel(id: Int) {
+        for i in 0..items.size() {
+            if items[i].id == id {
+                if items[i].state != DownloadState.Done { items[i].deletePart() }
+                items.removeLater(i)
+                listChanged()
+                finished()
+                return
+            }
+        }
+    }
+
+    fn clearFinished() {
+        items.removeIf(|d| d.state == DownloadState.Done)
+        listChanged()
+        stateChanged()
+    }
+
+    /// For closing the program: stops the transfers, keeps their parts, and
+    /// leaves them marked so that the next start continues them.
+    fn shutdown() {
+        closed = true
+        for d in items {
+            if d.state == DownloadState.Active {
+                d.abandon()
+                d.state = DownloadState.Queued
+            }
+        }
+        stateChanged()
+    }
+}

@@ -1,0 +1,114 @@
+// JsonStorage with real files.
+
+test fn put(path: String, text: String) {
+    assert writeFile(path, text.toUtf8()) == null
+}
+
+test "what is saved is read back" {
+    let dir = Test.tempDir()
+    let storage = JsonStorage(dir)
+    let lib = Library()
+    match lib.subscribe("http://a.test/f", "News", "A \"quoted\" ünï") {
+        Ok(f) => {
+            f.etag = "\"e\""
+            f.lastModified = "yesterday"
+            f.lastError = "boom"
+            f.lastFetched = 123456789012
+            f.articles = [Article("1", "t", "http://a.test/1", "me", "<p>x</p>", 42,
+                [Enclosure("http://a.test/e", "audio/mpeg", 5000000000)], true, true)]
+            assert storage.saveArticles(f) == null
+        }
+        Err(e) => assert false, e
+    }
+    assert storage.saveSubscriptions(lib, Settings(refreshMinutes: 5, articleLimit: 7, parallelDownloads: 3, downloadDir: "/d")) == null
+    assert storage.saveDownloads([SavedDownload("http://a.test/e", "/d/e", "paused", 9, "\"v\"", "m")]) == null
+
+    let loaded = JsonStorage(dir).load()
+    assert loaded.problems.isEmpty()
+    assert loaded.settings == Settings(refreshMinutes: 5, articleLimit: 7, parallelDownloads: 3, downloadDir: "/d")
+    assert loaded.library.folders == ["News"]
+    assert loaded.library.nextId == 2
+    let f = loaded.library.feeds[0]
+    assert f.title == "A \"quoted\" ünï" && f.etag == "\"e\"" && f.lastModified == "yesterday"
+    assert f.lastError == "boom" && f.lastFetched == 123456789012
+    assert f.articles == lib.feeds[0].articles
+    assert loaded.downloads == [SavedDownload("http://a.test/e", "/d/e", "paused", 9, "\"v\"", "m")]
+}
+
+test "an empty folder is a first start" {
+    let loaded = JsonStorage(Test.tempDir() + "/nothing").load()
+    assert loaded.problems.isEmpty()
+    assert loaded.library.feeds.isEmpty()
+    assert loaded.settings == Settings()
+}
+
+test "damaged files are set aside and reported" {
+    let dir = Test.tempDir()
+    put(dir + "/subscriptions.json", "\{\"feeds\":[\{\"id\":1,\"url\":\"http://a.test/f\"\},\{\"id\":1,\"url\":\"dup\"\},\{\"url\":\"noid\"\},5]\}")
+    put(dir + "/articles-1.json", "\{\"articles\":[\{\"id\":\"ha")
+    put(dir + "/downloads.json", "garbage")
+    let loaded = JsonStorage(dir).load()
+    assert loaded.library.feeds.size() == 1
+    assert loaded.problems.size() == 2
+    assert loaded.problems[0].contains("articles-1.json")
+    assert QFile.exists(dir + "/articles-1.json.damaged")
+    assert QFile.exists(dir + "/downloads.json.damaged")
+    assert !QFile.exists(dir + "/downloads.json")
+}
+
+test "a file that cannot be read is never written over" {
+    let dir = Test.tempDir()
+    // A folder where the file should be cannot be read, whoever runs this.
+    assert QDir().mkpath(dir + "/subscriptions.json")
+    let storage = JsonStorage(dir)
+    let loaded = storage.load()
+    assert loaded.problems.size() == 1
+    let error = storage.saveSubscriptions(loaded.library, loaded.settings)
+    assert error != null && error!.contains("not written"), "{error ?? "saved"}"
+}
+
+test "a place that cannot be written says so" {
+    let dir = Test.tempDir()
+    put(dir + "/file", "x")
+    let storage = JsonStorage(dir + "/file/sub")
+    let error = storage.saveDownloads([])
+    assert error != null
+    assert error!.contains(dir + "/file/sub")
+}
+
+/// Keeps nothing and refuses to save until told otherwise.
+class FailingStorage: Storage {
+    var broken: Bool = true
+    var saves: Int = 0
+
+    fn load() -> Loaded { Loaded() }
+    fn saveSubscriptions(lib: Library, settings: Settings) -> String? {
+        if broken { return "disk full" }
+        saves += 1
+        null
+    }
+    fn saveArticles(feed: Feed) -> String? { null }
+    fn removeArticles(feedId: Int) {}
+    fn saveDownloads(list: [SavedDownload]) -> String? { null }
+}
+
+/// Never answers.
+object SilentHttp: QObject, Http {
+    fn get(url: String, etag: String, lastModified: String) -> owned Fetch {
+        Fetch()
+    }
+}
+
+test "what could not be saved stays unsaved until it works" {
+    let storage = FailingStorage()
+    let session = Session(storage, SilentHttp())
+    let notices = Test.spy(session.notice)
+    session.addFolder("a")
+    session.flush()
+    assert session.unsaved()
+    assert notices.arg(0, 0).toString() == "disk full"
+    storage.broken = false
+    session.flush()
+    assert !session.unsaved()
+    assert storage.saves == 1
+}
