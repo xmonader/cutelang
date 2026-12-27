@@ -725,9 +725,15 @@ impl Lowerer<'_> {
                 takes && gives
             })
             .collect();
-        let exact: Vec<usize> = fits.iter().copied().filter(|i| candidates[*i].1 == given).collect();
-        match (exact.as_slice(), fits.as_slice()) {
-            ([one], _) | (_, [one]) => Some(*one),
+        // The one that converts least, as for a call.
+        let cost = |i: &usize| -> u32 {
+            let params = candidates[*i].1.iter();
+            given.iter().zip(params).filter_map(|(g, p)| self.cost(g, p, true)).map(u32::from).sum()
+        };
+        let least = fits.iter().map(cost).min();
+        let best: Vec<usize> = fits.iter().copied().filter(|i| Some(cost(i)) == least).collect();
+        match best.as_slice() {
+            [one] => Some(*one),
             _ => {
                 let wanted = match sig {
                     Some(s) => s.to_string(),
