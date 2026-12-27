@@ -68,6 +68,27 @@ pub enum Item {
     Fn(FnDecl),
     Type(Box<TypeDecl>),
     Enum(EnumDecl),
+    /// `test "name" { }`, `setup { }` and `cleanup { }` of a test file.
+    Test(Box<TestDecl>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestKind {
+    Test,
+    Setup,
+    Cleanup,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestDecl {
+    pub kind: TestKind,
+    /// The text of the test's name; `setup` or `cleanup` for those.
+    pub name: String,
+    pub is_async: bool,
+    pub attrs: Vec<Attr>,
+    pub body: Block,
+    /// The keyword and the name.
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +98,8 @@ pub struct FnDecl {
     pub is_override: bool,
     pub is_slot: bool,
     pub is_private: bool,
+    /// `test fn`: a helper that may `assert`, callable from test code only.
+    pub is_test: bool,
     pub attrs: Vec<Attr>,
     pub params: Vec<Param>,
     pub ret: Option<TypeRef>,
@@ -224,6 +247,16 @@ pub enum StmtKind {
         body: Block,
     },
     On(Handler),
+    /// `assert cond` or `assert cond, note`.
+    Assert {
+        cond: Expr,
+        note: Option<Expr>,
+    },
+    /// `assert stops(text) { }`.
+    AssertStops {
+        text: Expr,
+        body: Block,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -352,6 +385,16 @@ pub fn walk_block<'a>(block: &'a Block, f: &mut dyn FnMut(Node<'a>)) {
             }
             StmtKind::While { cond, body } => {
                 walk_expr(cond, f);
+                walk_block(body, f);
+            }
+            StmtKind::Assert { cond, note } => {
+                walk_expr(cond, f);
+                if let Some(note) = note {
+                    walk_expr(note, f);
+                }
+            }
+            StmtKind::AssertStops { text, body } => {
+                walk_expr(text, f);
                 walk_block(body, f);
             }
             StmtKind::On(h) => {

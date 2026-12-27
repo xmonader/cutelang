@@ -1,0 +1,2 @@
+test "a b" {}
+test "a-b" {}  // error: tests "a b" and "a-b" would both be called `a_b`

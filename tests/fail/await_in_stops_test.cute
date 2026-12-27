@@ -1,0 +1,5 @@
+async test "stops cannot wait" {
+    assert stops("x") {
+        await sleep(1)  // error: `assert stops` cannot `await`
+    }
+}

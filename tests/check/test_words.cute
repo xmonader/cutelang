@@ -1,0 +1,26 @@
+// `test`, `setup`, `cleanup` and `assert` stay ordinary names in a program.
+class Job {
+    var test: Int = 1
+    var setup: String = "s"
+    fn cleanup() {}
+}
+
+fn assert(ok: Bool) {
+    if !ok {
+        print("failed")
+    }
+}
+
+fn test(assert: Int) -> Int {
+    var setup = assert
+    setup += 1
+    setup
+}
+
+fn main() {
+    assert(test(1) == 2)
+    assert (1 == 1)
+    let cleanup = Job()
+    cleanup.cleanup()
+    print("{cleanup.test}{cleanup.setup}")
+}

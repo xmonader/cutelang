@@ -13,6 +13,8 @@ use crate::diag::Diagnostic;
 use crate::symbols::*;
 use crate::types::{Ty, SIZED_INTS};
 
+mod testing;
+
 /// Prefix of buffer lines that carry a source offset instead of C++.
 pub const LINE_MARK: char = '\u{1}';
 
@@ -194,6 +196,14 @@ pub struct Ctx {
     pub in_deinit: bool,
     /// The coroutine has a `cute_guard` to check after every wait.
     pub guarded: bool,
+    /// The body of a `test`, `setup`, `cleanup` or `test fn`.
+    pub in_test: bool,
+    /// ... and not of a handler inside one, so an `assert` may throw.
+    pub may_assert: bool,
+    /// Inside `setup` or `cleanup`.
+    pub in_fixture: bool,
+    /// Inside the block of an `assert stops`.
+    pub in_stops: bool,
     /// One entry per enclosing loop: whether it contains a `break`.
     loops: Vec<bool>,
 }
@@ -271,6 +281,8 @@ pub struct Lowerer<'a> {
     pub deps: Option<Vec<Dep>>,
     /// Bound properties of the current object and where they are bound.
     pub bound: HashMap<String, Span>,
+    /// Set while lowering the condition of an `assert`.
+    comparison: Option<testing::Comparison>,
 }
 
 fn has_zero(ty: &Ty) -> bool {
@@ -407,6 +419,7 @@ impl<'a> Lowerer<'a> {
             loop_flows: Vec::new(),
             deps: None,
             bound: HashMap::new(),
+            comparison: None,
         }
     }
 
@@ -1469,6 +1482,8 @@ impl<'a> Lowerer<'a> {
             }
             StmtKind::For { var, iter, body } => self.for_stmt(var, iter, body),
             StmtKind::While { cond, body } => return self.while_stmt(cond, body),
+            StmtKind::Assert { cond, note } => self.assert_stmt(cond, note.as_ref(), stmt.span),
+            StmtKind::AssertStops { text, body } => self.assert_stops_stmt(text, body, stmt.span),
             StmtKind::On(h) => {
                 if let Some(code) = self.handler(h) {
                     self.emit(format!("{code};"));
@@ -3478,6 +3493,7 @@ impl<'a> Lowerer<'a> {
             self.emit("}");
             return Val::new(tmp, Ty::Bool);
         }
+        let show = self.is_shown(span);
         let mut vals = self.sequence(&[l, r], l.span, |s, _, e| s.expr(e, None));
         let (right, left) = (
             vals.pop().unwrap_or_else(Val::error),
@@ -3487,14 +3503,15 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         }
         match op {
-            "==" | "!=" => self.equality(op, left, right, span),
+            "==" | "!=" => self.equality(op, left, right, span, show),
             "<" | "<=" | ">" | ">=" => {
-                let (left, right) = (self.widen(left), self.widen(right));
+                let (mut left, mut right) = (self.widen(left), self.widen(right));
                 let numeric = |t: &Ty| matches!(t, Ty::Int | Ty::Float);
                 let extern_value = matches!(&left.ty, Ty::Struct(n) if self.sym.types[n].ops.ordered);
                 if numeric(&left.ty) && numeric(&right.ty)
                     || left.ty == right.ty && (left.ty == Ty::String || extern_value)
                 {
+                    self.show(show, Some(&mut left), Some(&mut right));
                     let right = if left.code == right.code {
                         format!("cute::id({})", right.code)
                     } else {
@@ -3508,13 +3525,19 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn equality(&mut self, op: &str, left: Val, right: Val, span: Span) -> Val {
+    fn equality(&mut self, op: &str, left: Val, right: Val, span: Span, show: bool) -> Val {
         // `x == null`
         for (value, other) in [(&left, &right), (&right, &left)] {
             if other.ty == Ty::Null {
                 if value.ty.non_null().is_none() {
                     let message = format!("a `{}` is never null", value.ty);
                     return self.fail(message, span);
+                }
+                let mut value = value.clone();
+                if other.code == right.code {
+                    self.show(show, Some(&mut value), None);
+                } else {
+                    self.show(show, None, Some(&mut value));
                 }
                 let not = if op == "==" { "!" } else { "" };
                 let code = if is_generic(&value.ty) {
@@ -3534,7 +3557,7 @@ impl<'a> Lowerer<'a> {
             }
             _ => s.widen(v),
         };
-        let (left, right) = (borrow(self, left), borrow(self, right));
+        let (mut left, mut right) = (borrow(self, left), borrow(self, right));
         let (l, r) = (left.ty.clone(), right.ty.clone());
         let related = |a: &Ty, b: &Ty| match (a.object(), b.object()) {
             (Some(a), Some(b)) => self.sym.upcast_distance(a, b).is_some() || self.sym.upcast_distance(b, a).is_some(),
@@ -3546,14 +3569,16 @@ impl<'a> Lowerer<'a> {
             }
         }
         if left.code == right.code {
+            self.show(show, Some(&mut left), Some(&mut right));
             // `a == a` is allowed here, but draws a C++ warning.
             let same = format!("{} {op} cute::id({})", left.op(), right.code);
             return Val::compound(same, Ty::Bool);
         }
         if related(&l, &r) || l == r {
+            self.show(show, Some(&mut left), Some(&mut right));
             return Val::compound(format!("{} {op} {}", left.op(), right.op()), Ty::Bool);
         }
-        let (left, right) = if self.cost(&r, &l, true).is_some() {
+        let (mut left, mut right) = if self.cost(&r, &l, true).is_some() {
             let right = self.coerce(right, &l, span);
             (left, right)
         } else if self.cost(&l, &r, true).is_some() {
@@ -3561,6 +3586,7 @@ impl<'a> Lowerer<'a> {
         } else {
             return self.fail(format!("cannot compare `{l}` with `{r}`"), span);
         };
+        self.show(show, Some(&mut left), Some(&mut right));
         Val::compound(format!("{} {op} {}", left.op(), right.op()), Ty::Bool)
     }
 
@@ -3826,6 +3852,9 @@ impl<'a> Lowerer<'a> {
     }
 
     fn await_expr(&mut self, inner: &Expr, span: Span) -> Val {
+        if self.ctx.in_stops {
+            return self.fail("`assert stops` cannot `await`", span);
+        }
         if self.ctx.in_handler || self.ctx.in_closure || !self.ctx.is_async {
             return self.fail("`await` is only allowed directly inside an `async fn`", span);
         }
@@ -4119,6 +4148,7 @@ impl<'a> Lowerer<'a> {
         let loops = std::mem::take(&mut self.loop_flows);
         self.ctx.in_closure = true;
         self.ctx.in_handler |= connection;
+        self.ctx.may_assert &= !connection;
         self.ctx.is_async = false;
         self.ctx.in_init = false;
         self.ctx.loops.clear();
@@ -4324,6 +4354,14 @@ impl<'a> Lowerer<'a> {
             }
         }
         if let Some(f) = self.sym.functions.get(name).cloned() {
+            if f.is_test && !self.ctx.may_assert {
+                let why = if self.ctx.in_test {
+                    "it cannot be called from a handler, because Qt cannot unwind through one"
+                } else {
+                    "only test code can call it"
+                };
+                self.error(format!("`{name}` is a test helper; {why}"), at);
+            }
             self.refs.push((at, f.def));
             self.effects += 1;
             let Some(vals) = self.arguments(&f.params, args, name, false, at) else {
@@ -4457,6 +4495,9 @@ impl<'a> Lowerer<'a> {
             _ => {
                 for a in args {
                     self.expr(&a.value, None);
+                }
+                if name == "assert" {
+                    return self.fail(testing::ASSERT_PLACE, at);
                 }
                 self.fail(format!("undefined name `{name}`"), at)
             }

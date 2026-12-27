@@ -10,6 +10,8 @@ use crate::qml::{self, Interface, View};
 use crate::symbols::*;
 use crate::types::Ty;
 
+mod testing;
+
 pub struct Output {
     pub stem: String,
     pub header: String,
@@ -32,6 +34,8 @@ struct Emitter<'a> {
     qml: &'a Interface,
     /// User methods that some `override fn` replaces: `(owner, name)`.
     virtuals: HashSet<(String, String)>,
+    /// The module has test files, and so no `main`.
+    testing: bool,
     decls: Vec<String>,
     templates: Vec<String>,
     defs: Vec<String>,
@@ -76,11 +80,20 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             sym,
             qml: &interface,
             virtuals: virtuals.clone(),
+            testing: sym.files.iter().any(|f| f.is_test),
             decls: Vec::new(),
             templates: Vec::new(),
             defs: Vec::new(),
         };
-        let (decl_headers, has_qml) = em.program(program);
+        let (mut decl_headers, has_qml) = em.program(program);
+        let is_test = sym.files[i].is_test;
+        em.check_test_file(program, is_test);
+        if is_test {
+            let source_headers = em.lw.headers.clone();
+            em.test_class(program, programs);
+            em.lw.headers.extend(source_headers);
+            decl_headers.insert("cute/test.h".into());
+        }
         out.errors.append(&mut em.lw.errors);
         out.refs.append(&mut em.lw.refs);
         out.outputs.push(render_file(
@@ -192,6 +205,7 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
                         types.push(m.ret.clone());
                     }
                 }
+                Item::Test(_) => {}
                 Item::Enum(e) => types.extend(stored_types(sym, &e.name.text)),
                 Item::Type(t) => {
                     types.extend(stored_types(sym, &t.name.text));
@@ -490,6 +504,7 @@ impl<'a> Emitter<'a> {
         for item in &program.items {
             match item {
                 Item::Fn(f) => functions.push(f),
+                Item::Test(_) => {}
                 Item::Enum(e) => values.push((&e.name.text, item)),
                 Item::Type(t) => match t.kind {
                     TypeKind::Struct => values.push((&t.name.text, item)),
@@ -538,7 +553,12 @@ impl<'a> Emitter<'a> {
             self.free_function_body(f);
         }
         if let Some(f) = main {
+            let kept = self.defs.len();
             self.main_function(f);
+            // Checked like any other code, but a test brings its own `main`.
+            if self.testing {
+                self.defs.truncate(kept);
+            }
         }
         let has_qml = objects.iter().any(|t| attr(&t.attrs, "qml").is_some());
         (decl_headers, has_qml)
@@ -1172,8 +1192,12 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.lw.ctx.checked_ret = !info.raw_return;
+        self.lw.ctx.in_test = f.is_test;
+        self.lw.ctx.may_assert = f.is_test;
         let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
         self.lw.ctx.checked_ret = false;
+        self.lw.ctx.in_test = false;
+        self.lw.ctx.may_assert = false;
         let sig = self.signature(&info);
         self.defs.push(format!(
             "{} {FUNCTIONS}::{}({}) {{",

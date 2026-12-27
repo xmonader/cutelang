@@ -1,0 +1,10 @@
+// A variable called `assert`.
+fn main() {
+    var assert = [1, 2]
+    assert = [3]
+    assert.append(assert[0] - 1)
+    var n = 3
+    let test = n
+    n -= test
+    print("{assert.size()} {n}")
+}

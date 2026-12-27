@@ -1,0 +1,1 @@
+test fn helper() {}  // error: `test fn` belongs in a file listed in `cute_add_test`

@@ -1,0 +1,1 @@
+@timeout(100) test "quick" {}  // error: `@timeout` needs an `async test`

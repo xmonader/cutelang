@@ -16,6 +16,8 @@ struct Piece<'a> {
     /// The newline before it ends a statement, so it does not continue the
     /// expression on the line above.
     starts_statement: bool,
+    /// The `assert` of an assertion: what follows it starts an expression.
+    asserts: bool,
 }
 
 /// Keywords after which an expression or name starts.
@@ -55,6 +57,7 @@ pub fn format(text: &str) -> PResult<String> {
         end_line: line_of(span.end.saturating_sub(1).max(span.start)),
         span,
         starts_statement: false,
+        asserts: false,
     };
     let mut pieces: Vec<Piece> = toks.iter().map(|(t, s)| piece(*s, Some(t.clone()))).collect();
     pieces.extend(comments.iter().map(|s| piece(*s, None)));
@@ -62,6 +65,10 @@ pub fn format(text: &str) -> PResult<String> {
     let statements = statement_starts(text)?;
     for p in &mut pieces {
         p.starts_statement = statements.binary_search(&p.span.start).is_ok();
+    }
+
+    for i in 0..pieces.len() {
+        pieces[i].asserts = is_assert(text, &pieces, i);
     }
 
     let out = Printer::default().run(text, &pieces);
@@ -94,6 +101,25 @@ struct Printer {
     comment_column: Option<(usize, usize)>,
 }
 
+/// `assert cond` at the start of a statement, written with a space: not the
+/// call `assert(x)` or a variable of that name.
+fn is_assert(text: &str, pieces: &[Piece], i: usize) -> bool {
+    let p = &pieces[i];
+    let word = matches!(&p.tok, Some(Tok::Ident(n)) if n == "assert");
+    let first = p.starts_statement || i == 0 || is(&pieces[i - 1], "{") || is(&pieces[i - 1], ";");
+    let Some(next) = pieces.get(i + 1) else { return false };
+    let apart = p.span.end < next.span.start && p.line == next.line;
+    let operand = match &next.tok {
+        // `assert - 1` subtracts from a variable; `assert -x` checks `-x`.
+        // The parser reads `assert ! x` as an assertion.
+        Some(Tok::Punct("!")) => true,
+        Some(Tok::Punct("-")) => !text[next.span.end..].starts_with(char::is_whitespace),
+        Some(Tok::Punct(t)) => matches!(*t, "(" | "[" | "|" | "||"),
+        _ => false,
+    };
+    word && first && apart && operand
+}
+
 fn column(text: &str, offset: usize) -> usize {
     let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
     text[start..offset].chars().count()
@@ -106,6 +132,7 @@ fn is(p: &Piece, text: &str) -> bool {
 /// Ends an operand, so a following `-` or `|` is a binary operator.
 fn is_operand(p: &Piece) -> bool {
     match &p.tok {
+        Some(Tok::Ident(_)) if p.asserts => false,
         Some(Tok::Ident(name)) => !OPENERS.contains(&name.as_str()),
         Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_)) => true,
         Some(Tok::Punct(t)) => matches!(*t, ")" | "]" | "}" | "?" | "!"),
@@ -281,6 +308,24 @@ mod tests {
         );
         check("if !a&&b!=null{x!.y( )}", "if !a && b != null { x!.y() }\n");
         check("for i in 0 .. 4{ }\nlet r=g()?", "for i in 0..4 {}\nlet r = g()?\n");
+    }
+
+    #[test]
+    fn tests_and_assertions() {
+        check(
+            "setup{ }\n@timeout(10)  async test \"a\"{\nassert !done\n  assert -x<0,\"n\"\nassert (a)==b\nassert [1]==xs\nassert stops(\"m\"){f( )}\n}",
+            "setup {}\n@timeout(10) async test \"a\" {\n    assert !done\n    assert -x < 0, \"n\"\n    assert (a) == b\n    assert [1] == xs\n    assert stops(\"m\") { f() }\n}\n",
+        );
+        check(
+            "test async fn f( ){ }\ntest fn g( ) {}",
+            "test async fn f() {}\ntest fn g() {}\n",
+        );
+        // The call and the variable of that name stay what they are.
+        check(
+            "assert(x)\nassert [0]=1\nassert - 1",
+            "assert(x)\nassert [0] = 1\nassert - 1\n",
+        );
+        check("assert ! x", "assert !x\n");
     }
 
     #[test]

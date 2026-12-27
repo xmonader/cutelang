@@ -22,6 +22,8 @@ pub type PResult<T> = Result<T, Diagnostic>;
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    /// Listed in `cute_add_test`: it may hold tests.
+    pub is_test: bool,
     line_starts: Vec<usize>,
 }
 
@@ -37,6 +39,7 @@ impl SourceFile {
         SourceFile {
             path: path.into(),
             text,
+            is_test: false,
             line_starts,
         }
     }

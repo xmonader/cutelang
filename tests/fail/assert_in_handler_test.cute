@@ -1,0 +1,8 @@
+import Qt.Core
+
+test "a handler cannot assert" {
+    let timer = QTimer()
+    on timer.timeout {
+        assert(1 == 1)  // error: Qt cannot unwind through a handler
+    }
+}

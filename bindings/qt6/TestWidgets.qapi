@@ -1,0 +1,9 @@
+// Widget input for test files, hand-written. Loaded with `Test.qapi` when the
+// module imports Qt.Widgets.
+
+extern struct Test {
+    @static fn click(w: QWidget, @optional at: QPoint)
+    @static fn doubleClick(w: QWidget, @optional at: QPoint)
+    @static fn type(w: QWidget, text: String)
+    @static fn key(w: QWidget, key: Qt.Key, @optional modifiers: Qt.KeyboardModifiers)
+}

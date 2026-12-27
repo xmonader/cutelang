@@ -82,6 +82,7 @@ Program {
                         is_override: true,
                         is_slot: false,
                         is_private: false,
+                        is_test: false,
                         attrs: [],
                         params: [],
                         ret: Some(

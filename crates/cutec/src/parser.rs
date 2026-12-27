@@ -18,6 +18,19 @@ pub struct Parser<'a> {
     pos: usize,
     /// Open expressions, blocks, types and patterns.
     depth: usize,
+    mode: Mode,
+}
+
+/// Where `assert` is a statement. In a program it is one only where the same
+/// words are a syntax error otherwise, so a function or variable called
+/// `assert` keeps working.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// An app or library file, and a test file of a module that declares a
+    /// function called `assert`.
+    Program,
+    /// A test file: `assert (a) == b` and `assert !done` are assertions.
+    Test,
 }
 
 /// Deeper nesting is refused: every later pass is recursive, in `cutec` and in
@@ -27,6 +40,10 @@ const MAX_DEPTH: usize = 200;
 const MAX_CHAIN: usize = 2000;
 
 pub fn parse(src: &str, file: usize) -> PResult<Program> {
+    parse_in(src, file, Mode::Program)
+}
+
+pub fn parse_in(src: &str, file: usize, mode: Mode) -> PResult<Program> {
     let tokens = Lexer::new(src, file).tokenize()?;
     let mut parser = Parser {
         src,
@@ -34,6 +51,7 @@ pub fn parse(src: &str, file: usize) -> PResult<Program> {
         tokens,
         pos: 0,
         depth: 0,
+        mode,
     };
     parser.program()
 }
@@ -265,6 +283,7 @@ impl<'a> Parser<'a> {
             _ => return self.fail("a declaration"),
         };
         match kind.as_str() {
+            "test" | "setup" | "cleanup" => self.test_item(&kind, m),
             "fn" => {
                 if m.is_override || m.is_slot || m.is_private {
                     return self.fail("a declaration without `override`, `slot` or `private`");
@@ -278,6 +297,94 @@ impl<'a> Parser<'a> {
             "enum" => self.enum_decl(m).map(Item::Enum),
             _ => self.fail("`fn`, `struct`, `class`, `object`, `enum` or `import`"),
         }
+    }
+
+    /// `test "name" { }`, `test fn`, `test async fn`, `setup { }`, `cleanup { }`.
+    fn test_item(&mut self, word: &str, mut m: Modifiers) -> PResult<Item> {
+        let start = self.bump().span;
+        if m.is_extern || m.is_override || m.is_slot || m.is_private {
+            return Err(Diagnostic::new(
+                format!("`{word}` takes no `extern`, `override`, `slot` or `private`"),
+                start,
+            ));
+        }
+        if word == "test" && (self.at_word("fn") || self.at_word("async")) {
+            m.is_async |= self.eat_word("async");
+            if !self.eat_word("fn") {
+                return self.fail("`fn`");
+            }
+            let mut f = self.function(m)?;
+            f.is_test = true;
+            return Ok(Item::Fn(f));
+        }
+        let kind = match word {
+            "setup" => TestKind::Setup,
+            "cleanup" => TestKind::Cleanup,
+            _ => TestKind::Test,
+        };
+        let (name, span) = if kind == TestKind::Test {
+            let at = self.span();
+            if !matches!(self.tok(), Tok::Str(_)) {
+                return self.fail("the name of the test in quotes, or `fn`");
+            }
+            self.bump();
+            let mut name = String::new();
+            for part in self.string_parts(at)? {
+                match part {
+                    StringPart::Lit(text) => name.push_str(&text),
+                    StringPart::Expr(e) => {
+                        return Err(Diagnostic::new("the name of a test cannot contain `{...}`", e.span))
+                    }
+                }
+            }
+            (name, start.to(at))
+        } else {
+            (word.to_string(), start)
+        };
+        if !self.at("{") {
+            return self.fail("`{`");
+        }
+        Ok(Item::Test(Box::new(TestDecl {
+            kind,
+            name,
+            is_async: m.is_async,
+            attrs: m.attrs,
+            body: self.block()?,
+            span,
+        })))
+    }
+
+    /// Whether the `assert` here is followed by a condition.
+    fn starts_assertion(&self) -> bool {
+        let next = &self.tokens[(self.pos + 1).min(self.tokens.len() - 1)];
+        let apart = self.tokens[self.pos].span.end < next.span.start;
+        match &next.tok {
+            Tok::Ident(w) => w != "else",
+            Tok::Int(_) | Tok::Float(_) | Tok::Str(_) => true,
+            Tok::Punct("!") => apart,
+            Tok::Punct("(" | "[" | "-" | "|" | "||") => self.mode == Mode::Test,
+            _ => false,
+        }
+    }
+
+    fn assertion(&mut self) -> PResult<StmtKind> {
+        self.bump();
+        let cond = self.expr()?;
+        if let ExprKind::Call(callee, args) = &cond.kind {
+            let is_stops = matches!(&callee.kind, ExprKind::Ident(n, _) if n == "stops");
+            if is_stops && self.at("{") {
+                let [Arg { name: None, value }] = args.as_slice() else {
+                    return Err(Diagnostic::new("`stops` takes the text the program prints", cond.span));
+                };
+                let text = value.clone();
+                return Ok(StmtKind::AssertStops {
+                    text,
+                    body: self.block()?,
+                });
+            }
+        }
+        let note = if self.eat(",") { Some(self.expr()?) } else { None };
+        Ok(StmtKind::Assert { cond, note })
     }
 
     fn function(&mut self, m: Modifiers) -> PResult<FnDecl> {
@@ -297,6 +404,7 @@ impl<'a> Parser<'a> {
             is_override: m.is_override,
             is_slot: m.is_slot,
             is_private: m.is_private,
+            is_test: false,
             attrs: m.attrs,
             params,
             ret,
@@ -755,6 +863,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "on" if matches!(self.peek(1), Tok::Ident(_)) => StmtKind::On(self.handler()?),
+            "assert" if self.starts_assertion() => self.assertion()?,
             _ => {
                 let expr = self.expr()?;
                 match self.tok() {
@@ -1265,6 +1374,7 @@ impl<'a> Parser<'a> {
             file: self.file,
             tokens,
             pos: 0,
+            mode: self.mode,
             depth: self.depth + 1,
         };
         let expr = sub.expr()?;

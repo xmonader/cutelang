@@ -1,0 +1,2 @@
+setup {}
+setup {}  // error: only one `setup` per file

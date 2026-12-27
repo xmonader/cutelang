@@ -1,0 +1,3 @@
+test "number" {
+    assert 1 + 1  // error: expected `Bool`, found `Int`
+}

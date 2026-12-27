@@ -1,0 +1,1 @@
+test "nothing" {}  // error: `test` belongs in a file listed in `cute_add_test`

@@ -1,0 +1,11 @@
+import Qt.Core
+
+object Counter {
+    prop count: Int = 0
+
+    init() {
+        on countChanged {
+            assert count > 0  // error: `assert` works only in `test`, `setup`, `cleanup` and `test fn`
+        }
+    }
+}

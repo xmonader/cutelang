@@ -52,6 +52,8 @@ pub struct Method {
     pub ret: Ty,
     pub ret_ownership: Ownership,
     pub is_async: bool,
+    /// `test fn`.
+    pub is_test: bool,
     pub is_invokable: bool,
     pub is_slot: bool,
     /// The C++ function returns an object as a plain pointer. Otherwise it
@@ -368,6 +370,10 @@ impl Symbols {
                 ));
             }
         }
+        let tests = sym.files.iter().any(|f| f.is_test);
+        if tests {
+            externs.push(sym.load_binding(bindings_dir, "Test")?);
+        }
         let mut loaded = HashSet::new();
         while let Some(module) = wanted.pop() {
             let Some((name, file, deps)) = MODULES.iter().find(|(name, ..)| *name == module) else {
@@ -377,6 +383,9 @@ impl Symbols {
                 externs.push(sym.load_binding(bindings_dir, file)?);
                 wanted.extend(deps.iter().map(|d| d.to_string()));
             }
+        }
+        if tests && loaded.contains("Qt.Widgets") {
+            externs.push(sym.load_binding(bindings_dir, "TestWidgets")?);
         }
         for program in programs.iter().chain(&externs) {
             sym.declare_names(program);
@@ -410,7 +419,7 @@ impl Symbols {
     fn declare_names(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Fn(_) => {}
+                Item::Fn(_) | Item::Test(_) => {}
                 Item::Type(t) => {
                     if !t.is_extern {
                         self.check_type_name(&t.name);
@@ -695,7 +704,7 @@ impl Symbols {
                         bodies.extend(init.body.iter().map(|b| (t.name.text.as_str(), b, false, false)));
                     }
                 }
-                Item::Enum(_) => {}
+                Item::Enum(_) | Item::Test(_) => {}
             }
         }
         for f in functions {
@@ -786,6 +795,7 @@ impl Symbols {
                     }
                 }
                 Item::Type(t) => self.declare_type_members(t),
+                Item::Test(_) => {}
                 Item::Enum(e) => {
                     let mut cases: Vec<Case> = Vec::new();
                     for c in &e.cases {
@@ -1075,6 +1085,7 @@ impl Symbols {
             ret,
             ret_ownership,
             is_async: f.is_async,
+            is_test: f.is_test,
             is_invokable: has("invokable"),
             is_slot: f.is_slot,
             // Qt, moc and coroutines need the plain pointer.

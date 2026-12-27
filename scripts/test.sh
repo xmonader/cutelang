@@ -4,6 +4,7 @@
 #   examples/fail, tests/fail  the first error must be on the `// error:` line
 #                              and contain its text
 #   tests/check                must be accepted
+# A file named `x_test.cute` is checked as a test file (`--test`).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,7 +13,10 @@ cd "$ROOT" || exit 1
 
 check_one() {
   local f="$1" out rc expected line first
-  out="$("$CUTEC" check "$f" --bindings "$BINDINGS" 2>&1)"
+  local args=("$f")
+  # `x_test.cute` is checked as a file of tests.
+  [[ "$f" == *_test.cute ]] && args=(--test "$f")
+  out="$("$CUTEC" check "${args[@]}" --bindings "$BINDINGS" 2>&1)"
   rc=$?
   first="$(head -1 <<<"$out")"
   case "$f" in

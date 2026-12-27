@@ -1,0 +1,12 @@
+import Qt.Core
+
+test fn check(n: Int) {
+    assert n > 0
+}
+
+test "helper from a handler" {
+    let timer = QTimer()
+    on timer.timeout {
+        check(1)  // error: `check` is a test helper; it cannot be called from a handler
+    }
+}

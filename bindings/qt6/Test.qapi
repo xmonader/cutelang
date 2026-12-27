@@ -1,0 +1,16 @@
+// What test files can call, hand-written. Loaded when a file of the module is
+// listed in `cute_add_test`.
+
+@cpp(name: "cute::test::Test", header: "cute/test_api.h")
+extern struct Test {
+    @static fn tempDir() -> String
+}
+
+// `Test.spy(obj.signal)` makes one.
+@cpp(name: "cute::test::SignalSpy", header: "cute/test_api.h")
+extern struct SignalSpy {
+    @readonly prop count: Int
+    fn wait(ms: Int) -> Bool
+    @const fn arg(emission: Int, index: Int) -> QVariant
+    fn clear()
+}

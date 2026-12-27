@@ -10,6 +10,7 @@ Program {
                 is_override: false,
                 is_slot: false,
                 is_private: false,
+                is_test: false,
                 attrs: [],
                 params: [
                     Param {

@@ -21,12 +21,13 @@ use crate::emit::{emit_module, Checked};
 use crate::symbols::Symbols;
 
 const USAGE: &str = "\
-usage: cutec compile <file.cute>... --out-dir DIR [--bindings DIR] [--checked]
+usage: cutec compile <file.cute>... [--test FILE] --out-dir DIR [--bindings DIR] [--checked]
        cutec check <file.cute>... [--bindings DIR]
        cutec fmt [--check] <file.cute>...
        cutec lsp [--bindings DIR]
 
 All files of one command form one module and see each other's declarations.
+`--test FILE` adds a file of tests to it; `fn main` is then left out.
 fmt rewrites files in place; with --check it only lists files that would change.
   --checked   guard borrowed objects and integer narrowing at run time";
 
@@ -35,6 +36,7 @@ type Failure = String;
 
 struct Options {
     files: Vec<String>,
+    tests: Vec<String>,
     out_dir: Option<PathBuf>,
     bindings: PathBuf,
     checked: bool,
@@ -43,6 +45,7 @@ struct Options {
 fn parse_options(args: &[String]) -> Result<Options, Failure> {
     let mut opts = Options {
         files: Vec::new(),
+        tests: Vec::new(),
         out_dir: None,
         bindings: default_bindings(),
         checked: false,
@@ -54,11 +57,12 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
             "--out-dir" => opts.out_dir = Some(value()?.into()),
             "--bindings" => opts.bindings = value()?.into(),
             "--checked" => opts.checked = true,
+            "--test" => opts.tests.push(value()?.clone()),
             flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             file => opts.files.push(file.to_string()),
         }
     }
-    if opts.files.is_empty() {
+    if opts.files.is_empty() && opts.tests.is_empty() {
         return Err("no input files".into());
     }
     Ok(opts)
@@ -80,12 +84,27 @@ fn default_bindings() -> PathBuf {
 pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result<(Vec<SourceFile>, Checked), Failure> {
     let mut programs = Vec::new();
     let mut errors = Vec::new();
-    for (i, file) in files.iter().enumerate() {
-        match parser::parse(&file.text, i) {
-            Ok(p) => programs.push(p),
+    // The app's files first: a `fn assert` of theirs decides how the test
+    // files are read.
+    let mut mode = parser::Mode::Test;
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|i| files[*i].is_test);
+    for i in order {
+        let file = &files[i];
+        let file_mode = if file.is_test { mode } else { parser::Mode::Program };
+        match parser::parse_in(&file.text, i, file_mode) {
+            Ok(p) => {
+                let is_assert = |item: &ast::Item| matches!(item, ast::Item::Fn(f) if f.name.text == "assert");
+                if p.items.iter().any(is_assert) {
+                    mode = parser::Mode::Program;
+                }
+                programs.push((i, p));
+            }
             Err(d) => errors.push(d),
         }
     }
+    programs.sort_by_key(|(i, _)| *i);
+    let programs: Vec<ast::Program> = programs.into_iter().map(|(_, p)| p).collect();
     if !errors.is_empty() {
         let checked = Checked {
             outputs: Vec::new(),
@@ -119,9 +138,12 @@ fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
         _ => None,
     };
     let mut files = Vec::new();
-    for path in &opts.files {
+    let tests = opts.tests.iter().map(|p| (p, true));
+    for (path, is_test) in opts.files.iter().map(|p| (p, false)).chain(tests) {
         let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-        files.push(SourceFile::new(path.clone(), text));
+        let mut file = SourceFile::new(path.clone(), text);
+        file.is_test = is_test;
+        files.push(file);
     }
     let (files, result) = analyze(files, &opts.bindings, opts.checked)?;
     if !result.errors.is_empty() {
