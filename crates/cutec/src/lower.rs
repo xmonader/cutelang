@@ -3142,6 +3142,19 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// What to write instead, when a `child` field of type `ty` is given an
+    /// object that `self` may not own.
+    fn not_a_child(&self, ty: &Ty) -> String {
+        let message = "a `child` field can only hold an object created with `parent: self`";
+        let derives = |class: &str, base: &str| self.sym.upcast_distance(class, base).is_some();
+        match (ty.object(), self.ctx.self_ty.as_deref()) {
+            (Some(layout), Some(owner)) if derives(layout, "QLayout") && derives(owner, "QWidget") => {
+                format!("{message}; `{layout}(parent: self)` also installs the layout, without `setLayout`")
+            }
+            _ => message.to_string(),
+        }
+    }
+
     fn assign(&mut self, target: &Expr, op: &str, value: &Expr) -> bool {
         // Tells `m_x = X(parent: self)` apart from storing a stranger.
         let child_field = self
@@ -3198,11 +3211,10 @@ impl<'a> Lowerer<'a> {
         if let Some(field) = self.own_field(target).filter(|_| op == "=") {
             self.field_is_set(&field.name);
         }
-        if op == "=" && child_field.is_some() && !val.child_of_self && !matches!(val.ty, Ty::Null | Ty::Error) {
-            self.error(
-                "a `child` field can only hold an object created with `parent: self`",
-                value.span,
-            );
+        let is_child = op == "=" && !val.child_of_self && !matches!(val.ty, Ty::Null | Ty::Error);
+        if let Some(field) = child_field.filter(|_| is_child) {
+            let message = self.not_a_child(&field.ty);
+            self.error(message, value.span);
         }
         let mut val = self.coerce(val, &ty, value.span);
         let is_part = |v: &Var, code: &str| v.part_of.as_deref() == Some(code);

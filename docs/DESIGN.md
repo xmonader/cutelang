@@ -170,7 +170,8 @@ Rules the checker enforces:
    since the new parent keeps the object alive. This differs from a Rust move on
    purpose: it matches how Qt code is written.
 4. A `child` field may only be assigned from `X(parent: self)`, from a `tree`,
-   or from a value transferred to `self`.
+   or from a local after `x.setParent(self)`. A layout of a widget is made with
+   `QFormLayout(parent: self)`, which installs it; `setLayout` is not needed.
 5. A borrowed reference cannot outlive its owner. The compiler follows each
    reference to the variable, field or temporary object that owns it, through
    lists, generic classes, `if`, `match` and function results, and refuses to
