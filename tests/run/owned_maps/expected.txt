@@ -1,0 +1,32 @@
+free a1
+a2
+a2 0 -
+free a2
+-- reads
+k1=one k2=two k3=three / 3 true 3 one
+free two
+true false k1=one k3=three
+got k1=one k3=three
+free three
+free one
+after
+-- reentrant
+a goes while the map has 2
+b goes while the map has 0
+a2 goes while the map has 0
+after clear while replacing: []
+c goes while the map has 1
+after put while removing: [d x]
+born goes while the map has 0
+d goes while the map has 0
+e goes while the map has 0
+born goes while the map has 0
+store gone
+-- children
+p=p2 q=q 3
+q=q 3
+0 3
+free p
+free q
+free p2
+end

@@ -1,0 +1,5 @@
+a b
+poked b
+b
+free b
+a

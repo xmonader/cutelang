@@ -1,0 +1,38 @@
+// Objects that are not QObjects, and items that a Qt object lent before.
+import Qt.Widgets
+
+fn texts(xs: [QListWidgetItem]) -> String { xs.map(|x| x.text()).join(" ") }
+
+fn own() {
+    var a: [owned QListWidgetItem] = [QListWidgetItem("a"), QListWidgetItem("b")]
+    var b: [owned QListWidgetItem] = []
+    b.append(a.takeAt(0))
+    a.append(QListWidgetItem("c"))
+    a.sort(|l, r| l.text() > r.text())
+    print("{texts(a)} | {texts(b)}")
+    a.removeAt(0)
+    b[0] = QListWidgetItem("d")
+    print("{texts(a)} | {texts(b)}")
+}
+
+// An item that the widget showed, taken back, and put into a list.
+fn lent() {
+    let widget = QListWidget()
+    widget.addItem("one")
+    widget.addItem("two")
+    var kept: [owned QListWidgetItem] = []
+    let taken = widget.takeItem(0)
+    kept.append(taken!)
+    print("{texts(kept)} and {widget.count} in the widget")
+    widget.clear()
+    print("{texts(kept)} after the widget was cleared")
+    // Back to Qt: the list gives it up and keeps referring to it.
+    widget.addItem(kept.takeAt(0))
+    print("{widget.count} {kept.size()} {widget.item(0)?.text() ?? "-"}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    own()
+    lent()
+}

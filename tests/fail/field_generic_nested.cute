@@ -6,6 +6,6 @@ class Outer<W> {
     var inner: Bag<W>? = null
 }
 object M: QObject {
-    var r: Outer<Item>? = null // error: a field cannot keep borrowed or owned objects
+    var r: Outer<Item>? = null // error: a field cannot keep borrowed objects
 }
 fn main() {}

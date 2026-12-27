@@ -1,0 +1,39 @@
+// Owned lists across `await`: passed to and returned from an `async fn`, held
+// by an object that goes away while a method of it waits.
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+
+async fn grow(xs: [owned N]) -> [owned N] {
+    var all: [owned N] = xs
+    await sleep(1)
+    all.append(N("late"))
+    all
+}
+
+object Shelf: QObject {
+    var books: [owned N] = [N("x"), N("y")]
+    async fn count() -> Int {
+        for book in books {
+            await sleep(1)
+            // Deleted while waiting: the next turn skips it.
+            if books.size() == 2 {
+                books.removeAt(1)
+            }
+            print("saw {book.name}")
+        }
+        books.size()
+    }
+}
+
+async fn main() {
+    var a: [owned N] = [N("a")]
+    let b = await grow(a)
+    print(names(b))
+    let shelf = Shelf()
+    print("{await shelf.count()} left")
+}

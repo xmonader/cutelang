@@ -1,0 +1,21 @@
+f
+free f
+g
+free h
+free g
+f
+free f
+f
+free f
+t
+free t
+end
+--
+2 x y
+free y
+free x
+--
+i j k
+free k
+free j
+free i

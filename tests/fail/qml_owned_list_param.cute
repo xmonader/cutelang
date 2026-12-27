@@ -1,0 +1,9 @@
+import Qt.Qml
+
+@qml
+object Row: QObject {}
+
+@qml
+object Backend: QObject {
+    @invokable fn take(rows: [owned Row]) {} // error: QML keeps what it passes, so take a borrowed `[T]`
+}

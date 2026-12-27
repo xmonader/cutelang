@@ -1,0 +1,106 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+
+object Hub: QObject {
+    var rows: [owned N] = []
+    deinit { print("hub goes") }
+    fn add(name: String) { rows.append(N(name)) }
+    fn count() -> Int { rows.size() }
+}
+
+// A return in `deinit` must not skip emptying the lists.
+class Early {
+    var kept: [owned N] = [N("early")]
+    var quiet: Bool = true
+    deinit {
+        if quiet {
+            return
+        }
+        print("not reached")
+    }
+}
+
+// An element whose `deinit` reads the list that is dropping it.
+object Peeker: QObject {
+    let name: String
+    let box: weak Box?
+    init(name: String, box: Box) {
+        self.name = name
+        self.box = box
+    }
+    deinit {
+        if let b = box {
+            // Fields declared after the list are still there.
+            print("{name} goes, {b.items.size()} left in the {b.label}, {b.spare.size()} spare")
+        }
+    }
+}
+
+object Box: QObject {
+    var items: [owned Peeker] = []
+    var label: String = "box whose label is long enough to be on the heap"
+    var spare: [owned N] = [N("spare")]
+}
+
+fn declared() {
+    if true {
+        let h = Hub()
+        h.add("a")
+        h.add("b")
+        let n = N("c")
+        h.rows.append(n)
+        print("{names(h.rows)} / {n.name} {h.rows.value(9) == null}")
+        for r in h.rows {
+            print(r.name)
+        }
+    }
+    print("end")
+}
+
+fn filled() {
+    var xs: [owned N] = [N("x"), N("y")]
+    xs.insert(1, N("mid"))
+    xs.prepend(N("front"))
+    print("{names(xs)} / {xs.size()} {xs[2].name} {xs.first()?.name ?? "-"} {xs.isEmpty()}")
+    for x in xs {
+        // What is added now is not visited.
+        if xs.size() < 6 {
+            xs.append(N("late {x.name}"))
+        }
+    }
+    print(names(xs))
+}
+
+fn pair() -> [owned N] { [N("t1"), N("t2")] }
+
+fn temporary() {
+    for t in pair() {
+        print("visit {t.name}")
+    }
+    print("after the loop")
+}
+
+fn main() {
+    declared()
+    print("--")
+    filled()
+    print("--")
+    temporary()
+    print("--")
+    if true {
+        let e = Early()
+        print(names(e.kept))
+    }
+    print("--")
+    if true {
+        let b = Box()
+        b.items.append(Peeker("p", b))
+        b.items.append(Peeker("q", b))
+    }
+    print("done")
+}

@@ -1,0 +1,8 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+
+struct Row {
+    var items: [owned N] // error: a `struct` is copied, so it cannot own an object; use a `class`
+}

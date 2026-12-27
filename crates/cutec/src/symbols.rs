@@ -132,6 +132,8 @@ pub struct Field {
     pub is_private: bool,
     /// Created by `as name` in a tree.
     pub in_tree: bool,
+    /// `[child T]` or `[K: child T]`: the elements have the object as parent.
+    pub child_elements: bool,
     pub default: Option<Expr>,
     pub def: Span,
 }
@@ -705,7 +707,7 @@ impl Symbols {
             {
                 if t.fields
                     .iter()
-                    .any(|f| f.ref_kind == RefKind::Owned || self.owns(&f.ty))
+                    .any(|f| f.ref_kind == RefKind::Owned || f.ty.owns_elements() || self.owns(&f.ty))
                 {
                     found.push(t.name.clone());
                 }
@@ -774,7 +776,26 @@ impl Symbols {
                 }
             }
         });
-        let removes = |class: &str, method: &str| {
+        let removes = |class: &str, method: &str, owned: bool| {
+            // An owned list only deletes or gives away what it takes out.
+            if owned {
+                return matches!(
+                    method,
+                    "takeAt"
+                        | "takeFirst"
+                        | "takeLast"
+                        | "takeAll"
+                        | "take"
+                        | "remove"
+                        | "removeAt"
+                        | "removeOne"
+                        | "removeAll"
+                        | "removeIf"
+                        | "removeLater"
+                        | "replace"
+                        | "clear"
+                );
+            }
             !matches!(method, "append" | "prepend" | "reserve")
                 && self.methods_of(class, method).iter().any(|m| !m.is_const)
         };
@@ -788,7 +809,10 @@ impl Symbols {
                     _ => "",
                 };
                 if names.contains(&x.name)
-                    || !class.is_empty() && emptied.iter().any(|(n, m)| *n == x.name && removes(class, m))
+                    || !class.is_empty()
+                        && emptied
+                            .iter()
+                            .any(|(n, m)| *n == x.name && removes(class, m, x.ty.owns_elements()))
                 {
                     out.insert(x.name.clone());
                 }
@@ -799,7 +823,7 @@ impl Symbols {
 
     /// Assigning such a field can delete an object that others refer to.
     fn holds_owned(&self, x: &Field) -> bool {
-        x.ref_kind == RefKind::Owned || self.owns(&x.ty) || x.ty.has_param()
+        x.ref_kind == RefKind::Owned || x.ty.owns_elements() || self.owns(&x.ty) || x.ty.has_param()
     }
 
     /// Fields that running this closure may replace.
@@ -1072,6 +1096,10 @@ impl Symbols {
         for s in &t.signals {
             self.unique(&mut seen, &s.name, t.is_extern);
             if let Some(params) = self.params(&s.params, &params, t.is_extern) {
+                if !t.is_extern && params.iter().any(|p| p.ty.is_owner()) {
+                    let message = "a signal cannot carry objects that it owns: every handler gets the same arguments";
+                    self.errors.push(Diagnostic::new(message, s.name.span));
+                }
                 signals.entry(s.name.text.clone()).or_default().push(Rc::new(Signal {
                     name: s.name.text.clone(),
                     owner: owner.clone(),
@@ -1159,9 +1187,17 @@ impl Symbols {
 
     fn field(&mut self, f: &FieldDecl, t: &TypeDecl, params: &[String]) -> Option<Field> {
         let name = f.name.text.clone();
-        let plain = TypeRef {
+        let mut plain = TypeRef {
             kind: RefKind::Plain,
             ..f.ty.clone()
+        };
+        // `[child T]` is a list of `T` whose elements have the object as parent.
+        let child_elements = match &mut plain.base {
+            TypeBase::List(elem) | TypeBase::Map(_, elem) if elem.kind == RefKind::Child => {
+                elem.kind = RefKind::Plain;
+                true
+            }
+            _ => false,
         };
         let ty = if t.is_extern {
             self.resolve(&plain, params).ok()?
@@ -1175,8 +1211,26 @@ impl Symbols {
         } else {
             self.weak_elements(&ty)
         };
-        if !t.is_extern && !interface && !is_object && ty.holds_object() {
-            let message = "a field cannot keep borrowed or owned objects in a container; use `weak` elements";
+        if child_elements && !t.is_extern {
+            if let Err(message) = self.check_child_elements(&ty, t.kind, f.kind) {
+                self.errors.push(Diagnostic::new(message, f.ty.span));
+                ty = Ty::Error;
+            }
+        } else if ty.owns_elements() && !t.is_extern {
+            let message = if t.kind == TypeKind::Struct {
+                Some("a `struct` is copied, so it cannot own an object; use a `class`")
+            } else if f.kind == FieldKind::Prop {
+                Some("a `prop` cannot own objects; hand them out with an `@invokable` method")
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                self.errors.push(Diagnostic::new(message, f.ty.span));
+                ty = Ty::Error;
+            }
+        } else if !t.is_extern && !interface && !is_object && ty.holds_object() {
+            let message =
+                "a field cannot keep borrowed objects in a container; use `owned`, `child` or `weak` elements";
             self.stored.push((ty.clone(), Diagnostic::new(message, f.ty.span)));
         }
         if !t.is_extern && !interface {
@@ -1196,7 +1250,11 @@ impl Symbols {
                     }
                 }
                 _ if !is_object && ty != Ty::Error => {
-                    fail("only object types can be `owned`, `child` or `weak`");
+                    if matches!(ty, Ty::List(_) | Ty::Map(..)) {
+                        fail("`owned`, `child` and `weak` go before the element type, as in `[owned T]`");
+                    } else {
+                        fail("only object types can be `owned`, `child` or `weak`");
+                    }
                     ty = Ty::Error;
                 }
                 RefKind::Child if t.kind != TypeKind::Object => fail("only an `object` can have `child` fields"),
@@ -1250,6 +1308,7 @@ impl Symbols {
             notify,
             is_private: f.is_private,
             in_tree: false,
+            child_elements: child_elements && f.ty.kind == RefKind::Plain,
             default: f.default.clone(),
             def: f.name.span,
             name,
@@ -1271,6 +1330,7 @@ impl Symbols {
                     notify: None,
                     is_private: false,
                     in_tree: true,
+                    child_elements: false,
                     default: None,
                     def: name.span,
                 }));
@@ -1569,7 +1629,7 @@ impl Symbols {
                 };
                 let for_qml = self.uses_qml && t.kind == TypeKind::Object && !m.is_async;
                 let overrides_qt = || self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a));
-                if matches!(m.ret, Ty::Owned(_)) && (for_qml || overrides_qt()) {
+                if m.ret.is_owner() && (for_qml || overrides_qt()) {
                     found.push((name.clone(), m.name.clone()));
                 }
             }
@@ -1580,9 +1640,58 @@ impl Symbols {
             };
             for m in own {
                 let mut adapted = (**m).clone();
-                if let Ty::Owned(inner) = &adapted.ret {
-                    adapted.ret = (**inner).clone();
+                let plain = match &adapted.ret {
+                    Ty::Owned(inner) => Some((**inner).clone()),
+                    t => t.view_of_owned(),
+                };
+                if let Some(plain) = plain {
+                    adapted.ret = plain;
                     adapted.ret_ownership = Ownership::Owned;
+                }
+                *m = Rc::new(adapted);
+            }
+        }
+    }
+
+    /// Qt gives the arguments of some virtuals away, `QLayout::addItem` for one.
+    /// An override may declare such a parameter `owned`: its callers give the
+    /// object up, as they do to Qt, and the body owns it.
+    pub fn adapt_owned_params(&mut self) {
+        let mut found = Vec::new();
+        for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+            for m in t.methods.values().flatten() {
+                let owned: Vec<usize> = (0..m.params.len())
+                    .filter(|i| {
+                        let taken = |b: &Rc<Method>| {
+                            b.is_virtual
+                                && b.params.len() == m.params.len()
+                                && b.params.get(*i).is_some_and(|p| p.transfer)
+                        };
+                        matches!(m.params[*i].ty, Ty::Owned(_))
+                            && self
+                                .ancestors(name)
+                                .iter()
+                                .skip(1)
+                                .filter(|a| a.is_extern)
+                                .any(|a| a.methods.get(&m.name).into_iter().flatten().any(taken))
+                    })
+                    .collect();
+                if !owned.is_empty() {
+                    found.push((name.clone(), m.name.clone(), owned));
+                }
+            }
+        }
+        for (owner, method, owned) in found {
+            let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
+                continue;
+            };
+            for m in own {
+                let mut adapted = (**m).clone();
+                for i in &owned {
+                    if let Some(Ty::Owned(inner)) = adapted.params.get(*i).map(|p| p.ty.clone()) {
+                        adapted.params[*i].ty = *inner;
+                        adapted.params[*i].transfer = true;
+                    }
                 }
                 *m = Rc::new(adapted);
             }
@@ -1712,8 +1821,8 @@ impl Symbols {
                 if *elem == Ty::Unit {
                     return fail("a list of `Unit` holds nothing".into());
                 }
-                if matches!(*elem, Ty::Owned(_)) {
-                    return fail("a list cannot own objects; give them a parent".into());
+                if let Err(message) = self.check_element(&elem, "list") {
+                    return fail(message);
                 }
                 Ty::List(elem)
             }
@@ -1724,8 +1833,11 @@ impl Symbols {
                 if matches!(*value, Ty::WeakClass(_)) || matches!(*key, Ty::WeakClass(_)) {
                     return fail("`weak` for a class works only for a variable, parameter or field".into());
                 }
-                if matches!(*value, Ty::Owned(_)) {
-                    return fail("a map cannot own objects; give them a parent".into());
+                if key.is_owner() {
+                    return fail("a map key cannot own an object".into());
+                }
+                if let Err(message) = self.check_element(&value, "map") {
+                    return fail(message);
                 }
                 Ty::Map(key, value)
             }
@@ -1734,13 +1846,21 @@ impl Symbols {
                 if t == Ty::Unit {
                     return fail("`Unit` cannot be nullable".into());
                 }
+                if t.owns_elements() {
+                    let what = if matches!(t, Ty::List(_)) {
+                        "`[owned T]?` is not allowed; an empty list says the same"
+                    } else {
+                        "`[K: owned T]?` is not allowed; an empty map says the same"
+                    };
+                    return fail(what.into());
+                }
                 t.optional()
             }
             TypeBase::Fn { is_async, params, ret } => {
                 let mut types = Vec::new();
                 for p in params {
                     let ty = self.resolve(p, type_params)?;
-                    if matches!(ty, Ty::Owned(_)) {
+                    if ty.is_owner() {
                         return Err(Diagnostic::new(
                             "a parameter of a function type cannot be `owned`",
                             p.span,
@@ -1760,6 +1880,12 @@ impl Symbols {
             TypeBase::Named(name, args) => match (name.as_str(), args.len()) {
                 ("Set", 1) => {
                     let elem = inner(&args[0])?;
+                    if elem.is_owner() || matches!(*elem, Ty::Weak(_)) {
+                        return Err(Diagnostic::new(
+                            "a set cannot own or weakly hold objects; use a list",
+                            args[0].span,
+                        ));
+                    }
                     self.check_key(&elem, args[0].span)?;
                     Ty::Set(elem)
                 }
@@ -1796,7 +1922,49 @@ impl Symbols {
                     "`owned {name}` is not supported: `{name}` may not be an object"
                 ))
             }
+            RefKind::Owned if matches!(base, Ty::List(_) | Ty::Map(..)) => {
+                fail("`owned` goes before the element type, as in `[owned T]`".into())
+            }
             RefKind::Owned => fail("only object types can be `owned`, `child` or `weak`".into()),
+        }
+    }
+
+    /// What a list or the values of a map may be, as far as ownership goes.
+    fn check_element(&self, elem: &Ty, container: &str) -> Result<(), String> {
+        if elem.owns_elements() {
+            return Err(format!(
+                "a {container} cannot hold a list that owns objects; put it in a `class`"
+            ));
+        }
+        match elem {
+            Ty::Owned(t) if matches!(**t, Ty::Optional(_)) => {
+                Err(format!("the elements of an owned {container} cannot be nullable"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The rules of `[child T]` and `[K: child T]`.
+    fn check_child_elements(&self, ty: &Ty, owner: TypeKind, kind: FieldKind) -> Result<(), String> {
+        let element = match ty {
+            Ty::List(t) | Ty::Map(_, t) => &**t,
+            _ => return Ok(()),
+        };
+        if owner != TypeKind::Object {
+            return Err("only an `object` can have `child` fields".into());
+        }
+        if kind == FieldKind::Prop {
+            return Err(
+                "a `prop` cannot hold objects that may not be null; hand them out with an `@invokable` method".into(),
+            );
+        }
+        match element {
+            Ty::Object(n) if self.is_qobject(n) => Ok(()),
+            Ty::Object(n) => Err(format!(
+                "`{n}` is not a QObject, so it cannot be a `child`; use `owned`"
+            )),
+            Ty::Error => Ok(()),
+            t => Err(format!("`child` needs an object type, not `{t}`")),
         }
     }
 
@@ -1974,7 +2142,7 @@ impl Symbols {
                         TypeKind::Class => {
                             let args: Result<Vec<Ty>, _> = args.iter().map(|a| self.resolve(a, type_params)).collect();
                             let args = args?;
-                            if args.iter().any(|a| matches!(a, Ty::Owned(_))) {
+                            if args.iter().any(Ty::is_owner) {
                                 return fail("a type argument cannot own objects".into());
                             }
                             Ty::Class(name.to_string(), args)

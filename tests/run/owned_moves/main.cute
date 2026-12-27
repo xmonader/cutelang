@@ -1,0 +1,205 @@
+import Qt.Core
+
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+
+fn plan() {
+    var a: [owned N] = [N("x"), N("y"), N("z")]
+    var b: [owned N] = []
+    b.append(a.takeAt(1))
+    print("{names(a)} | {names(b)}")
+    a[0] = N("w")
+    print(names(a))
+    for n in a {
+        print("visit {n.name}")
+        if a.size() == 2 {
+            a.removeAt(1)
+        }
+    }
+    a.clear()
+    print("{a.size()} {b.size()}")
+}
+
+fn order() {
+    var a: [owned N] = [N("1"), N("2"), N("3"), N("4")]
+    a.move(0, 3)
+    print(names(a))
+    a.swapItemsAt(0, 1)
+    print(names(a))
+    let old = a.replace(0, N("5"))
+    print("{old.name} replaced: {names(a)}")
+    let third = a[2]
+    print("{a.removeOne(third)} {names(a)}")
+    print("{a.takeFirst()?.name ?? "-"} {a.takeLast()?.name ?? "-"} left {names(a)}")
+    var all: [owned N] = a.takeAll()
+    print("{a.size()} {all.size()}")
+    all.append([N("6"), N("7")])
+    all.append(all.takeAll())
+    print(names(all))
+}
+
+fn empty() {
+    var a: [owned N] = []
+    a.clear()
+    print("{a.takeFirst() == null} {a.takeLast() == null} {a.value(0) == null} {a.value(-1) == null}")
+}
+
+// The list owns it until it is taken, and a reference stays valid while the
+// new owner lives.
+fn borrowed() {
+    var a: [owned N] = [N("kept")]
+    var b: [owned N] = []
+    let first = a[0]
+    b.append(a.takeAt(0))
+    a.clear()
+    print("{first.name} now in b")
+}
+
+// Deleted somewhere else: the loop skips it, the list keeps the empty place.
+fn deleted_elsewhere() {
+    var a: [owned N] = [N("p"), N("q"), N("r")]
+    var parent: owned QObject? = QObject()
+    a[1].setParent(parent)
+    parent = null
+    for n in a {
+        print("still {n.name}")
+    }
+    print("{a.size()} {a.value(1) == null}")
+}
+
+// With a parent an element is the parent's to delete.
+fn parented() {
+    let parent = QObject()
+    if true {
+        var a: [owned N] = [N("adopted")]
+        a[0].setParent(parent)
+    }
+    print("the list is gone, {parent.children().size()} child left")
+}
+
+object Row: QObject {
+    let name: String
+    let table: weak Table?
+    var on: String = ""
+    init(name: String, table: Table) {
+        self.name = name
+        self.table = table
+    }
+    deinit {
+        if let t = table {
+            print("{name} goes while the list has {t.rows.size()}")
+            t.react(on)
+        }
+    }
+    fn dismiss() {
+        if let t = table {
+            t.rows.removeOne(self)
+        }
+    }
+    fn later() {
+        if let t = table {
+            t.drop(self)
+        }
+    }
+}
+
+object Table: QObject {
+    var rows: [owned Row] = []
+    fn add(name: String, on: String = "") {
+        let row = Row(name, self)
+        row.on = on
+        rows.append(row)
+    }
+    fn react(what: String) {
+        if what == "clear" {
+            rows.clear()
+        } else if what == "add" {
+            add("born")
+        } else if what == "take" {
+            let taken = rows.takeFirst()
+            print("took {taken?.name ?? "-"}")
+        }
+    }
+    fn drop(row: Row) {
+        for i in 0..rows.size() {
+            if rows.value(i) == row {
+                rows.removeLater(i)
+                return
+            }
+        }
+    }
+    fn show() -> String { rows.map(|r| r.name).join(" ") }
+}
+
+fn reentrant() {
+    let t = Table()
+    t.add("a", "clear")
+    t.add("b")
+    t.add("c")
+    t.rows.removeAt(0)
+    print("after clear-in-deinit: {t.show()}")
+    t.add("d", "add")
+    t.add("e")
+    t.rows[0] = Row("f", t)
+    print("after add-in-deinit: {t.show()}")
+    t.add("g", "take")
+    t.rows.removeAt(2)
+    print("after take-in-deinit: {t.show()}")
+    t.rows.clear()
+    t.add("h", "clear")
+    t.add("i", "add")
+    t.rows.clear()
+    print("after clear: {t.show()}")
+}
+
+fn owner_dies() {
+    var holder: owned Table? = Table()
+    if let t = holder {
+        t.add("j", "add")
+        t.add("k")
+    }
+    holder = null
+    print("table gone")
+}
+
+fn leaves(app: QCoreApplication) {
+    let t = Table()
+    t.add("self")
+    t.add("later")
+    t.rows[0].dismiss()
+    print("after dismiss: {t.show()}")
+    t.rows[0].later()
+    print("after later: {t.show()}")
+    let timer = QTimer()
+    timer.singleShot = true
+    on timer.timeout { QCoreApplication.quit() }
+    timer.start(0)
+    app.exec()
+    print("loop done")
+}
+
+fn main(args: [String]) {
+    let app = QCoreApplication(args)
+    plan()
+    print("-- order")
+    order()
+    print("-- empty")
+    empty()
+    print("-- borrowed")
+    borrowed()
+    print("-- deleted elsewhere")
+    deleted_elsewhere()
+    print("-- parented")
+    parented()
+    print("-- reentrant")
+    reentrant()
+    print("-- owner dies")
+    owner_dies()
+    print("-- leaves")
+    leaves(app)
+}

@@ -295,6 +295,7 @@ QGraphicsScene.clear @clears
 
 # Items that leave their owner or move elsewhere. `@owned` results do already.
 QTreeWidgetItem.takeChildren @releases
+QTreeWidgetItem.takeChildren @owned
 QFormLayout.takeRow @releases_all
 QGraphicsItem.setParentItem @releases_self
 QGraphicsItem.setGroup @releases_self

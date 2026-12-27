@@ -1,0 +1,6 @@
+object N: QObject {}
+fn make() -> [owned N] { [N()] }
+fn main() {
+    let y = [make()] // error: `y` would refer to a new object, which is deleted at the end of its statement
+    print(y.size())
+}

@@ -25,6 +25,7 @@ extern struct List<T> {
     @call("cute::at") @const fn at(index: Int) -> T
     @call("cute::first") @const fn first() -> T?
     @call("cute::last") @const fn last() -> T?
+    @call("cute::value") @const fn value(index: Int) -> T?
     @call("cute::reversed") @const fn reversed() -> [T]
     fn append(value: T)
     fn append(values: [T])
@@ -37,6 +38,10 @@ extern struct List<T> {
     @call("cute::take_first") fn takeFirst() -> T?
     @call("cute::take_last") fn takeLast() -> T?
     @call("cute::swap_at") fn swapItemsAt(i: Int, j: Int)
+    @call("cute::replace") fn replace(index: Int, value: T) -> T
+    @call("cute::move_item") fn move(from: Int, to: Int)
+    @call("cute::sort") fn sort(less: fn(T, T) -> Bool)
+    @call("cute::remove_if") fn removeIf(doomed: fn(T) -> Bool) -> Int
     fn clear()
     fn reserve(size: Int)
 }

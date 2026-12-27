@@ -1,0 +1,5 @@
+object N: QObject {}
+class Holder<T> {
+    var count: Int = 0
+}
+fn keep(h: Holder<owned N>) {} // error: a type argument cannot own objects

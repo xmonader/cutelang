@@ -1,0 +1,6 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+
+fn keep(xs: Set<owned N>) {} // error: a set cannot own or weakly hold objects; use a list

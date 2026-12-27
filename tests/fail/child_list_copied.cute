@@ -1,0 +1,14 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+object Hub: QObject {
+    var kids: [child N] = []
+}
+
+object Other: QObject {
+    var kids: [child N] = []
+    fn add(from: [N]) {
+        kids = from // error: `kids` holds children; assign `[]` or a list written here, or change it with `append` and `removeAt`
+    }
+}

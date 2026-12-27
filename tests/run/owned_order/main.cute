@@ -1,0 +1,53 @@
+// What is read from a list that nothing names, and a call that moves a list and
+// reads it in another argument.
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+fn make() -> [owned N] { [N("f")] }
+fn two(n: Int, xs: [owned N]) { print("{n} {names(xs)}") }
+
+fn temporaries() {
+    print(make().first()?.name ?? "-")
+    var a: [owned N] = [N("g"), N("h")]
+    print(a.takeAll().first()?.name ?? "-")
+    if let q = make().first() {
+        print(q.name)
+    }
+    print(make()[0].name)
+    var b: [owned N] = [N("t")]
+    print(b.takeFirst()?.name ?? "-")
+    print("end")
+}
+
+fn arguments() {
+    var a: [owned N] = [N("x"), N("y")]
+    two(a.size(), a)
+}
+
+// The argument of `append` may be a list that an `if` chooses, also one with
+// an `append` of its own inside.
+fn chosen() {
+    var a: [owned N] = []
+    var b: [owned N] = [N("i")]
+    var c: [owned N] = [N("j")]
+    a.append(if a.size() == 0 { b.takeAll() } else { c.takeAll() })
+    a.append(if a.size() == 0 {
+        b.takeAll()
+    } else {
+        c.append(N("k"))
+        c.takeAll()
+    })
+    print(names(a))
+}
+
+fn main() {
+    temporaries()
+    print("--")
+    arguments()
+    print("--")
+    chosen()
+}

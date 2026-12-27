@@ -1,0 +1,4 @@
+object N: QObject {}
+object Watcher: QObject {
+    override fn eventFilter(watched: owned QObject, event: QEvent) -> Bool { false } // error: `eventFilter` must take
+}

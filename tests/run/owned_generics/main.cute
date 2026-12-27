@@ -1,0 +1,45 @@
+// Generic functions look at an owned list as a borrowed one.
+interface Named {
+    fn name_() -> String
+    fn shout() -> String { "{name_()}!" }
+}
+object N: QObject, Named {
+    let text: String
+    init(text: String, @parent parent: QObject? = null) { self.text = text }
+    deinit { print("free {text}") }
+    fn name_() -> String { text }
+}
+fn count<T>(xs: [T]) -> Int { xs.size() }
+fn has<T: Equatable>(xs: [T], x: T) -> Bool { xs.contains(x) }
+fn head<T>(xs: [T]) -> T? { xs.first() }
+fn all<T: Named>(xs: [T]) -> String { xs.map(|x| x.shout()).join(" ") }
+fn one(s: Named) -> String { s.shout() }
+fn many(s: [Named]) -> String { s.map(|x| x.shout()).join(" ") }
+fn as_named(x: N) -> Named { x }
+fn make() -> [owned N] { [N("m")] }
+class Shelf {
+    var items: [owned N] = []
+}
+fn main() {
+    var a: [owned N] = [N("a"), N("b")]
+    print("{count(a)}")
+    print("{has(a, a[1])}")
+    print(head(a)?.text ?? "-")
+    print(all(a))
+    print(one(a[0]))
+    let views: [Named] = a.map(|x| as_named(x))
+    print(many(views))
+    let lit: [Named] = [a[0], a[1]]
+    print(many(lit))
+    let shelf = Shelf()
+    shelf.items.append(a.takeAll())
+    print("{count(shelf.items)}")
+    print(all(shelf.items))
+    var keep: Named? = shelf.items[0]
+    shelf.items.removeAt(0)
+    print("{keep == null}")
+    let taken: Named = shelf.items.takeFirst()!
+    print(taken.shout())
+    print(head(make())?.text ?? "-")
+    print("end")
+}

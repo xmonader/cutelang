@@ -1,0 +1,132 @@
+import Qt.Core
+
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+fn build() -> [owned N] { ["b", "c", "a"].map(|s| N(s)) }
+
+fn plan() {
+    var xs = build()
+    let view = xs.filter(|n| n.name != "c")
+    xs.sort(|l, r| l.name < r.name)
+    print("{names(xs)} / {names(view)}")
+}
+
+fn take(xs: [owned N]) { print("took {names(xs)}") }
+fn pass(xs: [owned N]) -> [owned N] { xs }
+
+fn pick(flag: Bool) -> [owned N] {
+    var a: [owned N] = [N("p1")]
+    var b: [owned N] = [N("p2")]
+    if flag {
+        return a
+    }
+    b
+}
+
+fn may(ok: Bool) -> Result<[owned N], String> {
+    if !ok {
+        return Err("no")
+    }
+    var xs: [owned N] = [N("r")]
+    Ok(xs)
+}
+
+fn use_result() -> Result<Int, String> {
+    let xs = may(true)?
+    print(names(xs))
+    let ys = may(false)?
+    print("not reached {names(ys)}")
+    Ok(1)
+}
+
+fn moves() {
+    var a = pick(true)
+    print(names(a))
+    let b = pick(false)
+    print(names(b))
+    take(pass(a))
+    print("after take")
+    take([N("lit")])
+    let moved: [owned N] = b
+    print(names(moved))
+    match may(true) {
+        Ok(xs) => print("ok {names(xs)}"),
+        Err(e) => print(e),
+    }
+    match use_result() {
+        Ok(u) => print("fine {u}"),
+        Err(e) => print(e),
+    }
+    let m = if moved.isEmpty() { pick(true) } else { pick(false) }
+    print(names(m))
+}
+
+class Shelf {
+    var books: [owned N] = []
+    fn all() -> [N] { books }
+    fn byName() -> [N] { books.sorted(|a, b| a.name < b.name) }
+    fn hand() -> [owned N] { books.takeAll() }
+}
+
+object Box: QObject {
+    var items: [owned N] = []
+}
+
+fn shelf() {
+    let s = Shelf()
+    s.books.append(N("y"))
+    s.books.append(N("x"))
+    print("{names(s.all())} {s.books == s.all()} {s.books.reversed().size()}")
+    var handed = s.hand()
+    print("handed {names(handed)}, left {s.all().size()}")
+    s.books.append(handed.takeAt(0))
+    print(names(s.all()))
+}
+
+fn filtered() {
+    var xs: [owned N] = [N("1"), N("2"), N("3"), N("4")]
+    let keep = xs[2]
+    print("{xs.removeIf(|n| n.name == "2" || n.name == "4")} removed, left {names(xs)}, {keep.name}")
+    var plain: [N] = xs.filter(|n| true)
+    plain.sort(|l, r| l.name > r.name)
+    print("{names(plain)} {plain.removeIf(|n| n.name == "1")} {names(plain)} / {names(xs)}")
+    plain.append(keep)
+    plain.move(0, 1)
+    let old = plain.replace(0, xs[0])
+    print("{names(plain)} was {old.name} {plain.value(1)?.name ?? "-"} {plain.value(2) == null}")
+}
+
+fn numbers() {
+    var ns: [Int] = [3, 1, 2]
+    ns.sort(|a, b| a < b)
+    ns.removeIf(|n| n == 2)
+    print("{ns.size()} {ns[0]} {ns[1]} {ns.value(5) == null} {ns.value(0) ?? 0}")
+}
+
+fn stored() {
+    var xs: [owned N] = [N("s")]
+    let count = || xs.size()
+    print("{count()}")
+    let box = Box()
+    box.items.append(N("in box"))
+    let show: fn() -> String = || names(box.items)
+    print(show())
+}
+
+fn main(args: [String]) {
+    plan()
+    print("-- moves")
+    moves()
+    print("-- shelf")
+    shelf()
+    print("-- filtered")
+    filtered()
+    numbers()
+    print("-- stored")
+    stored()
+}

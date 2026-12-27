@@ -1,0 +1,14 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+object Hub: QObject {
+    var kids: [child N] = []
+}
+
+object Other: QObject {
+    var kids: [child N] = []
+    fn add() {
+        kids = [N("x", parent: self), N("y")] // error: a `child` field can only hold an object created with `parent: self`
+    }
+}

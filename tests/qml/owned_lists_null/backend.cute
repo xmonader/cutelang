@@ -1,0 +1,17 @@
+// QML may put null into an array, which `[Row]` cannot hold: the call is
+// refused with an exception that QML can catch, and the method does not run.
+import Qt.Qml
+
+@qml
+object Row: QObject {
+    prop name: String = "row"
+}
+
+@qml
+object Backend: QObject {
+    var items: [owned Row] = [Row()]
+
+    @invokable fn rows() -> [Row] { items }
+    @invokable fn show(rows: [Row]) { print(rows.map(|r| r.name).join(" ")) }
+    @invokable fn say(text: String) { print(text) }
+}

@@ -1,0 +1,13 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+
+fn main() {
+    var keep: [N] = []
+    if true {
+        var xs: [owned N] = [N("a")]
+        keep = xs // error: `xs`
+    }
+    print(keep.size())
+}

@@ -1,0 +1,5 @@
+import Qt.Widgets
+
+fn add(model: QStandardItemModel, row: [QStandardItem]) {
+    model.appendRow(row) // error: `appendRow` takes ownership; pass an `[owned T]` list or new objects
+}

@@ -316,6 +316,44 @@ Known holes, where a deleted object can be used without a message:
 - A closure, `async fn`, slot, invokable method or override of a Qt method that
   returns an object which a `deinit` deletes as it returns.
 - An object that a signal handler deletes while one of its own methods runs.
+- An element of an owned list that removes itself from one of its own methods
+  with `removeOne` or `removeAt` and then uses `self`. `removeLater` is safe.
+- A class empties its own owned lists. Those of a base class go after the
+  fields of the derived class, as `owned` fields of a base class do, so a
+  `deinit` that reaches a derived field through a `weak` reference reads a
+  destroyed one.
+- A borrowed element that a function passes to a Qt call which takes it over,
+  while the caller's list still owns it, is deleted twice.
+
+### Collections that own their objects
+
+`[owned T]` is `cute::OwnedList<T>` and `[K: owned T]` is `cute::OwnedMap<K, T>`
+(`runtime/cute/collections.h`). The list keeps the `cute::Owned<T>` of each
+element and, beside it, a `QList<cute::Checked<T>>` of the same objects. Reading
+goes through that second list, so converting to `[T]` costs a reference count
+and `for` runs over a list that later changes do not reach. An element costs one
+`Owned` and one `Checked` (72 and 48 bytes, as measured for the design).
+
+Every removing call updates both lists before it deletes, and reads no member
+after a delete, so a `deinit` can change the list, clear it or delete whoever
+holds it. A class with such fields gets a destructor that runs `deinit`,
+disconnects its connections and then empties the lists, last declared first,
+until all are empty. The fields are all still there while elements go.
+
+`[child T]` is a `QList<cute::Checked<T>>`: Qt owns the objects, and the list
+only says which ones the field means.
+
+The checker treats an owned list like an `owned` value: references read from it
+cannot outlive it, moving it ends the name, and for element types without a
+run-time check a removing call ends the references read before it. An `owned`
+variable put into a list keeps referring to the object, and putting it in a
+second time is an error, also after only one branch of an `if` did.
+
+A list that goes to a `@transfer` parameter is emptied into the call. A borrowed
+list of objects that are not QObjects cannot go there: nothing would say who
+deletes them. A list that comes back from an `@owned` call keeps a null entry
+(an empty cell of a model) as an element that reads as deleted, and passing such
+a list back to Qt stops the program.
 
 ### Function values
 

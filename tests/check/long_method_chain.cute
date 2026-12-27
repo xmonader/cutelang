@@ -1,0 +1,5 @@
+// A receiver is lowered a fixed number of times, whatever its length.
+fn main() {
+    let s = "a".trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper().trimmed().toUpper()
+    print(s)
+}

@@ -76,10 +76,82 @@ elements and map keys and values follow the same rules. `first()`, `last()`
 and `takeFirst()` give null for a deleted element. `size`, `contains`,
 `indexOf`, `==` and the removing methods never stop, and `removeAll(null)`
 drops the deleted elements of a weak list. A list that borrows objects cannot
-be a field; one of `weak T?` can, and `[T?]` written for a field is one. A generic class with an object as type
-argument can be a field where no field of the class, at any depth, has a value
-of that parameter's type: `[fn(V)]` only names `V`. A list cannot own objects:
-give them a parent. A list can hold function values, not local closures.
+be a field; `[weak T?]`, `[owned T]` and `[child T]` can, and `[T?]` written
+for a field is `[weak T?]`. A generic class with an object as type argument can
+be a field where no field of the class, at any depth, has a value of that
+parameter's type: `[fn(V)]` only names `V`. A list can hold function values,
+not local closures.
+
+Besides reading and `append`, `prepend`, `insert`, `removeAt`, `removeOne` and
+`takeAt`, a list has `value(i)` (null outside the list), `replace(i, x)`,
+`move(from, to)`, `swapItemsAt`, `sort(|a, b| ..)` in place and
+`removeIf(|x| ..)`. A comparator or test that changes the list stops the
+program.
+
+### Lists and maps that own their objects
+
+```
+object Panel: QObject {
+    var rows: [owned Row] = []          // deleted with the panel
+    var byName: [String: owned Row] = [:]
+    var labels: [child QLabel] = []     // children of the panel, in a list
+}
+var picked: [owned Row] = [Row("a"), Row("b")]
+rows.append(picked.takeAt(0))           // moves from one list to the other
+```
+
+The list is the only owner of its elements. What goes in must be a new object,
+an `owned` variable (which then only refers to the object) or what a removing
+call gave. Everything read from the list is borrowed: `xs[i]`, `xs.first()`,
+the variable of `for`. An owned list converts to `[T]`, a look at the elements
+it had at that moment, wherever `[T]` is expected, and `map`, `filter` and
+`sorted` give new lists. A `map` whose function makes new objects gives an
+`[owned R]`.
+
+| Call on `[owned T]` | Effect |
+|---|---|
+| `append(o)`, `prepend(o)`, `insert(i, o)` | moves `o` in |
+| `append(other)` | moves every element of another owned list |
+| `takeAt(i)`, `takeFirst()`, `takeLast()` | gives the element to the caller |
+| `takeAll()` | gives the whole list to the caller |
+| `removeAt(i)`, `removeOne(x)`, `removeIf(..)`, `clear()`, `xs[i] = o` | delete |
+| `replace(i, o)` | returns the old element, owned |
+| `removeLater(i)` | `deleteLater()`, for an element that is running |
+| `move`, `swapItemsAt`, `sort` | reorder |
+
+An owned list is not copied: naming it where an `[owned T]` is expected moves
+it, and a field's list is emptied with `takeAll()`. `let view = xs` borrows,
+`let other: [owned T] = xs` moves.
+
+`[K: owned T]` has `m[k]` (null when there is no such key), `insert(k, o)` and
+`m[k] = o` (delete the old value), `remove(k)` (deletes), `take(k)` (gives the
+object), `clear`, `contains`, `keys`, `values` and `size`.
+
+The elements of `[child T]` and `[K: child T]` have the object that holds the
+field as their parent. Only that object adds to them, with objects made with
+`parent: self`; anyone may read and remove. Removing only forgets: Qt still
+owns the child. `takeAll` does not exist.
+
+The list is changed first and the object deleted afterwards, so a `deinit` may
+read or change the list. `for` goes over the elements the list had when the
+loop started and skips those that were deleted since. When a list dies, its
+elements are deleted last first. An element must not remove itself from the
+list with `removeOne` or `removeAt` and then go on using `self`: use
+`removeLater`.
+
+A parameter of a Qt virtual that Qt gives away can be declared `owned` in the
+override, and Qt calls that take or return objects in a list do the same with
+owned lists:
+
+```
+override fn addItem(item: owned QLayoutItem) { items.append(item) }
+model.appendRow(row)                    // `row: [owned QStandardItem]` is moved
+let back = model.takeRow(0)             // an owned list
+```
+
+A `class` or `object` can have these fields. A `struct`, a `prop`, a signal
+parameter, a type argument, a set and a list inside a list cannot own objects.
+`examples/14-flow-layout` is a layout that owns its items.
 
 ### Items that are not QObjects
 
@@ -326,8 +398,10 @@ constraint. A parameter that a class uses as a key in a field or a body must be
 hashable in every instance.
 
 **What `T` can be.** Any type that a variable can have, except `Unit`, a
-closure and an owned object; `owned T` cannot be written. An object given as
-`T` is borrowed and checked at run time, as in a list. When `T` is nullable,
+closure, an owned object and a list or map that owns objects; `owned T` cannot
+be written. An object given as `T` is borrowed and checked at run time, as in a
+list, and a generic function takes an `[owned N]` as the `[N]` it can be read
+as. When `T` is nullable,
 such as `Int?`, `T?` is the same type, so a null `T` and "no value" cannot be
 told apart, and `!` stops on either.
 

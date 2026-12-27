@@ -1,0 +1,9 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+
+fn keep(n: N) {
+    var xs: [owned N] = []
+    xs.append(n) // error: `xs` owns its elements, and `n` belongs to somebody else
+}

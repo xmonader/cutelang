@@ -1,0 +1,5 @@
+c b | a
+b | d
+one and 1 in the widget
+one after the widget was cleared
+1 0 one

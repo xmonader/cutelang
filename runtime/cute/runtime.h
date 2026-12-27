@@ -512,6 +512,8 @@ template <class T> T *kept(T *object) {
 
 // ----- object ownership -----
 
+template <class T> class Checked;
+
 /// Sole owner of an object. After `release()` it keeps pointing at the object
 /// without owning it. A QObject that has got a Qt parent belongs to that
 /// parent, and one that is already gone is not deleted again. The same holds
@@ -527,6 +529,8 @@ public:
         if constexpr (std::is_base_of_v<QObject, T>) {
             watch_ = Watch(object);
         } else if (owns_) {
+            // Ours now: the record no longer goes with whoever lent the object.
+            Registry::instance().unbind(object);
             // Recorded also for a layout: `drop_` marks the record dead.
             Token life = Registry::instance().find_or_add(object, sizeof(T));
             watch_ = qobject_side(object) != nullptr ? Watch(object) : Watch(std::move(life));
@@ -588,6 +592,15 @@ public:
         owns_ = false;
         return get();
     }
+    /// Hands the object to a new owner. This one keeps referring to it, for the
+    /// code that goes on using the variable it was given from.
+    [[nodiscard]] Owned give() {
+        Owned out(std::move(*this));
+        object_ = out.object_;
+        return out;
+    }
+    /// A checked reference, which also notices what this owner would notice.
+    Checked<T> checked() const { return Checked<T>(object_, watch_); }
 
 private:
     template <class U> friend class Owned;
@@ -633,8 +646,10 @@ public:
     Links() = default;
     Links(const Links &) = delete;
     Links &operator=(const Links &) = delete;
-    ~Links() {
+    ~Links() { clear(); }
+    void clear() {
         for (const auto &link : std::as_const(links_)) QObject::disconnect(link);
+        links_.clear();
     }
     QMetaObject::Connection add(QMetaObject::Connection link) {
         if (links_.size() >= limit_) {
@@ -676,6 +691,7 @@ public:
     /// A field of a generic class before `init` sets it.
     Checked() = default;
     Checked(T *object) : object_(object), watch_(object) {}
+    Checked(T *object, const Watch &watch) : object_(object), watch_(watch) {}
     template <class U>
         requires(std::is_convertible_v<U *, T *> && !std::is_same_v<U, T>)
     Checked(const Checked<U> &other) : object_(other.object_), watch_(other.watch_) {}
@@ -1154,6 +1170,8 @@ struct Cast<std::optional<A>, std::optional<B>> {
 };
 
 } // namespace cute
+
+#include "collections.h"
 
 // Qt treats `Weak` as it treats `QPointer`, so that QML can read a list of them.
 Q_DECLARE_SMART_POINTER_METATYPE(cute::Weak)

@@ -119,6 +119,7 @@ pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result
     sym.find_qml(&programs);
     sym.mark_const_methods(&programs);
     sym.adapt_owned_returns();
+    sym.adapt_owned_params();
     sym.adapt_raw_returns();
     sym.check_conforming_signatures();
     let checked = emit_module(&sym, &programs, checked);

@@ -1,0 +1,27 @@
+// A comparator that deletes the object holding the list stops the program.
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+    deinit { print("free {name}") }
+}
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+object H: QObject {
+    var kids: [child N] = []
+    init() {
+        kids.append(N("b", parent: self))
+        kids.append(N("a", parent: self))
+    }
+}
+object App: QObject {
+    var h: owned H? = H()
+    fn kill() -> Bool {
+        h = null
+        false
+    }
+    fn go() {
+        if let x = h {
+            x.kids.sort(|a, b| self.kill())
+        }
+    }
+}
+fn main() { App().go() }

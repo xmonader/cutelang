@@ -1,0 +1,27 @@
+// An owned list behind a Qt override: items come in from Qt and from Cute, are
+// taken out again, and go away with the layout. `flow.cute` is the layout of
+// examples/14-flow-layout.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    var window: owned QWidget? = QWidget()
+    let flow = FlowLayout(window!)
+    let spacer = QSpacerItem(10, 10)
+    flow.addItem(spacer)
+    flow.addItem(QSpacerItem(20, 20))
+    let inner = FlowLayout()
+    inner.addItem(QSpacerItem(5, 5))
+    flow.addItem(inner)
+    let button = QPushButton("go", window!)
+    flow.addWidget(button)
+    print("{flow.count()} {flow.itemAt(-1) == null} {flow.itemAt(9) == null} {flow.takeAt(9) == null}")
+    flow.removeWidget(button)
+    print("{flow.count()} {spacer.sizeHint().width()}")
+    var first = flow.takeAt(0)
+    print("{flow.count()} {first!.sizeHint().width()}")
+    flow.addItem(first!)
+    print("{flow.count()} {flow.items.size()}")
+    window = null
+    print("gone")
+}

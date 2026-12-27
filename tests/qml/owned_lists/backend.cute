@@ -1,0 +1,29 @@
+// An owned list behind a QML interface: `-> [Row]` lends the rows to QML, which
+// must not collect them, and `-> [owned Row]` gives them to it.
+import Qt.Qml
+
+@qml
+object Row: QObject {
+    prop name: String = "?"
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+@qml
+object Backend: QObject {
+    var items: [owned Row] = [Row("a"), Row("b"), Row("c")]
+
+    deinit { print("backend goes") }
+
+    @invokable fn rows() -> [Row] { items }
+    @invokable fn byName() -> [String: Row] { ["first": items[0]] }
+    @invokable fn show(rows: [Row]) { print(rows.map(|r| r.name).join(" ")) }
+    @invokable fn make(name: String) -> [owned Row] { [Row("{name}1"), Row("{name}2")] }
+    @invokable fn taken() -> [owned Row] { items.takeAll() }
+    @invokable fn fromCute() {
+        var mine = make("cute")
+        show(mine)
+        items.append(mine.takeAt(0))
+    }
+    @invokable fn say(text: String) { print(text) }
+}

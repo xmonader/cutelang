@@ -1,0 +1,9 @@
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+}
+
+fn main() {
+    var xs: [owned N] = [N("a")]
+    xs[0] += 1 // error: an element of an owned list or map can only be replaced with `=`
+}

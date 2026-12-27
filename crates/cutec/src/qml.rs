@@ -131,6 +131,7 @@ fn instead(ty: &Ty, place: Place) -> &'static str {
         Ty::List(t) if matches!(&**t, Ty::Optional(o) if !o.is_pointer()) => "leave the nulls out of the list",
         Ty::Enum(_) => "use an enum without values, and pass the values on their own",
         Ty::Owned(_) => "QML keeps what it passes, so take a borrowed `T`",
+        t if t.owns_elements() => "QML keeps what it passes, so take a borrowed `[T]`",
         Ty::Weak(_) => "use `T?`",
         Ty::Result(..) => "return `T?`, or report the error through a signal",
         _ if ty.signature().is_some() => "it cannot hold a function, so declare a signal for it to handle",

@@ -702,6 +702,15 @@ fn braces(line: &str) -> (usize, usize, usize) {
     (opens, closes, leading)
 }
 
+/// The member names of the lists and maps that own objects.
+fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
+    fields
+        .iter()
+        .filter(|f| f.ty.owns_elements())
+        .map(|f| f.getter.clone())
+        .collect()
+}
+
 /// Declares the structs and enums of the module without defining them.
 fn value_names(sym: &Symbols, programs: &[Program]) -> Vec<String> {
     let items = programs.iter().flat_map(|p| &p.items);
@@ -1338,7 +1347,15 @@ impl<'a> Emitter<'a> {
         let mut ret = info.ret.clone();
         let mut suffix = if info.is_const { " const" } else { "" };
         let mut by_ref = vec![false; params.len()];
+        // Parameters that Qt passes as pointers and the body owns.
+        let mut adopted = Vec::new();
         if m.is_override {
+            for (i, (own, written)) in params.iter_mut().zip(&m.params).enumerate() {
+                if own.transfer && written.ty.kind == RefKind::Owned {
+                    own.ty = Ty::Owned(Box::new(own.ty.clone()));
+                    adopted.push(i);
+                }
+            }
             let errors = self.lw.errors.len();
             let target = self.override_target(t, m, &info);
             // The declaration already reported any mismatch.
@@ -1362,14 +1379,15 @@ impl<'a> Emitter<'a> {
         }
         let releases = info.ret_ownership != Ownership::Borrowed;
         let body_ret = if releases {
-            Ty::Owned(Box::new(ret.clone()))
+            ret.clone().owned_result()
         } else {
             ret.clone()
         };
         self.lw.ctx.releases_ret = releases;
         let qml = self.sym.uses_qml && self.sym.qml_callable(&t.name.text, &m.name.text);
         self.lw.ctx.gives_ret = releases && qml;
-        self.lw.ctx.keeps_ret = !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_));
+        self.lw.ctx.keeps_ret =
+            !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_) | Ty::List(_) | Ty::Map(..));
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.raw_ret = info.raw_lists && !info.is_async;
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
@@ -1390,6 +1408,8 @@ impl<'a> Emitter<'a> {
             }
         }
         // Slots of a type that QML cannot reach are only called from C++.
+        let wrapped = self.adopt_params(&mut plist, &params, &adopted);
+        body.splice(0..0, wrapped);
         let from_qml = self.sym.is_invokable(&t.name.text, &m.name.text)
             || self.qml.objects.contains(&t.name.text) && self.sym.qml_callable(&t.name.text, &m.name.text);
         if from_qml {
@@ -1416,6 +1436,40 @@ impl<'a> Emitter<'a> {
             let head = format!("{} {class}::{}({}){} {{", a.ret, a.name, a.params, a.suffix);
             self.define(t, head, a.body);
         }
+    }
+
+    /// Makes the parameters at `adopted` plain pointers in the signature and
+    /// gives each an owner for the body.
+    fn adopt_params(&mut self, plist: &mut [String], params: &[ParamInfo], adopted: &[usize]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for i in adopted {
+            let (Some(text), Some(param)) = (plist.get_mut(*i), params.get(*i)) else {
+                continue;
+            };
+            let Ty::Owned(object) = &param.ty else { continue };
+            let Some(class) = object
+                .non_null()
+                .as_ref()
+                .unwrap_or(object)
+                .object()
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let class = self.lw.use_type(&class);
+            let name = text.rsplit([' ', '*']).next().unwrap_or_default().to_string();
+            *text = format!("{class} *cute_given_{name}");
+            if matches!(**object, Ty::Object(_)) {
+                lines.push(format!(
+                    "if (cute_given_{name} == nullptr) cute::fail(\"null was given for `{}`, which cannot be null\");",
+                    param.name
+                ));
+            }
+            lines.push(format!(
+                "cute::Owned<{class}> {name} = cute::own<{class}>(cute_given_{name});"
+            ));
+        }
+        lines
     }
 
     /// QML passes null for any object parameter, whatever Cute declares.
@@ -1507,7 +1561,7 @@ impl<'a> Emitter<'a> {
             Some(TypeKind::Interface) | None => {}
         }
         for (p, info) in params.iter().zip(infos) {
-            let is_owned = matches!(&info.ty, Ty::Owned(_));
+            let is_owned = info.ty.is_owner();
             let param = |t: &Ty| matches!(t, Ty::Param(_));
             let bare = param(&info.ty) || matches!(&info.ty, Ty::Optional(t) if param(t));
             // In a generic function; a call has made sure that `T` is a
@@ -1863,7 +1917,7 @@ impl<'a> Emitter<'a> {
         self.decls.push("public:".into());
         let params = self.init_params(t).join(", ");
         self.decls.push(format!("explicit {name}({params});"));
-        if t.deinit.is_some() {
+        if t.deinit.is_some() || !owning_fields(&info.fields).is_empty() {
             self.decls.push(format!("~{name}();"));
         }
         for f in &info.fields {
@@ -1921,15 +1975,42 @@ impl<'a> Emitter<'a> {
         self.methods(t);
     }
 
+    /// The destructor: `deinit`, then the lists and maps that own objects, last
+    /// declared first. They are emptied while every field is still there, for
+    /// the `deinit` of an element that reaches back.
     fn deinit(&mut self, t: &TypeDecl) {
+        let owning = self
+            .sym
+            .types
+            .get(&t.name.text)
+            .map(|info| owning_fields(&info.fields))
+            .unwrap_or_default();
+        let mut lines = Vec::new();
         if let Some(block) = &t.deinit {
             self.owned_by(t, "deinit");
             self.lw.ctx.in_deinit = true;
-            let (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
+            (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
-            let name = cpp_name(&t.name.text);
-            self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
+        } else if owning.is_empty() {
+            return;
         }
+        if !owning.is_empty() {
+            if !lines.is_empty() {
+                // A `return` in `deinit` must not skip what follows.
+                lines.insert(0, "[&] {".into());
+                lines.push(LINE_RESET.into());
+                lines.push("}();".into());
+            }
+            if t.kind == TypeKind::Object {
+                lines.push("this->cute_links.clear();".into());
+            }
+            let empty: Vec<String> = owning.iter().map(|name| format!("this->{name}.isEmpty()")).collect();
+            lines.push("do {".into());
+            lines.extend(owning.iter().rev().map(|name| format!("this->{name}.clear();")));
+            lines.push(format!("}} while (!({}));", empty.join(" && ")));
+        }
+        let name = cpp_name(&t.name.text);
+        self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
     }
 
     fn object_decl(&mut self, t: &TypeDecl) {
@@ -1987,7 +2068,7 @@ impl<'a> Emitter<'a> {
         if matches!(creation, Creation::WithDefaults(_)) {
             lines.push(format!("{name}();"));
         }
-        if t.deinit.is_some() {
+        if t.deinit.is_some() || !owning_fields(&info.fields).is_empty() {
             lines.push(format!("~{name}() override;"));
         }
         let mut private = Vec::new();

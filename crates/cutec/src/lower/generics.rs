@@ -165,7 +165,7 @@ impl Lowerer<'_> {
         for generic in &f.generics {
             let ty = &known[&generic.name];
             let refused = match ty {
-                Ty::Owned(_) => "a type argument cannot own objects".to_string(),
+                t if t.is_owner() => "a type argument cannot own objects".to_string(),
                 Ty::Unit => format!("`{}` cannot be `Unit`, which holds nothing", generic.name),
                 Ty::Task(_) | Ty::Never => format!("`{}` cannot be `{ty}`", generic.name),
                 t if t.holds_closure() => format!("`{}` cannot be a closure", generic.name),
@@ -401,7 +401,7 @@ impl Lowerer<'_> {
             let ty = match self.probe_argument(&arg.value).widened() {
                 // A type parameter borrows objects, it never owns them.
                 Ty::Owned(t) => *t,
-                t => t,
+                t => t.view_of_owned().unwrap_or(t),
             };
             if ty == Ty::Error {
                 unreadable.push((&arg.value, None));

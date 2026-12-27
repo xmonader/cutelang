@@ -1,0 +1,12 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+object Hub: QObject {
+    var named: [String: owned N] = [:]
+}
+
+fn keep(n: N) {
+    var m: [String: owned N] = [:]
+    m["a"] = n // error: `m` owns its elements, and `n` belongs to somebody else
+}

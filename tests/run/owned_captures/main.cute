@@ -1,0 +1,36 @@
+// Stored closures and handlers hold elements of an owned list without keeping
+// them alive: a call after the element is gone stops.
+interface Named {
+    fn name_() -> String
+}
+object N: QObject, Named {
+    let text: String
+    signal poked()
+    init(text: String, @parent parent: QObject? = null) { self.text = text }
+    deinit { print("free {text}") }
+    fn name_() -> String { text }
+    fn poke() { poked() }
+}
+fn less(a: N, b: N) -> Bool { a.text < b.text }
+object App: QObject {
+    var rows: [owned N] = [N("b"), N("a")]
+    var say: (fn())? = null
+    var views: [Named] = []
+    var hits: Int = 0
+    fn run() {
+        let x = rows[0]
+        say = || { print(x.text) }
+        views = [rows[0], rows[1]]
+        on x.poked { print("poked {x.text}") }
+        rows.sort(less)
+        print(rows.map(|r| r.text).join(" "))
+        x.poke()
+        say!()
+        rows.removeIf(|r| r.text == "b")
+        print(views[1].name_())
+        say!()
+    }
+}
+fn main() {
+    App().run()
+}

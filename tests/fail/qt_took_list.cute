@@ -1,0 +1,8 @@
+import Qt.Widgets
+
+fn main() {
+    let model = QStandardItemModel()
+    var row: [owned QStandardItem] = [QStandardItem("a")]
+    model.appendRow(row)
+    print(row.size()) // error: `row` was moved and can no longer be used
+}

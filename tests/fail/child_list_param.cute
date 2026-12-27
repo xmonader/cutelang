@@ -1,0 +1,9 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+object Hub: QObject {
+    var kids: [child N] = []
+}
+
+fn keep(xs: [child N]) {} // error: `child` is only allowed on fields of an `object`

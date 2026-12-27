@@ -1,0 +1,11 @@
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+}
+
+fn take(xs: [owned N]) {}
+fn main() {
+    var xs: [owned N] = [N("a")]
+    take(xs)
+    take(xs) // error: `xs` was moved and can no longer be used
+}

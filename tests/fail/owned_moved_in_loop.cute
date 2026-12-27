@@ -1,0 +1,12 @@
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+}
+
+fn take(xs: [owned N]) {}
+fn main() {
+    var xs: [owned N] = [N("a")]
+    for i in 0..2 {
+        take(xs) // error: `xs`
+    }
+}

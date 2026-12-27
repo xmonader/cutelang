@@ -1,0 +1,44 @@
+a b c / b a
+free c
+free b
+free a
+-- moves
+free p2
+p1
+free p1
+p2
+took p1
+free p1
+after take
+took lit
+free lit
+p2
+ok r
+free r
+r
+free r
+no
+free p1
+p2
+free p2
+free p2
+-- shelf
+y x true 2
+handed y x, left 0
+y
+free x
+free y
+-- filtered
+free 4
+free 2
+2 removed, left 1 3, 3
+3 1 1 3 / 1 3
+1 3 was 3 3 true
+free 3
+free 1
+2 1 3 true 1
+-- stored
+1
+in box
+free in box
+free s
