@@ -1,0 +1,15 @@
+let answer: Int = ask()   // error: the constant `answer` needs itself
+
+object Counter: QObject {
+    signal poked()
+    var seen: Int = 0
+    on poked { seen = answer }
+}
+
+fn ask() -> Int {
+    let counter = Counter()
+    counter.poked()
+    counter.seen
+}
+
+fn main() {}

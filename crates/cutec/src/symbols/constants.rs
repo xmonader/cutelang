@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// What a name in a body may run: a function, a method, the defaults and
-/// `init` of a type, or the value of another constant.
+/// What a name in a body may run: a function, a method, or the defaults,
+/// `init` and handlers of a type.
 type Uses<'a> = HashMap<&'a str, Vec<&'a Expr>>;
 
 #[derive(Default)]
@@ -28,7 +28,8 @@ impl<'a> Graph<'a> {
                     let defaults = t.fields.iter().filter_map(|f| f.default.as_ref());
                     g.code.entry(&t.name.text).or_default().extend(defaults);
                     let inits = t.inits.iter().filter_map(|i| i.body.as_ref());
-                    g.blocks.entry(&t.name.text).or_default().extend(inits);
+                    let handlers = t.handlers.iter().map(|h| &h.body).chain(&t.deinit);
+                    g.blocks.entry(&t.name.text).or_default().extend(inits.chain(handlers));
                 }
                 Item::Enum(_) | Item::Test(_) => {}
             }
