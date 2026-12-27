@@ -1,7 +1,7 @@
 # Milestone 2: programs with many parts
 
-Status: proposed, waiting for approval. Nothing below is implemented unless the
-language reference (`SYNTAX.md`) says so.
+Status: approved on 2026-12-27 with the recommended decisions. A feature is implemented
+only when the language reference (`SYNTAX.md`) describes it.
 
 Goal: a program of several thousand lines can be split into modules, wired with
 interfaces, and tested. The milestone ends with such a program, not with the last
@@ -40,9 +40,9 @@ tests replace storage and network by fakes. Done when it passes the memory check
 when each compiler defect found on the way is fixed with a regression test, and when
 the build times of a clean build and of a one-line change are recorded in this file.
 
-## Decisions for the owner
+## Decisions
 
-Each has a recommendation. The designs assume it.
+Decided as recommended. The designs assume these.
 
 1. Module declarations are public unless marked `private`, as members are today.
 2. Another module can override a method only when it is marked `@virtual`.
