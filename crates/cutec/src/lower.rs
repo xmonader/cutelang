@@ -1949,6 +1949,8 @@ impl<'a> Lowerer<'a> {
             }
             self.invalidate(&format!("field:{}", field.name), &field.name, Some(&val.base));
         }
+        // Whoever gets it may delete it, also while a method runs on it.
+        self.acts.direct = true;
         Val::new(format!("std::move({})", val.code), ty)
     }
 
