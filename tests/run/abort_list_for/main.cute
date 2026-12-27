@@ -1,0 +1,24 @@
+// `for` over a list stops at an object that was deleted while the loop ran,
+// also when the body does not use it.
+object App: QObject {
+    owned var a: N
+    owned var b: N? = null
+    signal drop()
+    init() { a = N() }
+    on drop { b = null }
+}
+object N: QObject { prop v: Int = 3 }
+
+fn main() {
+    let app = App()
+    app.b = N()
+    let xs: [N] = [app.a, app.b!]
+    print("before")
+    var seen = 0
+    for x in xs {
+        seen += 1
+        print("visit {x.v}")
+        app.drop()
+    }
+    print("seen {seen}")
+}

@@ -707,9 +707,8 @@ template <class T> QList<T> reversed(QList<T> list) {
 
 /// `T` is the element type of the result, which the closure may not return as it
 /// is: it returns a plain pointer for a list of references.
-template <class T = void, class R, class F> auto map(const R &source, F &&f) {
-    using Element = std::conditional_t<std::is_void_v<T>, std::decay_t<decltype(f(*source.begin()))>, T>;
-    QList<Element> out;
+template <class T, class R, class F> QList<T> map(const R &source, F &&f) {
+    QList<T> out;
     for (const auto &x : source) out.append(f(x));
     return out;
 }

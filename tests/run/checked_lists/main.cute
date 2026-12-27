@@ -1,0 +1,223 @@
+// Lists, sets, maps and generic classes of objects, also where Qt passes
+// plain pointers. Deleted objects in them are only counted or compared here;
+// the `abort_*` programs use them.
+import Qt.Widgets
+
+object N: QObject {
+    prop name: String = ""
+}
+
+object Bus: QObject {
+    signal all(ns: [N])
+    signal maybe(ns: [N?])
+}
+
+struct Counted { n: Int = 0 }
+
+class Box<T> {
+    var x: T
+    var more: [T] = []
+    var byName: [String: T] = [:]
+    init(x: T) { self.x = x }
+    fn get() -> T { x }
+    fn add(y: T) { more.append(y) }
+    fn all() -> [T] { more }
+    fn first() -> T? { more.first() }
+    fn named(key: String) -> T? { byName[key] }
+    fn keep(key: String, y: T) { byName[key] = y }
+    fn each() -> Int {
+        var n = 0
+        for m in more { n += 1 }
+        n
+    }
+}
+
+class Keyed<K> {
+    var seen: Set<K>
+    var at: [K: Int] = [:]
+    init(start: Set<K>) { seen = start }
+    fn add(k: K) {
+        seen.insert(k)
+        at[k] = seen.size()
+    }
+    fn index(k: K) -> Int { at[k] ?? 0 }
+}
+
+fn names(ns: [N]) -> String { ns.map(|n| n.name).join(" ") }
+
+fn pick(ns: [N], ok: Bool) -> Result<[N], String> {
+    if ok { Ok(ns.filter(|n| n.name != "b")) } else { Err("no") }
+}
+
+fn one(n: N) -> Result<N, String> { Ok(n) }
+
+fn chosen(n: N) -> Result<N, String> {
+    let x = one(n)?
+    Ok(x)
+}
+
+fn maybeList(ns: [N], ok: Bool) -> [N]? {
+    if ok { ns } else { null }
+}
+
+fn lists() {
+    let a = N(name: "a")
+    let b = N(name: "b")
+    let c = N(name: "c")
+    var xs: [N] = [b, a]
+    xs.append(c)
+    xs.insert(1, a)
+    print("{names(xs)} | {names(xs.sorted(|l, r| l.name < r.name))} | {names(xs.filter(|n| n.name != "a"))}")
+    print("{xs.contains(c)} {xs.indexOf(a)} {xs.lastIndexOf(a)} {xs == xs} {xs[0] == b}")
+    let same = xs.map(|n| n)
+    print("{same.size()} {same[1].name} {xs.first()?.name ?? "-"} {xs.last()!.name} {xs.takeAt(1).name}")
+    print("{xs.takeFirst()?.name ?? "-"} {names(xs.reversed())} {names(xs.mid(1))} {names(xs + xs)}")
+    xs.removeOne(a)
+    print("{xs.removeAll(c)} {xs.size()}")
+    var set: Set<N> = [a, b, a]
+    set.insert(c)
+    set.remove(b)
+    print("{set.size()} {set.contains(a)} {set.contains(b)} {set.values().size()}")
+    var byObject: [N: String] = [a: "first", b: "second"]
+    byObject[c] = "third"
+    print("{byObject.size()} {byObject[a] ?? "-"} {byObject.contains(b)} {byObject.keys().contains(c)}")
+    let byName: [String: N] = ["a": a, "b": b]
+    print("{byName["b"]?.name ?? "-"} {byName.values().size()} {byName.value("z", a).name}")
+    var grid: [[N]] = [[a], [b, c]]
+    grid[0].append(b)
+    grid[1][0] = a
+    for row in grid { print(names(row)) }
+    var nullable: [N?] = [a, null, b]
+    nullable.append(c)
+    print("{nullable.size()} {nullable[1]?.name ?? "-"} {nullable[0]!.name} {nullable.contains(null)}")
+    for n in nullable { print(n?.name ?? "-") }
+    match pick([a, b, c], true) {
+        Ok(found) => print(names(found))
+        Err(e) => print(e)
+    }
+    match chosen(a) {
+        Ok(n) => print(n.name)
+        Err(e) => print(e)
+    }
+    print("{maybeList([a], true)?.size() ?? -1} {maybeList([a], false)?.size() ?? -1}")
+    if let some = maybeList([c, a], true) { print(names(some)) }
+}
+
+fn generics() {
+    let a = N(name: "a")
+    let b = N(name: "b")
+    let box = Box(x: a)
+    box.add(a)
+    box.add(b)
+    box.keep("k", b)
+    print("{box.x.name} {box.get().name} {names(box.all())} {box.first()?.name ?? "-"} {box.each()}")
+    print("{box.named("k")!.name} {box.named("z")?.name ?? "-"} {box.more[1].name}")
+    box.x = b
+    print("{box.x.name} {box.x == b} {box.more.contains(a)}")
+
+    let maybe = Box<N?>(null)
+    print("{maybe.x?.name ?? "-"} {maybe.get() == null}")
+    maybe.x = a
+    maybe.add(null)
+    maybe.add(a)
+    print("{maybe.x?.name ?? "-"} {maybe.all().size()} {maybe.first()?.name ?? "-"} {maybe.more[1]!.name}")
+
+    let item = QStandardItem("item")
+    let items = Box(x: item)
+    items.add(item)
+    print("{items.x.text()} {items.get().text()} {items.more[0].text()} {items.first()!.text()}")
+
+    let numbers = Box(x: 1)
+    numbers.add(2)
+    print("{numbers.x + numbers.get()} {numbers.first() ?? 0} {numbers.all().size()}")
+    let text: Box<String?> = Box<String?>(null)
+    print("{text.x ?? "-"}")
+    let nested = Box(x: [a, b])
+    print("{names(nested.x)} {names(nested.get())}")
+
+    let keyed = Keyed<N>([a])
+    keyed.add(b)
+    print("{keyed.index(b)} {keyed.index(a)} {keyed.seen.contains(a)}")
+}
+
+fn qt() {
+    let root = QObject()
+    let a = N(name: "a", parent: root)
+    let b = N(name: "b", parent: root)
+    for child in root.children() { print("child of {child.parent() == root}") }
+    let kids = root.children()
+    print("{kids.size()} {kids.contains(a)} {kids.indexOf(b)}")
+
+    let widget = QWidget()
+    let first = QAction("first", widget)
+    let second = QAction("second", widget)
+    widget.addActions([first, second])
+    print(widget.actions().map(|x| x.text).join(" "))
+    let kept: [QAction] = widget.actions()
+    print("{kept.size()} {kept.contains(second)}")
+
+    let model = QStandardItemModel()
+    model.appendRow([QStandardItem("x"), QStandardItem("y")])
+    let row = QStandardItem("z")
+    model.appendRow([row])
+    print("{model.rowCount()} {model.columnCount()} {model.findItems("z")[0].text()}")
+    let taken = model.takeRow(0)
+    print("{taken.size()} {taken[0].text()} {taken[1].text()}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    lists()
+    generics()
+    qt()
+
+    let bus = Bus()
+    let a = N(name: "a")
+    on bus.all(ns) { print("all {names(ns)}") }
+    bus.all.connect(|ns| print("again {ns.size()}"))
+    on bus.maybe(ns) { print("maybe {ns.size()} {ns[0] == null}") }
+    bus.all([a, a])
+    bus.maybe([null])
+
+    deleted()
+}
+
+object Holder: QObject {
+    owned var n: N? = null
+    signal drop()
+    on drop { n = null }
+    fn make(name: String) -> N {
+        n = N(name: name)
+        n!
+    }
+}
+
+// What never stops the program: counting, comparing and removing.
+fn deleted() {
+    let holder = Holder()
+    let live = N(name: "live")
+    var xs: [N] = [live]
+    var set: Set<N> = [live]
+    var keys: [N: Int] = [live: 1]
+    var values: [String: N] = ["live": live]
+    var maybe: [N?] = [live]
+    let gone = holder.make("gone")
+    xs.append(gone)
+    set.insert(gone)
+    keys[gone] = 2
+    values["gone"] = gone
+    maybe.append(gone)
+    let box = Box<N?>(gone)
+    holder.drop()
+    print("{xs.size()} {set.size()} {keys.size()} {values.size()} {maybe.size()}")
+    print("{xs.contains(live)} {xs.indexOf(live)} {set.contains(live)} {keys[live] ?? 0} {xs == xs}")
+    print("{values["gone"]?.name ?? "-"} {maybe[1]?.name ?? "-"} {maybe.last()?.name ?? "-"}")
+    print("{box.x?.name ?? "-"} {box.get() == null}")
+    // A new object is not any of the deleted ones.
+    let next = holder.make("next")
+    print("{xs.contains(next)} {set.contains(next)} {keys.contains(next)}")
+    xs.removeAt(1)
+    maybe.removeAll(null)
+    set.clear()
+    print("{names(xs)} {maybe.size()} {set.size()}")
+}

@@ -1,0 +1,21 @@
+// A generic class keeps a reference to an object that is deleted.
+object N: QObject { prop v: Int = 3 }
+object App: QObject {
+    owned var n: N? = null
+    signal drop()
+    on drop { n = null }
+}
+
+class Keep<T> {
+    var x: T
+    init(x: T) { self.x = x }
+}
+
+fn main() {
+    let app = App()
+    app.n = N()
+    let keep = Keep(x: app.n!)
+    print("{keep.x.v}")
+    app.drop()
+    print("{keep.x.v}")
+}

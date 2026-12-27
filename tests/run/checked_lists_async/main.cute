@@ -1,0 +1,53 @@
+// Lists of objects across `await` and as signal payloads, and an override of
+// a Qt method whose parameter is a list.
+import Qt.Widgets
+
+object N: QObject {
+    prop name: String = ""
+}
+
+object Feed: QObject {
+    signal batch(ns: [N])
+}
+
+object Names: QListWidget {
+    override fn mimeData(items: [QListWidgetItem]) -> QMimeData? {
+        print("mime {items.map(|i| i.text()).join(" ")} {items.size()}")
+        null
+    }
+    fn collect() {
+        let all: [QListWidgetItem] = [item(0)!, item(1)!]
+        mimeData(all)
+        mimeData([item(1)!])
+    }
+}
+
+async fn send(feed: Feed, ns: N) {
+    await sleep(10)
+    feed.batch([ns, ns])
+}
+
+async fn run(app: QApplication) {
+    let feed = Feed()
+    let a = N(name: "a")
+    var held: [N] = [a]
+    send(feed, a)
+    let got = await feed.batch
+    held.append(got[0])
+    print("{got.size()} {held.size()} {held[1].name} {held.contains(a)}")
+    for n in held {
+        await sleep(5)
+        print(n.name)
+    }
+    app.quit()
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let names = Names()
+    names.addItem("x")
+    names.addItem("y")
+    names.collect()
+    run(app)
+    app.exec()
+}

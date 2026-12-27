@@ -187,6 +187,8 @@ pub struct Ctx {
     pub gives_ret: bool,
     /// The C++ function returns a borrowed object as a checked reference.
     pub checked_ret: bool,
+    /// The C++ function returns containers with plain pointers.
+    pub raw_ret: bool,
     pub is_async: bool,
     pub in_handler: bool,
     pub in_closure: bool,
@@ -234,6 +236,10 @@ pub struct Lowerer<'a> {
     /// The methods and signals that have another name for Cute code.
     pub qml: Option<&'a crate::qml::Interface>,
     checked: bool,
+    /// `cpp` spells containers with plain pointers.
+    raw_types: bool,
+    /// The next closure is connected to a signal that passes plain pointers.
+    raw_handler: bool,
     /// The assigned value runs code, so an index in the target is stored first.
     hold_index: bool,
     scopes: Vec<Scope>,
@@ -386,6 +392,8 @@ impl<'a> Lowerer<'a> {
             uses_qml_runtime: false,
             qml: None,
             checked,
+            raw_types: false,
+            raw_handler: false,
             hold_index: false,
             scopes: Vec::new(),
             slots: Vec::new(),
@@ -513,9 +521,9 @@ impl<'a> Lowerer<'a> {
             Ty::Float32 => "float".into(),
             Ty::Bool => "bool".into(),
             Ty::String => "QString".into(),
-            Ty::List(t) => format!("QList<{}>", self.cpp(t)),
-            Ty::Set(t) => format!("QSet<{}>", self.cpp(t)),
-            Ty::Map(k, v) => format!("QHash<{}, {}>", self.cpp(k), self.cpp(v)),
+            Ty::List(t) => format!("QList<{}>", self.cpp_element(t)),
+            Ty::Set(t) => format!("QSet<{}>", self.cpp_element(t)),
+            Ty::Map(k, v) => format!("QHash<{}, {}>", self.cpp_element(k), self.cpp_element(v)),
             Ty::Range => "cute::IntRange".into(),
             Ty::Optional(t) if t.is_pointer() => self.cpp(t),
             Ty::Optional(t) if matches!(**t, Ty::Param(_)) => format!("cute::nullable<{}>", self.cpp(t)),
@@ -543,7 +551,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn cpp_class(&mut self, name: &str, args: &[Ty]) -> String {
-        let args: Vec<String> = args.iter().map(|t| self.cpp(t)).collect();
+        let args: Vec<String> = args.iter().map(|t| self.cpp_element(t)).collect();
         let name = self.use_type(name);
         if args.is_empty() {
             name
@@ -552,12 +560,65 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// As a template argument, where `void` is not allowed.
+    /// As the argument of `Result`, where `void` is not allowed.
     fn cpp_arg(&mut self, ty: &Ty) -> String {
         if *ty == Ty::Unit {
             "std::monostate".into()
         } else {
-            self.cpp(ty)
+            self.cpp_element(ty)
+        }
+    }
+
+    /// The type of what a list, set, map or generic class holds: references to
+    /// objects are checked at run time. Where Qt wants plain pointers,
+    /// `cpp_raw` is used instead.
+    pub fn cpp_element(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::Object(n) if !self.raw_types => format!("cute::Checked<{}>", self.use_type(n)),
+            Ty::Optional(t) if !self.raw_types && self.is_weak(ty) => {
+                let class = t.object().unwrap_or_default().to_string();
+                format!("cute::Weak<{}>", self.use_type(&class))
+            }
+            _ => self.cpp(ty),
+        }
+    }
+
+    /// The type where Qt, QML or an override of a Qt method fixes the signature:
+    /// objects in containers are plain pointers there.
+    pub fn cpp_raw(&mut self, ty: &Ty) -> String {
+        let outer = std::mem::replace(&mut self.raw_types, true);
+        let cpp = self.cpp(ty);
+        self.raw_types = outer;
+        cpp
+    }
+
+    /// Passes a container to Qt.
+    pub fn plain_for_qt(&mut self, code: String, ty: &Ty) -> String {
+        let (raw, checked) = (self.cpp_raw(ty), self.cpp(ty));
+        if raw == checked {
+            code
+        } else {
+            format!("cute::cast<{raw}>({code})")
+        }
+    }
+
+    /// Takes a container from Qt.
+    pub fn checked_from_qt(&mut self, code: String, ty: &Ty) -> String {
+        let (raw, checked) = (self.cpp_raw(ty), self.cpp(ty));
+        if raw == checked {
+            code
+        } else {
+            format!("cute::cast<{checked}>({code})")
+        }
+    }
+
+    /// Reads one object out of a container or a generic class: the plain pointer,
+    /// checked now, as a function of the module returns it.
+    fn element(&mut self, code: String, ty: &Ty) -> String {
+        match ty {
+            Ty::Object(n) => format!("static_cast<{}*>({code})", self.use_type(n)),
+            _ if self.is_weak(ty) => format!("{code}.data()"),
+            _ => code,
         }
     }
 
@@ -598,6 +659,30 @@ impl<'a> Lowerer<'a> {
             _ => return false,
         };
         !self.sym.hides_qobjects(object)
+    }
+
+    /// Whether an object somewhere in a value of this type has no run-time
+    /// check.
+    fn unchecked(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Object(n) => self.sym.hides_qobjects(n),
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.unchecked(t),
+            Ty::Map(k, v) | Ty::Result(k, v) => self.unchecked(k) || self.unchecked(v),
+            Ty::Class(_, args) => args.iter().any(|t| self.unchecked(t)),
+            Ty::Fn(..) | Ty::Task(_) => true,
+            _ => false,
+        }
+    }
+
+    /// A container, `Result` or generic class whose objects are all checked.
+    fn holds_checked(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::List(_) | Ty::Set(_) | Ty::Map(..) | Ty::Result(..) | Ty::Class(..) => {
+                ty.holds_object() && !self.unchecked(ty)
+            }
+            Ty::Optional(t) => self.holds_checked(t),
+            _ => false,
+        }
     }
 
     // ----- scopes -----
@@ -975,17 +1060,20 @@ impl<'a> Lowerer<'a> {
 
     /// Ends the borrows of what `code` owns. `base` is the object whose field
     /// changes, `None` when a call may change it. References to objects are
-    /// checked at run time, so only a certain change is an error for them;
-    /// lists and generic classes hold plain pointers.
+    /// checked at run time, so only a certain change is an error for them. A
+    /// container of checked references may hold other objects too, so for it
+    /// only a change of a local owner is one.
     fn invalidate(&mut self, code: &str, name: &str, base: Option<&str>) {
         self.replaced.push(code.to_string());
         for depth in 0..self.scopes.len() {
             for index in 0..self.scopes[depth].vars.len() {
                 let guarded = self.is_guarded(&self.scopes[depth].vars[index].ty);
+                let container = self.holds_checked(&self.scopes[depth].vars[index].ty);
                 let var = &mut self.scopes[depth].vars[index];
                 let hit = |o: &Owner| {
-                    let certain = !code.starts_with("field:") || base == Some(o.base.as_str());
-                    o.code == code && (!guarded || certain)
+                    let local = !code.starts_with("field:");
+                    let certain = local || base == Some(o.base.as_str()) && !container;
+                    o.code == code && (certain || !guarded && !container)
                 };
                 // A name bound by `match` is a part of the value.
                 let is_part = var.part_of.as_deref() == Some(code) && !var.state.moved;
@@ -1056,7 +1144,7 @@ impl<'a> Lowerer<'a> {
         let checked = self
             .root_var(place)
             .map(|v| v.ty.clone())
-            .is_some_and(|t| self.is_guarded(&t));
+            .is_some_and(|t| self.is_guarded(&t) || self.holds_checked(&t));
         let borrow = &self.settled(borrow, limit, checked);
         let Some(var) = self.root_var(place) else { return };
         var.state.borrow.add(borrow);
@@ -1067,6 +1155,32 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.check_outlives(borrow, limit, &name, span);
+    }
+
+    /// Where Qt passes plain pointers in containers: renames those parameters in
+    /// `params` and returns the lines that make the checked containers.
+    pub fn convert_params(&mut self, params: &mut [String], types: &[Ty]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (text, ty) in params.iter_mut().zip(types) {
+            let (raw, checked) = (self.cpp_raw(ty), self.cpp(ty));
+            if raw == checked {
+                continue;
+            }
+            let Some((_, name)) = text.rsplit_once(' ') else {
+                continue;
+            };
+            let name = name.to_string();
+            let unused = if text.starts_with("[[maybe_unused]] ") {
+                "[[maybe_unused]] "
+            } else {
+                ""
+            };
+            lines.push(format!(
+                "{unused}{checked} {name} = cute::cast<{checked}>(cute_raw_{name});"
+            ));
+            *text = format!("{raw} cute_raw_{name}");
+        }
+        lines
     }
 
     /// Pops the parameter scope and renders the parameter list.
@@ -1620,13 +1734,19 @@ impl<'a> Lowerer<'a> {
         }
         let used = self.scopes.last().is_some_and(|s| s.vars[0].used);
         self.scopes.pop();
-        let unused = if used { "" } else { "[[maybe_unused]] " };
+        // A loop over objects stops at a deleted one, used or not.
+        let checks = matches!(ty, Ty::Object(_) | Ty::Param(_)) && !matches!(source.ty, Ty::Range);
+        let unused = if used || checks { "" } else { "[[maybe_unused]] " };
         let decl = match &ty {
-            _ if self.is_guarded(&ty) => format!("{} {cname}", self.cpp_local(&ty)),
+            Ty::Object(_) => format!("const {} &{cname}", self.cpp_local(&ty)),
+            _ if self.is_weak(&ty) => format!("const {} &{cname}", self.cpp_local(&ty)),
             Ty::Int | Ty::Float | Ty::Bool => format!("{} {cname}", self.cpp(&ty)),
             _ => format!("const auto &{cname}"),
         };
         self.emit(format!("for ({unused}{decl} : {range}) {{"));
+        if checks {
+            self.emit(format!("cute::check({cname});"));
+        }
         self.buf.extend(lines);
         self.emit("}");
     }
@@ -1759,7 +1879,9 @@ impl<'a> Lowerer<'a> {
                 }
                 let limit = self.scopes.iter().rposition(|s| s.closure.is_some()).unwrap_or(0);
                 if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
-                    let checked = self.ctx.checked_ret && !self.ctx.in_closure && self.is_guarded(&ty);
+                    let checked = self.ctx.checked_ret
+                        && !self.ctx.in_closure
+                        && (self.is_guarded(&ty) || self.holds_checked(&ty));
                     let borrow = self.settled(&val.borrow, limit, checked);
                     if let Some(owner) = borrow.outlived_by(limit) {
                         let what = owner.text.clone();
@@ -1773,7 +1895,10 @@ impl<'a> Lowerer<'a> {
                         frame.returned.add(&borrow);
                     }
                 }
-                let val = self.coerce(val, &ty, e.span);
+                let mut val = self.coerce(val, &ty, e.span);
+                if self.ctx.raw_ret && !self.ctx.in_closure {
+                    val.code = self.plain_for_qt(val.code, &ty);
+                }
                 if self.ctx.releases_ret && !self.ctx.in_closure {
                     let cpp = self.cpp(&ty);
                     let code = format!("{cpp}({}).release()", val.code);
@@ -1839,7 +1964,8 @@ impl<'a> Lowerer<'a> {
             self.error("a closure cannot be the value of a block", span);
         }
         if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
-            let borrow = self.settled(borrow, self.slots[i].depth, self.is_guarded(ty));
+            let checked = self.is_guarded(ty) || self.holds_checked(ty);
+            let borrow = self.settled(borrow, self.slots[i].depth, checked);
             self.check_outlives(&borrow, self.slots[i].depth, "the value", span);
             self.slots[i].borrow.add(&borrow);
         }
@@ -2673,8 +2799,14 @@ impl<'a> Lowerer<'a> {
             Target::Place { code, ty, after } => Some((code, ty, after)),
             Target::Prop { recv, field } => {
                 let tmp = self.fresh();
-                self.emit(format!("auto {tmp} = {recv}{}();", field.getter));
-                let set = format!("{recv}{}({tmp});", field.setter.clone().unwrap_or_default());
+                let mut get = format!("{recv}{}()", field.getter);
+                let mut new = tmp.clone();
+                if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
+                    get = self.checked_from_qt(get, &field.ty);
+                    new = self.plain_for_qt(new, &field.ty);
+                }
+                self.emit(format!("auto {tmp} = {get};"));
+                let set = format!("{recv}{}({new});", field.setter.clone().unwrap_or_default());
                 Some((tmp, field.ty.clone(), vec![set]))
             }
         }
@@ -2708,7 +2840,13 @@ impl<'a> Lowerer<'a> {
         } else {
             let current = match &place {
                 Target::Place { code, .. } => Val::place(code.clone(), ty.clone()),
-                Target::Prop { recv, field } => Val::new(format!("{recv}{}()", field.getter), ty.clone()),
+                Target::Prop { recv, field } => {
+                    let mut code = format!("{recv}{}()", field.getter);
+                    if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
+                        code = self.checked_from_qt(code, &ty);
+                    }
+                    Val::new(code, ty.clone())
+                }
             };
             let mut current = self.read(current);
             if runs_code {
@@ -2776,7 +2914,8 @@ impl<'a> Lowerer<'a> {
             }
             Target::Prop { recv, field } => {
                 let setter = field.setter.clone().unwrap_or_default();
-                self.emit(format!("{recv}{setter}({});", plain_literal(&val.code)));
+                let code = self.field_to_qt(plain_literal(&val.code).to_string(), &field);
+                self.emit(format!("{recv}{setter}({code});"));
             }
         }
         false
@@ -2861,7 +3000,7 @@ impl<'a> Lowerer<'a> {
 
     /// Refers to an object that nothing checks at run time.
     fn borrows_raw(&self, ty: &Ty) -> bool {
-        ty.borrows() && !matches!(ty, Ty::Owned(_)) && !self.is_guarded(ty)
+        ty.borrows() && !matches!(ty, Ty::Owned(_)) && self.unchecked(ty)
     }
 
     /// Reports an operand whose owner a later operand may have replaced.
@@ -3174,7 +3313,11 @@ impl<'a> Lowerer<'a> {
             self.watch(field, span, sender);
         }
         if field.kind == FieldKind::Prop {
-            let val = Val::new(format!("{recv}{}()", field.getter), ty.clone());
+            let mut code = format!("{recv}{}()", field.getter);
+            if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
+                code = self.checked_from_qt(code, ty);
+            }
+            let val = Val::new(code, ty.clone());
             // The getter of a weak property already returns a raw pointer.
             return match &val.ty {
                 Ty::Weak(n) => {
@@ -3197,7 +3340,12 @@ impl<'a> Lowerer<'a> {
             RefKind::Owned => Ty::Owned(Box::new(ty.clone())),
             _ => ty.clone(),
         };
-        let val = Val::place(format!("{recv}{}", field.getter), ty);
+        let mut code = format!("{recv}{}", field.getter);
+        if field.ty.has_param() {
+            // A field of a generic class that holds what `T` is.
+            code = self.element(code, &ty);
+        }
+        let val = Val::place(code, ty);
         if field.ref_kind == RefKind::Owned {
             self.borrow.add(&Borrow::field(&field.name, &base));
         }
@@ -3207,6 +3355,15 @@ impl<'a> Lowerer<'a> {
             val.base = base;
         }
         val
+    }
+
+    /// The value of a property of Qt as its setter takes it.
+    fn field_to_qt(&mut self, code: String, field: &Field) -> String {
+        if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
+            self.plain_for_qt(code, &field.ty)
+        } else {
+            code
+        }
     }
 
     fn watch(&mut self, field: &Rc<Field>, span: Span, sender: Option<&str>) {
@@ -3458,7 +3615,8 @@ impl<'a> Lowerer<'a> {
         });
         let Some((_, ty)) = types else { return Val::error() };
         let func = if is_map { "lookup" } else { "at" };
-        let val = Val::new(format!("cute::{func}({}, {})", vals[0].code, vals[1].code), ty);
+        let code = format!("cute::{func}({}, {})", vals[0].code, vals[1].code);
+        let val = Val::new(self.element(code, &ty), ty);
         self.read(val)
     }
 
@@ -3803,7 +3961,8 @@ impl<'a> Lowerer<'a> {
         if ok == Ty::Unit {
             return Val::new("", Ty::Unit);
         }
-        Val::new(format!("std::move({tmp}).value()"), ok)
+        let code = self.element(format!("std::move({tmp}).value()"), &ok);
+        Val::new(code, ok)
     }
 
     fn else_expr(&mut self, inner: &Expr, fallback: &Block) -> Val {
@@ -3830,6 +3989,8 @@ impl<'a> Lowerer<'a> {
             return self.fail("`await` is only allowed directly inside an `async fn`", span);
         }
         self.uses_async = true;
+        // What an awaited signal of Qt or QML carries holds plain pointers.
+        let mut raw = false;
         let (code, ty) = if let Some((sender, signal)) = self.signal_operand(inner) {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
@@ -3837,6 +3998,7 @@ impl<'a> Lowerer<'a> {
                 [only] => only.ty.clone(),
                 _ => Ty::Unit,
             };
+            raw = self.raw_signal(&signal);
             (format!("cute::wait({sender}, {reference})"), ty)
         } else {
             let val = self.expr(inner, None);
@@ -3864,6 +4026,9 @@ impl<'a> Lowerer<'a> {
         self.after_await();
         if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
             Val::new(format!("std::move({tmp})"), ty)
+        } else if raw {
+            let code = self.checked_from_qt(tmp, &ty);
+            Val::new(code, ty)
         } else {
             Val::new(tmp, ty)
         }
@@ -4079,6 +4244,7 @@ impl<'a> Lowerer<'a> {
             None => sender.to_string(),
         };
         let types: Vec<Ty> = signal.params.iter().map(|p| p.ty.clone()).collect();
+        self.raw_handler = self.raw_signal(signal);
         let lambda = self.closure(params, body, Some(&types), Some(allowed));
         let class = self.use_type(&signal.owner);
         let reference = self.signal_ref(&signal.owner, &signal.name, &class);
@@ -4106,6 +4272,7 @@ impl<'a> Lowerer<'a> {
         allowed: Option<Vec<String>>,
     ) -> Val {
         let connection = allowed.is_some();
+        let raw = std::mem::take(&mut self.raw_handler);
         let elements = self.elements.take();
         let outer = self.ctx.clone();
         let mut borrow = std::mem::take(&mut self.borrow);
@@ -4153,7 +4320,7 @@ impl<'a> Lowerer<'a> {
             param_types.push(ty);
         }
         let sink = if connection { Sink::Discard } else { Sink::Return };
-        let (lines, _) = self.capture(|s| match &body.kind {
+        let (mut lines, _) = self.capture(|s| match &body.kind {
             ExprKind::Block(b) => s.block(b, sink),
             _ => s.into(body, sink),
         });
@@ -4161,7 +4328,11 @@ impl<'a> Lowerer<'a> {
         self.ctx = outer;
         self.loop_flows = loops;
         let frame = self.scopes.last_mut().and_then(|s| s.closure.take());
-        let params = self.finish_params();
+        let mut params = self.finish_params();
+        if raw {
+            let converted = self.convert_params(&mut params, &param_types);
+            lines.splice(0..0, converted);
+        }
         self.set_flow(Some(before));
         if let Some(f) = &frame {
             borrow.add(&f.returned);
@@ -4484,7 +4655,10 @@ impl<'a> Lowerer<'a> {
         }
         let is_extern = self.sym.types.get(&signal.owner).is_some_and(|t| t.is_extern);
         match self.arguments(&signal.params, args, &signal.name, is_extern, at) {
-            Some(vals) => {
+            Some(mut vals) => {
+                if self.raw_signal(&signal) {
+                    self.pass_raw(&mut vals, &signal.params);
+                }
                 // An adapted signal has a method that emits both of its forms.
                 let (keyword, name) = if self.is_adapted_signal(&signal.owner, &signal.name) {
                     ("", crate::qml::emit_name(&signal.name))
@@ -4495,6 +4669,12 @@ impl<'a> Lowerer<'a> {
             }
             None => Val::error(),
         }
+    }
+
+    /// Qt's signals, and in a program that runs QML all others too, pass plain
+    /// pointers in containers.
+    pub fn raw_signal(&self, signal: &Signal) -> bool {
+        self.sym.uses_qml || self.sym.types.get(&signal.owner).is_some_and(|t| t.is_extern)
     }
 
     fn connect_call(&mut self, obj: &Expr, sender: &str, signal: &Rc<Signal>, args: &[Arg], span: Span) -> Val {
@@ -4585,9 +4765,12 @@ impl<'a> Lowerer<'a> {
         }
         let args = &args;
         let (setup, chosen) = self.capture(|s| s.choose(&candidates, args, "super.init", is_extern, span));
-        let Some((index, vals)) = chosen else {
+        let Some((index, mut vals)) = chosen else {
             return Val::error();
         };
+        if is_extern {
+            self.pass_raw(&mut vals, &inits[index].params);
+        }
         if inits[index].argv {
             self.base_args = Some("cute::argc(), cute::argv()".into());
             return Val::new("", Ty::Unit);
@@ -4813,7 +4996,12 @@ impl<'a> Lowerer<'a> {
             self.keep_arguments(obj, args, m.is_const, grows, &recv.ty, span);
             let mut codes = vec![recv.code];
             codes.extend(vals.into_iter().map(|v| v.code));
-            return Val::new(format!("{func}({})", codes.join(", ")), map(&m.ret));
+            let mut code = format!("{func}({})", codes.join(", "));
+            let ret = map(&m.ret);
+            if m.ret.has_param() {
+                code = self.element(code, &ret);
+            }
+            return Val::new(code, ret);
         }
         let val = self.invoke(recv.dot(), &methods, &name.text, args, &*map, name.span, span);
         if self.sym.owns(&recv.ty) {
@@ -4888,7 +5076,13 @@ impl<'a> Lowerer<'a> {
             "map" => match closure(self, &[elem], "map") {
                 Some((_, Ty::Unit, at)) => self.fail("the closure for `map` returns nothing", at),
                 Some((_, Ty::Owned(_), at)) => self.fail("a list cannot own objects; give them a parent", at),
-                Some((code, ret, _)) => Val::new(format!("cute::map({}, {code})", recv.code), Ty::List(Box::new(ret))),
+                Some((code, ret, _)) => {
+                    let element = self.cpp_element(&ret);
+                    Val::new(
+                        format!("cute::map<{element}>({}, {code})", recv.code),
+                        Ty::List(Box::new(ret)),
+                    )
+                }
                 None => Val::error(),
             },
             "filter" => match closure(self, std::slice::from_ref(&elem), "filter") {
@@ -4947,10 +5141,14 @@ impl<'a> Lowerer<'a> {
             .map(|m| m.params.iter().map(|p| map_param(p, map)).collect())
             .collect();
         let is_extern = methods[0].is_extern;
-        let Some((index, vals)) = self.choose(&candidates, args, name, is_extern, at) else {
+        let Some((index, mut vals)) = self.choose(&candidates, args, name, is_extern, at) else {
             return Val::error();
         };
         let method = methods[index].clone();
+        if method.raw_lists {
+            // The built-in containers, whose parameters are `T`, take checked ones.
+            self.pass_raw(&mut vals, &method.params);
+        }
         if !method.is_extern {
             self.after_call(name, at);
         }
@@ -4972,8 +5170,11 @@ impl<'a> Lowerer<'a> {
         } else {
             member_name(name, method.is_extern)
         };
-        let code = format!("{recv}{cpp}({})", join_codes(&vals));
+        let mut code = format!("{recv}{cpp}({})", join_codes(&vals));
         let ret = map(&method.ret);
+        if method.raw_lists && !method.ret.has_param() && !method.is_async {
+            code = self.checked_from_qt(code, &ret);
+        }
         if method.is_async {
             return Val::new(code, Ty::Task(Box::new(ret)));
         }
@@ -5000,14 +5201,23 @@ impl<'a> Lowerer<'a> {
         if !method.is_extern {
             self.returned_from(name, &ret, recv.trim_end_matches("->").trim_start_matches("this"));
         }
-        let code = if method.raw_return {
+        let code = if method.ret.has_param() {
+            // A generic method returns what `T` is.
+            self.element(code, &ret)
+        } else if method.raw_return {
             code
         } else {
-            // As declared: a generic method returns what `T` is.
             self.checked_result(code, &method.ret)
         };
         let val = Val::new(code, ret);
         self.read(val)
+    }
+
+    /// Converts the arguments of a call whose C++ signature has plain pointers.
+    fn pass_raw(&mut self, vals: &mut [Val], params: &[ParamInfo]) {
+        for (val, param) in vals.iter_mut().zip(params).filter(|(_, p)| !p.ty.has_param()) {
+            val.code = self.plain_for_qt(std::mem::take(&mut val.code), &param.ty);
+        }
     }
 
     /// Reads the plain pointer out of what a function of the module returns.
@@ -5376,9 +5586,10 @@ impl<'a> Lowerer<'a> {
                 if candidates.is_empty() {
                     return self.fail(format!("`{name}` cannot be constructed"), at);
                 }
-                let Some((_, vals)) = self.choose(&candidates, args, name, true, at) else {
+                let Some((index, mut vals)) = self.choose(&candidates, args, name, true, at) else {
                     return Val::error();
                 };
+                self.pass_raw(&mut vals, &candidates[index]);
                 let cpp = self.use_type(name);
                 Val::new(format!("{cpp}({})", join_codes(&vals)), Ty::Struct(name.to_string()))
             }
@@ -5436,6 +5647,9 @@ impl<'a> Lowerer<'a> {
         }
         for (i, p) in params.iter().enumerate() {
             let arg = known[p].clone();
+            if matches!(arg, Ty::Owned(_)) {
+                return self.fail("a type argument cannot own objects", at);
+            }
             if arg == Ty::Unit {
                 return self.fail(format!("`{name}<Unit>` holds nothing"), at);
             }
@@ -5487,9 +5701,12 @@ impl<'a> Lowerer<'a> {
         }
         let candidates: Vec<Vec<ParamInfo>> = inits.iter().map(|i| i.params.clone()).collect();
         let is_extern = self.sym.types[name].is_extern;
-        let Some((index, vals)) = self.choose(&candidates, &for_init, name, is_extern, at) else {
+        let Some((index, mut vals)) = self.choose(&candidates, &for_init, name, is_extern, at) else {
             return Val::error();
         };
+        if is_extern {
+            self.pass_raw(&mut vals, &candidates[index]);
+        }
         let slots = Self::assign_args(&candidates[index], &for_init, name, at).unwrap_or_default();
         let parent = for_init
             .iter()
@@ -5532,7 +5749,8 @@ impl<'a> Lowerer<'a> {
                 match target {
                     Target::Prop { recv, field } => {
                         let setter = field.setter.clone().unwrap_or_default();
-                        self.emit(format!("{recv}{setter}({});", value.code));
+                        let code = self.field_to_qt(value.code, &field);
+                        self.emit(format!("{recv}{setter}({code});"));
                     }
                     Target::Place { code, .. } => self.emit(format!("{code} = {};", value.code)),
                 }

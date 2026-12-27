@@ -742,8 +742,25 @@ impl<'a> Emitter<'a> {
         own.first().map(|m| (**m).clone())
     }
 
+    /// The C++ type of a parameter or result of the method.
+    fn method_type(&mut self, info: &Method, ty: &Ty) -> String {
+        if info.raw_lists {
+            self.lw.cpp_raw(ty)
+        } else {
+            self.lw.cpp(ty)
+        }
+    }
+
+    fn method_return(&mut self, info: &Method, ty: &Ty) -> String {
+        if info.raw_lists {
+            self.lw.cpp_raw(ty)
+        } else {
+            self.lw.cpp_return(ty, info.raw_return)
+        }
+    }
+
     fn signature(&mut self, info: &Method) -> Signature {
-        let ret = self.lw.cpp_return(&info.ret, info.raw_return);
+        let ret = self.method_return(info, &info.ret);
         Signature {
             ret: if info.is_async {
                 format!("QCoro::Task<{ret}>")
@@ -754,7 +771,7 @@ impl<'a> Emitter<'a> {
                 .params
                 .iter()
                 .map(|p| {
-                    let ty = self.lw.cpp(&p.ty);
+                    let ty = self.method_type(info, &p.ty);
                     format!("{ty} {}", cpp_name(&p.name))
                 })
                 .collect(),
@@ -786,7 +803,7 @@ impl<'a> Emitter<'a> {
         };
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
-                let ret = self.lw.cpp_return(&base.ret, info.raw_return);
+                let ret = self.method_return(&info, &base.ret);
                 let suffix = if base.is_const { " const" } else { "" };
                 return format!("{invokable}{ret} {name}({}){suffix} override;", params.join(", "));
             }
@@ -830,7 +847,7 @@ impl<'a> Emitter<'a> {
         self.lw.uses_qml_runtime = true;
         let ret = match qml::view(&info.ret) {
             Some(view) => view_type(view).to_string(),
-            None => self.lw.cpp(&info.ret),
+            None => self.method_type(&info, &info.ret),
         };
         let failed = if info.ret == Ty::Unit { "return;" } else { "return {};" };
         let mut params = Vec::new();
@@ -838,7 +855,7 @@ impl<'a> Emitter<'a> {
         let mut body = Vec::new();
         for (p, converted) in info.params.iter().zip(adapter.converted) {
             let name = cpp_name(&p.name);
-            let ty = self.lw.cpp(&p.ty);
+            let ty = self.method_type(&info, &p.ty);
             if converted {
                 params.push(format!("const QVariant &{name}"));
                 let what = format!("{}.{}: parameter `{}`", t.name.text, m.name.text, p.name);
@@ -868,7 +885,8 @@ impl<'a> Emitter<'a> {
     /// report the value to QML and leave.
     fn convert(&mut self, ty: &Ty, name: &str, what: &str, object: &str, leave: &str) -> Vec<String> {
         self.lw.uses_qml_runtime = true;
-        let cpp = self.lw.cpp(ty);
+        // What QML passes holds plain pointers.
+        let cpp = self.lw.cpp_raw(ty);
         let nulls = qml::has_nullable_objects(ty);
         vec![
             format!("{cpp} cute_in_{name}{{}};"),
@@ -938,7 +956,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .zip(&info.params)
             .map(|(b, own)| {
-                let ty = self.lw.cpp(&b.ty);
+                let ty = self.method_type(info, &b.ty);
                 if b.by_ref {
                     format!("const {ty} &{}", cpp_name(&own.name))
                 } else {
@@ -1003,14 +1021,21 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.gives_ret = releases && qml;
         self.lw.ctx.keeps_ret = !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_));
         self.lw.ctx.checked_ret = !info.raw_return;
+        self.lw.ctx.raw_ret = info.raw_lists;
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
+        self.lw.ctx.raw_ret = false;
         self.lw.ctx.releases_ret = false;
         self.lw.ctx.checked_ret = false;
         self.lw.ctx.keeps_ret = false;
         self.lw.ctx.gives_ret = false;
+        if info.raw_lists {
+            let types: Vec<Ty> = params.iter().map(|p| p.ty.clone()).collect();
+            let converted = self.lw.convert_params(&mut plist, &types);
+            body.splice(0..0, converted);
+        }
         for ((text, param), by_ref) in plist.iter_mut().zip(&params).zip(by_ref) {
             if by_ref {
-                let ty = self.lw.cpp(&param.ty);
+                let ty = self.method_type(&info, &param.ty);
                 *text = text.replacen(&format!("{ty} "), &format!("const {ty} &"), 1);
             }
         }
@@ -1018,7 +1043,7 @@ impl<'a> Emitter<'a> {
             let checks = self.null_checks(t, m, &params, &plist);
             body.splice(0..0, checks);
         }
-        let mut cpp_ret = self.lw.cpp_return(&ret, info.raw_return);
+        let mut cpp_ret = self.method_return(&info, &ret);
         if info.is_async {
             cpp_ret = format!("QCoro::Task<{cpp_ret}>");
         }
@@ -1621,9 +1646,15 @@ impl<'a> Emitter<'a> {
     fn signal_params(&mut self, s: &Signal) -> (Vec<String>, Vec<String>) {
         let mut typed = Vec::new();
         let mut facing = Vec::new();
+        let raw = self.lw.raw_signal(s);
         for p in &s.params {
             let name = cpp_name(&p.name);
-            let ty = format!("{} {name}", self.lw.cpp(&p.ty));
+            let ty = if raw {
+                self.lw.cpp_raw(&p.ty)
+            } else {
+                self.lw.cpp(&p.ty)
+            };
+            let ty = format!("{ty} {name}");
             facing.push(match qml::view(&p.ty) {
                 Some(view) => format!("{} {name}", view_type(view)),
                 None => ty.clone(),

@@ -1,0 +1,15 @@
+// Qt deletes items that a list still refers to.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = QListWidget()
+    let a = QListWidgetItem("a")
+    let b = QListWidgetItem("b")
+    w.addItem(a)
+    w.addItem(b)
+    var kept: [QListWidgetItem] = [w.item(0)!, w.item(1)!]
+    w.clear()
+    print("items {kept.size()} {kept.filter(|i| true).size()}")
+    print(kept[1].text())
+}

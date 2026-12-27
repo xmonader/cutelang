@@ -1,0 +1,47 @@
+// Lists of objects go to QML and come back as plain pointers; Cute code on
+// both sides of a call, a signal or a result has them checked.
+import Qt.Qml
+
+@qml
+object Row: QObject {
+    prop name: String = ""
+}
+
+@qml
+object Backend: QObject {
+    signal picked(rows: [Row])
+
+    child var first: Row? = null
+
+    init(@parent parent: QObject? = null) {
+        first = Row(name: "a", parent: self)
+        Row(name: "b", parent: self)
+    }
+
+    on picked(rows) { print("on: {names(rows)}") }
+
+    @invokable fn rows() -> [Row] {
+        let kids = children()
+        print("kids {kids.size()}")
+        [first!, first!]
+    }
+    @invokable fn names(rows: [Row]) -> String { rows.map(|r| r.name).join(" ") }
+    @invokable fn maybe(rows: [Row?]) -> [Row?] {
+        print("maybe {rows.size()} {rows[1]?.name ?? "-"}")
+        rows
+    }
+    @invokable fn byName() -> [String: Row] { ["a": first!] }
+    @invokable fn count(byName: [String: Row], grid: [[Row]]) -> Int { byName.size() + grid[0].size() }
+    async fn listen() {
+        let got = await self.picked
+        print("await: {names(got)} {got.contains(first!)}")
+    }
+    @invokable fn run() {
+        listen()
+        let all = rows()
+        print("cute: {names(all)} {maybe([all[0], null]).size()} {byName().size()}")
+        picked.connect(|rows| print("connect: {rows.size()}"))
+        picked(all)
+    }
+    @invokable fn say(text: String) { print(text) }
+}
