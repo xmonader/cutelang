@@ -249,8 +249,10 @@ Known holes, where a deleted object can be used without a message:
   the program before the call for `[T]` and is null for `[T?]`; an object that
   Qt itself deletes during the call is not noticed.
 - A local closure that captures a reference and is called after an `await`.
-- A generic class whose methods compare elements, used with a function type,
-  fails in the C++ compiler, not in `cutec`.
+- A generic class whose methods compare elements may be used with a function
+  type: two function values are then equal when they are the same value.
+- A cycle of stored closures that is longer than one statement, or goes through
+  `let me = self`, is not detected and leaks.
 - A closure, `async fn`, slot, invokable method or override of a Qt method that
   returns an object which a `deinit` deletes as it returns.
 - An object that a signal handler deletes while one of its own methods runs.
@@ -273,7 +275,8 @@ coroutine, so that clearing the field that holds it while it waits frees
 nothing the coroutine reads.
 
 A parameter of function type is only called unless it is `@stored`. That keeps
-closures over `var` locals legal where the callee cannot keep them.
+closures over `var` locals legal where the callee cannot keep them. It is
+passed by value: a reference could be into a field that the callee replaces.
 
 An object of a type that is not a QObject can be captured unless Qt hands out
 objects of that type (or of a class derived from it) that it created itself:

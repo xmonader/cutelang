@@ -888,16 +888,10 @@ impl<'a> Emitter<'a> {
 
     /// The C++ type of a parameter or result of the method.
     fn method_type(&mut self, info: &Method, ty: &Ty) -> String {
-        let cpp = if info.raw_lists {
+        if info.raw_lists {
             self.lw.cpp_raw(ty)
         } else {
             self.lw.cpp(ty)
-        };
-        // A parameter that is only called is not copied.
-        if ty.is_local_fn() {
-            format!("const {cpp} &")
-        } else {
-            cpp
         }
     }
 
@@ -1073,7 +1067,14 @@ impl<'a> Emitter<'a> {
                     .all(|(b, own)| same_shape(&b.ty, &own.ty))
         });
         let Some(base) = matching.cloned() else {
-            let list: Vec<String> = bases[0].params.iter().map(|p| p.ty.to_string()).collect();
+            let list: Vec<String> = bases[0]
+                .params
+                .iter()
+                .map(|p| match p.ty {
+                    Ty::Fn(_) => format!("@stored {}", p.ty),
+                    _ => p.ty.to_string(),
+                })
+                .collect();
             self.lw.error(
                 format!(
                     "`{}` must take ({}) to override `{}.{}`",
@@ -1440,7 +1441,7 @@ impl<'a> Emitter<'a> {
                 // The parent goes to the base class, and is a plain pointer.
                 let ty = match &p.ty {
                     t if p.parent && t.non_null().is_some() => self.lw.cpp(t),
-                    t if t.is_local_fn() => format!("const {} &", self.lw.cpp(t)),
+                    t if t.is_local_fn() => self.lw.cpp(t),
                     t => self.lw.cpp_local(t),
                 };
                 format!("{ty} {}{default}", cpp_name(&p.name))

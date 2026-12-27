@@ -1,0 +1,7 @@
+struct Op {
+    run: (fn())?
+}
+
+object Button: QObject {
+    prop op: Op = Op(null)   // error: a `prop` cannot hold a function value
+}

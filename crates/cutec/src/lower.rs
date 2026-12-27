@@ -296,6 +296,8 @@ pub struct Lowerer<'a> {
     replaced: Vec<String>,
     /// The local variable whose object the next stored arguments go to.
     keeper: Option<String>,
+    /// Where closures were written that keep instances alive, and which.
+    kept: Vec<(Span, Vec<String>)>,
     /// Fields that closures of this function may replace.
     closure_effects: Vec<String>,
     /// Spill the arguments too when one of them has effects.
@@ -463,6 +465,7 @@ impl<'a> Lowerer<'a> {
             given_raw: Borrow::default(),
             replaced: Vec::new(),
             keeper: None,
+            kept: Vec::new(),
             closure_effects: Vec::new(),
             hold_args: false,
             elements: None,
@@ -1287,8 +1290,10 @@ impl<'a> Lowerer<'a> {
         vars.iter()
             .map(|v| {
                 let unused = if v.used { "" } else { "[[maybe_unused]] " };
+                // By value: a reference could be into a field that the body
+                // replaces.
                 if v.is_param && v.ty.is_local_fn() {
-                    return format!("{unused}const {} &{}", self.cpp(&v.ty), v.cname);
+                    return format!("{unused}{} {}", self.cpp(&v.ty), v.cname);
                 }
                 let ty = if self.is_weak(&v.ty) && !v.weak {
                     self.cpp(&v.ty)
@@ -1622,6 +1627,13 @@ impl<'a> Lowerer<'a> {
             out.borrow = borrow;
         }
         out
+    }
+
+    fn is_param_value(&self, code: &str) -> bool {
+        self.scopes
+            .iter()
+            .flat_map(|s| &s.vars)
+            .any(|v| v.is_param && v.cname == code)
     }
 
     /// Why a local closure or a parameter cannot go where values are kept.
@@ -3070,7 +3082,9 @@ impl<'a> Lowerer<'a> {
         }
         if !matches!(target.kind, ExprKind::Ident(..)) {
             let keeper = self.keeper_of(target);
-            self.check_cycle(keeper.as_deref(), &val, &expr_text(target), value.span);
+            let mut strong = val.strong.clone();
+            self.kept_by(value, &mut strong);
+            self.check_cycle(keeper.as_deref(), &strong, &expr_text(target), value.span);
         }
         if let Some(field) = self.own_field(target).filter(|_| op == "=") {
             self.field_is_set(&field.name);
@@ -3135,18 +3149,69 @@ impl<'a> Lowerer<'a> {
         false
     }
 
-    /// The local variable whose object `e` is or is part of.
-    fn keeper_of(&mut self, e: &Expr) -> Option<String> {
-        match &e.kind {
-            ExprKind::Ident(name, _) => self.var_mut(name).map(|v| v.cname.clone()),
-            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.keeper_of(obj),
+    /// `x` when `target` is a field of the local `x`, or in a list or map in
+    /// one. A longer path may go through a weak reference, so it says nothing.
+    fn keeper_of(&mut self, target: &Expr) -> Option<String> {
+        match &target.kind {
+            ExprKind::Member { obj, .. } => self.local_of(obj),
+            ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.keeper_of(obj),
             _ => None,
         }
     }
 
+    fn local_of(&mut self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            ExprKind::Ident(name, _) => self.var_mut(name).map(|v| v.cname.clone()),
+            ExprKind::Force(obj) => self.local_of(obj),
+            _ => None,
+        }
+    }
+
+    /// The instances that the closures written in `e` keep alive, when the
+    /// value of `e` holds them.
+    fn kept_by(&self, e: &Expr, out: &mut Vec<String>) {
+        if let Some((_, strong)) = self.kept.iter().find(|(at, _)| *at == e.span) {
+            out.extend(strong.iter().cloned());
+        }
+        match &e.kind {
+            ExprKind::Closure(_, body) => {
+                if let Some((_, strong)) = self.kept.iter().find(|(at, _)| *at == body.span) {
+                    out.extend(strong.iter().cloned());
+                }
+            }
+            ExprKind::Array(items) => items.iter().for_each(|i| self.kept_by(i, out)),
+            ExprKind::Map(entries) => entries.iter().for_each(|(_, v)| self.kept_by(v, out)),
+            ExprKind::If { .. } | ExprKind::Match(..) | ExprKind::Block(_) => {
+                for (at, strong) in &self.kept {
+                    if e.span.start <= at.start && at.end <= e.span.end && e.span.file == at.file {
+                        out.extend(strong.iter().cloned());
+                    }
+                }
+            }
+            // A struct or enum case holds what it is made of.
+            ExprKind::Call(callee, args) => {
+                let name = match &callee.kind {
+                    ExprKind::Ident(name, _) => Some(name.as_str()),
+                    ExprKind::Member { obj, .. } => match &obj.kind {
+                        ExprKind::Ident(name, _) => Some(name.as_str()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let builds = name.is_some_and(|n| {
+                    self.sym.enums.contains_key(n) || self.sym.types.get(n).is_some_and(|t| t.kind == TypeKind::Struct)
+                });
+                if builds {
+                    args.iter().for_each(|a| self.kept_by(&a.value, out));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// An object that holds a closure which keeps it alive is never deleted.
-    fn check_cycle(&mut self, keeper: Option<&str>, val: &Val, place: &str, at: Span) {
-        let Some(keeper) = keeper.filter(|k| val.strong.iter().any(|s| s == k)) else {
+    fn check_cycle(&mut self, keeper: Option<&str>, strong: &[String], place: &str, at: Span) {
+        let Some(keeper) = keeper.filter(|k| strong.iter().any(|s| s == k)) else {
             return;
         };
         let name = self.scopes.iter().flat_map(|s| &s.vars).find(|v| v.cname == keeper);
@@ -4117,6 +4182,11 @@ impl<'a> Lowerer<'a> {
                     t
                 }
             };
+            if matches!(ty, Ty::LocalFn(_)) && s.is_param_value(&val.code) {
+                let message = s.cannot_keep(&val.code, &ty);
+                s.error(message, item.span);
+                return Val::error();
+            }
             if matches!(ty, Ty::Task(_) | Ty::LocalFn(_)) {
                 let hint = if matches!(ty, Ty::LocalFn(_)) {
                     "closures"
@@ -4210,7 +4280,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn try_expr(&mut self, inner: &Expr, span: Span) -> Val {
-        if self.ctx.in_handler {
+        if self.ctx.in_handler && !self.ctx.typed_closure {
             return self.fail("`?` cannot propagate out of a handler", span);
         }
         if self.ctx.in_closure && !self.ctx.typed_closure {
@@ -5080,7 +5150,13 @@ impl<'a> Lowerer<'a> {
         if matches!(name.text.as_str(), "map" | "filter" | "sorted") {
             self.elements = self.source_of(obj, &recv.ty);
         }
-        self.keeper = self.keeper_of(obj);
+        // `x.keep(f)`, or `x.ops.append(f)` for a list, set or map in `x`.
+        self.keeper = match &obj.kind {
+            ExprKind::Member { obj: owner, .. } if matches!(recv.ty, Ty::List(_) | Ty::Set(_) | Ty::Map(..)) => {
+                self.local_of(owner)
+            }
+            _ => self.local_of(obj),
+        };
         let collection = self.collection_call(&recv, name, args, span);
         self.elements = None;
         if let Some(val) = collection {
@@ -5093,7 +5169,7 @@ impl<'a> Lowerer<'a> {
             "contains" | "indexOf" | "lastIndexOf" | "removeAll" | "removeOne" | "count" | "startsWith" | "endsWith"
         );
         if let Ty::List(elem) = &recv.ty {
-            if compares && !args.is_empty() && elem.holds_fn() {
+            if compares && !args.is_empty() && self.sym.carries_fn(elem) {
                 let message = format!("values of `{elem}` cannot be compared");
                 return self.fail(message, name.span);
             }
@@ -5546,7 +5622,13 @@ impl<'a> Lowerer<'a> {
                 let Some((_, _, index, slots)) = best else {
                     let found: Vec<String> = vals.iter().map(|v| v.ty.to_string()).collect();
                     let list = found.join(", ");
-                    self.error(format!("no version of `{what}` accepts ({list})"), span);
+                    match vals.iter().find(|v| v.ty.is_local_fn()) {
+                        Some(v) => {
+                            let message = self.cannot_keep(&v.code, &v.ty);
+                            self.error(message, span);
+                        }
+                        None => self.error(format!("no version of `{what}` accepts ({list})"), span),
+                    }
                     return None;
                 };
                 let vals = self.place_args(&candidates[index], args, vals, slots, what, is_extern, span)?;
@@ -5627,7 +5709,7 @@ impl<'a> Lowerer<'a> {
             for (val, slot) in vals.iter().zip(slots) {
                 if !params[*slot].ty.is_local_fn() {
                     let place = format!("{what}(...)");
-                    self.check_cycle(Some(&keeper), val, &place, span);
+                    self.check_cycle(Some(&keeper), &val.strong, &place, span);
                 }
             }
         }

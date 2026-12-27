@@ -1,0 +1,9 @@
+class Node {
+    var name: String = "a"
+    var all: [fn() -> String] = []
+}
+
+fn main() {
+    let a = Node()
+    a.all = [|| a.name]   // error: `a.all` would keep `a` alive forever
+}

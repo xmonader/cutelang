@@ -416,6 +416,7 @@ impl Symbols {
         sym.find_owning();
         sym.find_qobject_bases();
         sym.find_qt_made();
+        sym.check_moc_types();
         sym.find_replaced(programs);
         Ok(sym)
     }
@@ -830,7 +831,7 @@ impl Symbols {
                 Item::Enum(_) => {}
             }
         }
-        // A name that is not one of a function, method or type calls a value.
+        // A name that is not one of a function, method, type or case calls a value.
         let known: HashSet<&str> = self
             .functions
             .keys()
@@ -840,6 +841,7 @@ impl Symbols {
                     .values()
                     .flat_map(|t| t.methods.keys().chain(t.signals.keys())),
             )
+            .chain(self.enums.values().flat_map(|e| e.cases.iter().map(|c| &c.name)))
             .map(String::as_str)
             .chain([
                 "print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float", "str",
@@ -1003,10 +1005,6 @@ impl Symbols {
         for s in &t.signals {
             self.unique(&mut seen, &s.name, t.is_extern);
             if let Some(params) = self.params(&s.params, &params, t.is_extern) {
-                if !t.is_extern && params.iter().any(|p| p.ty.holds_fn()) {
-                    let message = "a signal cannot carry a function value: Qt cannot pass one on";
-                    self.errors.push(Diagnostic::new(message, s.name.span));
-                }
                 signals.entry(s.name.text.clone()).or_default().push(Rc::new(Signal {
                     name: s.name.text.clone(),
                     owner: owner.clone(),
@@ -1145,11 +1143,6 @@ impl Symbols {
             }
         }
         let is_prop = f.kind == FieldKind::Prop;
-        if is_prop && !t.is_extern && ty.holds_fn() {
-            let message = "a `prop` cannot hold a function value: Qt cannot read one; use `var`";
-            self.errors.push(Diagnostic::new(message, f.name.span));
-            ty = Ty::Error;
-        }
         let getter = attr_value(&f.attrs, "getter", "").unwrap_or_else(|| cpp_name(&name));
         let setter = if !is_prop || attr(&f.attrs, "readonly").is_some() {
             None
@@ -1693,6 +1686,56 @@ impl Symbols {
                 span,
             ))
         }
+    }
+
+    /// Whether a value of the type holds a function value.
+    pub fn carries_fn(&self, ty: &Ty) -> bool {
+        self.carries_fn_in(ty, &mut Vec::new())
+    }
+
+    fn carries_fn_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Ty::Fn(_) | Ty::LocalFn(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => self.carries_fn_in(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.carries_fn_in(a, seen) || self.carries_fn_in(b, seen),
+            Ty::Class(_, args) => args.iter().any(|t| self.carries_fn_in(t, seen)),
+            Ty::Struct(n) | Ty::Enum(n) if !seen.contains(n) => {
+                seen.push(n.clone());
+                let fields = self
+                    .types
+                    .get(n)
+                    .filter(|t| !t.is_extern)
+                    .into_iter()
+                    .flat_map(|t| &t.fields);
+                let cases = self.enums.get(n).into_iter().flat_map(|e| &e.cases);
+                let mut inner = fields
+                    .map(|f| f.ty.clone())
+                    .chain(cases.flat_map(|c| c.fields.iter().map(|f| f.1.clone())));
+                inner.any(|t| self.carries_fn_in(&t, seen))
+            }
+            _ => false,
+        }
+    }
+
+    /// moc and QML cannot carry a function value, also not one in a struct.
+    fn check_moc_types(&mut self) {
+        let mut errors = Vec::new();
+        for t in self.types.values().filter(|t| !t.is_extern) {
+            for f in &t.fields {
+                if f.kind == FieldKind::Prop && self.carries_fn(&f.ty) {
+                    let message = "a `prop` cannot hold a function value: Qt cannot read one; use `var`";
+                    errors.push(Diagnostic::new(message, f.def));
+                }
+            }
+            for s in t.signals.values().flatten() {
+                if s.params.iter().any(|p| self.carries_fn(&p.ty)) {
+                    let message = "a signal cannot carry a function value: Qt cannot pass one on";
+                    errors.push(Diagnostic::new(message, s.def));
+                }
+            }
+        }
+        errors.sort_by_key(|d| (d.span.file, d.span.start));
+        self.errors.extend(errors);
     }
 
     /// Whether `==` works on values of this type.

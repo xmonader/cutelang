@@ -23,6 +23,7 @@ pub(super) struct Expected {
 }
 
 /// What a function or method name used as a value is wanted for.
+#[derive(Clone)]
 pub(super) enum Want<'a> {
     /// A place with a function type.
     Typed(Expected),
@@ -144,12 +145,13 @@ impl Lowerer<'_> {
         self.ctx.is_async = is_async;
         self.ctx.in_init = false;
         self.ctx.loops.clear();
+        // A stored closure inside this one still is in `init`.
+        self.ctx.self_forbidden = match () {
+            _ if outer.in_init => Some("init"),
+            _ if outer.in_deinit => Some("deinit"),
+            _ => outer.self_forbidden,
+        };
         if is_stored {
-            self.ctx.self_forbidden = match () {
-                _ if outer.in_init => Some("init"),
-                _ if outer.in_deinit => Some("deinit"),
-                _ => outer.self_forbidden,
-            };
             self.ctx.in_stored = true;
             self.ctx.in_handler = false;
             self.ctx.in_stops = false;
@@ -275,6 +277,9 @@ impl Lowerer<'_> {
             let Some(expected) = expected else { return Val::error() };
             let code = self.stored_code(&expected.sig, &f.captures, f.uses_this, plist, lines, guarded);
             let mut val = Val::new(code, expected.ty());
+            if !stored.strong.is_empty() {
+                self.kept.push((stored.at, stored.strong.clone()));
+            }
             val.strong = stored.strong;
             return val;
         }
@@ -591,9 +596,16 @@ impl Lowerer<'_> {
                 (m.clone(), params, map(&result_of(m)))
             })
             .collect();
+        let wanted = want.clone();
         let (index, expected) = self.pick_function(&candidates, &name, want, e.span)?;
         let Some(index) = index else { return Some(Val::error()) };
         let (method, params, _) = &candidates[index];
+        if let (true, Want::Elements(_)) = (method.is_async, &wanted) {
+            return Some(self.fail(
+                format!("`{name}` is `async`, so `map`, `filter` and `sorted` cannot call it"),
+                e.span,
+            ));
+        }
         if method.is_test {
             return Some(self.fail(
                 format!("`{name}` is a test helper; it cannot be used as a value"),
@@ -728,7 +740,11 @@ impl Lowerer<'_> {
         // The one that converts least, as for a call.
         let cost = |i: &usize| -> u32 {
             let params = candidates[*i].1.iter();
-            given.iter().zip(params).filter_map(|(g, p)| self.cost(g, p, true)).map(u32::from).sum()
+            given
+                .iter()
+                .zip(params)
+                .filter_map(|(g, p)| self.cost(g, p, true))
+                .sum()
         };
         let least = fits.iter().map(cost).min();
         let best: Vec<usize> = fits.iter().copied().filter(|i| Some(cost(i)) == least).collect();

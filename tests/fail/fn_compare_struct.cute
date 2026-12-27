@@ -1,0 +1,9 @@
+struct Op {
+    run: fn()
+}
+
+fn main() {
+    let a = Op(|| print("a"))
+    let all = [a]
+    print("{all.contains(a)}")   // error: values of `Op` cannot be compared
+}

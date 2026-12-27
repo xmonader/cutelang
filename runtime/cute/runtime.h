@@ -303,6 +303,9 @@ public:
     }
     explicit operator bool() const { return f_ != nullptr; }
     friend bool operator==(const Fn &f, std::nullptr_t) { return f.f_ == nullptr; }
+    /// `cutec` rejects comparing function values. A generic class that compares
+    /// its elements still gets this when it is used with them: the same value.
+    friend bool operator==(const Fn &a, const Fn &b) { return a.f_ == b.f_; }
 
 private:
     std::shared_ptr<std::function<R(A...)>> f_;

@@ -1,0 +1,3 @@
+fn count(f: fn()) -> Int {
+    [f].size()   // error: `f` is only valid during this call; mark the parameter `@stored` to keep it
+}
