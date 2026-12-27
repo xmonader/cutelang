@@ -1,0 +1,31 @@
+1 2
+free a
+free b
+end
+-- edits
+first u w v
+replaced first: new slot w v / 6 children
+took new, 3 left, 6 children
+slot v w
+0 6
+free u
+free v
+free w
+free first
+free new
+free slot
+end
+-- moved away
+free q
+still p
+still r
+1 4
+free p
+free r
+free late
+free late
+-- later
+1 2
+free l
+1 1
+free m

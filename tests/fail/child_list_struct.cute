@@ -1,0 +1,11 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+object Hub: QObject {
+    var kids: [child N] = []
+}
+
+struct Row {
+    var kids: [child N] // error: only an `object` can have `child` fields
+}

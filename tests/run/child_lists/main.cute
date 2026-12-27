@@ -1,0 +1,100 @@
+import Qt.Core
+
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+
+object Hub: QObject {
+    var kids: [child N] = []
+    fn add(name: String) { kids.append(N(name, parent: self)) }
+    fn fill() {
+        kids = [N("u", parent: self), N("v", parent: self)]
+        kids.insert(1, N("w", parent: self))
+        kids.prepend(N("first", parent: self))
+    }
+    fn swapIn() -> String {
+        let old = kids.replace(0, N("new", parent: self))
+        kids[1] = N("slot", parent: self)
+        old.name
+    }
+}
+
+fn plan() {
+    if true {
+        let h = Hub()
+        h.add("a")
+        h.add("b")
+        h.kids.removeAt(0)
+        print("{h.kids.size()} {h.children().size()}")
+    }
+    print("end")
+}
+
+fn edits() {
+    if true {
+        let h = Hub()
+        h.fill()
+        print(names(h.kids))
+        let old = h.swapIn()
+        print("replaced {old}: {names(h.kids)} / {h.children().size()} children")
+        let taken = h.kids.takeAt(0)
+        print("took {taken.name}, {h.kids.size()} left, {h.children().size()} children")
+        h.kids.move(0, 1)
+        h.kids.sort(|a, b| a.name < b.name)
+        print(names(h.kids))
+        h.kids.removeOne(h.kids[0])
+        h.kids.clear()
+        print("{h.kids.size()} {h.children().size()}")
+    }
+    print("end")
+}
+
+// Another parent deletes the element: `for` skips it, and the list stays.
+fn moved_away() {
+    let h = Hub()
+    h.add("p")
+    h.add("q")
+    h.add("r")
+    if true {
+        let other = QObject()
+        h.kids[1].setParent(other)
+    }
+    for k in h.kids {
+        print("still {k.name}")
+        // Removing while the loop runs does not change what it visits.
+        h.kids.clear()
+        h.add("late")
+    }
+    print("{h.kids.size()} {h.children().size()}")
+}
+
+fn later(app: QCoreApplication) {
+    let h = Hub()
+    h.add("l")
+    h.add("m")
+    h.kids.removeLater(0)
+    print("{h.kids.size()} {h.children().size()}")
+    let timer = QTimer()
+    timer.singleShot = true
+    on timer.timeout {
+        QCoreApplication.quit()
+    }
+    timer.start(0)
+    app.exec()
+    print("{h.kids.size()} {h.children().size()}")
+}
+
+fn main(args: [String]) {
+    let app = QCoreApplication(args)
+    plan()
+    print("-- edits")
+    edits()
+    print("-- moved away")
+    moved_away()
+    print("-- later")
+    later(app)
+}

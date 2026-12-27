@@ -1,0 +1,12 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+object Hub: QObject {
+    var kids: [child N] = []
+}
+
+fn main() {
+    let h = Hub()
+    let all = h.kids.takeAll() // error: `takeAll` moves objects to a new owner; the objects of a `child` list belong to their parent
+}
