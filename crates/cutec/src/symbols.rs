@@ -561,6 +561,17 @@ impl Symbols {
             .or_else(|| self.functions.get(name).filter(|f| !f.is_extern).map(|f| f.def))
     }
 
+    /// Whether `name` is private to a module that is used, so that no message
+    /// here may say it.
+    pub fn private_elsewhere(&self, name: &str) -> bool {
+        let mut items = self.ctx.deps.iter().flat_map(|d| &d.programs).flat_map(|p| &p.items);
+        items.any(|i| match i {
+            Item::Fn(f) => f.is_private && f.name.text == name,
+            Item::Type(t) => t.is_private && t.name.text == name,
+            _ => false,
+        })
+    }
+
     /// The module that file `index` is part of.
     pub fn file_module(&self, index: usize) -> Option<&str> {
         if self.ctx.own.contains(&index) {

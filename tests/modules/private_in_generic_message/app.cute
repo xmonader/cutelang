@@ -1,0 +1,5 @@
+import Models
+
+fn main() {
+    Pub<fn()>().add(|| {}) // error: `Models.Pub<fn()>` needs `fn()` to be `Hashable`, because `Models.Pub.add` uses `T` as a key
+}

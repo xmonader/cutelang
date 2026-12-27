@@ -347,7 +347,7 @@ pub fn check(sym: &Symbols, needs: &[Need], uses: &[Use], reported: &[Diagnostic
                         }
                         let mut message = format!("`{}` needs `{name}: {}`", shown_use(sym, u), kind.name());
                         if !u.target.is_function() {
-                            message += &format!(", because `{}` {}", reason.origin.shown(), reason.why);
+                            message += &format!(", because `{}` {}", origin(sym, u, reason), reason.why);
                         }
                         errors.push(Diagnostic::new(message, u.span));
                     }
@@ -376,6 +376,15 @@ fn shown_use(sym: &Symbols, u: &Use) -> String {
     format!("{}<{}>", u.target.decl, args.join(", "))
 }
 
+/// What a message says asks something: the declaration that does, unless it is
+/// private to another module, and then the one that was used.
+fn origin(sym: &Symbols, u: &Use, reason: &Reason) -> String {
+    match sym.private_elsewhere(&reason.origin.decl) {
+        true => u.target.shown(),
+        false => reason.origin.shown(),
+    }
+}
+
 fn failure(sym: &Symbols, u: &Use, slot: usize, kind: Kind, part: &Ty, reason: &Reason) -> String {
     let name = shown_use(sym, u);
     if kind.is_implicit() {
@@ -387,7 +396,7 @@ fn failure(sym: &Symbols, u: &Use, slot: usize, kind: Kind, part: &Ty, reason: &
         }
         return format!(
             "`{name}` cannot be given `{arg}`, because `{}` {}",
-            reason.origin.shown(),
+            origin(sym, u, reason),
             reason.why
         );
     }
@@ -398,7 +407,7 @@ fn failure(sym: &Symbols, u: &Use, slot: usize, kind: Kind, part: &Ty, reason: &
     format!(
         "`{name}` needs `{part}` to be `{}`, because `{}` {}",
         kind.name(),
-        reason.origin.shown(),
+        origin(sym, u, reason),
         reason.why
     )
 }
