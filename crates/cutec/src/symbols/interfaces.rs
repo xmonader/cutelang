@@ -200,7 +200,7 @@ impl Symbols {
         let mut declared: Vec<String> = self
             .types
             .values()
-            .filter(|t| !t.interfaces.is_empty())
+            .filter(|t| !t.interfaces.is_empty() && self.is_own(t.def))
             .map(|t| t.name.clone())
             .collect();
         // Bases first, so that what they get is inherited.
@@ -404,7 +404,11 @@ impl Symbols {
     /// What can only be checked once it is known how each method is compiled.
     pub fn check_conforming_signatures(&mut self) {
         let mut errors = Vec::new();
-        for t in self.types.values().filter(|t| !t.interfaces.is_empty()) {
+        for t in self
+            .types
+            .values()
+            .filter(|t| !t.interfaces.is_empty() && self.is_own(t.def))
+        {
             for interface in &t.interfaces {
                 for required in self.types[interface].methods.values().flatten() {
                     let found = self.methods_of(&t.name, &required.name);

@@ -1,0 +1,49 @@
+// A shared library. What it deletes, the program knows to be gone: the two
+// share one record of the living objects.
+import Qt.Widgets
+
+enum Suit {
+    Hearts
+    Other(name: String)
+}
+
+struct Card {
+    rank: Int = 2
+    suit: Suit = Suit.Hearts
+
+    fn text() -> String {
+        match suit {
+            Suit.Hearts => "{rank} of hearts"
+            Suit.Other(name) => "{rank} of {name}"
+        }
+    }
+}
+
+interface Shown {
+    fn title() -> String
+    fn banner() -> String { "[{title()}]" }
+}
+
+class Pile<T> {
+    var items: [T] = []
+    fn push(x: T) { items.append(x) }
+    fn size() -> Int { items.size() }
+}
+
+object Dealer: QObject, Shown {
+    signal dealt(card: Card)
+    var count: Int = 0
+
+    fn title() -> String { "dealer {count}" }
+    fn deal(card: Card) {
+        count += 1
+        dealt(card)
+    }
+}
+
+async fn soon(card: Card) -> String {
+    await sleep(1)
+    card.text()
+}
+
+fn drop(w: QListWidget) { w.takeItem(0) }

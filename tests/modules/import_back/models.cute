@@ -1,0 +1,4 @@
+import Store // error: Modules cannot import each other in a cycle
+struct Item {
+    name: String
+}

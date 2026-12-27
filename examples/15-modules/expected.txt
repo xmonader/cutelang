@@ -1,0 +1,9 @@
+added pear
+added saw
+1 lines
+took pear 40c
+2 lines
+took saw 900c
+no product `kite`
+full price: 1880
+a price rule: 980

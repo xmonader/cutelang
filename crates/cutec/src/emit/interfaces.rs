@@ -3,11 +3,21 @@
 //! ones it does not declare itself.
 
 use super::*;
+use crate::resolve;
 
 /// The C++ name of the template behind a default method.
 fn default_name(interface: &str, method: &str) -> String {
+    let interface = resolve::local(interface);
     // The length keeps `A_b.c` and `A.b_c` apart.
     format!("cute_{}{interface}_{}", interface.len(), cpp_name(method))
+}
+
+/// The same from the outside of the interface's module.
+fn default_ref(interface: &str, method: &str) -> String {
+    match interface.split_once('.') {
+        Some((module, _)) => format!("::{module}::{}", default_name(interface, method)),
+        None => default_name(interface, method),
+    }
 }
 
 /// A member that a conforming type gets without declaring it.
@@ -40,9 +50,13 @@ impl<'a> Emitter<'a> {
     }
 
     pub(super) fn interface_decl(&mut self, t: &TypeDecl) {
-        let name = cpp_name(&t.name.text);
+        let name = decl_name(&t.name.text);
         let (methods, fields) = self.requirements(&t.name.text);
-        let mut lines = vec![format!("struct {name} {{"), format!("virtual ~{name}() = default;")];
+        let api = self.api();
+        let mut lines = vec![
+            format!("struct {api}{name} {{"),
+            format!("virtual ~{name}() = default;"),
+        ];
         for (member, what) in [
             (
                 "cute_gone",
@@ -129,7 +143,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn interface_bases(&self, info: &TypeInfo) -> Vec<String> {
         info.interfaces
             .iter()
-            .map(|i| format!("public {}", cpp_name(i)))
+            .map(|i| format!("public {}", self.sym.global_name(i)))
             .collect()
     }
 
@@ -220,7 +234,11 @@ impl<'a> Emitter<'a> {
                     // The type got the default method.
                     None if own.owner == *name => {
                         let this = [vec!["this".to_string()], args.clone()].concat();
-                        format!("{}({})", default_name(interface, &required.name), this.join(", "))
+                        self.lw.note_use(interface);
+                        if let Some(module) = self.sym.module_of(interface) {
+                            self.lw.used_templates.insert(module.to_string());
+                        }
+                        format!("{}({})", default_ref(interface, &required.name), this.join(", "))
                     }
                     // A base declares it, which C++ does not count.
                     None => {

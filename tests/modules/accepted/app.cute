@@ -1,0 +1,7 @@
+import Models
+
+fn main() {
+    let i = Item("a")
+    let j = Models.Item("b")
+    print(i.name + j.name)
+}

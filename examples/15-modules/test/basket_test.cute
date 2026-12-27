@@ -1,0 +1,21 @@
+// The second library, with a price rule that only the test has.
+import Catalog
+
+class Flat: PriceRule {
+    var asked: Int = 0
+    fn price(product: Product) -> Int {
+        asked += 1
+        1
+    }
+}
+
+test "totals what is in it" {
+    let c = Inventory()
+    c.add("pear", 40)
+    let b = Basket()
+    assert b.add(c, "pear", 3) == Ok(Product("pear", 40))
+    assert b.add(c, "kite") == Err("no product `kite`")
+    let rule = Flat()
+    assert b.total(rule) == 3
+    assert rule.asked == 1
+}

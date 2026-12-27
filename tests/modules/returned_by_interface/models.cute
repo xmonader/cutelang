@@ -1,0 +1,13 @@
+import Qt.Widgets
+
+interface Source {
+    fn item() -> QLayoutItem?
+    fn step()
+}
+
+fn run(s: Source) {
+    if let n = s.item() {
+        s.step()
+        print("{n.isEmpty()}") // error: `step` may have replaced
+    }
+}

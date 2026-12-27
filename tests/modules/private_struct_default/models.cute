@@ -1,0 +1,5 @@
+private fn normalize() -> String { "x" }
+
+struct Item {
+    name: String = normalize() // error: the default in `Item` uses `normalize`, which is private
+}

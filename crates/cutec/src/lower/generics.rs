@@ -116,6 +116,9 @@ impl Lowerer<'_> {
 
     /// Records a use of a generic declaration with these type arguments.
     pub(super) fn record_use(&mut self, target: Body, args: Vec<Ty>, span: Span) {
+        if let Some(module) = self.sym.module_of(&target.decl) {
+            self.used_templates.insert(module.to_string());
+        }
         self.uses.push(Use {
             owner: self.ctx.owner.clone(),
             target,
@@ -193,8 +196,8 @@ impl Lowerer<'_> {
         self.raw_types = raw;
         self.record_use(Body::function(name), types, at);
         let code = format!(
-            "{FUNCTIONS}::{}<{}>({})",
-            cpp_name(name),
+            "{}<{}>({})",
+            self.function_ref(name),
             spelled.join(", "),
             join_codes(&vals)
         );

@@ -118,7 +118,7 @@ template <class T> Owned<T> application() {
 
 /// Set when a loop inside the one of `run_async` was ended. A quit stops both,
 /// and `run_async` must go on if the body has more to wait for.
-inline bool &inner_loop_ended() {
+CUTE_ONE_PER_PROCESS inline bool &inner_loop_ended() {
     static bool value = false;
     return value;
 }

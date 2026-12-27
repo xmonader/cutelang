@@ -9,6 +9,7 @@ Program {
                 },
                 attrs: [],
                 is_extern: false,
+                is_private: false,
                 type_params: [],
                 base: None,
                 more: [],
@@ -85,6 +86,7 @@ Program {
                 },
                 attrs: [],
                 is_extern: false,
+                is_private: false,
                 type_params: [],
                 base: None,
                 more: [],
@@ -183,6 +185,7 @@ Program {
                 },
                 attrs: [],
                 is_extern: false,
+                is_private: false,
                 type_params: [],
                 base: Some(
                     Name {
@@ -274,6 +277,7 @@ Program {
                 },
                 attrs: [],
                 is_extern: false,
+                is_private: false,
                 type_params: [],
                 base: Some(
                     Name {

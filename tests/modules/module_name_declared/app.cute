@@ -1,0 +1,4 @@
+import Models
+
+struct Models { x: Int } // error: `Models` is the name of a module
+fn main() {}

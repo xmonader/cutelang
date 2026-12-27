@@ -1,0 +1,9 @@
+import Qt.Qml
+import Models
+
+@qml
+object Backend: QObject {
+    @invokable fn origin() -> Point { Point() } // error: shows `Point` to QML, so module `Models` needs `import Qt.Qml`
+}
+
+fn main() {}

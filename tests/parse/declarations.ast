@@ -18,6 +18,7 @@ Program {
                     },
                 ],
                 is_extern: false,
+                is_private: false,
                 type_params: [],
                 base: Some(
                     Name {
@@ -365,6 +366,7 @@ Program {
                 },
                 attrs: [],
                 is_extern: false,
+                is_private: false,
                 type_params: [
                     Name {
                         text: "A",
@@ -424,6 +426,7 @@ Program {
                 },
                 attrs: [],
                 is_extern: false,
+                is_private: false,
                 cases: [
                     EnumCase {
                         name: Name {

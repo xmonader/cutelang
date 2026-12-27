@@ -1,0 +1,4 @@
+import Qt.Qml
+
+@qml
+private object Secret: QObject {} // error: `Secret` cannot be private: QML sees it under its name

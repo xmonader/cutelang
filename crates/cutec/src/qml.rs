@@ -170,6 +170,15 @@ pub fn interface(sym: &Symbols, programs: &[Program]) -> Interface {
         hidden_methods: HashSet::new(),
         out: Interface::default(),
     };
+    // What a module that is used shows to QML it has decided itself.
+    for dep in &sym.ctx.deps {
+        let theirs = &dep.facts.interface;
+        walk.out.objects.extend(theirs.objects.iter().cloned());
+        walk.out.structs.extend(theirs.structs.iter().cloned());
+        walk.out.methods.extend(theirs.methods.clone());
+        walk.out.signals.extend(theirs.signals.clone());
+        walk.out.hidden.extend(theirs.hidden.iter().cloned());
+    }
     for item in programs.iter().flat_map(|p| &p.items) {
         let Item::Type(t) = item else { continue };
         let invokable = t.methods.iter().any(|m| attr(&m.attrs, "invokable").is_some());
@@ -181,6 +190,27 @@ pub fn interface(sym: &Symbols, programs: &[Program]) -> Interface {
     // Everything that was asked for is checked. What derives from it comes
     // along, as far as QML can use it.
     walk.subclasses = true;
+    // A module cannot know which of its types an importer gives to QML, so
+    // all the public ones come along in the same way.
+    if sym.ctx.open() {
+        for item in programs.iter().flat_map(|p| &p.items) {
+            let Item::Type(t) = item else { continue };
+            if t.is_private || !t.type_params.is_empty() {
+                continue;
+            }
+            let name = t.name.text.clone();
+            match t.kind {
+                TypeKind::Object => walk.object(&name),
+                TypeKind::Struct => {
+                    walk.member(|w| {
+                        w.usable(&Ty::Struct(name), Place::Out);
+                    });
+                }
+                TypeKind::Class | TypeKind::Interface => {}
+            }
+            walk.drain();
+        }
+    }
     loop {
         let subclasses = walk.missing_subclasses();
         if subclasses.is_empty() {
@@ -200,7 +230,7 @@ impl Walk<'_> {
     fn object(&mut self, name: &str) {
         self.named.insert(name.to_string());
         for t in self.sym.ancestors(name) {
-            if !t.is_extern && self.out.objects.insert(t.name.clone()) {
+            if !t.is_extern && self.sym.is_own(t.def) && self.out.objects.insert(t.name.clone()) {
                 self.objects.push(t.name.clone());
             }
         }
@@ -225,6 +255,7 @@ impl Walk<'_> {
             .types
             .iter()
             .filter(|(name, t)| !t.is_extern && t.kind == TypeKind::Object && !self.out.objects.contains(*name))
+            .filter(|(_, t)| sym.is_own(t.def))
             .filter(|(name, _)| sym.ancestors(name).iter().any(|a| self.named.contains(&a.name)))
             .map(|(name, _)| name.clone())
             .collect();
@@ -395,9 +426,21 @@ impl Walk<'_> {
                 }
             }
         }
-        for (name, info) in sym.types.iter().filter(|(_, t)| !t.is_extern) {
+        for (name, info) in sym.types.iter().filter(|(_, t)| !t.is_extern && sym.is_own(t.def)) {
             for (method, decls) in &info.methods {
                 let key = (self.first_declaration(name, method), method.clone());
+                // What overrides a method of another module goes by the same
+                // name as there.
+                if sym
+                    .types
+                    .get(&key.0)
+                    .is_some_and(|t| !t.is_extern && !sym.is_own(t.def))
+                {
+                    if self.out.methods.contains_key(&key) {
+                        self.out.methods.insert((name.clone(), method.clone()), None);
+                    }
+                    continue;
+                }
                 let (Some(&invokable), Some(m)) = (reached.get(&key), decls.first()) else {
                     continue;
                 };
@@ -445,8 +488,27 @@ impl Walk<'_> {
     /// that a usable one mentions.
     fn check(&mut self, ty: &Ty, place: Place, what: &str, at: Span) {
         if !self.usable(ty, place) {
+            if let Some((name, module)) = self.unexposed(ty) {
+                let message = format!("{what} shows `{name}` to QML, so module `{module}` needs `import Qt.Qml`");
+                self.error(message, at);
+                return;
+            }
             let hint = instead(ty, place);
             self.error(format!("{what} has the type `{ty}`, which QML cannot use; {hint}"), at);
+        }
+    }
+
+    /// An object or struct in `ty` that its module did not prepare for QML.
+    fn unexposed(&self, ty: &Ty) -> Option<(String, String)> {
+        match ty {
+            Ty::Object(n) | Ty::Weak(n) | Ty::Struct(n) => {
+                let module = self.sym.module_of(n)?;
+                let shown = self.out.objects.contains(n) || self.out.structs.contains(n);
+                (!shown).then(|| (crate::resolve::local(n).to_string(), module.to_string()))
+            }
+            Ty::Optional(t) | Ty::List(t) | Ty::Set(t) | Ty::Owned(t) => self.unexposed(t),
+            Ty::Map(k, v) => self.unexposed(k).or_else(|| self.unexposed(v)),
+            _ => None,
         }
     }
 
@@ -464,6 +526,7 @@ impl Walk<'_> {
                     let creatable = t.inits.iter().any(|i| i.params.iter().all(|p| p.optional));
                     creatable && !VIEWS.contains(&t.cpp_name.as_str())
                 }
+                Some(t) if !self.sym.is_own(t.def) => self.out.structs.contains(n),
                 Some(_) => {
                     if self.out.structs.insert(n.clone()) {
                         self.structs.push(n.clone());
@@ -474,7 +537,7 @@ impl Walk<'_> {
             },
             Ty::Object(n) => {
                 self.object(n);
-                self.sym.is_qobject(n)
+                self.sym.is_qobject(n) && self.unexposed(ty).is_none()
             }
             Ty::Weak(n) => {
                 self.object(n);

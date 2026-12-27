@@ -1,0 +1,9 @@
+import Models
+
+fn main() {
+    let box = Box()
+    if true {
+        let n = box.node!
+        print("{box.peek()} {n.isEmpty()}")
+    }
+}

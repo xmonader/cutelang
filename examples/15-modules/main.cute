@@ -1,0 +1,31 @@
+// The application. It imports both libraries, and has a price rule of its own.
+import Catalog
+import Checkout
+
+class HalfOffTools: PriceRule {
+    fn price(product: Product) -> Int {
+        match product.category {
+            Category.Tool(_) => product.cents / 2
+            Category.Fruit => product.cents
+        }
+    }
+}
+
+fn main() {
+    let catalog = Inventory()
+    on catalog.added(name) { print("added {name}") }
+    catalog.add("  Pear ", 40)
+    catalog.add("Saw", 900, Category.Tool(warranty: 2))
+
+    let basket = Basket()
+    on basket.changed(items) { print("{items} lines") }
+    for name in ["pear", "SAW", "kite"] {
+        match basket.add(catalog, name, 2) {
+            Ok(product) => print("took {product.label()}")
+            Err(why) => print(why)
+        }
+    }
+    print("{FullPrice().title()}: {basket.total(FullPrice())}")
+    let rule = HalfOffTools()
+    print("{rule.title()}: {basket.total(rule)}")
+}
