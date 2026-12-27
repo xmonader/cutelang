@@ -30,6 +30,18 @@ impl<'a> Emitter<'a> {
         let name = cpp_name(&t.name.text);
         let (methods, fields) = self.requirements(&t.name.text);
         let mut lines = vec![format!("struct {name} {{"), format!("virtual ~{name}() = default;")];
+        for (member, what) in [
+            (
+                "cute_gone",
+                "used a borrowed object that was already deleted, through a",
+            ),
+            ("cute_unset", "used a value that holds nothing, of type"),
+        ] {
+            lines.push(format!(
+                "static constexpr const char *{member} = \"{what} `{}`\";",
+                t.name.text
+            ));
+        }
         let mut defaults = Vec::new();
         for f in &fields {
             let ty = self.lw.cpp(&f.ty);

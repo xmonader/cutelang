@@ -1,0 +1,74 @@
+interface Task {
+    fn run(owner: Runner) -> String
+    fn adopt(parent: QObject)
+    fn take(n: Int) -> Int
+    fn name() -> String
+}
+
+object Job: QObject, Task {
+    var label: String = "job"
+    fn run(owner: Runner) -> String {
+        owner.task = Job(label: "next")
+        "{label} still here"
+    }
+    fn adopt(parent: QObject) { setParent(parent) }
+    fn take(n: Int) -> Int { n }
+    fn name() -> String { label }
+    deinit { print("deinit {label}") }
+}
+
+object Runner: QObject {
+    var task: Task
+    init(task: Task) { self.task = task }
+    fn go() {
+        // The last copy of what runs goes away during the call.
+        print(task.run(self))
+        print("after {task.name()}")
+    }
+}
+
+class Holder {
+    owned var job: Job? = null
+    var view: Task? = null
+    fn drop() -> Int {
+        job = null
+        1
+    }
+}
+
+async fn later(t: Task) -> String {
+    await sleep(1)
+    t.name()
+}
+
+async fn main() {
+    let r = Runner(Job(label: "a"))
+    r.go()
+    print("--")
+    let keeper = QObject()
+    if true {
+        let t: Task = Job(label: "b")
+        t.adopt(keeper)
+    }
+    print("--")
+    if true {
+        var x: Task = Job(label: "c")
+        let y = x
+        x = Job(label: "d")
+        print(x.name() + y.name())
+    }
+    print("--")
+    print(await later(Job(label: "e")))
+    print("--")
+    let h = Holder()
+    h.job = Job(label: "f")
+    h.view = h.job
+    s(h)
+}
+
+fn s(h: Holder) {
+    print(h.view?.name() ?? "none")
+    let v = h.view!
+    let taken = v.take(h.drop())
+    print("{taken}")
+}

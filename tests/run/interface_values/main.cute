@@ -1,0 +1,89 @@
+interface Store {
+    fn add(item: String)
+    fn count() -> Int
+    fn summary() -> String { "{count()} items" }
+}
+
+class Memory: Store {
+    var items: [String] = []
+    fn add(item: String) { items.append(item) }
+    fn count() -> Int { items.size() }
+}
+
+object Sql: QObject, Store {
+    var n: Int = 0
+    var me: Store? = null
+    fn add(item: String) { n += 1 }
+    fn count() -> Int { n }
+    fn keepSelf() { me = self }
+    fn asStore() -> Store { self }
+    deinit { print("sql gone {n}") }
+}
+
+struct Pair { a: Store, b: Store? }
+class Box<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn get() -> T { v }
+}
+
+fn fill(s: Store) { s.add("x") }
+fn made() -> Store { Sql() }
+fn maybe(yes: Bool) -> Store? { if yes { Memory() } else { null } }
+fn id<T>(x: T) -> T { x }
+fn viaBound<T: Store>(x: T) -> String { x.summary() }
+fn checked(s: Store) -> Result<Store, String> { Ok(s) }
+fn keeper(s: Store) -> fn() -> Int { || s.count() }
+
+fn main() {
+    let a: Store = Memory()
+    fill(a)
+    print(a.summary())
+    let b = made()
+    fill(b)
+    var list: [Store] = [a, b, Sql()]
+    list.append(Memory())
+    let own = Sql()
+    list.append(own)
+    for s in list { s.add("y") }
+    print(list.map(|s| "{s.count()}").join(","))
+    print("{list.contains(a)} {list.indexOf(b)} {a == b} {a == a} {b == list[1]}")
+    print("{list.contains(own)} {list[4] == own}")
+    let m: [String: Store] = ["a": a, "b": Sql(), "own": own]
+    print(m["a"]!.summary() + " " + m["b"]!.summary())
+    if let s = m["own"] { print(s.summary()) }
+    print("{m["zzz"] == null}")
+    let p = Pair(a, null)
+    let q = Pair(Sql(), own)
+    print("{p.a.count()} {p.b == null} {q.a.count()} {q.b!.count()} {q.b?.count() ?? -1}")
+    print((maybe(false) ?? a).summary())
+    print("{maybe(true)?.count() ?? -1}")
+    let box = Box<Store>(a)
+    print(box.get().summary() + id(b).summary() + viaBound(a) + viaBound(box.v))
+    match checked(a) {
+        Ok(s) => print(s.summary())
+        Err(e) => print(e)
+    }
+    let f = keeper(Sql())
+    let g = a.summary
+    let add = b.add
+    add("z")
+    fill(own)
+    print("{f()} {g()} {b.count()}")
+    let link: fn(Store) = fill
+    link(a)
+    own.keepSelf()
+    print("{own.asStore().count()} {own.me!.count()}")
+    var later: Store? = null
+    if true {
+        let inner = Sql()
+        inner.add("1")
+        print("{later == null}")
+    }
+    var d: owned Sql? = Sql()
+    later = d!
+    print(later!.summary())
+    d = null
+    print("{later == null} {later?.count() ?? -5}")
+    print("end")
+}

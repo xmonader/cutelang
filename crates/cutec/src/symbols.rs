@@ -1945,11 +1945,7 @@ impl Symbols {
                     match t.kind {
                         TypeKind::Struct => Ty::Struct(name.to_string()),
                         TypeKind::Object => Ty::Object(name.to_string()),
-                        TypeKind::Interface => {
-                            return fail(format!(
-                                "a value of type `{name}` is not supported yet; use `<T: {name}>`"
-                            ))
-                        }
+                        TypeKind::Interface => Ty::Interface(name.to_string()),
                         TypeKind::Class => {
                             let args: Result<Vec<Ty>, _> = args.iter().map(|a| self.resolve(a, type_params)).collect();
                             let args = args?;

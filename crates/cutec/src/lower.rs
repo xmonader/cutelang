@@ -803,6 +803,11 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Whether a value of the type can refer to what somebody else owns.
+    fn depends(&self, ty: &Ty) -> bool {
+        ty.borrows() || self.sym.carries_interface(ty)
+    }
+
     /// A container, `Result` or generic class whose objects are all checked.
     fn holds_checked(&self, ty: &Ty) -> bool {
         match ty {
@@ -1200,6 +1205,10 @@ impl<'a> Lowerer<'a> {
             for index in 0..self.scopes[depth].vars.len() {
                 let guarded = self.is_guarded(&self.scopes[depth].vars[index].ty);
                 let container = self.holds_checked(&self.scopes[depth].vars[index].ty);
+                // Every use of an interface value is checked when it happens,
+                // so replacing what it borrowed from is left to that.
+                let ty = &self.scopes[depth].vars[index].ty;
+                let at_run_time = !ty.holds_object() && self.sym.carries_interface(ty);
                 let var = &mut self.scopes[depth].vars[index];
                 // A stored closure checks what it refers to when it runs.
                 if var.ty.signature().is_some() && !var.ty.is_local_fn() {
@@ -1212,7 +1221,7 @@ impl<'a> Lowerer<'a> {
                 };
                 // A name bound by `match` is a part of the value.
                 let is_part = var.part_of.as_deref() == Some(code) && !var.state.moved;
-                if is_part || var.state.borrow.owners.iter().any(hit) {
+                if is_part || !at_run_time && var.state.borrow.owners.iter().any(hit) {
                     var.state.stale = Some(name.to_string());
                 }
                 if var.state.source.as_ref().is_some_and(|s| s.depends_on(code)) {
@@ -1224,8 +1233,10 @@ impl<'a> Lowerer<'a> {
 
     /// Says what the variable declared last depends on.
     fn declared_from(&mut self, borrow: &Borrow) {
+        let last = self.scopes.last().and_then(|s| s.vars.last());
+        let borrows = last.is_some_and(|v| self.depends(&v.ty));
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
-            if var.ty.borrows() && !matches!(var.ty, Ty::Owned(_)) {
+            if borrows && !matches!(var.ty, Ty::Owned(_)) {
                 var.state.borrow = borrow.clone();
             }
         }
@@ -1366,14 +1377,14 @@ impl<'a> Lowerer<'a> {
         }
         if matches!(var.ty, Ty::Owned(_)) && !var.state.kept {
             self.borrow.add(&Borrow::of(&var.cname, format!("`{name}`"), depth + 1));
-        } else if var.ty.borrows() {
+        } else if self.depends(&var.ty) {
             self.borrow.add(&var.state.borrow);
         }
         let mut ty = var.ty.clone();
         let mut weak = var.weak;
         let depends = if matches!(var.ty, Ty::Owned(_)) && !var.state.kept {
             Borrow::of(&var.cname, format!("`{name}`"), depth + 1)
-        } else if var.ty.borrows() {
+        } else if self.depends(&var.ty) {
             var.state.borrow.clone()
         } else {
             Borrow::default()
@@ -1609,7 +1620,9 @@ impl<'a> Lowerer<'a> {
             (Ty::QtEnum(_), Ty::IntN(_)) => Some(3),
             (Ty::Object(a), Ty::Object(b)) => self.sym.upcast_distance(a, b),
             (Ty::Owned(a), Ty::Owned(b)) => self.cost(a, b, false),
-            (Ty::Owned(a), Ty::Object(_) | Ty::Optional(_) | Ty::Weak(_)) => self.cost(a, to, false).map(|c| c + 1),
+            (Ty::Owned(a), Ty::Object(_) | Ty::Optional(_) | Ty::Weak(_) | Ty::Interface(_)) => {
+                self.cost(a, to, false).map(|c| c + 1)
+            }
             (Ty::Object(_), Ty::Weak(b)) => self.cost(from, &Ty::Object(b.clone()), false).map(|c| c + 1),
             (Ty::Optional(a), Ty::Weak(b)) => self.cost(a, &Ty::Object(b.clone()), false).map(|c| c + 1),
             (Ty::Optional(a), Ty::Optional(b)) if a.is_pointer() => self.cost(a, b, false),
@@ -1623,6 +1636,8 @@ impl<'a> Lowerer<'a> {
             (Ty::Null, Ty::WeakClass(_)) => Some(1),
             (t, Ty::WeakClass(class)) if *t == **class => Some(1),
             (Ty::Optional(t), Ty::WeakClass(class)) if t == class => Some(1),
+            (Ty::Object(a) | Ty::Class(a, _), Ty::Interface(i)) => plain(self.sym.conforms(a, i), 1),
+            (Ty::Weak(a), Ty::Optional(b)) => self.cost(&Ty::Object(a.clone()), b, false).map(|c| c + 1),
             // A function value may be passed on to where it is only called.
             (Ty::Fn(a) | Ty::LocalFn(a), Ty::LocalFn(b)) => (a == b).then_some(0),
             _ => None,
@@ -1641,6 +1656,15 @@ impl<'a> Lowerer<'a> {
             let found = val.ty.clone();
             if found.is_local_fn() && to.signature() == found.signature() {
                 return self.fail(self.cannot_keep(&val.code, &found), span);
+            }
+            let want = to.non_null().unwrap_or_else(|| to.clone());
+            let have = found.non_null().unwrap_or_else(|| found.clone());
+            if let (Ty::Interface(interface), Ty::Struct(name)) = (&want, &have) {
+                if self.sym.conforms(name, interface) {
+                    let message =
+                        format!("a `struct` cannot be used as a `{interface}`; use `<T: {interface}>` or a `class`");
+                    return self.fail(message, span);
+                }
             }
             return self.fail(format!("expected `{to}`, found `{found}`"), span);
         }
@@ -1674,6 +1698,11 @@ impl<'a> Lowerer<'a> {
             (Ty::QtEnum(_), _) if to.is_int() => Val::new(format!("static_cast<{cpp_to}>({})", val.code), to.clone()),
             (Ty::Owned(_), Ty::Owned(_)) if val.lvalue => self.move_out(val, to.clone(), span),
             (Ty::Owned(_), Ty::Owned(_)) => Val { ty: to.clone(), ..val },
+            // Shared, taken over or borrowed: the constructors of `cute::Any`
+            // tell them apart by the type of the C++ value.
+            (from, t) if is_interface(t) && !is_interface(from) => {
+                Val::new(format!("{cpp_to}({})", val.code), to.clone())
+            }
             (Ty::Owned(_), _) => Val::new(format!("{}.get()", val.op()), to.clone()),
             (Ty::Optional(_), Ty::Optional(_)) => Val { ty: to.clone(), ..val },
             (from, Ty::Optional(inner)) if !inner.is_pointer() => {
@@ -1930,7 +1959,7 @@ impl<'a> Lowerer<'a> {
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
             var.captures_nothing = val.captures_nothing;
         }
-        if !matches!(ty, Ty::Owned(_)) && ty.borrows() {
+        if !matches!(ty, Ty::Owned(_)) && self.depends(&ty) {
             // A closure or call may use temporaries; its result is checked.
             let limit = if ty.signature().is_some() {
                 TEMPORARY
@@ -2177,7 +2206,8 @@ impl<'a> Lowerer<'a> {
                         e.span,
                     );
                 }
-                if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
+                let borrows = self.depends(&ty);
+                if borrows && !matches!(ty, Ty::Owned(_)) {
                     let checked = self.ctx.checked_ret
                         && !self.ctx.in_closure
                         && (self.is_guarded(&ty) || self.holds_checked(&ty));
@@ -2263,7 +2293,8 @@ impl<'a> Lowerer<'a> {
             self.error("a closure cannot be the value of a block", span);
         }
         let checks_itself = ty.signature().is_some() && !ty.is_local_fn();
-        if ty.borrows() && !matches!(ty, Ty::Owned(_)) && !checks_itself {
+        let borrows = self.depends(ty);
+        if borrows && !matches!(ty, Ty::Owned(_)) && !checks_itself {
             let checked = self.is_guarded(ty) || self.holds_checked(ty);
             let borrow = self.settled(borrow, self.slots[i].depth, checked);
             self.check_outlives(&borrow, self.slots[i].depth, "the value", span);
@@ -3194,7 +3225,8 @@ impl<'a> Lowerer<'a> {
             }
         }
         let checks_itself = ty.signature().is_some() && !ty.is_local_fn();
-        if ty.borrows() && !matches!(ty, Ty::Owned(_)) && !checks_itself {
+        let borrows = self.depends(&ty);
+        if borrows && !matches!(ty, Ty::Owned(_)) && !checks_itself {
             if let (true, ExprKind::Ident(name, _)) = (ty.holds_generic(), &target.kind) {
                 self.share_group(name, value);
             }
@@ -3499,9 +3531,17 @@ impl<'a> Lowerer<'a> {
         if val.ty.has_param() {
             self.require_keys(&val.ty.clone(), e.span);
         }
-        if matches!(val.ty, Ty::Owned(_)) && !val.lvalue {
+        // A new object goes into an interface value here and now: the value
+        // takes it over, so nothing refers to a temporary.
+        let taken = expected.filter(|t| {
+            is_interface(t) && matches!(val.ty, Ty::Owned(_)) && !val.lvalue && self.cost(&val.ty, t, true).is_some()
+        });
+        if let Some(t) = taken {
+            val.borrow = Borrow::default();
+            val = self.coerce(val, t, e.span);
+        } else if matches!(val.ty, Ty::Owned(_)) && !val.lvalue {
             val.borrow = Borrow::temporary();
-        } else if val.ty.borrows() {
+        } else if self.depends(&val.ty) {
             val.borrow = depends;
         }
         // What a call returns holds its own; only a closure written here or a
@@ -5310,8 +5350,10 @@ impl<'a> Lowerer<'a> {
                 .own_field(obj)
                 .is_some_and(|f| f.in_tree || f.kind == FieldKind::Let);
         let is_owner = matches!(recv.ty, Ty::Owned(_)) && recv.field.is_none();
-        let is_borrowed = recv.ty.object().is_some() && !is_owner;
-        if acts && !args.is_empty() && !fixed {
+        // An interface value may have borrowed its object, whatever holds it.
+        let is_any = matches!(recv.ty, Ty::Interface(_));
+        let is_borrowed = recv.ty.object().is_some() && !is_owner || is_any;
+        if acts && !args.is_empty() && (!fixed || is_any) {
             self.spill(&mut recv);
             // The receiver is checked after its arguments had their effect.
             self.hold_args = is_borrowed;
@@ -5490,7 +5532,7 @@ impl<'a> Lowerer<'a> {
     fn keep_arguments(&mut self, obj: &Expr, args: &[Arg], is_const: bool, grows: bool, ty: &Ty, span: Span) {
         let given = std::mem::take(&mut self.given);
         let container = matches!(ty, Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Class(..));
-        if container && !is_const && ty.holds_object() {
+        if container && !is_const && (ty.holds_object() || self.sym.carries_interface(ty)) {
             self.stored_in(obj, &given, span);
         }
         if grows && !matches!(ty, Ty::Class(..)) {
@@ -6041,9 +6083,10 @@ impl<'a> Lowerer<'a> {
         // A generic object among the arguments may keep the others.
         for arg in args {
             if let ExprKind::Ident(name, _) = &arg.value.kind {
-                let keeps = self
-                    .var_mut(name)
-                    .is_some_and(|v| matches!(v.ty, Ty::Class(..)) && v.ty.holds_object());
+                let ty = self.var_mut(name).map(|v| v.ty.clone());
+                let keeps = ty.is_some_and(|t| {
+                    matches!(t, Ty::Class(..)) && (t.holds_object() || self.sym.carries_interface(&t))
+                });
                 if keeps {
                     self.stored_in(&arg.value, &given, arg.value.span);
                 }
@@ -6487,4 +6530,9 @@ pub fn expr_text(e: &Expr) -> String {
         ExprKind::Force(inner) => format!("{}!", expr_text(inner)),
         _ => "this value".into(),
     }
+}
+
+/// An interface type, nullable or not.
+fn is_interface(ty: &Ty) -> bool {
+    matches!(ty.non_null().as_ref().unwrap_or(ty), Ty::Interface(_))
 }

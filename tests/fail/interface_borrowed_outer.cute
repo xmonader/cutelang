@@ -1,0 +1,11 @@
+interface Store { fn count() -> Int }
+object SqlStore: QObject, Store { fn count() -> Int { 1 } }
+
+fn main() {
+    var s: Store? = null
+    if true {
+        let db = SqlStore()
+        s = db // error: `s` would refer to `db`, which is deleted at the end of its scope
+    }
+    print("{s == null}")
+}

@@ -1,0 +1,25 @@
+interface Users {
+    fn find(id: Int) -> String?
+}
+
+class Greeter {
+    var users: Users
+    init(users: Users) { self.users = users }
+    fn greet(id: Int) -> String {
+        if let name = users.find(id) { "hello {name}" } else { "who?" }
+    }
+}
+
+class FakeUsers: Users {
+    var asked: [Int] = []
+    fn find(id: Int) -> String? {
+        asked.append(id)
+        if id == 1 { "ada" } else { null }
+    }
+}
+
+fn main() {
+    let fake = FakeUsers()
+    let g = Greeter(fake)
+    print("{g.greet(1)}, {g.greet(2)}, asked {fake.asked.size()}")
+}

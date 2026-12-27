@@ -1,0 +1,46 @@
+interface Named { fn name() -> String }
+
+object Job: QObject, Named {
+    var label: String = "job"
+    fn name() -> String { label }
+    deinit { print("deinit {label}") }
+}
+
+class Plain: Named {
+    fn name() -> String { "plain" }
+}
+
+class Holder {
+    owned var job: Job? = null
+    fn drop() { job = null }
+}
+
+async fn later(t: Named) -> String {
+    await sleep(1)
+    t.name()
+}
+
+async fn drop_while_waiting(h: Holder, t: Named) {
+    print(t.name())
+    let gone = dropSoon(h)
+    await sleep(20)
+    print(t.name())
+}
+
+async fn dropSoon(h: Holder) {
+    await sleep(1)
+    h.drop()
+}
+
+async fn run() {
+    print(await later(Job(label: "new")))
+    print("-- new done")
+    print(await later(Plain()))
+}
+
+async fn main() {
+    await run()
+    let h = Holder()
+    h.job = Job(label: "held")
+    await drop_while_waiting(h, h.job!)
+}

@@ -62,6 +62,33 @@ impl Symbols {
             .any(|t| t.interfaces.iter().any(|i| i == interface))
     }
 
+    /// Whether a value of the type holds a value of an interface type, which
+    /// may refer to an object that somebody else owns.
+    pub fn carries_interface(&self, ty: &Ty) -> bool {
+        self.carries_interface_in(ty, &mut Vec::new())
+    }
+
+    fn carries_interface_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Ty::Interface(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => self.carries_interface_in(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => {
+                self.carries_interface_in(a, seen) || self.carries_interface_in(b, seen)
+            }
+            Ty::Class(_, args) if args.iter().any(|t| self.carries_interface_in(t, seen)) => true,
+            Ty::Struct(n) | Ty::Class(n, _) | Ty::Enum(n) if !seen.contains(n) => {
+                seen.push(n.clone());
+                let info = self.types.get(n).filter(|t| !t.is_extern);
+                let fields = info.into_iter().flat_map(|t| t.fields.iter().map(|f| f.ty.clone()));
+                let cases = self.enums.get(n).into_iter().flat_map(|e| &e.cases);
+                let payload = cases.flat_map(|c| c.fields.iter().map(|f| f.1.clone()));
+                let mut inner = fields.chain(payload);
+                inner.any(|t| self.carries_interface_in(&t, seen))
+            }
+            _ => false,
+        }
+    }
+
     /// Tells the Qt base of an object from the interfaces after it. A `class`
     /// or `struct` has no base, so every name after `:` is an interface.
     pub(super) fn split_bases(&mut self, programs: &[Program]) {

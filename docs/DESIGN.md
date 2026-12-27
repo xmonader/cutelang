@@ -185,7 +185,8 @@ Rules the checker enforces:
    held as a base class that is not a QObject, and local closures), calling a
    function of the module that may replace an `owned` field ends them. Only an `owned var` field with a nullable type can be moved out of; it is
    null afterwards.
-6. Borrowed references cannot be stored in fields. A connection closure may
+6. Borrowed references cannot be stored in fields, except inside an interface
+   value, whose every use is checked (see "Interfaces"). A connection closure may
    capture objects only if they are `self`, the sender, the connection context
    (`on obj.sig in ctx`), or `weak`: Qt drops the connection when the sender or
    context dies, so those captures cannot dangle. A stored closure (see
@@ -421,6 +422,19 @@ that QML calls has another C++ name, so it gets such a member too.
 
 `<T: Store>` uses no virtual call: the body reaches the object through
 `cute::via`, which works for a struct value and for every kind of reference.
+
+A value of an interface type is a `cute::Any<I>`: the pointer to the object,
+a `shared_ptr` that holds a class instance or the `cute::Owned` of an object
+that was taken over, and a `cute::Watch` that notices a deleted object. Its
+constructors tell the three cases apart by the C++ type of what is put in, and
+an `Owned` temporary is moved in while an `Owned` variable is borrowed.
+`operator->` checks the object and returns a proxy that holds a copy of the
+`shared_ptr` until the end of the call, so a call costs that copy and the
+check. Arguments with effects are stored before the check. Because every call
+checks, the borrow checker does not end such a borrow when its owner is
+replaced; it still rejects a value that certainly outlives its owner. A test
+file prints a failing comparison with the object's class and name, or the
+interface.
 
 Interface structs come first in their header, before the headers it includes.
 Two files may then refer to each other: what an interface mentions only has to

@@ -731,6 +731,73 @@ template <class A> bool operator==(const Weak<A> &a, std::nullptr_t) { return a.
 
 /// Stops if `value` is a reference to a deleted object: `for` over borrowed
 /// objects, also in a generic class, whose elements may be anything.
+/// A value of an interface type. What holding one means depends on what was
+/// put in: an instance of a class is shared, a new object is taken over and
+/// deleted with the last copy unless it got a parent meanwhile, and a named
+/// object is borrowed. Every call checks that the object is still there.
+/// `I` says what to report when it is not (`cute_gone`, `cute_unset`).
+template <class I> class Any {
+public:
+    Any() = default;
+    Any(std::nullptr_t) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(std::shared_ptr<T> instance) : object_(instance.get()), keep_(std::move(instance)) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(T *object) : object_(object), watch_(object) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Checked<T> &object) : Any(static_cast<T *>(object)) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Weak<T> &object) : Any(object.data()) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Child<T> &object) : Any(object.data()) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Owned<T> &object) : Any(object.get()) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(Owned<T> &&object) : Any(object.get()) {
+        if (object_ != nullptr) keep_ = std::make_shared<Owned<T>>(std::move(object));
+    }
+
+    /// What a call goes through: it keeps the instance or the object alive for
+    /// as long as the call runs, also when the last other copy goes away.
+    struct Call {
+        I *object;
+        std::shared_ptr<void> keep;
+        I *operator->() const { return object; }
+    };
+    Call operator->() const {
+        if (object_ == nullptr) fail(I::cute_unset);
+        if (watch_.gone()) fail(I::cute_gone);
+        return Call{object_, keep_};
+    }
+
+    /// Null when nothing was put in, or the object is gone.
+    I *data() const { return watch_.gone() ? nullptr : object_; }
+    explicit operator bool() const { return data() != nullptr; }
+
+    /// Identity. It never stops, and a deleted object equals no live one.
+    friend bool operator==(const Any &a, const Any &b) {
+        return a.object_ == b.object_ && a.watch_.same(b.watch_);
+    }
+    friend bool operator==(const Any &a, std::nullptr_t) { return a.data() == nullptr; }
+
+private:
+    I *object_ = nullptr;
+    std::shared_ptr<void> keep_;
+    Watch watch_;
+};
+
+template <class I> Any<I> unwrap(Any<I> v, const char *what) {
+    if (!v) fail(what);
+    return v;
+}
+
 template <class T> void check(const T &) {}
 template <class T> void check(const Checked<T> &value) { static_cast<void>(static_cast<T *>(value)); }
 
@@ -902,6 +969,9 @@ template <class T> struct Nullable<std::optional<T>> {
 template <class S> struct Nullable<Fn<S>> {
     using type = Fn<S>;
 };
+template <class I> struct Nullable<Any<I>> {
+    using type = Any<I>;
+};
 template <class T> using nullable = typename Nullable<T>::type;
 
 /// The value inside a non-null `T?`, for code generic in `T`.
@@ -910,6 +980,7 @@ template <class T> const std::shared_ptr<T> &held(const std::shared_ptr<T> &v) {
 template <class T> const T &held(const std::optional<T> &v) { return *v; }
 template <class T> Checked<T> held(const Weak<T> &v) { return Checked<T>(v); }
 template <class S> const Fn<S> &held(const Fn<S> &v) { return v; }
+template <class I> const Any<I> &held(const Any<I> &v) { return v; }
 
 template <class K, class V> nullable<V> lookup(const QHash<K, V> &map, const std::type_identity_t<K> &key) {
     const auto it = map.constFind(key);

@@ -381,6 +381,37 @@ not supported yet.
 structs included, and the calls are resolved when compiled. `T: Store +
 Printable` asks for both.
 
+**As a type**, `Store` and `Store?` are values that can be kept in locals,
+fields, lists and maps, passed and returned; `[Store]` is a list of them, also
+as a field. A `class` instance and an `object` can be put in, a `struct` cannot.
+What holding one means depends on what was put in:
+
+| Put in | The value | Lifetime |
+|--------|-----------|----------|
+| a `class` instance | shares it | the instance lives as long as the value |
+| a new object with no owner, `Service(SqlStore())` | takes it over | deleted with the last copy, unless it got a parent meanwhile |
+| a named object (a variable, field, borrowed reference, `self`) | borrows it | its owner deletes it as before; then a call stops with a message and a `Store?` reads `null` |
+
+```
+let db = SqlStore()
+let s = Service(db)          // borrows: `db` keeps ownership
+let t = Service(SqlStore())  // takes over: deleted with `t`'s last copy
+```
+
+A value that borrowed from a named object may be kept in a field, because every
+call through it checks the object. Replacing or clearing the owner is therefore
+no compile error. Where a failure is certain the compiler still reports it:
+returning, or keeping in an outer scope, a value that refers to an object which
+dies with the current scope. A call through the value keeps what it works on
+alive until it returns, also when the last copy goes away meanwhile. A stored
+closure and a connected one may capture an interface value; they get a copy.
+
+`==` compares identity, also between an interface value and an object or
+instance. Interface values have no hash and no order, there is no downcast, and
+`weak Store?` cannot be written. Class instances can form a cycle through
+interface fields, as through class fields, and such a cycle leaks; so does an
+object that a value takes over and that holds that value again.
+
 ## Statements and expressions
 
 - A `let` and a parameter cannot be reassigned, and a value they hold (struct,
