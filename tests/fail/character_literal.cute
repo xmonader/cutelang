@@ -1,0 +1,4 @@
+fn main() {
+    let c = 'a'   // error: Cute has no character literals
+    print("{c}")
+}

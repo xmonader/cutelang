@@ -1,0 +1,3 @@
+fn main() {
+    print("{")   // error: `{` in a string starts an interpolation; write `\{` (and `\}`) for a brace
+}

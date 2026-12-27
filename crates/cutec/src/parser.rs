@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, PResult};
-use crate::lexer::{Lexer, Tok, Token};
+use crate::lexer::{self, Lexer, Tok, Token};
 
 /// Words that cannot name anything. `init`, `on`, `tree`, `prop` and the other
 /// member introducers stay usable as names because Qt has `on`-like members.
@@ -549,6 +549,12 @@ impl<'a> Parser<'a> {
         let mut cases = Vec::new();
         self.skip_separators();
         while !self.at("}") {
+            if self.at_word("fn") && matches!(self.peek(1), Tok::Ident(_)) {
+                return Err(Diagnostic::new(
+                    "an `enum` has no methods: write a function that takes it, `fn name(value: E)`",
+                    self.span(),
+                ));
+            }
             let name = self.member_name()?;
             let fields = if self.eat("(") {
                 let mut index = 0;
@@ -820,6 +826,17 @@ impl<'a> Parser<'a> {
         } else {
             self.name("a field name")?
         };
+        if self.at("=") {
+            let ty = match self.peek(1) {
+                Tok::Int(_) => "Int",
+                Tok::Float(_) => "Float",
+                Tok::Str(_) => "String",
+                Tok::Ident(w) if w == "true" || w == "false" => "Bool",
+                _ => "Type",
+            };
+            let message = format!("a field is declared with its type: `{}: {ty} = ..`", name.text);
+            return Err(Diagnostic::new(message, self.span()));
+        }
         self.expect(":")?;
         let mut ty = self.type_ref()?;
         if ref_kind != RefKind::Plain {
@@ -1574,9 +1591,15 @@ impl<'a> Parser<'a> {
             }
         }
         let Some(close) = close else {
-            return Err(Diagnostic::new("unterminated `{` in string", whole));
+            return Err(Diagnostic::new(lexer::OPEN_BRACE, whole));
         };
-        let tokens = Lexer::range(self.src, self.file, open + 1, close).tokenize()?;
+        // `"{\"x\"}"` is meant as text, and does not lex as an expression.
+        let tokens = Lexer::range(self.src, self.file, open + 1, close)
+            .tokenize()
+            .map_err(|d| match d.message.ends_with("`\\`") {
+                true => Diagnostic::new(lexer::OPEN_BRACE, d.span),
+                false => d,
+            })?;
         let mut sub = Parser {
             src: self.src,
             file: self.file,
@@ -1586,10 +1609,15 @@ impl<'a> Parser<'a> {
             depth: self.depth + 1,
             in_interface: false,
         };
-        let expr = sub.expr()?;
-        if !matches!(sub.tok(), Tok::Eof) {
-            return sub.fail("`}`");
-        }
+        // `"{}"` and `"{x: 1}"` are meant as text too.
+        let expr = sub.expr().and_then(|expr| match sub.tok() {
+            Tok::Eof => Ok(expr),
+            _ => sub.fail("`}`"),
+        });
+        let expr = expr.map_err(|d| {
+            let message = format!("{}; `{{` starts an interpolation, write `\\{{` for a brace", d.message);
+            Diagnostic::new(message, d.span)
+        })?;
         Ok((expr, close + 1))
     }
 }

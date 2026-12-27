@@ -41,6 +41,9 @@ const PUNCTS: &[&str] = &[
 ];
 
 /// Tokens after which a newline does not end the statement.
+/// A `{` in a string that no `}` closes, or whose text does not lex.
+pub const OPEN_BRACE: &str = "`{` in a string starts an interpolation; write `\\{` (and `\\}`) for a brace";
+
 const CONTINUES: &[&str] = &[
     "+", "-", "*", "/", "%", "=", "+=", "-=", "*=", "/=", "==", "!=", "<", "<=", ">=", "&&", "||", "??", "|", "&",
     "..", "..=", "=>", "->", ",", "(", "[", "{", ":", ".", "?.",
@@ -157,7 +160,12 @@ impl<'a> Lexer<'a> {
                 Tok::Punct(p)
             } else {
                 self.pos += c.len_utf8();
-                return Err(Diagnostic::new(format!("unexpected character `{c}`"), self.span(start)));
+                let message = match c {
+                    '\'' => "Cute has no character literals: write a string, `\"a\"`, or `QChar(97, 0)` for a `QChar`"
+                        .into(),
+                    _ => format!("unexpected character `{c}`"),
+                };
+                return Err(Diagnostic::new(message, self.span(start)));
             };
             out.push(Token {
                 tok,
@@ -279,7 +287,12 @@ impl<'a> Lexer<'a> {
         let mut depth = 0usize;
         loop {
             let Some(c) = self.peek().filter(|c| *c != '\n') else {
-                return Err(Diagnostic::new("unterminated string literal", self.span(start)));
+                let message = if depth > 0 {
+                    OPEN_BRACE
+                } else {
+                    "unterminated string literal"
+                };
+                return Err(Diagnostic::new(message, self.span(start)));
             };
             match c {
                 '"' if depth == 0 => {
@@ -289,7 +302,9 @@ impl<'a> Lexer<'a> {
                 }
                 '"' => {
                     let inner = self.pos;
-                    self.string(inner)?;
+                    if self.string(inner).is_err() {
+                        return Err(Diagnostic::new(OPEN_BRACE, self.span(start)));
+                    }
                     continue;
                 }
                 '\\' => {
