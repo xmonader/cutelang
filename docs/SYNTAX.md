@@ -32,6 +32,10 @@ module and see each other's declarations in any order, without `import`.
 modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
 `Qt.Quick`; each brings the modules it builds on.
 
+Two files may name each other's types. They may not each store a value
+(a `struct` or `enum`) of the other: in a field, a list in a field, an enum
+payload, a default value, or a signature of a signal, slot or invokable.
+
 ## Types
 
 | Cute | C++ |

@@ -1,0 +1,23 @@
+// Two files that name each other's types: `b.cute` stores those of this one,
+// which only passes values of the types of `b.cute`.
+struct X {
+    n: Int
+    shout: (fn(Y) -> String)?
+    fn grow(y: Y) -> Y { Y(self, y.mode, y.shape) }
+}
+class Keeper {
+    var seen: Int = 0
+    fn take(all: [Y], one: Y?) -> Result<Y, Mode> {
+        seen += all.size()
+        match one {
+            null => Err(Mode.Fast)
+            _ => Ok(all[0])
+        }
+    }
+}
+object Watcher: QObject {
+    fn look(y: Y, m: Mode) -> Shape { y.shape }
+}
+fn describe(y: Y) -> String { "n={y.x.n}" }
+fn make(n: Int) -> Y { Y(X(n, null), Mode.Slow, Shape.Square(X(n, null))) }
+async fn later(m: Mode) -> Y { make(2) }
