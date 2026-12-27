@@ -14,3 +14,8 @@ end
 2 x y
 free y
 free x
+--
+i j k
+free k
+free j
+free i

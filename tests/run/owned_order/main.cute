@@ -28,8 +28,26 @@ fn arguments() {
     two(a.size(), a)
 }
 
+// The argument of `append` may be a list that an `if` chooses, also one with
+// an `append` of its own inside.
+fn chosen() {
+    var a: [owned N] = []
+    var b: [owned N] = [N("i")]
+    var c: [owned N] = [N("j")]
+    a.append(if a.size() == 0 { b.takeAll() } else { c.takeAll() })
+    a.append(if a.size() == 0 {
+        b.takeAll()
+        } else {
+            c.append(N("k"))
+            c.takeAll()
+    })
+    print(names(a))
+}
+
 fn main() {
     temporaries()
     print("--")
     arguments()
+    print("--")
+    chosen()
 }

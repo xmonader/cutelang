@@ -9,6 +9,19 @@
 use super::*;
 use crate::borrow::Owner;
 
+/// Holds a call of `append`, as in `if c { xs.append(a) .. }`.
+fn appends_inside(e: &Expr) -> bool {
+    let mut found = false;
+    walk_expr(e, &mut |node| {
+        if let Node::Expr(e) = node {
+            if let ExprKind::Call(callee, _) = &e.kind {
+                found |= matches!(&callee.kind, ExprKind::Member { name, .. } if name.text == "append");
+            }
+        }
+    });
+    found
+}
+
 /// A literal of new objects whose type nobody wrote.
 pub(super) const UNTYPED_LIST: &str =
     "a list cannot own objects here; write its type, as in `[owned T]`, or give them a parent";
@@ -458,15 +471,30 @@ impl Lowerer<'_> {
     }
 
     fn is_owned_list(&mut self, e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::Array(_) => true,
-            // Looking at the type lowers the expression. For an `if` or a
-            // `match` with further appends inside, that would double the work
-            // at every level, so those are taken to give one object.
-            ExprKind::Ident(..) | ExprKind::Member { .. } | ExprKind::Call(..) => {
-                matches!(self.probe(e), t @ Ty::List(_) if t.owns_elements())
+        if matches!(e.kind, ExprKind::Array(_)) {
+            return true;
+        }
+        // Looking at the type lowers the expression. With further appends
+        // inside, doing that for a whole `if` or `match` doubles the work at
+        // every level, so then only what its branches end in is looked at.
+        let tail = |block: &Block| match block.stmts.last().map(|s| &s.kind) {
+            Some(StmtKind::Expr(e)) => Some(e.clone()),
+            _ => None,
+        };
+        let tails: Vec<Expr> = match &e.kind {
+            _ if !appends_inside(e) => Vec::new(),
+            ExprKind::If { then, otherwise, .. } => {
+                let otherwise = otherwise.as_deref().cloned();
+                tail(then).into_iter().chain(otherwise).collect()
             }
-            _ => false,
+            ExprKind::Match(_, arms) => arms.iter().map(|arm| arm.body.clone()).collect(),
+            ExprKind::Block(block) => tail(block).into_iter().collect(),
+            _ => Vec::new(),
+        };
+        if tails.is_empty() {
+            matches!(self.probe(e), t @ Ty::List(_) if t.owns_elements())
+        } else {
+            tails.iter().any(|tail| self.is_owned_list(tail))
         }
     }
 
