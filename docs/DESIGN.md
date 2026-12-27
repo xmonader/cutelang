@@ -194,6 +194,13 @@ Rules the checker enforces:
 7. Generic QObject classes are rejected: moc cannot process class templates.
    Generic non-QObject classes are fine and lower to templates.
 
+One case is left to the run-time check: a reference to an object that a
+function or method returned, when a call since was given the owner or something
+borrowed from it (`print` does not count). That call may have moved the object,
+as `b.addItem(a.takeItem(0)!)` does, so replacing `a` afterwards does not make
+its use certain to fail. A second name for the owner itself, a field read, and a
+reference with no call in between are still errors.
+
 The compiler reports a replaced or moved owner when the same function does it.
 A call, a signal, Qt itself or a `deinit` can also delete or replace an object.
 References are therefore checked at run time: a local or parameter is a

@@ -127,6 +127,8 @@ struct Var {
     /// The class instances in it came from a function or method, so somebody
     /// else may keep them.
     lent: bool,
+    /// A function or method returned what it holds.
+    from_call: bool,
     /// For a closure: it refers to nothing around it.
     captures_nothing: bool,
     def: Span,
@@ -857,6 +859,7 @@ impl<'a> Lowerer<'a> {
                 weak,
                 child_of_self: false,
                 lent: false,
+                from_call: false,
                 captures_nothing: false,
                 def: name.span,
             });
@@ -887,6 +890,7 @@ impl<'a> Lowerer<'a> {
                 weak: false,
                 child_of_self: false,
                 lent: false,
+                from_call: false,
                 captures_nothing: false,
                 def: f.def,
             });
@@ -1014,7 +1018,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Call(callee, _) => {
                 !matches!(&callee.kind, ExprKind::Ident(name, _) if self.sym.types.contains_key(name))
             }
-            ExprKind::Ident(name, _) => self.var_mut(name).is_some_and(|v| v.lent),
+            ExprKind::Ident(name, _) => self.var_mut(name).is_some_and(|v| v.from_call),
             ExprKind::Force(e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Else(e, _) => self.is_handed_out(e),
             ExprKind::Coalesce(a, b) => self.is_handed_out(a) && self.is_handed_out(b),
             _ => false,
@@ -1031,6 +1035,7 @@ impl<'a> Lowerer<'a> {
         let lent = handed_out && self.sym.owns(&ty);
         if let Some(var) = self.var_mut(name) {
             var.lent = lent;
+            var.from_call = handed_out;
         }
     }
 
@@ -1176,14 +1181,28 @@ impl<'a> Lowerer<'a> {
                     let certain = local || base == Some(o.base.as_str()) && !container;
                     o.code == code && (certain || !guarded && !container)
                 };
+                // What a call returned is certain to be gone with its owner
+                // only when no later call could have moved it elsewhere; it is
+                // checked at run time.
+                let moved_out = guarded && var.from_call && var.state.loose;
                 // A name bound by `match` is a part of the value.
                 let is_part = var.part_of.as_deref() == Some(code) && !var.state.moved;
-                if is_part || var.state.borrow.owners.iter().any(hit) {
+                if is_part || !moved_out && var.state.borrow.owners.iter().any(hit) {
                     var.state.stale = Some(name.to_string());
                 }
                 if var.state.source.as_ref().is_some_and(|s| s.depends_on(code)) {
                     var.state.source = None;
                 }
+            }
+        }
+    }
+
+    /// A call was given `given`, and may have moved objects out of those
+    /// owners: `b.addItem(a.takeItem(0)!)`.
+    fn loosen(&mut self, given: &Borrow) {
+        for var in self.scopes.iter_mut().flat_map(|s| &mut s.vars) {
+            if var.state.borrow.owners.iter().any(|o| given.depends_on(&o.code)) {
+                var.state.loose = true;
             }
         }
     }
@@ -3416,6 +3435,12 @@ impl<'a> Lowerer<'a> {
         let mut outer = std::mem::take(&mut self.borrow);
         let mut val = self.expr_value(e, expected);
         let depends = std::mem::take(&mut self.borrow);
+        if let ExprKind::Call(callee, _) = &e.kind {
+            // `print` only reads.
+            if !matches!(&callee.kind, ExprKind::Ident(name, _) if name == "print") {
+                self.loosen(&depends);
+            }
+        }
         if matches!(
             val.ty,
             Ty::Object(_) | Ty::Struct(_) | Ty::Owned(_) | Ty::Optional(_) | Ty::List(_) | Ty::Map(..)
