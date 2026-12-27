@@ -232,6 +232,13 @@ through C++ keep the check, and all references to one item share the record:
   ties it to the new owner, also for references made before. Qt ignores an item
   that is already in a widget without saying so, which is why adding one does
   not tie it to the receiver.
+- `takeAt` of the box, grid, form and stacked layouts gives an `owned
+  QLayoutItem?`, so a result that is dropped deletes the item. A nested layout
+  is such an item and also a QObject: once another layout has become its Qt
+  parent, the owner of the item does not delete it, and when Qt deletes it the
+  owner reads null. Methods that hand over a list (`takeChildren`, `takeRow`)
+  cannot be marked, because a list cannot own objects, so those items leak
+  unless they are passed on.
 - A tie only says what the bindings know. A result that the receiver does not
   own (`QGraphicsView.itemAt`: the scene owns it) has no rule.
 - `clear()` of the four item classes marks what they lent as deleted, after the

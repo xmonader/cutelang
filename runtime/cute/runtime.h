@@ -497,9 +497,20 @@ template <class T> T *kept(T *object) {
 
 // ----- object ownership -----
 
+/// The QObject in an object that is also something else, as a `QLayout` is a
+/// `QLayoutItem`; null when there is none.
+template <class T> QObject *qobject_side(T *object) {
+    if constexpr (std::is_polymorphic_v<T>) {
+        return dynamic_cast<QObject *>(object);
+    } else {
+        return nullptr;
+    }
+}
+
 /// Sole owner of an object. After `release()` it keeps pointing at the object
 /// without owning it. A QObject that has got a Qt parent belongs to that
-/// parent, and one that is already gone is not deleted again.
+/// parent, and one that is already gone is not deleted again. The same holds
+/// for an owner of a `QLayoutItem` that is a layout.
 /// `T` only has to be complete where an object is put in, so a class can own
 /// an object of a type defined later.
 template <class T> class Owned {
@@ -512,6 +523,11 @@ public:
             watch_ = Watch(object);
         } else if (owns_) {
             watch_ = Watch(Registry::instance().find_or_add(object, sizeof(T)));
+            // Qt may delete the QObject with its parent.
+            if (QObject *side = qobject_side(object)) {
+                QObject::connect(side, &QObject::destroyed,
+                                 [whole = static_cast<const void *>(object)] { Registry::instance().retire(whole); });
+            }
         }
         drop_ = [](void *whole, bool later) {
             T *object = static_cast<T *>(whole);
@@ -522,6 +538,8 @@ public:
                     return;
                 }
             } else {
+                const QObject *side = qobject_side(object);
+                if (side != nullptr && side->parent() != nullptr) return;
                 Registry::instance().retire(whole);
             }
             delete object;
