@@ -1602,6 +1602,12 @@ impl<'a> Lowerer<'a> {
             (Ty::Owned(_), Ty::Owned(_)) if val.lvalue => self.move_out(val, to.clone(), span),
             (Ty::Owned(_), Ty::Owned(_)) => Val { ty: to.clone(), ..val },
             (Ty::Owned(_), _) => Val::new(format!("{}.get()", val.op()), to.clone()),
+            // A `QPointer` is not made from a checked reference directly. Like
+            // `T?`, the weak reference reads null when the object is gone.
+            (Ty::Object(_), Ty::Weak(n)) => {
+                let class = self.use_type(n);
+                Val::new(format!("cute::Weak<{class}>({}).data()", val.code), to.clone())
+            }
             (Ty::Optional(_), Ty::Optional(_)) => Val { ty: to.clone(), ..val },
             (from, Ty::Optional(inner)) if !inner.is_pointer() => {
                 let _ = from;
