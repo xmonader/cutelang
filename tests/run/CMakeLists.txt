@@ -1,4 +1,5 @@
-# One executable per directory here; built by the examples superbuild.
+# One executable per directory here; built by the examples superbuild. A
+# directory holds Cute files, or one `main.cpp` that tests the runtime.
 find_package(Cute REQUIRED)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets Network Quick)
 find_package(QCoro6 REQUIRED COMPONENTS Core Network)
@@ -10,6 +11,12 @@ foreach(_dir IN LISTS _dirs)
     qt_add_executable(run_${_dir})
     cute_target_sources(run_${_dir} ${_files})
     target_link_libraries(run_${_dir} PRIVATE Qt6::Core Qt6::Widgets Qt6::Network QCoro::Core)
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/main.cpp")
+    # The runtime header used from C++.
+    add_executable(run_${_dir} ${_dir}/main.cpp)
+    target_include_directories(run_${_dir} PRIVATE "${CUTE_RUNTIME_DIR}")
+    target_link_libraries(run_${_dir} PRIVATE Qt6::Core)
+    target_compile_features(run_${_dir} PRIVATE cxx_std_20)
   endif()
 endforeach()
 

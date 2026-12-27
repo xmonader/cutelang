@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -256,6 +257,18 @@ public:
     }
     explicit Watch(Token life) : life_(std::move(life)) {}
     bool gone() const { return is_qobject_ ? object_.isNull() : life_ != nullptr && !life_->alive; }
+    /// Whether both watch one object. The answer does not change when that
+    /// object dies, so a set or map may keep references to deleted objects, and
+    /// a new object in the same memory is a different one.
+    bool same(const Watch &other) const {
+        // A QObject seen through a base that is not one has nothing to compare.
+        if (is_qobject_ != other.is_qobject_) return (is_qobject_ ? other.life_ : life_) == nullptr;
+        if (!is_qobject_) return life_ == other.life_;
+        // Two `QPointer`s to one object share their bookkeeping, also after it
+        // is gone, when both read as null.
+        return std::memcmp(static_cast<const void *>(&object_), static_cast<const void *>(&other.object_),
+                           sizeof object_) == 0;
+    }
 
 private:
     QPointer<const QObject> object_;
@@ -405,22 +418,41 @@ template <class T> std::shared_ptr<T> self(T *object) {
     return std::static_pointer_cast<T>(shared);
 }
 
-/// Borrowed object: every use asserts that it is alive.
+template <class T> class Weak;
+
+/// Borrowed object: every use asserts that it is alive. Also the element type
+/// of a list, set or map of objects, and what a generic class is given.
 template <class T> class Checked {
 public:
+    /// A field of a generic class before `init` sets it.
+    Checked() = default;
     Checked(T *object) : object_(object), watch_(object) {}
     template <class U>
         requires(std::is_convertible_v<U *, T *> && !std::is_same_v<U, T>)
-    Checked(const Checked<U> &other) : Checked(static_cast<T *>(static_cast<U *>(other))) {}
+    Checked(const Checked<U> &other) : object_(other.object_), watch_(other.watch_) {}
+    template <class U>
+        requires std::is_convertible_v<U *, T *>
+    Checked(const Weak<U> &other) : object_(other.object_), watch_(other.watch_) {}
+    bool alive() const { return object_ != nullptr && !watch_.gone(); }
     operator T *() const {
-        if (object_ == nullptr || watch_.gone()) fail("used a borrowed object that was already deleted");
+        if (!alive()) fail("used a borrowed object that was already deleted");
         return object_;
     }
     T *operator->() const { return *this; }
     T &operator*() const { return *static_cast<T *>(*this); }
 
+    /// Comparing and hashing never stop the program. A deleted object is not
+    /// equal to any live one.
+    template <class U> bool is(const Checked<U> &other) const {
+        return object_ == other.object_ && watch_.same(other.watch_);
+    }
+    bool is(const T *object) const { return object == nullptr ? !alive() : alive() && object_ == object; }
+    friend size_t qHash(const Checked &value, size_t seed = 0) { return ::qHash(value.object_, seed); }
+
 private:
-    T *object_;
+    template <class U> friend class Checked;
+    template <class U> friend class Weak;
+    T *object_ = nullptr;
     Watch watch_;
 };
 
@@ -432,7 +464,10 @@ public:
     Weak(T *object) : object_(object), watch_(object) {}
     template <class U>
         requires std::is_convertible_v<U *, T *>
-    Weak(const Checked<U> &other) : Weak(static_cast<T *>(static_cast<U *>(other))) {}
+    Weak(const Checked<U> &other) : object_(other.object_), watch_(other.watch_) {}
+    template <class U>
+        requires(std::is_convertible_v<U *, T *> && !std::is_same_v<U, T>)
+    Weak(const Weak<U> &other) : object_(other.object_), watch_(other.watch_) {}
     Weak &operator=(T *object) { return *this = Weak(object); }
     template <class U>
         requires std::is_convertible_v<U *, T *>
@@ -449,9 +484,28 @@ public:
     T *operator->() const { return data(); }
 
 private:
+    template <class U> friend class Checked;
+    template <class U> friend class Weak;
     T *object_ = nullptr;
     Watch watch_;
 };
+
+// Identity of two references. These are exact matches, so they win over the
+// conversions to a pointer, which would stop at a deleted object.
+template <class A, class B> bool operator==(const Checked<A> &a, const Checked<B> &b) { return a.is(b); }
+template <class A, class B> bool operator==(const Checked<A> &a, B *b) { return a.is(b); }
+template <class A> bool operator==(const Checked<A> &a, std::nullptr_t) { return !a.alive(); }
+template <class A, class B> bool operator==(const Weak<A> &a, const Weak<B> &b) { return a.data() == b.data(); }
+template <class A, class B> bool operator==(const Weak<A> &a, const Checked<B> &b) {
+    return b.alive() && a.data() == static_cast<B *>(b);
+}
+template <class A, class B> bool operator==(const Weak<A> &a, B *b) { return a.data() == b; }
+template <class A> bool operator==(const Weak<A> &a, std::nullptr_t) { return a.data() == nullptr; }
+
+/// Stops if `value` is a reference to a deleted object: `for` over borrowed
+/// objects, also in a generic class, whose elements may be anything.
+template <class T> void check(const T &) {}
+template <class T> void check(const Checked<T> &value) { static_cast<void>(static_cast<T *>(value)); }
 
 template <class T> T *unwrap(T *v, const char *what) {
     if (v == nullptr) fail(what);
@@ -468,6 +522,11 @@ template <class T> T unwrap(std::optional<T> &&v, const char *what) {
 template <class T> const T &unwrap(const std::optional<T> &v, const char *what) {
     if (!v.has_value()) fail(what);
     return *v;
+}
+/// `T?` of a generic class whose `T` is an object.
+template <class T> Checked<T> unwrap(const Weak<T> &v, const char *what) {
+    if (v.data() == nullptr) fail(what);
+    return Checked<T>(v);
 }
 template <class T> Owned<T> unwrap(Owned<T> &&v, const char *what) {
     if (!v) fail(what);
@@ -583,11 +642,11 @@ template <class T> struct Nullable {
 template <class T> struct Nullable<T *> {
     using type = T *;
 };
-template <class T> struct Nullable<QPointer<T>> {
-    using type = T *;
+template <class T> struct Nullable<Checked<T>> {
+    using type = Weak<T>;
 };
 template <class T> struct Nullable<Weak<T>> {
-    using type = T *;
+    using type = Weak<T>;
 };
 template <class T> struct Nullable<std::shared_ptr<T>> {
     using type = std::shared_ptr<T>;
@@ -601,6 +660,7 @@ template <class T> using nullable = typename Nullable<T>::type;
 template <class T> T *held(T *v) { return v; }
 template <class T> const std::shared_ptr<T> &held(const std::shared_ptr<T> &v) { return v; }
 template <class T> const T &held(const std::optional<T> &v) { return *v; }
+template <class T> Checked<T> held(const Weak<T> &v) { return Checked<T>(v); }
 
 template <class K, class V> nullable<V> lookup(const QHash<K, V> &map, const std::type_identity_t<K> &key) {
     const auto it = map.constFind(key);
@@ -645,8 +705,11 @@ template <class T> QList<T> reversed(QList<T> list) {
     return list;
 }
 
-template <class R, class F> auto map(const R &source, F &&f) {
-    QList<std::decay_t<decltype(f(*source.begin()))>> out;
+/// `T` is the element type of the result, which the closure may not return as it
+/// is: it returns a plain pointer for a list of references.
+template <class T = void, class R, class F> auto map(const R &source, F &&f) {
+    using Element = std::conditional_t<std::is_void_v<T>, std::decay_t<decltype(f(*source.begin()))>, T>;
+    QList<Element> out;
     for (const auto &x : source) out.append(f(x));
     return out;
 }
@@ -666,5 +729,64 @@ template <class T, class F> QList<T> sorted(QList<T> list, F &&less) {
     return list;
 }
 inline QString join(const QList<QString> &list, const QString &separator) { return list.join(separator); }
+
+/// The objects of a weak list that are still there.
+template <class T> QList<Checked<T>> live(const QList<Weak<T>> &list) {
+    QList<Checked<T>> out;
+    for (const Weak<T> &element : list) {
+        if (element.data() != nullptr) out.append(Checked<T>(element));
+    }
+    return out;
+}
+
+// ----- where Qt wants plain pointers -----
+
+// Cute code holds objects in containers as `Checked` and `Weak`; Qt, QML and
+// overrides of Qt methods use plain pointers. `cast<To>` converts between the
+// two at any depth. Turning a reference into a pointer checks it.
+template <class To, class From> struct Cast {
+    static To from(const From &value) { return static_cast<To>(value); }
+};
+template <class T> struct Cast<T, T> {
+    static const T &from(const T &value) { return value; }
+};
+template <class To, class From> decltype(auto) cast(const From &value) { return Cast<To, From>::from(value); }
+template <class A, class B>
+    requires(!std::is_same_v<A, B>)
+struct Cast<QList<A>, QList<B>> {
+    static QList<A> from(const QList<B> &list) {
+        QList<A> out;
+        out.reserve(list.size());
+        for (const B &element : list) out.append(cast<A>(element));
+        return out;
+    }
+};
+template <class A, class B>
+    requires(!std::is_same_v<A, B>)
+struct Cast<QSet<A>, QSet<B>> {
+    static QSet<A> from(const QSet<B> &set) {
+        QSet<A> out;
+        out.reserve(set.size());
+        for (const B &element : set) out.insert(cast<A>(element));
+        return out;
+    }
+};
+template <class K, class V, class L, class W>
+    requires(!std::is_same_v<QHash<K, V>, QHash<L, W>>)
+struct Cast<QHash<K, V>, QHash<L, W>> {
+    static QHash<K, V> from(const QHash<L, W> &map) {
+        QHash<K, V> out;
+        out.reserve(map.size());
+        for (auto it = map.cbegin(); it != map.cend(); ++it) out.insert(cast<K>(it.key()), cast<V>(it.value()));
+        return out;
+    }
+};
+template <class A, class B>
+    requires(!std::is_same_v<A, B>)
+struct Cast<std::optional<A>, std::optional<B>> {
+    static std::optional<A> from(const std::optional<B> &value) {
+        return value.has_value() ? std::optional<A>(cast<A>(*value)) : std::nullopt;
+    }
+};
 
 } // namespace cute

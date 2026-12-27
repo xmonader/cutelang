@@ -1,0 +1,17 @@
+identity true
+dead stays true
+dead equals itself true
+dead is no live one true
+dead is null true
+removed true
+weak reads null true
+live true
+nulls removed true
+to Qt and back true
+nested true
+first of a list true
+lookup of a deleted value true
+dead token true
+new object in old memory true
+two dead keys true
+after rehash true
