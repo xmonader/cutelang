@@ -93,6 +93,9 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             em.test_class(program, programs);
             em.lw.headers.extend(source_headers);
             decl_headers.insert("cute/test.h".into());
+            if program.items.iter().any(|i| matches!(i, Item::Test(t) if t.is_async)) {
+                decl_headers.insert("cute/test_async.h".into());
+            }
         }
         out.errors.append(&mut em.lw.errors);
         out.refs.append(&mut em.lw.refs);

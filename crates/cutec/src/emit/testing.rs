@@ -147,7 +147,6 @@ impl Emitter<'_> {
                     self.test_body(t, &format!("cute_test_{name}"));
                     let location = self.lw.location(t.span);
                     bodies.push(format!("void CuteTests::{name}() {{"));
-                    bodies.push("if (QTest::currentTestFailed()) return;".into());
                     bodies.push(if t.is_async {
                         format!("cute::test::run_async(&cute_test_{name}, {timeout}, {location});")
                     } else {
@@ -182,6 +181,9 @@ impl Emitter<'_> {
         self.defs.push(format!("cute::test::begin({cleanup});"));
         if let Some(setup) = setup {
             self.defs.push(format!("cute::test::run(&{setup});"));
+            // When `init` fails, Qt Test skips the test and `cleanup` with it.
+            self.defs
+                .push("if (QTest::currentTestFailed()) cute::test::end();".into());
         }
         self.defs.push("}".into());
         self.defs.push("void CuteTests::cleanup() {".into());
