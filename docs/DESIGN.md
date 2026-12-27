@@ -292,8 +292,9 @@ Known holes, where a deleted object can be used without a message:
 - With more than 64 records, those that no reference holds are dropped. A plain
   pointer to such an item is then unchecked until it is lent again.
 - A QObject held as a base class that is not a QObject (`QLayoutItem`,
-  `QGraphicsItem`, `QPaintDevice`) is not checked. For these types the compiler
-  predicts replaced owners from the names of the functions called, also for the
+  `QGraphicsItem`, `QPaintDevice`) is checked through `QPointer`, but a local
+  closure or coroutine may still hold its plain pointer. For these types the
+  compiler also predicts replaced owners from the names of the functions called, also for the
   lists and generic classes that hold such references, and a reference of such a
   type cannot outlive a handed-out instance.
 - A list that Qt or QML hands to Cute is checked from that moment. An object

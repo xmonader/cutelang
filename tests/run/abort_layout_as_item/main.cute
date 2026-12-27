@@ -1,0 +1,13 @@
+// A nested layout held as a `QLayoutItem` is checked like any reference.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = QWidget()
+    let l = QVBoxLayout(w)
+    let inner = QHBoxLayout()
+    l.addLayout(inner)
+    let x: QLayoutItem = inner
+    l.takeAt(0)
+    print("{x.isEmpty()}")
+}
