@@ -1,0 +1,29 @@
+// Generic classes that only name their type argument in function types may be
+// fields, also through other classes and files.
+object Item: QObject { var name: String = "alice" }
+struct Unused { n: Int }
+enum E {
+    Keeps(r: Registry<Item>)
+    Nothing
+}
+object M: QObject {
+    var r: Registry<Item> = Registry<Item>()
+    var nested: Outer<Item> = Outer<Item>()
+    var list: [Registry<Item>] = []
+    var rec: Node<Item> = Node<Item>()
+}
+fn main() {
+    let m = M()
+    let a = Item()
+    m.r.add(|x| print("got {x.name}"))
+    m.r.fire(a)
+    m.nested.inner.add(|x| print("nested {x.name}"))
+    m.nested.inner.fire(a)
+    m.list.append(m.r)
+    m.list[0].fire(a)
+    print("{m.rec.next == null}")
+    let other = Registry<Item>()
+    m.r = other
+    m.r.add(|x| print("again {x.name}"))
+    m.r.fire(a)
+}
