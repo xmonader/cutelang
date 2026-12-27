@@ -1,0 +1,824 @@
+// The window: tabs, menus and everything that ties the documents to the disk
+// and to the state kept between runs.
+
+import Qt.Widgets
+
+object EditorWindow: QMainWindow {
+    let fs: FileSystem
+    let store: StateStore
+    let prompts: Prompts
+    /// Empty when this window keeps the session and recovery copies, otherwise
+    /// why it does not.
+    let noSession: String
+
+    child var tabs: QTabWidget
+    child var findBar: FindBar
+    child var findPanel: FindPanel
+    child var findDock: QDockWidget
+    child var settingsDialog: SettingsDialog
+    weak var recentMenu: QMenu? = null
+    child var positionLabel: QLabel
+    child var countsLabel: QLabel
+    child var endingLabel: QLabel
+    child var languageLabel: QLabel
+    child var backupTimer: QTimer
+    child var diskTimer: QTimer
+    child var countTimer: QTimer
+
+    var editors: [weak CodeEditor?] = []
+    var settings: Settings = Settings()
+    var recent: [String] = []
+    var all: [Language] = []
+    var untitled: Int = 0
+    /// Set while a question about a changed file is open, so that the timer
+    /// does not ask it a second time.
+    var asking: Bool = false
+    /// The last reason writing state failed, reported once.
+    var stateFailure: String = ""
+    var closed: Bool = false
+
+    init(fs: FileSystem, store: StateStore, prompts: Prompts, noSession: String = "") {
+        self.fs = fs
+        self.store = store
+        self.prompts = prompts
+        self.noSession = noSession
+        all = languages()
+        settings = store.loadSettings()
+        recent = store.loadRecent()
+
+        tabs = QTabWidget(parent: self)
+        tabs.setTabsClosable(true)
+        tabs.setMovable(true)
+        tabs.setDocumentMode(true)
+        findBar = FindBar(parent: self)
+        findPanel = FindPanel(fs, prompts, parent: self)
+        findDock = QDockWidget("Find in files", parent: self)
+        findDock.setWidget(findPanel)
+        settingsDialog = SettingsDialog(parent: self)
+        positionLabel = QLabel(parent: self)
+        countsLabel = QLabel(parent: self)
+        endingLabel = QLabel(parent: self)
+        endingLabel.toolTip = "Line endings, kept as they were when saving"
+        languageLabel = QLabel(parent: self)
+        backupTimer = QTimer(parent: self)
+        backupTimer.interval = 2000
+        diskTimer = QTimer(parent: self)
+        diskTimer.interval = 1500
+        countTimer = QTimer(parent: self)
+        countTimer.interval = 250
+        countTimer.singleShot = true
+
+        let middle = QWidget(parent: self)
+        let column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(tabs, 1)
+        column.addWidget(findBar)
+        middle.setLayout(column)
+        setCentralWidget(middle)
+        addDockWidget(Qt.BottomDockWidgetArea, findDock)
+        findDock.hide()
+
+        statusBar().addPermanentWidget(positionLabel)
+        statusBar().addPermanentWidget(countsLabel)
+        statusBar().addPermanentWidget(endingLabel)
+        statusBar().addPermanentWidget(languageLabel)
+
+        buildMenus()
+        resize(1000, 700)
+
+        on tabs.tabCloseRequested(index) { closeTab(index) }
+        on tabs.currentChanged(index) { tabShown() }
+        on findBar.findRequested(backwards) { findNext(backwards) }
+        on findBar.replaceRequested { replaceOne() }
+        on findBar.replaceAllRequested { replaceAll() }
+        on findBar.closed { current()?.setFocus() }
+        on findPanel.openRequested(path, line, column, length) { openAt(path, line, column, length) }
+        on settingsDialog.changed { useSettings(settingsDialog.values()) }
+        on backupTimer.timeout { keepState() }
+        on diskTimer.timeout { checkDisk() }
+        on countTimer.timeout { showCounts() }
+
+        applyTheme()
+        updateTitle()
+        backupTimer.start()
+        diskTimer.start()
+    }
+
+    // ----- menus -----
+
+    fn action(menu: QMenu, text: String, keys: String, @stored run: fn()) -> QAction {
+        let a = QAction(text, self)
+        if !keys.isEmpty() {
+            a.setShortcut(QKeySequence(keys))
+        }
+        on a.triggered { run() }
+        menu.addAction(a)
+        addAction(a)
+        a
+    }
+
+    fn buildMenus() {
+        let file = menuBar().addMenu("&File")
+        action(file, "&New tab", "Ctrl+N", || newDocument())
+        action(file, "&Open...", "Ctrl+O", || openFromDialog())
+        let submenu = file.addMenu("Open &recent")
+        recentMenu = submenu
+        on submenu.aboutToShow { fillRecentMenu() }
+        file.addSeparator()
+        action(file, "&Save", "Ctrl+S", || save())
+        action(file, "Save &as...", "Ctrl+Shift+S", || saveAs())
+        file.addSeparator()
+        action(file, "&Close tab", "Ctrl+W", || closeTab(tabs.currentIndex))
+        action(file, "&Quit", "Ctrl+Q", || close())
+
+        let edit = menuBar().addMenu("&Edit")
+        action(edit, "&Undo", "Ctrl+Z", || current()?.undo())
+        action(edit, "&Redo", "Ctrl+Shift+Z", || current()?.redo())
+        edit.addSeparator()
+        action(edit, "Cu&t", "Ctrl+X", || current()?.cut())
+        action(edit, "&Copy", "Ctrl+C", || current()?.copy())
+        action(edit, "&Paste", "Ctrl+V", || current()?.paste())
+        edit.addSeparator()
+        action(edit, "Se&ttings...", "Ctrl+,", || showSettings())
+
+        let search = menuBar().addMenu("&Search")
+        action(search, "&Find...", "Ctrl+F", || openFind(false))
+        action(search, "&Replace...", "Ctrl+H", || openFind(true))
+        action(search, "Find &next", "F3", || findNext(false))
+        action(search, "Find &previous", "Shift+F3", || findNext(true))
+        action(search, "Find in f&iles...", "Ctrl+Shift+F", || openFindInFiles())
+        search.addSeparator()
+        action(search, "&Go to line...", "Ctrl+G", || goToLine())
+
+        let view = menuBar().addMenu("&Tabs")
+        action(view, "&Next tab", "Ctrl+PgDown", || step(1))
+        action(view, "&Previous tab", "Ctrl+PgUp", || step(-1))
+    }
+
+    fn keepsSession() -> Bool { noSession.isEmpty() }
+
+    fn fillRecentMenu() {
+        if let menu = recentMenu {
+            fillRecent(menu)
+        }
+    }
+
+    fn fillRecent(menu: QMenu) {
+        menu.clear()
+        for path in recent {
+            let a = menu.addAction(path)
+            let wanted = path
+            on a.triggered { openPath(wanted) }
+        }
+        if recent.isEmpty() {
+            menu.addAction("No recent files").enabled = false
+        }
+    }
+
+    // ----- tabs -----
+
+    /// The editor in the tab at `index`, which changes when tabs are moved.
+    fn editorAt(index: Int) -> CodeEditor? {
+        for e in editors.live() {
+            if tabs.indexOf(e) == index {
+                return e
+            }
+        }
+        null
+    }
+
+    fn current() -> CodeEditor? { editorAt(tabs.currentIndex) }
+
+    fn count() -> Int { tabs.count }
+
+    fn step(by: Int) {
+        if tabs.count > 0 {
+            tabs.setCurrentIndex((tabs.currentIndex + by + tabs.count) % tabs.count)
+        }
+    }
+
+    fn addEditor(doc: Document) -> CodeEditor {
+        let editor = CodeEditor(doc, themeFor(settings.dark), parent: self)
+        editors.append(editor)
+        on editor.modificationChanged(m) { updateTitle() }
+        on editor.cursorPositionChanged { showPosition() }
+        on editor.textChanged { countTimer.start() }
+        tabs.addTab(editor, doc.title())
+        editor
+    }
+
+    fn newDocument() -> CodeEditor {
+        let doc = Document(newDocumentId())
+        untitled += 1
+        doc.number = untitled
+        let editor = addEditor(doc)
+        editor.setContents("")
+        reveal(editor)
+        editor
+    }
+
+    fn reveal(editor: CodeEditor) {
+        editor.apply(settings, themeFor(settings.dark), all)
+        tabs.setCurrentWidget(editor)
+        editor.setFocus()
+        tabShown()
+    }
+
+    /// An empty untitled tab that was never typed in is replaced by the first
+    /// file opened.
+    fn spareTab() -> CodeEditor? {
+        if tabs.count != 1 {
+            return null
+        }
+        if let editor = editorAt(0) {
+            if editor.doc.path.isEmpty() && !editor.modified() && editor.contents().isEmpty() {
+                return editor
+            }
+        }
+        null
+    }
+
+    fn findOpen(path: String) -> CodeEditor? {
+        let wanted = sameFileKey(path)
+        for e in editors.live() {
+            if !e.doc.path.isEmpty() && sameFileKey(e.doc.path) == wanted {
+                return e
+            }
+        }
+        null
+    }
+
+    fn openPath(path: String) -> Bool {
+        let full = QFileInfo(path).absoluteFilePath()
+        if let open = findOpen(full) {
+            reveal(open)
+            return true
+        }
+        let doc = Document(newDocumentId())
+        match doc.load(fs, full) {
+            Ok(text) => {
+                let spare = spareTab()
+                let editor = addEditor(doc)
+                editor.setContents(text)
+                if let empty = spare {
+                    remove(empty)
+                }
+                remember(full)
+                reveal(editor)
+                true
+            }
+            Err(why) => {
+                prompts.report(self, "Cannot open file", why)
+                false
+            }
+        }
+    }
+
+    fn openAt(path: String, line: Int, column: Int, length: Int) {
+        if openPath(path) {
+            current()?.goToLine(line, column, length)
+        }
+    }
+
+    fn openFromDialog() {
+        var folder = QDir.currentPath()
+        if let editor = current() {
+            if !editor.doc.path.isEmpty() {
+                folder = QFileInfo(editor.doc.path).absolutePath()
+            }
+        }
+        for path in prompts.chooseFiles(self, folder) {
+            openPath(path)
+        }
+    }
+
+    fn remember(path: String) {
+        recent = addRecent(recent, path)
+        noteState(store.saveRecent(recent))
+    }
+
+    // ----- saving and closing -----
+
+    fn save() -> Bool {
+        if let editor = current() {
+            return saveEditor(editor)
+        }
+        false
+    }
+
+    fn saveAs() -> Bool {
+        if let editor = current() {
+            return saveEditorAs(editor)
+        }
+        false
+    }
+
+    fn saveEditor(editor: CodeEditor) -> Bool {
+        if editor.doc.path.isEmpty() {
+            return saveEditorAs(editor)
+        }
+        if editor.doc.diskState(fs) == DiskState.Changed {
+            if !prompts.confirm(self, "File changed on disk", "{editor.doc.path} was changed by another program. Overwrite it with your text?") {
+                return false
+            }
+        }
+        write(editor, editor.doc.path)
+    }
+
+    fn saveEditorAs(editor: CodeEditor) -> Bool {
+        var suggested = editor.doc.path
+        if suggested.isEmpty() {
+            suggested = QDir.current().absoluteFilePath(editor.doc.title() + ".txt")
+        }
+        let chosen = prompts.chooseSaveName(self, suggested)
+        if chosen.isEmpty() {
+            return false
+        }
+        let full = QFileInfo(chosen).absoluteFilePath()
+        if let other = findOpen(full) {
+            if other != editor {
+                prompts.report(self, "Cannot save file", "{full} is open in another tab. Close that tab first or choose another name.")
+                return false
+            }
+        }
+        if !write(editor, full) {
+            return false
+        }
+        remember(full)
+        editor.apply(settings, themeFor(settings.dark), all)
+        updateTitle()
+        true
+    }
+
+    fn write(editor: CodeEditor, path: String) -> Bool {
+        match editor.doc.save(fs, path, editor.contents()) {
+            Ok() => {
+                editor.document().setModified(false)
+                dropBackup(editor)
+                updateTitle()
+                statusBar().showMessage("Saved {path}", 4000)
+                true
+            }
+            Err(why) => {
+                prompts.report(self, "Cannot save file", why)
+                false
+            }
+        }
+    }
+
+    /// Asks what to do with unsaved changes. True when the tab may go.
+    fn mayClose(editor: CodeEditor) -> Bool {
+        if !editor.modified() {
+            return true
+        }
+        tabs.setCurrentWidget(editor)
+        // The disk timer keeps running under a dialog and must not add a
+        // question about this file on top of it.
+        let before = asking
+        asking = true
+        let may = match prompts.askUnsaved(self, editor.doc.title()) {
+            Answer.Save => saveEditor(editor)
+            Answer.Discard => true
+            Answer.Cancel => false
+        }
+        asking = before
+        may
+    }
+
+    fn closeTab(index: Int) -> Bool {
+        if let editor = editorAt(index) {
+            if !mayClose(editor) {
+                return false
+            }
+            dropBackup(editor)
+            remove(editor)
+            if tabs.count == 0 {
+                newDocument()
+            }
+            saveSession()
+            return true
+        }
+        false
+    }
+
+    fn remove(editor: CodeEditor) {
+        tabs.removeTab(tabs.indexOf(editor))
+        editors.removeOne(editor)
+        editor.deleteLater()
+    }
+
+    /// Asks about every unsaved tab before anything is thrown away, so that
+    /// Cancel on the last one still leaves all of them as they were.
+    fn mayQuit() -> Bool {
+        for i in 0..tabs.count {
+            if let editor = editorAt(i) {
+                if !mayClose(editor) {
+                    return false
+                }
+            }
+        }
+        true
+    }
+
+    override fn closeEvent(e: QCloseEvent) {
+        if closed {
+            e.accept()
+            return
+        }
+        // What is being typed right now is on disk before any question.
+        keepState()
+        if !mayQuit() {
+            e.ignore()
+            return
+        }
+        shutDown()
+        e.accept()
+    }
+
+    /// The last write of the state after the user has decided about every tab.
+    fn shutDown() {
+        closed = true
+        backupTimer.stop()
+        diskTimer.stop()
+        findPanel.stop()
+        // Left open, the dialog would keep the program running.
+        settingsDialog.hide()
+        for editor in editors.live() {
+            dropBackup(editor)
+        }
+        saveSession()
+    }
+
+    // ----- state between runs -----
+
+    fn noteState(result: Result<Unit, String>) {
+        match result {
+            Ok() => stateFailure = ""
+            Err(why) => {
+                if why != stateFailure {
+                    stateFailure = why
+                    statusBar().showMessage(why)
+                }
+            }
+        }
+    }
+
+    fn dropBackup(editor: CodeEditor) {
+        if editor.hasBackup {
+            store.removeBackup(editor.doc.id)
+            editor.hasBackup = false
+        }
+        editor.backedUp = -1
+    }
+
+    /// Copies unsaved text to the recovery folder and records the open tabs.
+    fn keepState() {
+        if !keepsSession() {
+            return
+        }
+        for editor in editors.live() {
+            if !editor.modified() {
+                dropBackup(editor)
+                continue
+            }
+            let revision = editor.document().revision()
+            if revision == editor.backedUp {
+                continue
+            }
+            let result = store.saveBackup(editor.doc.backup(editor.contents()))
+            match result {
+                Ok() => {
+                    editor.backedUp = revision
+                    editor.hasBackup = true
+                }
+                Err(why) => {}
+            }
+            noteState(result)
+        }
+        saveSession()
+    }
+
+    /// The tabs in their order. A tab without a file is listed only while it
+    /// has a backup to bring it back.
+    fn session() -> Session {
+        var out = Session()
+        for i in 0..tabs.count {
+            if let editor = editorAt(i) {
+                if editor.doc.path.isEmpty() && !editor.hasBackup {
+                    continue
+                }
+                if i == tabs.currentIndex {
+                    out.current = out.tabs.size()
+                }
+                out.tabs.append(SessionTab(editor.doc.path, editor.doc.id, editor.cursorPosition(), editor.verticalScrollBar().value))
+            }
+        }
+        out
+    }
+
+    fn saveSession() {
+        if keepsSession() {
+            noteState(store.saveSession(session()))
+        }
+    }
+
+    /// Opens what was open last time, with any text that was not saved.
+    fn restore() {
+        var missing: [String] = []
+        var recovered = 0
+        var backups: [String: Backup] = [:]
+        var order: [String] = []
+        if keepsSession() {
+            for backup in store.loadBackups() {
+                backups.insert(backup.id, backup)
+                order.append(backup.id)
+            }
+        }
+        let last = if keepsSession() { store.loadSession() } else { Session() }
+        var shown: CodeEditor? = null
+        for i in 0..last.tabs.size() {
+            let tab = last.tabs[i]
+            var editor: CodeEditor? = null
+            if backups.contains(tab.id) {
+                editor = recover(backups.value(tab.id, emptyBackup()))
+                backups.remove(tab.id)
+                recovered += 1
+            } else if !tab.path.isEmpty() && findOpen(tab.path) == null {
+                let doc = Document(newDocumentId())
+                match doc.load(fs, tab.path) {
+                    Ok(text) => {
+                        let opened = addEditor(doc)
+                        opened.setContents(text)
+                        editor = opened
+                    }
+                    Err(why) => missing.append(why)
+                }
+            }
+            if let restored = editor {
+                restored.apply(settings, themeFor(settings.dark), all)
+                restored.select(tab.cursor, 0)
+                restored.verticalScrollBar().value = tab.scroll
+                if i == last.current {
+                    shown = restored
+                }
+            }
+        }
+        // Backups that no session entry names, after a crash before it was written.
+        for id in order {
+            if backups.contains(id) {
+                recover(backups.value(id, emptyBackup()))
+                recovered += 1
+            }
+        }
+        if tabs.count == 0 {
+            newDocument()
+        } else if let editor = shown {
+            reveal(editor)
+        } else if let editor = editorAt(0) {
+            reveal(editor)
+        }
+        var notes: [String] = []
+        if recovered > 0 {
+            notes.append("Unsaved text was recovered in {plural(recovered, "tab", "tabs")}. Save it to keep it.")
+        }
+        for why in missing {
+            notes.append(why)
+        }
+        for problem in store.problems {
+            notes.append(problem)
+        }
+        store.problems = []
+        if !keepsSession() {
+            notes.append("Tabs and recovery copies are not kept: {noSession}")
+        }
+        if !notes.isEmpty() {
+            prompts.report(self, "Restoring the last session", notes.join("\n\n"))
+        }
+    }
+
+    fn recover(backup: Backup) -> CodeEditor {
+        let doc = Document(backup.id)
+        doc.path = backup.path
+        doc.format.bom = backup.bom
+        doc.format.ending = backup.ending
+        doc.base = backup.base
+        if doc.path.isEmpty() {
+            untitled += 1
+            doc.number = untitled
+        }
+        // The backup does not keep the endings of every line. When the file is
+        // still the one the text came from, they can be read from it again.
+        if !doc.path.isEmpty() {
+            let disk = Document(backup.id)
+            match disk.load(fs, doc.path) {
+                Ok(text) => {
+                    if disk.base == backup.base {
+                        doc.format = disk.format
+                        doc.seen = disk.seen
+                    }
+                }
+                Err(why) => {}
+            }
+        }
+        let editor = addEditor(doc)
+        editor.setContents(backup.text)
+        editor.document().setModified(true)
+        editor.hasBackup = true
+        editor.apply(settings, themeFor(settings.dark), all)
+        editor
+    }
+
+    // ----- changes on disk -----
+
+    fn checkDisk() {
+        if asking {
+            return
+        }
+        asking = true
+        for editor in editors.live() {
+            match editor.doc.diskState(fs) {
+                DiskState.Same => {}
+                DiskState.Gone => {
+                    editor.doc.acknowledge(fs)
+                    editor.document().setModified(true)
+                    updateTitle()
+                    prompts.report(self, "File removed", "{editor.doc.path} was removed or renamed. The text is still here; saving creates the file again.")
+                }
+                DiskState.Changed => reloadOrKeep(editor)
+            }
+        }
+        asking = false
+    }
+
+    fn reloadOrKeep(editor: CodeEditor) {
+        tabs.setCurrentWidget(editor)
+        var question = "{editor.doc.path} was changed by another program. Load the new contents?"
+        if editor.modified() {
+            question += " Your unsaved changes will be lost."
+        }
+        if prompts.confirm(self, "File changed on disk", question) {
+            reload(editor)
+        } else {
+            editor.doc.acknowledge(fs)
+            editor.document().setModified(true)
+            updateTitle()
+        }
+    }
+
+    fn reload(editor: CodeEditor) {
+        let position = editor.cursorPosition()
+        match editor.doc.load(fs, editor.doc.path) {
+            Ok(text) => {
+                editor.setContents(text)
+                editor.select(position, 0)
+                dropBackup(editor)
+                updateTitle()
+            }
+            Err(why) => {
+                editor.doc.acknowledge(fs)
+                editor.document().setModified(true)
+                prompts.report(self, "Cannot reload file", why)
+            }
+        }
+    }
+
+    // ----- find -----
+
+    fn openFind(withReplace: Bool) {
+        var selection = ""
+        if let editor = current() {
+            selection = editor.textCursor().selectedText()
+        }
+        findBar.open(withReplace, selection)
+    }
+
+    fn openFindInFiles() {
+        if findPanel.folder.text.isEmpty() {
+            findPanel.folder.text = QDir.currentPath()
+            if let editor = current() {
+                if !editor.doc.path.isEmpty() {
+                    findPanel.folder.text = QFileInfo(editor.doc.path).absolutePath()
+                }
+            }
+        }
+        if !findDock.isVisible() {
+            findDock.show()
+            // Leaves most of the height to the text.
+            resizeDocks([findDock], [230], Qt.Vertical)
+        }
+        findPanel.needle.setFocus()
+    }
+
+    fn findNext(backwards: Bool) {
+        if let editor = current() {
+            if findBar.query().pattern.isEmpty() {
+                openFind(false)
+                return
+            }
+            findBar.show(editor.find(findBar.query(), backwards))
+        }
+    }
+
+    fn replaceOne() {
+        if let editor = current() {
+            findBar.show(editor.replaceOne(findBar.query(), findBar.replacement.text))
+        }
+    }
+
+    fn replaceAll() {
+        if let editor = current() {
+            findBar.show(editor.replaceAll(findBar.query(), findBar.replacement.text))
+        }
+    }
+
+    fn goToLine() {
+        if let editor = current() {
+            let line = prompts.askLine(self, editor.line(), editor.blockCount)
+            if line != editor.line() {
+                editor.goToLine(line)
+            }
+            editor.setFocus()
+        }
+    }
+
+    // ----- settings -----
+
+    fn showSettings() {
+        settingsDialog.load(settings)
+        settingsDialog.show()
+        settingsDialog.raise()
+    }
+
+    fn useSettings(chosen: Settings) {
+        settings = validSettings(chosen)
+        applyTheme()
+        for editor in editors.live() {
+            editor.apply(settings, themeFor(settings.dark), all)
+        }
+        noteState(store.saveSettings(settings))
+    }
+
+    fn applyTheme() {
+        QApplication.setPalette(paletteFor(themeFor(settings.dark)))
+    }
+
+    // ----- title and status -----
+
+    fn tabShown() {
+        updateTitle()
+        showPosition()
+        showCounts()
+    }
+
+    fn updateTitle() {
+        for i in 0..tabs.count {
+            if let editor = editorAt(i) {
+                var name = editor.doc.title()
+                name.replace("&", "&&")
+                if editor.modified() {
+                    name = "* " + name
+                }
+                tabs.setTabText(i, name)
+                tabs.setTabToolTip(i, editor.doc.path)
+            }
+        }
+        if let editor = current() {
+            var where_ = editor.doc.path
+            if where_.isEmpty() {
+                where_ = editor.doc.title()
+            }
+            windowTitle = "{where_}[*] - Editor"
+            windowModified = editor.modified()
+            endingLabel.text = editor.doc.format.name()
+            languageLabel.text = editor.languageName()
+        } else {
+            windowTitle = "Editor"
+        }
+    }
+
+    fn showPosition() {
+        if let editor = current() {
+            positionLabel.text = "Line {editor.line()}, column {editor.column()}"
+        }
+    }
+
+    fn showCounts() {
+        if let editor = current() {
+            let counts = countText(editor.contents())
+            countsLabel.text = "{plural(counts.lines, "line", "lines")}, {plural(counts.words, "word", "words")}"
+        }
+    }
+}
+
+/// Two names of one file, through a link or not, give the same key.
+fn sameFileKey(path: String) -> String {
+    let info = QFileInfo(path)
+    let real = info.canonicalFilePath()
+    if real.isEmpty() {
+        return info.absoluteFilePath()
+    }
+    real
+}
+
+fn emptyBackup() -> Backup { Backup("", "", "", "", false, "\n", "") }

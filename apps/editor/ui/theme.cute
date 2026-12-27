@@ -1,0 +1,76 @@
+import Qt.Widgets
+
+struct Theme {
+    text: QColor
+    background: QColor
+    window: QColor
+    currentLine: QColor
+    gutter: QColor
+    gutterText: QColor
+    matchBackground: QColor
+    highlight: QColor
+    dark: Bool
+
+    fn colour(style: Style) -> QColor {
+        if dark {
+            return match style {
+                Style.Heading => QColor("#7fb4ff")
+                Style.Emphasis => QColor("#e0c080")
+                Style.Strong => QColor("#f0d090")
+                Style.Code => QColor("#9ece6a")
+                Style.Link => QColor("#5ccfe6")
+                Style.Marker => QColor("#ff9e64")
+                Style.Quote => QColor("#9aa5b1")
+                Style.Keyword => QColor("#c792ea")
+                Style.Type => QColor("#ffcb6b")
+                Style.Text => QColor("#9ece6a")
+                Style.Number => QColor("#ff9e64")
+                Style.Comment => QColor("#7a828e")
+                Style.Key => QColor("#7fb4ff")
+                Style.Constant => QColor("#ff7a93")
+            }
+        }
+        match style {
+            Style.Heading => QColor("#0b4f9c")
+            Style.Emphasis => QColor("#7a4b00")
+            Style.Strong => QColor("#5c3800")
+            Style.Code => QColor("#2e6b1f")
+            Style.Link => QColor("#00697a")
+            Style.Marker => QColor("#a1480a")
+            Style.Quote => QColor("#5f6b76")
+            Style.Keyword => QColor("#7b30a8")
+            Style.Type => QColor("#8a5d00")
+            Style.Text => QColor("#2e6b1f")
+            Style.Number => QColor("#a1480a")
+            Style.Comment => QColor("#6e7781")
+            Style.Key => QColor("#0b4f9c")
+            Style.Constant => QColor("#a8234a")
+        }
+    }
+}
+
+fn themeFor(dark: Bool) -> Theme {
+    if dark {
+        return Theme(QColor("#d8dee9"), QColor("#1e2127"), QColor("#2a2e36"), QColor("#2b313c"), QColor("#262a31"), QColor("#7d8590"), QColor("#5a4a14"), QColor("#2f5f9e"), true)
+    }
+    Theme(QColor("#1f2328"), QColor("#ffffff"), QColor("#eff0f2"), QColor("#eef4ff"), QColor("#f3f4f6"), QColor("#7a828c"), QColor("#ffe58a"), QColor("#2f6fd0"), false)
+}
+
+fn paletteFor(theme: Theme) -> QPalette {
+    var p = QPalette()
+    for role in [QPalette.WindowText, QPalette.Text, QPalette.ButtonText, QPalette.ToolTipText] {
+        p.setColor(role, theme.text)
+    }
+    p.setColor(QPalette.Window, theme.window)
+    p.setColor(QPalette.Button, theme.window)
+    p.setColor(QPalette.ToolTipBase, theme.window)
+    p.setColor(QPalette.Base, theme.background)
+    p.setColor(QPalette.AlternateBase, theme.gutter)
+    p.setColor(QPalette.PlaceholderText, theme.gutterText)
+    p.setColor(QPalette.Highlight, theme.highlight)
+    p.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+    p.setColor(QPalette.Disabled, QPalette.WindowText, theme.gutterText)
+    p.setColor(QPalette.Disabled, QPalette.Text, theme.gutterText)
+    p.setColor(QPalette.Disabled, QPalette.ButtonText, theme.gutterText)
+    p
+}

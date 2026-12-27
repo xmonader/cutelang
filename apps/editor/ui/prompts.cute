@@ -1,0 +1,80 @@
+// Every question that stops and waits for the user, behind an interface so
+// that tests can answer them.
+
+import Qt.Widgets
+
+enum Answer {
+    Save
+    Discard
+    Cancel
+}
+
+interface Prompts {
+    fn askUnsaved(parent: QWidget, title: String) -> Answer
+    /// Empty when the user cancels, as are the two below.
+    fn chooseFiles(parent: QWidget, folder: String) -> [String]
+    fn chooseSaveName(parent: QWidget, suggested: String) -> String
+    fn chooseFolder(parent: QWidget, start: String) -> String
+    fn confirm(parent: QWidget, title: String, question: String) -> Bool
+    /// The current line when the user cancels.
+    fn askLine(parent: QWidget, current: Int, last: Int) -> Int
+    fn report(parent: QWidget, title: String, message: String)
+}
+
+class DialogPrompts: Prompts {
+    fn askUnsaved(parent: QWidget, title: String) -> Answer {
+        let box = QMessageBox(parent: parent)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Unsaved changes")
+        box.setTextFormat(Qt.PlainText)
+        box.setText("Save the changes to {title}?")
+        box.setInformativeText("If you discard them they are lost.")
+        box.setStandardButtons(QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Save)
+        box.setEscapeButton(QMessageBox.Cancel)
+        let chosen = box.exec()
+        if chosen == QMessageBox.Save {
+            return Answer.Save
+        }
+        if chosen == QMessageBox.Discard {
+            return Answer.Discard
+        }
+        Answer.Cancel
+    }
+
+    fn chooseFiles(parent: QWidget, folder: String) -> [String] {
+        QFileDialog.getOpenFileNames(parent, "Open", folder)
+    }
+
+    fn chooseSaveName(parent: QWidget, suggested: String) -> String {
+        QFileDialog.getSaveFileName(parent, "Save as", suggested)
+    }
+
+    fn chooseFolder(parent: QWidget, start: String) -> String {
+        QFileDialog.getExistingDirectory(parent, "Folder to search", start)
+    }
+
+    fn confirm(parent: QWidget, title: String, question: String) -> Bool {
+        let box = QMessageBox(parent: parent)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(question)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)
+        box.exec() == QMessageBox.Yes
+    }
+
+    fn askLine(parent: QWidget, current: Int, last: Int) -> Int {
+        QInputDialog.getInt(parent, "Go to line", "Line (1 to {last}):", current, 1, last)
+    }
+
+    fn report(parent: QWidget, title: String, message: String) {
+        let box = QMessageBox(parent: parent)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(message)
+        box.exec()
+    }
+}

@@ -1,0 +1,462 @@
+// The main flows through the real window. Only the dialogs are replaced.
+
+import Qt.Widgets
+
+class ScriptedPrompts: Prompts {
+    var answers: [Answer] = []
+    var files: [String] = []
+    var saveName: String = ""
+    var folder: String = ""
+    var yes: Bool = false
+    var line: Int = 1
+    var asked: [String] = []
+    var reports: [String] = []
+
+    fn askUnsaved(parent: QWidget, title: String) -> Answer {
+        asked.append(title)
+        answers.takeFirst() ?? Answer.Cancel
+    }
+    fn chooseFiles(parent: QWidget, folder: String) -> [String] { files }
+    fn chooseSaveName(parent: QWidget, suggested: String) -> String { saveName }
+    fn chooseFolder(parent: QWidget, start: String) -> String { folder }
+    fn confirm(parent: QWidget, title: String, question: String) -> Bool {
+        asked.append(question)
+        yes
+    }
+    fn askLine(parent: QWidget, current: Int, last: Int) -> Int { line }
+    fn report(parent: QWidget, title: String, message: String) { reports.append(message) }
+}
+
+test fn put(path: String, text: String) {
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly), file.errorString()
+    assert file.write(text.toUtf8()) == text.toUtf8().size()
+    file.close()
+}
+
+test fn get(path: String) -> String {
+    let file = QFile(path)
+    assert file.open(QIODevice.ReadOnly), file.errorString()
+    String.fromUtf8(file.readAll())
+}
+
+test fn makeWindow(dir: String, prompts: ScriptedPrompts) -> owned EditorWindow {
+    let fs = DiskFileSystem()
+    let w = EditorWindow(fs, StateStore(fs, dir + "/state"), prompts)
+    w.restore()
+    w.show()
+    w
+}
+
+test fn tab(w: EditorWindow) -> CodeEditor {
+    let editor = w.current()
+    assert editor != null
+    editor!
+}
+
+test fn titles(w: EditorWindow) -> [String] {
+    var out: [String] = []
+    for i in 0..w.count() {
+        out.append(w.tabs.tabText(i))
+    }
+    out
+}
+
+test "starts with one empty tab" {
+    let w = makeWindow(Test.tempDir(), ScriptedPrompts())
+    assert titles(w) == ["Untitled 1"]
+    assert !tab(w).modified()
+}
+
+test "type, save as, edit, save" {
+    let dir = Test.tempDir()
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    Test.type(tab(w), "hello")
+    assert titles(w) == ["* Untitled 1"]
+    // A cancelled dialog changes nothing.
+    assert !w.save()
+    assert tab(w).modified()
+    prompts.saveName = dir + "/note.md"
+    assert w.save()
+    assert get(dir + "/note.md") == "hello"
+    assert titles(w) == ["note.md"]
+    assert w.languageLabel.text == "Markdown"
+    Test.key(tab(w), Qt.Key_Return)
+    Test.type(tab(w), "there")
+    assert w.save()
+    assert get(dir + "/note.md") == "hello\nthere"
+    assert prompts.reports.isEmpty()
+}
+
+test "a failed save keeps the tab modified and reports the path" {
+    let dir = Test.tempDir()
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    Test.type(tab(w), "x")
+    prompts.saveName = dir + "/no/such/file.txt"
+    assert !w.save()
+    assert tab(w).modified()
+    assert prompts.reports.size() == 1
+    assert prompts.reports[0].contains("/no/such/file.txt")
+}
+
+test "opening replaces the empty tab and opens a file once" {
+    let dir = Test.tempDir()
+    put(dir + "/a.json", "\{\}\n")
+    put(dir + "/bin", "a\u{0}")
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    prompts.files = [dir + "/a.json"]
+    w.openFromDialog()
+    assert titles(w) == ["a.json"]
+    assert w.openPath(dir + "/a.json")
+    assert w.count() == 1
+    assert w.countsLabel.text == "2 lines, 1 word"
+    assert !w.openPath(dir + "/bin")
+    assert w.count() == 1
+    assert prompts.reports[0].contains("binary")
+    assert w.recent == [dir + "/a.json"]
+}
+
+test "closing a changed tab asks: cancel, discard, save" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "a")
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    assert w.openPath(dir + "/a.txt")
+    tab(w).moveCursor(QTextCursor.End)
+    Test.type(tab(w), "bc")
+    prompts.answers = [Answer.Cancel]
+    assert !w.closeTab(0)
+    assert titles(w) == ["* a.txt"]
+    prompts.answers = [Answer.Discard]
+    assert w.closeTab(0)
+    assert get(dir + "/a.txt") == "a"
+    assert titles(w) == ["Untitled 1"] || titles(w) == ["Untitled 2"]
+    assert w.openPath(dir + "/a.txt")
+    tab(w).moveCursor(QTextCursor.End)
+    Test.type(tab(w), "z")
+    prompts.answers = [Answer.Save]
+    assert w.closeTab(w.tabs.currentIndex)
+    assert get(dir + "/a.txt") == "az"
+}
+
+test "closing the window asks for every unsaved tab and cancel keeps them all" {
+    let dir = Test.tempDir()
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    Test.type(tab(w), "first")
+    w.newDocument()
+    Test.type(tab(w), "second")
+    w.newDocument()
+    prompts.answers = [Answer.Discard, Answer.Cancel]
+    assert !w.close()
+    assert w.isVisible()
+    assert prompts.asked == ["Untitled 1", "Untitled 2"]
+    assert titles(w) == ["* Untitled 1", "* Untitled 2", "Untitled 3"]
+    prompts.answers = [Answer.Discard, Answer.Discard]
+    assert w.close()
+    assert !w.isVisible()
+    assert QDir(dir + "/state/recovery").entryList(QDir.Files).isEmpty()
+    let again = makeWindow(dir, ScriptedPrompts())
+    assert titles(again) == ["Untitled 1"]
+}
+
+test "the session comes back with order, cursor and current tab" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "aaaa\nbbbb\n")
+    put(dir + "/b.txt", "cccc")
+    let w = makeWindow(dir, ScriptedPrompts())
+    assert w.openPath(dir + "/a.txt")
+    assert w.openPath(dir + "/b.txt")
+    w.tabs.tabBar()!.moveTab(1, 0)
+    assert titles(w) == ["b.txt", "a.txt"]
+    w.tabs.setCurrentIndex(1)
+    tab(w).select(7, 0)
+    assert w.close()
+    let prompts = ScriptedPrompts()
+    let again = makeWindow(dir, prompts)
+    assert titles(again) == ["b.txt", "a.txt"]
+    assert again.tabs.currentIndex == 1
+    assert tab(again).line() == 2
+    assert tab(again).column() == 3
+    assert prompts.reports.isEmpty()
+}
+
+test "a file that is gone at the next start is reported" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "a")
+    let w = makeWindow(dir, ScriptedPrompts())
+    assert w.openPath(dir + "/a.txt")
+    assert w.close()
+    assert QFile.remove(dir + "/a.txt")
+    let prompts = ScriptedPrompts()
+    let again = makeWindow(dir, prompts)
+    assert titles(again) == ["Untitled 1"]
+    assert prompts.reports[0].contains("a.txt: The file does not exist.")
+}
+
+test "unsaved text comes back after a crash" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "on disk\r\n")
+    let first = makeWindow(dir, ScriptedPrompts())
+    assert first.openPath(dir + "/a.txt")
+    tab(first).moveCursor(QTextCursor.End)
+    Test.type(tab(first), "typed")
+    first.newDocument()
+    Test.type(tab(first), "never saved")
+    first.keepState()
+    // No close: the program died here.
+    let prompts = ScriptedPrompts()
+    let second = makeWindow(dir, prompts)
+    assert titles(second) == ["* a.txt", "* Untitled 1"]
+    assert second.tabs.currentIndex == 1
+    assert tab(second).contents() == "never saved"
+    assert prompts.reports[0].contains("recovered in 2 tabs")
+    second.tabs.setCurrentIndex(0)
+    assert second.save()
+    assert get(dir + "/a.txt") == "on disk\r\ntyped"
+    assert QDir(dir + "/state/recovery").entryList(QDir.Files).size() == 1
+}
+
+test "a backup without a session entry is not lost" {
+    let dir = Test.tempDir()
+    let store = StateStore(DiskFileSystem(), dir + "/state")
+    assert store.saveBackup(Backup("orphan", "", "Untitled 4", "left over", false, "\n", "")) == Ok()
+    let w = makeWindow(dir, ScriptedPrompts())
+    assert titles(w) == ["* Untitled 1"]
+    assert tab(w).contents() == "left over"
+}
+
+test "a second copy of the editor leaves the session alone" {
+    let dir = Test.tempDir()
+    let fs = DiskFileSystem()
+    let store = StateStore(fs, dir + "/state")
+    assert store.saveBackup(Backup("one", "", "Untitled 1", "theirs", false, "\n", "")) == Ok()
+    let prompts = ScriptedPrompts()
+    let w = EditorWindow(fs, store, prompts, noSession: "another copy of the editor is running.")
+    w.restore()
+    assert titles(w) == ["Untitled 1"]
+    assert prompts.reports[0].contains("another copy")
+    Test.type(tab(w), "mine")
+    w.keepState()
+    assert store.loadBackups().map(|b| b.text) == ["theirs"]
+}
+
+test "a file changed by another program is offered for reload" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "old")
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    assert w.openPath(dir + "/a.txt")
+    put(dir + "/a.txt", "newer text")
+    prompts.yes = true
+    w.checkDisk()
+    assert tab(w).contents() == "newer text"
+    assert !tab(w).modified()
+    // Refused: the buffer stays and counts as unsaved, and is not asked again.
+    put(dir + "/a.txt", "newest text of all")
+    prompts.yes = false
+    w.checkDisk()
+    w.checkDisk()
+    assert tab(w).contents() == "newer text"
+    assert tab(w).modified()
+    assert prompts.asked.size() == 2
+    assert w.save()
+    assert get(dir + "/a.txt") == "newer text"
+}
+
+test "saving over a change that was not yet noticed asks first" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "old")
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    assert w.openPath(dir + "/a.txt")
+    Test.type(tab(w), "mine ")
+    put(dir + "/a.txt", "somebody else")
+    assert !w.save()
+    assert get(dir + "/a.txt") == "somebody else"
+    prompts.yes = true
+    assert w.save()
+    assert get(dir + "/a.txt") == "mine old"
+}
+
+test "a removed file is reported and saving creates it again" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "body")
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(dir, prompts)
+    assert w.openPath(dir + "/a.txt")
+    assert QFile.remove(dir + "/a.txt")
+    w.checkDisk()
+    w.checkDisk()
+    assert prompts.reports.size() == 1
+    assert tab(w).modified()
+    assert w.save()
+    assert get(dir + "/a.txt") == "body"
+}
+
+test "find, replace one, and replace all as one undo step" {
+    let w = makeWindow(Test.tempDir(), ScriptedPrompts())
+    let editor = tab(w)
+    editor.setContents("one two one two one")
+    w.openFind(true)
+    let bar = w.findBar
+    Test.type(bar.needle, "one")
+    Test.key(bar.needle, Qt.Key_Return)
+    assert editor.textCursor().selectedText() == "one"
+    assert bar.message.text == "Match 1 of 3"
+    bar.replacement.text = "1"
+    Test.click(bar.replaceButton)
+    assert editor.contents() == "1 two one two one"
+    assert bar.message.text == "Match 1 of 2"
+    Test.click(bar.replaceAllButton)
+    assert editor.contents() == "1 two 1 two 1"
+    assert bar.message.text == "Replaced 2 matches"
+    editor.undo()
+    assert editor.contents() == "1 two one two one"
+    Test.click(bar.regex)
+    bar.needle.text = "(o"
+    w.findNext(false)
+    assert bar.message.text.startsWith("Invalid regular expression")
+    Test.key(bar.needle, Qt.Key_Escape)
+    assert !bar.isVisible()
+}
+
+test "non-breaking spaces and other characters survive editing" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "\u{FEFF}a\u{A0}b\u{2028}c \u{1F600}\r\n")
+    let w = makeWindow(dir, ScriptedPrompts())
+    assert w.openPath(dir + "/a.txt")
+    Test.type(tab(w), "x")
+    assert w.save()
+    assert get(dir + "/a.txt").endsWith("xa\u{A0}b\u{2028}c \u{1F600}\r\n")
+    assert QFileInfo(dir + "/a.txt").size() == 3 + 1 + 1 + 2 + 1 + 3 + 1 + 1 + 4 + 2
+}
+
+test "go to line stays inside the text" {
+    let prompts = ScriptedPrompts()
+    let w = makeWindow(Test.tempDir(), prompts)
+    tab(w).setContents("a\nbb\nccc")
+    prompts.line = 3
+    w.goToLine()
+    assert tab(w).line() == 3
+    assert w.positionLabel.text == "Line 3, column 1"
+    tab(w).goToLine(99, 99, 99)
+    assert tab(w).line() == 3
+    assert tab(w).column() == 4
+    tab(w).goToLine(-5)
+    assert tab(w).line() == 1
+}
+
+test "settings apply at once and are stored" {
+    let dir = Test.tempDir()
+    let w = makeWindow(dir, ScriptedPrompts())
+    w.showSettings()
+    let dialog = w.settingsDialog
+    assert !tab(w).theme.dark
+    dialog.size.value = 20
+    dialog.tabWidth.value = 8
+    Test.click(dialog.wrap)
+    dialog.theme.currentIndex = 1
+    assert tab(w).font.pointSize() == 20
+    assert tab(w).lineWrapMode == QPlainTextEdit.WidgetWidth
+    assert tab(w).theme.dark
+    w.newDocument()
+    assert tab(w).font.pointSize() == 20
+    let s = StateStore(DiskFileSystem(), dir + "/state").loadSettings()
+    assert s.fontSize == 20
+    assert s.tabWidth == 8
+    assert s.wrap
+    assert s.dark
+}
+
+async test "find in files lists matches and opens one at its line" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "x\ny needle\n")
+    let w = makeWindow(dir, ScriptedPrompts())
+    w.openFindInFiles()
+    let panel = w.findPanel
+    panel.folder.text = dir
+    Test.type(panel.needle, "needle")
+    let done = Test.spy(panel.finished)
+    Test.click(panel.startButton)
+    assert done.wait(3000)
+    assert panel.results.topLevelItemCount == 1
+    assert panel.status.text.startsWith("Done: 1 matching line in")
+    panel.openItem(panel.results.topLevelItem(0)!)
+    assert titles(w) == ["a.txt"]
+    assert tab(w).line() == 2
+    assert tab(w).textCursor().selectedText() == "needle"
+}
+
+test "find in files can be stopped, and reports a bad folder or pattern" {
+    let dir = Test.tempDir()
+    let w = makeWindow(dir, ScriptedPrompts())
+    let panel = w.findPanel
+    panel.folder.text = dir + "/none"
+    panel.needle.text = "a"
+    panel.start()
+    assert panel.status.text == "There is no folder {dir}/none."
+    panel.folder.text = dir
+    panel.regex.checked = true
+    panel.needle.text = "("
+    panel.start()
+    assert panel.status.text.startsWith("Invalid regular expression")
+    panel.needle.text = "a"
+    panel.start()
+    assert panel.running()
+    panel.stop()
+    assert !panel.running()
+    assert panel.status.text.startsWith("Stopped")
+    assert panel.startButton.enabled
+}
+
+test "the highlighter colours the document" {
+    let dir = Test.tempDir()
+    put(dir + "/a.cute", "fn main() \{\}\n")
+    let w = makeWindow(dir, ScriptedPrompts())
+    assert w.openPath(dir + "/a.cute")
+    let formats = tab(w).document().firstBlock().layout()!.formats()
+    assert formats.size() > 0
+    assert formats[0].length == 2
+}
+
+test "a recovered file with mixed endings keeps them" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "a\r\nb\nc\r\n")
+    let first = makeWindow(dir, ScriptedPrompts())
+    assert first.openPath(dir + "/a.txt")
+    tab(first).moveCursor(QTextCursor.End)
+    Test.type(tab(first), "d")
+    first.keepState()
+    let second = makeWindow(dir, ScriptedPrompts())
+    assert second.save()
+    assert get(dir + "/a.txt") == "a\r\nb\nc\r\nd"
+}
+
+test "a link to an open file shows its tab" {
+    let dir = Test.tempDir()
+    put(dir + "/a.txt", "a")
+    assert QFile.link(dir + "/a.txt", dir + "/link.txt")
+    let w = makeWindow(dir, ScriptedPrompts())
+    assert w.openPath(dir + "/a.txt")
+    assert w.openPath(dir + "/link.txt")
+    assert titles(w) == ["a.txt"]
+}
+
+test "the keyboard shortcuts reach the window" {
+    let w = makeWindow(Test.tempDir(), ScriptedPrompts())
+    w.activateWindow()
+    QCoreApplication.processEvents()
+    assert w.isActiveWindow
+    Test.key(tab(w), Qt.Key_N, Qt.ControlModifier)
+    assert w.count() == 2
+    Test.key(tab(w), Qt.Key_PageDown, Qt.ControlModifier)
+    assert w.tabs.currentIndex == 0
+    Test.key(tab(w), Qt.Key_H, Qt.ControlModifier)
+    assert w.findBar.isVisible()
+    Test.key(tab(w), Qt.Key_W, Qt.ControlModifier)
+    assert w.count() == 1
+}

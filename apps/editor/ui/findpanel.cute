@@ -1,0 +1,173 @@
+// Find in all files of a folder. A timer does a short slice of the search at a
+// time, so the window stays usable and Stop works.
+
+import Qt.Widgets
+
+object FindPanel: QWidget {
+    signal openRequested(path: String, line: Int, column: Int, length: Int)
+    signal finished()
+
+    let fs: FileSystem
+    let prompts: Prompts
+    child var folder: QLineEdit
+    child var needle: QLineEdit
+    child var matchCase: QCheckBox
+    child var wholeWord: QCheckBox
+    child var regex: QCheckBox
+    child var startButton: QPushButton
+    child var stopButton: QPushButton
+    child var results: QTreeWidget
+    child var status: QLabel
+    child var timer: QTimer
+    var hits: [FileHit] = []
+    var search: FolderSearch? = null
+    var root: String = ""
+
+    init(fs: FileSystem, prompts: Prompts, @parent parent: QWidget? = null) {
+        self.fs = fs
+        self.prompts = prompts
+        folder = QLineEdit(parent: self)
+        folder.placeholderText = "Folder"
+        needle = QLineEdit(parent: self)
+        needle.placeholderText = "Text to find in files"
+        matchCase = QCheckBox("Match case", parent: self)
+        wholeWord = QCheckBox("Whole word", parent: self)
+        regex = QCheckBox("Regular expression", parent: self)
+        startButton = QPushButton("Search", parent: self)
+        stopButton = QPushButton("Stop", parent: self)
+        stopButton.enabled = false
+        results = QTreeWidget(parent: self)
+        results.setHeaderLabels(["File", "Line", "Text"])
+        results.rootIsDecorated = false
+        results.uniformRowHeights = true
+        results.minimumHeight = 60
+        status = QLabel(parent: self)
+        status.setTextFormat(Qt.PlainText)
+        status.wordWrap = true
+        timer = QTimer(parent: self)
+        timer.interval = 0
+
+        let browse = QPushButton("Browse...", parent: self)
+        let layout = QVBoxLayout()
+        let first = QHBoxLayout()
+        first.addWidget(folder, 1)
+        first.addWidget(browse)
+        layout.addLayout(first)
+        let second = QHBoxLayout()
+        second.addWidget(needle, 1)
+        second.addWidget(startButton)
+        second.addWidget(stopButton)
+        layout.addLayout(second)
+        let options = QHBoxLayout()
+        options.addWidget(matchCase)
+        options.addWidget(wholeWord)
+        options.addWidget(regex)
+        options.addStretch(1)
+        layout.addLayout(options)
+        layout.addWidget(results, 1)
+        layout.addWidget(status)
+        setLayout(layout)
+
+        on browse.clicked { chooseFolder() }
+        on startButton.clicked { start() }
+        on needle.returnPressed { start() }
+        on stopButton.clicked { stop() }
+        on timer.timeout { work() }
+        on results.itemActivated(item, column) { openItem(item) }
+        on results.itemClicked(item, column) { openItem(item) }
+    }
+
+    fn chooseFolder() {
+        let chosen = prompts.chooseFolder(self, folder.text)
+        if !chosen.isEmpty() {
+            folder.text = chosen
+        }
+    }
+
+    fn running() -> Bool { timer.isActive() }
+
+    fn start() {
+        stop()
+        results.clear()
+        hits = []
+        let query = SearchQuery(needle.text, matchCase.checked, wholeWord.checked, regex.checked)
+        match compileQuery(query) {
+            Ok(re) => {
+                root = folder.text.trimmed()
+                if root.isEmpty() || !QFileInfo(root).isDir() {
+                    status.text = "There is no folder {root}."
+                    return
+                }
+                search = FolderSearch(fs, re, root)
+                status.text = "Searching..."
+                startButton.enabled = false
+                stopButton.enabled = true
+                timer.start()
+            }
+            Err(why) => status.text = why
+        }
+    }
+
+    fn stop() {
+        if !timer.isActive() {
+            return
+        }
+        finish("Stopped")
+    }
+
+    /// One slice of the search, at most about 20 ms unless a single file takes longer.
+    fn work() {
+        if let job = search {
+            var clock = QElapsedTimer()
+            clock.start()
+            while !job.done() && clock.elapsed() < 20 {
+                for hit in job.step() {
+                    add(hit)
+                }
+            }
+            if job.done() {
+                finish("Done")
+            } else {
+                status.text = "Searching... {plural(job.totals.hits, "match", "matches")} in {plural(job.totals.files, "file", "files")}"
+            }
+        }
+    }
+
+    fn add(hit: FileHit) {
+        hits.append(hit)
+        let item = QTreeWidgetItem()
+        item.setText(0, QDir(root).relativeFilePath(hit.path))
+        item.setText(1, "{hit.line}")
+        item.setText(2, hit.preview)
+        item.setToolTip(0, hit.path)
+        results.addTopLevelItem(item)
+    }
+
+    fn finish(how: String) {
+        timer.stop()
+        if let job = search {
+            var text = "{how}: {plural(job.totals.hits, "matching line", "matching lines")} in {plural(job.totals.files, "file", "files")} searched"
+            if job.totals.skipped > 0 {
+                text += ", {job.totals.skipped} skipped (binary, too large or unreadable)"
+            }
+            if job.totals.truncated {
+                text += ". Only the first {mostHits()} matches are listed."
+            }
+            status.text = text
+        }
+        search = null
+        startButton.enabled = true
+        stopButton.enabled = false
+        for i in 0..2 {
+            results.resizeColumnToContents(i)
+        }
+        finished()
+    }
+
+    fn openItem(item: QTreeWidgetItem) {
+        let i = results.indexOfTopLevelItem(item)
+        if let hit = hits.value(i) {
+            openRequested(hit.path, hit.line, hit.column, hit.length)
+        }
+    }
+}
