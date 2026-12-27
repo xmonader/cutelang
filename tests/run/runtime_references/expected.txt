@@ -15,3 +15,4 @@ dead token true
 new object in old memory true
 two dead keys true
 after rehash true
+same before and after true

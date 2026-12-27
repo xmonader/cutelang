@@ -263,7 +263,13 @@ public:
     bool same(const Watch &other) const {
         // A QObject seen through a base that is not one has nothing to compare.
         if (is_qobject_ != other.is_qobject_) return (is_qobject_ ? other.life_ : life_) == nullptr;
-        if (!is_qobject_) return life_ == other.life_;
+        if (!is_qobject_) {
+            if (life_ != nullptr && other.life_ != nullptr) return life_ == other.life_;
+            // One of them was made before the object was recorded, or it is
+            // not recorded at all.
+            const Token &known = life_ != nullptr ? life_ : other.life_;
+            return known == nullptr || known->alive;
+        }
         // Two `QPointer`s to one object share their bookkeeping, also after it
         // is gone, when both read as null.
         return std::memcmp(static_cast<const void *>(&object_), static_cast<const void *>(&other.object_),

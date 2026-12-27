@@ -73,10 +73,21 @@ void plain_objects() {
     say("after rehash", map.size() == 2 && map.value(before) == 1 && map.value(after) == 2);
 }
 
+/// Qt creates items that have no token; one is recorded when Cute takes
+/// ownership of it. References from before and after are to the same object.
+void recorded_later() {
+    auto *item = new Item;
+    const cute::Checked<Item> before(item);
+    cute::Owned<Item> owner = cute::own(item);
+    const cute::Checked<Item> after(item);
+    say("same before and after", before == after && QList<cute::Checked<Item>>{before}.contains(after));
+}
+
 } // namespace
 
 int main() {
     qobjects();
     plain_objects();
+    recorded_later();
     return 0;
 }
