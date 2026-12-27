@@ -91,6 +91,28 @@ template <class T> decltype(auto) returned(T &&value) {
     }
 }
 
+/// A plain `fn` that meets an `async` requirement of an interface: the task
+/// that awaiting it gives, done already.
+template <class T> QCoro::Task<T> ready(T value) { co_return std::move(value); }
+inline QCoro::Task<void> ready() { co_return; }
+
+/// What a coroutine holds of `self` in a default method of an interface: an
+/// instance of a class stays alive, and an object is watched.
+template <class T> auto keep_self(T *object) {
+    if constexpr (requires { object->shared_from_this(); }) {
+        return object->shared_from_this();
+    } else {
+        return nullptr;
+    }
+}
+template <class T> const QObject *watched_self(T *object) {
+    if constexpr (std::is_base_of_v<QObject, T>) {
+        return object;
+    } else {
+        return nullptr;
+    }
+}
+
 /// Awaits one emission of a signal.
 template <class T, class Signal> auto wait(T *sender, Signal signal) { return qCoro(sender, signal); }
 template <class T, class Signal> auto wait(const Checked<T> &sender, Signal signal) {

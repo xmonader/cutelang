@@ -172,8 +172,9 @@ shop.dropped_items_test.rows_under_an_item Passed
 shop.dropped_items_test.what_stays_in_a_model_can_still_be_used Passed
 shop.dropped_items_test.a_widget_leaves_a_layout Passed
 shop.dropped_items_test.a_row_of_a_form Passed
+shop.client_test.a_store_creates_a_page_once Passed
 
-62% tests passed, 23 tests failed out of 60
+62% tests passed, 23 tests failed out of 61
 
 
 The following tests FAILED:

@@ -473,8 +473,21 @@ its interface, by name or through `self.`; it cannot pass `self` on or use it in
 a stored closure. A `struct` cannot be changed through an interface, so a method
 of a struct that changes `self` cannot meet a requirement. Two interfaces of one
 type cannot ask for one name with different types, and when both have a default
-of that name the type writes the method. An `async` method in an interface is
-not supported yet.
+of that name the type writes the method.
+
+**`async` methods.** `async fn get(path: String) -> String` is a requirement,
+or with a body a default, and is called with `await` through an interface
+value, a `T: Iface` value or the conforming type itself. A nullable value is
+written `await client?.get(path)`, which gives null and waits for nothing when
+there is no client. A type meets the requirement with an `async fn`, or with a
+plain `fn` whose result is then there at once, as a fake in a test wants it. A
+plain requirement cannot be met by an `async fn`. A struct can only write a
+plain `fn`, so it cannot take an `async` default. Parameters and results follow
+the rules of `async fn`. While `await value.get(path)` waits, the value keeps
+an instance, or an object it took over, alive. A task kept in a variable
+(`let t = value.get(path)`) does not: if the last owner of an object goes
+before it is done, it never finishes, as for any object whose `async fn` is
+deleted under it.
 
 **As a constraint**, `fn run<T: Store>(s: T)` works for every conforming type,
 structs included, and the calls are resolved when compiled. `T: Store +

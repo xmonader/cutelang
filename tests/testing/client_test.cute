@@ -1,0 +1,39 @@
+// A network client behind an interface, with a fake that the test reads.
+
+interface Transport {
+    async fn get(path: String) -> String
+    async fn put(path: String, body: String) -> Bool
+    async fn exists(path: String) -> Bool { !(await get(path)).isEmpty() }
+}
+
+class FakeTransport: Transport {
+    var pages: [String: String] = [:]
+    var log: [String] = []
+    fn get(path: String) -> String {
+        log.append("get {path}")
+        pages[path] ?? ""
+    }
+    fn put(path: String, body: String) -> Bool {
+        log.append("put {path}")
+        pages[path] = body
+        true
+    }
+}
+
+class Store {
+    var transport: Transport
+    init(transport: Transport) { self.transport = transport }
+    async fn create(name: String) -> Bool {
+        if await transport.exists(name) { return false }
+        await transport.put(name, "new")
+    }
+}
+
+async test "a store creates a page once" {
+    let fake = FakeTransport()
+    let store = Store(fake)
+    assert await store.create("a")
+    assert !(await store.create("a"))
+    assert fake.log == ["get a", "put a", "get a"]
+    assert fake.pages["a"] == "new"
+}

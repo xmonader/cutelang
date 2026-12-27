@@ -568,6 +568,15 @@ Where Qt declares a `const` virtual of the required name (`sizeHint`), the
 object gets a non-const forwarder that calls it and a `using` declaration so the
 Qt one is not hidden.
 
+An `async` requirement `load` is the virtual `cute_async_load`, which gives a
+`QCoro::Task`. It has another name than the method because a plain `fn load`
+may meet the requirement, and C++ cannot have both. Each conforming type gets a
+`cute_async_load` that calls its `load`, and returns a finished task when that
+is a plain `fn`. A call through the interface or through `T: Iface` goes to
+`cute_async_load`, a call on the type itself to `load`. The body of an `async`
+default method holds a `shared_ptr` to the instance of a `class`, or guards the
+object, like any other `async` method.
+
 A signal requirement is `cute_on_<signal>(context, std::function)`, which the
 object answers with `QObject::connect`, and the interface then also has
 `cute_object()`. A connection holds a `borrowed()` copy of its own sender or

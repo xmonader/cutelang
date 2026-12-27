@@ -13,6 +13,7 @@ use crate::symbols::*;
 use crate::types::Ty;
 
 mod interfaces;
+pub(crate) use interfaces::async_name;
 mod testing;
 
 pub struct Output {
@@ -1205,7 +1206,10 @@ impl<'a> Emitter<'a> {
         };
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
-                let ret = self.method_return(&info, &base.ret);
+                let mut ret = self.method_return(&info, &base.ret);
+                if info.is_async {
+                    ret = format!("QCoro::Task<{ret}>");
+                }
                 let suffix = if base.is_const { " const" } else { "" };
                 return format!("{invokable}{ret} {name}({}){suffix} override;", params.join(", "));
             }
@@ -1631,7 +1635,12 @@ impl<'a> Emitter<'a> {
                 lines.push("[[maybe_unused]] const auto cute_self = cute::self(this);".into());
             }
             Some(TypeKind::Object) => watched.push("this".to_string()),
-            Some(TypeKind::Interface) | None => {}
+            // A default method, whose `Self` is a `class` or an `object`.
+            Some(TypeKind::Interface) => {
+                lines.push("[[maybe_unused]] const auto cute_self = cute::keep_self(cute_this);".into());
+                watched.push("cute::watched_self(cute_this)".to_string());
+            }
+            None => {}
         }
         for (p, info) in params.iter().zip(infos) {
             let is_owned = info.ty.is_owner();

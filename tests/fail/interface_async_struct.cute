@@ -1,0 +1,10 @@
+interface Loader {
+    async fn load() -> Int
+    async fn twice() -> Int { await load() + await load() }
+}
+
+struct Fixed: Loader { // error: `Fixed` is a struct, which cannot have the `async` default method `Loader.twice`
+    fn load() -> Int { 1 }
+}
+
+fn main() {}

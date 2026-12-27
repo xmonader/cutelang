@@ -4957,6 +4957,11 @@ impl<'a> Lowerer<'a> {
                 }
                 Ty::Task(t) => (val.code, *t),
                 Ty::Error => return val,
+                // `await a?.f()`: waits only when there is something to call.
+                Ty::Optional(t) if matches!(*t, Ty::Task(_)) && !val.lvalue => {
+                    let Ty::Task(t) = *t else { return Val::error() };
+                    return self.await_optional(&val.code, *t);
+                }
                 t => {
                     return self.fail(
                         format!("`await` needs an async call or a signal, found `{t}`"),
@@ -4987,6 +4992,34 @@ impl<'a> Lowerer<'a> {
         } else {
             Val::new(tmp, ty)
         }
+    }
+
+    /// The result of the task in `task`, or null when there is none.
+    fn await_optional(&mut self, task: &str, ty: Ty) -> Val {
+        let ty = match ty {
+            Ty::Unit => Ty::Unit,
+            ty if ty.non_null().is_some() => ty,
+            ty => ty.optional(),
+        };
+        let mut out = String::new();
+        if ty != Ty::Unit {
+            out = self.fresh();
+            let cpp = self.cpp(&ty);
+            self.emit(format!("{cpp} {out}{{}};"));
+        }
+        let to = match out.is_empty() {
+            true => String::new(),
+            false => format!("{out} = "),
+        };
+        self.emit(format!("if ({task}) {{"));
+        self.emit(format!("{to}co_await std::move(*{task});"));
+        self.check_guard();
+        self.emit("}");
+        self.after_await();
+        if ty.is_owner() || matches!(ty, Ty::Result(..)) {
+            out = format!("std::move({out})");
+        }
+        Val::new(out, ty)
     }
 
     fn check_guard(&mut self) {
@@ -6227,7 +6260,9 @@ impl<'a> Lowerer<'a> {
             }
         }
         let key = (method.owner.clone(), name.to_string());
-        let cpp = if self.qml.is_some_and(|q| q.methods.contains_key(&key)) {
+        let cpp = if method.is_async && self.sym.is_interface(&method.owner) {
+            crate::emit::async_name(name)
+        } else if self.qml.is_some_and(|q| q.methods.contains_key(&key)) {
             crate::qml::method_name(name)
         } else {
             member_name(name, method.is_extern)

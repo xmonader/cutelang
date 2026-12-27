@@ -10,12 +10,20 @@ fn default_name(interface: &str, method: &str) -> String {
     format!("cute_{}{interface}_{}", interface.len(), cpp_name(method))
 }
 
+/// The C++ name of the virtual method behind an `async` requirement. It is not
+/// the Cute name, because a plain `fn` of that name may meet the requirement.
+pub(crate) fn async_name(method: &str) -> String {
+    format!("cute_async_{method}")
+}
+
 /// A member that a conforming type gets without declaring it.
 struct Forward {
     ret: String,
     name: String,
     params: Vec<String>,
     body: String,
+    /// The type's own name for a method, which answers for no C++ base.
+    own: bool,
 }
 
 impl<'a> Emitter<'a> {
@@ -73,7 +81,11 @@ impl<'a> Emitter<'a> {
         }
         for m in &methods {
             let sig = self.signature(m);
-            let method = cpp_name(&m.name);
+            let method = if m.is_async {
+                async_name(&m.name)
+            } else {
+                cpp_name(&m.name)
+            };
             lines.push(format!("virtual {} {method}({}) = 0;", sig.ret, sig.params.join(", ")));
             if self.sym.defaults.contains(&(t.name.text.clone(), m.name.clone())) {
                 let params = [vec!["Self *cute_this".to_string()], sig.params].concat();
@@ -106,10 +118,13 @@ impl<'a> Emitter<'a> {
             self.lw.ctx.releases_ret = releases;
             self.lw.ctx.checked_ret = !info.raw_return;
             self.body_name = m.name.text.clone();
-            let (lines, params) = self.function_body(&m.params, &info.params, &ret, false, body, m.name.span);
+            let (lines, params) = self.function_body(&m.params, &info.params, &ret, info.is_async, body, m.name.span);
             self.lw.ctx.releases_ret = false;
             self.lw.ctx.checked_ret = false;
-            let ret = self.method_return(&info, &info.ret);
+            let mut ret = self.method_return(&info, &info.ret);
+            if info.is_async {
+                ret = format!("QCoro::Task<{ret}>");
+            }
             let params = [vec!["[[maybe_unused]] Self *cute_this".to_string()], params].concat();
             self.templates.push("template <class Self>".into());
             self.templates.push(format!(
@@ -172,6 +187,7 @@ impl<'a> Emitter<'a> {
                     name: f.getter.clone(),
                     params: Vec::new(),
                     body: format!("return {read};"),
+                    own: false,
                 });
             }
             for required in self.required_signals(interface) {
@@ -181,6 +197,7 @@ impl<'a> Emitter<'a> {
                         name: "cute_object".into(),
                         params: Vec::new(),
                         body: "return this;".into(),
+                        own: false,
                     });
                 }
                 let method = format!("cute_on_{}", required.name);
@@ -197,6 +214,7 @@ impl<'a> Emitter<'a> {
                     name: method,
                     params: vec!["const QObject *context".into(), format!("{slot} f")],
                     body: format!("return QObject::connect(this, {reference}, context, std::move(f));"),
+                    own: false,
                 });
             }
             for required in methods {
@@ -205,7 +223,13 @@ impl<'a> Emitter<'a> {
                 // Qt declares it `const`, and an interface method is not: the
                 // object has both, and this one calls the other.
                 let qt_const = self.sym.qt_const_virtual(name, &required.name);
-                if declared.as_ref() == Some(&method) && qt_const.is_none() || out.iter().any(|o| o.name == method) {
+                let virtual_name = if required.is_async {
+                    async_name(&required.name)
+                } else {
+                    method.clone()
+                };
+                let is_itself = !required.is_async && declared.as_ref() == Some(&method) && qt_const.is_none();
+                if is_itself || out.iter().any(|o| o.name == virtual_name) {
                     continue;
                 }
                 let found = self.sym.methods_of(name, &required.name);
@@ -245,16 +269,56 @@ impl<'a> Emitter<'a> {
                     None => call,
                 };
                 let sig = self.signature(&required);
-                let body = if required.ret == Ty::Unit {
+                let body = if required.ret == Ty::Unit && !required.is_async {
                     format!("{call};")
                 } else {
                     format!("return {call};")
                 };
+                if !required.is_async {
+                    out.push(Forward {
+                        ret: sig.ret,
+                        name: method,
+                        params: sig.params,
+                        body,
+                        own: false,
+                    });
+                    continue;
+                }
+                // `cute_async_x` answers for the requirement by calling `x`,
+                // which a default method is under that name too.
+                let given = own.owner == *name && self.declared_as(t, &required.name).is_none();
+                let call = if given {
+                    out.push(Forward {
+                        ret: sig.ret.clone(),
+                        name: method.clone(),
+                        params: sig.params.clone(),
+                        body,
+                        own: true,
+                    });
+                    format!("{method}({})", args.join(", "))
+                } else {
+                    call
+                };
+                let body = if own.is_async {
+                    format!("return {call};")
+                } else {
+                    let inner = sig
+                        .ret
+                        .strip_prefix("QCoro::Task<")
+                        .and_then(|r| r.strip_suffix('>'))
+                        .unwrap_or("void");
+                    if required.ret == Ty::Unit {
+                        format!("{call};\nreturn cute::ready();")
+                    } else {
+                        format!("return cute::ready<{inner}>({call});")
+                    }
+                };
                 out.push(Forward {
                     ret: sig.ret,
-                    name: method,
+                    name: virtual_name,
                     params: sig.params,
                     body,
+                    own: false,
                 });
             }
         }
@@ -282,7 +346,16 @@ impl<'a> Emitter<'a> {
                     out.push(format!("using {}::{};", self.lw.use_type(&class), f.name));
                 }
             }
-            out.push(format!("{} {}({}){suffix};", f.ret, f.name, f.params.join(", ")));
+            let (prefix, suffix) = match f.own {
+                true => ("virtual ", ""),
+                false => ("", suffix),
+            };
+            out.push(format!(
+                "{prefix}{} {}({}){suffix};",
+                f.ret,
+                f.name,
+                f.params.join(", ")
+            ));
         }
         out
     }
@@ -304,7 +377,13 @@ impl<'a> Emitter<'a> {
         if t.kind == TypeKind::Struct || m.is_override {
             return "";
         }
+        // An `async` requirement is met under another C++ name, which calls
+        // this one, so there is nothing to override.
         let has = |interface: &String| self.sym.types[interface].methods.contains_key(&m.name.text);
+        let is_async = |interface: &String| {
+            let found = self.sym.types[interface].methods.get(&m.name.text);
+            found.is_some_and(|m| m.iter().any(|m| m.is_async))
+        };
         let chain = self.sym.ancestors(&t.name.text);
         let inherited = chain.iter().skip(1).find_map(|a| {
             let interface = a.interfaces.iter().find(|i| has(i))?;
@@ -318,7 +397,8 @@ impl<'a> Emitter<'a> {
             );
             self.lw.error(message, m.name.span);
         }
-        if own {
+        let renamed = chain.first().is_some_and(|a| a.interfaces.iter().any(is_async));
+        if own && !renamed {
             " override"
         } else {
             ""
