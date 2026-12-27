@@ -137,7 +137,7 @@ struct Var {
 #[derive(Clone, Debug)]
 struct Frame {
     /// `Some` for closures that outlive the statement; lists the C++ names of
-    /// objects they may capture.
+    /// the objects they capture unchecked: the sender and the context.
     allowed: Option<Vec<String>>,
     /// `Some` for a closure that holds what it captured.
     stored: Option<Stored>,
@@ -1417,14 +1417,21 @@ impl<'a> Lowerer<'a> {
                 );
                 return Some(Val::error());
             }
-            if ty.holds_object() && !allowed.contains(&var.cname) {
-                self.error(
-                    format!("closure captures borrowed `{name}`, which is neither the sender nor the context"),
-                    span,
-                );
-                return Some(Val::error());
-            }
-            let init = if let Ty::Owned(inner) = &ty {
+            // Qt drops the connection when the sender or the context dies, so
+            // those are captured as they are. Any other object is held as a
+            // stored closure holds it, and checked when it is used.
+            let init = if ty.holds_object() && !allowed.contains(&var.cname) {
+                let Some((init, inner, now_weak)) = self.capture_stored(&var, &ty, weak, false, span) else {
+                    return Some(Val::error());
+                };
+                ty = inner;
+                weak = now_weak;
+                if init == var.cname {
+                    init
+                } else {
+                    format!("{} = {init}", var.cname)
+                }
+            } else if let Ty::Owned(inner) = &ty {
                 let init = format!("{} = {}.get()", var.cname, var.cname);
                 ty = (**inner).clone();
                 init

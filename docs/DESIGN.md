@@ -185,12 +185,11 @@ Rules the checker enforces:
    held as a base class that is not a QObject, and local closures), calling a
    function of the module that may replace an `owned` field ends them. Only an `owned var` field with a nullable type can be moved out of; it is
    null afterwards.
-6. Borrowed references cannot be stored in fields. A connection closure may
-   capture objects only if they are `self`, the sender, the connection context
-   (`on obj.sig in ctx`), or `weak`: Qt drops the connection when the sender or
-   context dies, so those captures cannot dangle. A stored closure (see
-   "Function values") may be kept in a field with captured objects, because
-   each is a checked or weak reference.
+6. Borrowed references cannot be stored in fields. A connection closure
+   captures the sender and the connection context (`on obj.sig in ctx`) as
+   plain pointers: Qt drops the connection when either dies, so those cannot
+   dangle. Every other object it captures, and every object a stored closure
+   (see "Function values") captures, is a checked or weak reference.
 7. Generic QObject classes are rejected: moc cannot process class templates.
    Generic non-QObject classes are fine and lower to templates.
 

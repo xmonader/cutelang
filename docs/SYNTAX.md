@@ -397,9 +397,14 @@ cannot carry one, and QML cannot use one.
 - `on sig { }` and `on sig(a, b) { }` inside an object: context is `self`.
 - `on obj.sig { }` in a free function: context is `obj`.
 - `on obj.sig in ctx { }`: context is `ctx`.
-- A connection closure may capture objects only if they are `self`, the
-  sender, the context, or `weak`. Plain values are captured by copy. Mutable
-  locals cannot be captured.
+- A connection closure captures plain values by copy. Mutable locals cannot be
+  captured. The sender and the context are captured as they are: Qt drops the
+  connection when either dies. Any other object, borrowed or `owned`, is held as
+  a stored closure holds it (see the table in Function values): using it after
+  it was deleted stops the program with a message, a nullable or `weak` one
+  reads null, and ownership stays where it was. So an object that is not a
+  QObject and that Qt creates itself cannot be captured. `self` follows its own
+  rules below.
 - A connection closure may use a local closure only if that closure refers to
   nothing around it: no locals, parameters, `self` or other local closures that
   do. Otherwise write its body in the handler or use a function.

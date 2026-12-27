@@ -1,0 +1,21 @@
+// The captured object is deleted before the signal fires.
+object Source: QObject {
+    signal hit()
+}
+
+object Account: QObject {
+    prop total: Int = 0
+    fn put(n: Int) { total += n }
+}
+
+fn main() {
+    let s = Source()
+    if true {
+        let a = Account()
+        on s.hit { a.put(4) }
+        s.hit()
+        print("{a.total}")
+    }
+    s.hit()
+    print("not reached")
+}
