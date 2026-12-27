@@ -69,6 +69,20 @@ fn drawn() {
     print("{rect == null} {added == null} {spacer == null}")
 }
 
+// Records nothing refers to are dropped once there are many. One that is held
+// stays.
+fn many(o: Owner) {
+    o.fill()
+    for i in 0..500 { o.list!.addItem("{i}") }
+    var held: QListWidgetItem? = o.list!.item(3)
+    var total = 0
+    for i in 0..500 { total += o.list!.item(i)!.text().size() }
+    var again: QListWidgetItem? = o.list!.item(3)
+    print("{held!.text()} {again == held} {total}")
+    o.drop()
+    print("{held == null} {again == null}")
+}
+
 fn main(args: [String]) {
     let app = QApplication(args)
     let o = Owner()
@@ -125,4 +139,5 @@ fn main(args: [String]) {
     // The header and the root of a tree stay.
     print("{header!.text(0)} {root!.childCount()}")
     drawn()
+    many(o)
 }
