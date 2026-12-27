@@ -18,7 +18,8 @@ rules they follow so the parser and checker have one place to look.
   struct enum class object import extern async await true false null self
   super`. The words that introduce members (`prop signal on tree init deinit
   slot override owned child weak private as`) keep that meaning only where a
-  member or `as` can stand, and are ordinary names elsewhere.
+  member or `as` can stand, and are ordinary names elsewhere. So do `test`,
+  `setup`, `cleanup` and `assert`, which mean something in test files (see Tests).
 - A name cannot start with `cute_`, which the generated C++ uses. A type name
   cannot start with `Q` and another capital, which is Qt's own style, and a
   `prop` cannot be named after a C++ keyword.
@@ -248,6 +249,152 @@ container's bindings mark `@tree_child` (`QBoxLayout.addWidget`,
 `setLayout`; anything else gets its container as Qt parent. A binding
 expression whose value never changes (no property reads) is a one-time
 assignment.
+
+## Tests
+
+A test file is a `.cute` file listed in `cute_add_test`:
+
+```cmake
+find_package(Cute REQUIRED)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+qt_standard_project_setup()
+enable_testing()                          # before cute_add_test
+qt_add_executable(todo)
+cute_target_sources(todo main.cute)
+target_link_libraries(todo PRIVATE Qt6::Widgets)
+cute_add_test(todo TARGET todo FILES test/todo_test.cute)   # after it
+```
+
+```sh
+cmake --build build --target check          # build and run every test
+ctest --test-dir build -R adds              # run the tests whose name matches
+build/todo.todo_test adds_an_item           # one test without CTest
+ctest --test-dir build --output-on-failure  # with what failing tests printed
+```
+
+Each file of `FILES` becomes a Qt Test executable `<name>.<file>`, built from the
+file and the `.cute` sources of the target without their `fn main`. Each `test`
+is a CTest test `<name>.<file>.<function>`, where the function name is the test's
+name with every character other than a letter, digit or `_` turned into `_`. A
+name that starts with a digit gets `_` in front, and one that is a C++ keyword,
+a member of `QObject` (`event`, `parent`) or ends in `_data` gets `_` behind.
+Tests run with `QT_QPA_PLATFORM=offscreen`, unless the variable is already set
+when the executable is started by hand, and CTest stops one after 60 s.
+
+```cute
+import Qt.Widgets
+
+setup { QDir.current().mkpath("data") }       // before each test of this file
+cleanup { QDir("data").removeRecursively() }    // after each test, passed or not
+
+test "adds an item" {
+    let w = TodoWindow()
+    Test.type(w.input, "milk")
+    Test.click(w.addButton)
+    assert w.list.count == 1
+    assert w.status.text == "1 left", "the status follows the list"
+}
+
+@timeout(2000) async test "waits for a timer" {
+    let timer = QTimer()
+    timer.start(10)
+    await timer.timeout
+    assert timer.isActive()
+}
+
+test "a bad index stops the program" {
+    let rows = [1]
+    assert stops("outside a list") { print("{rows[5]}") }
+}
+
+test fn filled(n: Int) -> owned TodoWindow {    // a helper that may assert
+    let w = TodoWindow()
+    for i in 0..n {
+        w.input.text = "item {i}"
+        w.add()
+    }
+    assert w.list.count == n
+    w
+}
+```
+
+| Form | Meaning |
+|------|---------|
+| `test "name" { }` | one test |
+| `async test "name" { }` | a test that can `await`; it may take 5000 ms |
+| `@timeout(ms)` | another limit, for an `async test` |
+| `setup { }`, `cleanup { }` | at most one of each per file, neither `async` |
+| `test fn name(...)`, `test async fn` | a helper that may `assert`, callable from test code only |
+| `assert cond`, `assert cond, "note"` | end the test as failed when `cond` is false |
+| `assert stops("text") { }` | the block must end the program, with `text` on stderr |
+
+`assert` is allowed in the bodies of `test`, `setup`, `cleanup` and `test fn`,
+and in closures written there for `map`, `filter` and `sorted`. A failed one
+leaves the body by a C++ exception, which Qt does not let pass through its event
+loop, so it is an error in a handler, a connection closure, a binding and a
+method, and a test helper cannot be called from them. In a program, `assert(x)`,
+`assert [0]` and `assert = v` still mean the function or variable `assert`; in a
+test file `assert (a) == b` is an assertion, unless the program declares
+`fn assert`.
+
+For `== != < <= > >=` at the top of the condition, both sides are evaluated once,
+left to right, and printed:
+
+```
+FAIL!  : CuteTests::joins_names() assert names == ["nail", "hammer"]: second element
+   left:  ["nail", "saw"]
+   right: ["nail", "hammer"]
+   Loc: [/path/to/basics_test.cute(18)]
+```
+
+Other conditions show their source text. Strings are quoted, structs appear as
+`Name(field: value)`, enum cases as `Case(field: value)`, maps and sets in key
+order, objects as `Type "objectName"`, `class` objects as `<Type>` and Qt values
+as `qDebug` writes them. `==` is the `==` of the program: floats compare exactly.
+
+A failing `setup` skips the test; `cleanup` runs all the same. An `async test`
+that is not done in time fails, and the executable ends after `cleanup`: the
+remaining tests of the file are not run when it was started by hand. CTest
+starts each test in a process of its own.
+
+`assert stops` starts the executable a second time, which runs `setup` and the
+test up to the block and then the block, and has to crash. What the test did
+before the block happens twice, so files it writes must be writable twice. The
+failure says whether the block kept running, printed something else, or was
+never reached by the second run. That run cannot leave a core dump. The block
+cannot `await`, and `assert stops` cannot be nested or stand in `setup` or
+`cleanup`.
+
+### The `Test` namespace
+
+Test files can use these without an import. The widget functions need
+`import Qt.Widgets`.
+
+| Call | Does |
+|------|------|
+| `Test.click(w)`, `Test.click(w, at: QPoint(x, y))` | a left click |
+| `Test.doubleClick(w)`, `Test.doubleClick(w, at: p)` | a left double click |
+| `Test.type(w, "text")` | one key press per character |
+| `Test.key(w, Qt.Key_Return)`, `Test.key(w, key, modifiers)` | one key |
+| `Test.spy(object.signal) -> SignalSpy` | records the emissions of the signal |
+| `spy.count`, `spy.arg(i, n) -> QVariant` | how often; argument `n` of emission `i` |
+| `spy.wait(ms) -> Bool`, `spy.clear()` | wait for the next emission; forget the recorded ones |
+| `Test.tempDir() -> String` | a new directory, removed after the test |
+
+`await object.signal` misses a signal emitted before it, which every synchronous
+`emit` is. Create a spy first, act, then read `count` or call `wait`.
+
+### Limits
+
+- Only executables can be tested, and a test sees what the app's `.cute` files
+  declare. A `private` member of a type stays private.
+- C++ sources, resources and QML modules of the target are not part of the test
+  executable. C++ that Cute calls must be in a library the target links, and
+  `@qml` types of the executable are not registered for QML in a test.
+- An `async` call that a test does not `await` can fail after the test has ended,
+  and is then reported for a later one or not at all.
+- The list of tests is made by running the executable after each build, which
+  does not work when cross compiling.
 
 ## Attributes (bindings and user code)
 

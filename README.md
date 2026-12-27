@@ -64,9 +64,37 @@ that does not fit the `int` a Qt function takes. Programs with `async fn` link
 `QCoro::Core` as well; see `examples/11-async`. CMake downloads a pinned QCoro
 when none is installed.
 
+## Testing
+
+Put tests in `.cute` files and list them in the CMakeLists.txt:
+
+```cmake
+enable_testing()
+cute_add_test(todo TARGET todo FILES test/todo_test.cute)
+```
+
+```cute
+test "adds an item" {
+    let w = TodoWindow()
+    Test.type(w.input, "milk")
+    Test.click(w.addButton)
+    assert w.list.count == 1
+}
+```
+
+```
+cmake --build build --target check
+```
+
+A failing `assert` shows both sides of the comparison and the `.cute` line, and
+`ctest` names the test. `examples/07-todo/test/todo_test.cute` is a file to copy;
+`docs/SYNTAX.md` describes `async test`, `setup`, `assert stops` and the widget
+and signal helpers. Tests are built on Qt Test, so Qt's Test module is needed.
+
 ## Tools
 
-`cutec check FILES` reports errors without writing anything, `cutec fmt FILES`
+`cutec check FILES` reports errors without writing anything (`--test FILE` adds a
+test file), `cutec fmt FILES`
 formats, and `cutec lsp` is a language server on stdin and stdout with
 diagnostics, go-to-definition and formatting.
 

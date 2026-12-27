@@ -11,6 +11,7 @@ How the example runner treats a directory:
 2. Run the binary with the example directory as working directory, the
    arguments from `args` if that file exists, and `QT_QPA_PLATFORM=offscreen`.
 3. Compare stdout with `expected.txt` byte for byte, and require exit code 0.
+4. Run the tests the examples declare (`ctest`); all must pass.
 
 | Example | Milestone | What it exercises |
 |---------|-----------|-------------------|
@@ -20,7 +21,7 @@ How the example runner treats a directory:
 | `04-signals` | M2 | `object`, `prop` with automatic notify, `signal`, `on` inside an object, `on x.sig in ctx` from a free function |
 | `05-ownership` | M2 | `owned` locals, `parent:` construction, `weak`, `deinit`, destruction order, `@transfer` (`setParent`) |
 | `06-counter` | M2 | `tree` blocks, `as name` children, live bindings, handlers on children, QtWidgets |
-| `07-todo` | M4 | generated QtWidgets bindings, nested layouts, binding on another child's property, owned return (`takeItem`), `!` |
+| `07-todo` | M4 | generated QtWidgets bindings, nested layouts, binding on another child's property, owned return (`takeItem`), `!`; tests with `cute_add_test` in `test/` |
 | `08-model` | M4 | `override fn` on a Qt abstract class, `QVariant`, model signals with arguments, non-transfer pointer parameter (`setModel`) |
 | `09-qml-counter` | M5 | `@qml`, `@invokable`, `qt_add_qml_module`, a QML file driving a Cute object |
 | `10-config` | M6 | `Result`, `?`, `expr else { fallback }`, exhaustive `match` on nested enum patterns |
