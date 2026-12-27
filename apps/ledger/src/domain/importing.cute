@@ -1,0 +1,166 @@
+// Turning CSV rows into transactions, and transactions into CSV.
+
+// Which column holds what; -1 means the file has no such column.
+struct Mapping {
+    date: Int = -1
+    payee: Int = -1
+    category: Int = -1
+    amount: Int = -1
+    note: Int = -1
+    account: Int = -1
+    transferTo: Int = -1
+    header: Bool = true
+    dateFormat: String = "yyyy-MM-dd"
+    // The locale whose decimal point and group separator the amounts use.
+    amounts: QLocale = QLocale.c()
+    // Where rows go when there is no account column.
+    into: Int = 0
+}
+
+struct ImportPlan {
+    // With ids still 0; `importCommand` gives them theirs.
+    entries: [Entry] = []
+    errors: [CsvError] = []
+    duplicates: [Int] = []
+}
+
+fn columnNames() -> [String] {
+    ["Date", "Account", "Transfer to", "Payee", "Category", "Amount", "Note"]
+}
+
+// Finds columns by the names in the header row.
+fn guessMapping(header: [String]) -> Mapping {
+    var m = Mapping()
+    let names = header.map(|h| h.trimmed().toLower())
+    m.date = findColumn(names, ["date", "datum", "booking date"])
+    m.payee = findColumn(names, ["payee", "description", "name", "merchant"])
+    m.category = findColumn(names, ["category"])
+    m.amount = findColumn(names, ["amount", "value", "betrag"])
+    m.note = findColumn(names, ["note", "notes", "memo", "reference"])
+    m.account = findColumn(names, ["account"])
+    m.transferTo = findColumn(names, ["transfer to"])
+    m
+}
+
+fn findColumn(names: [String], wanted: [String]) -> Int {
+    for name in wanted {
+        let at = names.indexOf(name)
+        if at >= 0 {
+            return at
+        }
+    }
+    -1
+}
+
+// Two entries with the same key are taken to be the same transaction.
+fn duplicateKey(e: Entry) -> String {
+    "{e.account}|{e.transferTo}|{e.date.toJulianDay()}|{e.amount.cents}|{e.payee.trimmed().toLower()}"
+}
+
+fn rowEntry(row: CsvRow, mapping: Mapping, ledger: Ledger) -> Result<Entry, String> {
+    var e = Entry(account: mapping.into)
+    let needed = max(mapping.date, max(mapping.amount, mapping.payee))
+    if row.fields.size() <= needed {
+        return Err("only {row.fields.size()} fields")
+    }
+    let written = row.fields.value(mapping.date) ?? ""
+    e.date = QDate.fromString(written.trimmed(), mapping.dateFormat)
+    if !e.date.isValid() {
+        return Err("\"{written}\" is not a date in the form {mapping.dateFormat}")
+    }
+    e.amount = parseMoney(row.fields.value(mapping.amount) ?? "", mapping.amounts)?
+    e.payee = (row.fields.value(mapping.payee) ?? "").trimmed()
+    e.category = (row.fields.value(mapping.category) ?? "").trimmed()
+    e.note = row.fields.value(mapping.note) ?? ""
+    let account = (row.fields.value(mapping.account) ?? "").trimmed()
+    if !account.isEmpty() {
+        if let found = ledger.accountByName(account) {
+            e.account = found.id
+        } else {
+            return Err("there is no account \"{account}\"")
+        }
+    }
+    let other = (row.fields.value(mapping.transferTo) ?? "").trimmed()
+    if !other.isEmpty() {
+        if let found = ledger.accountByName(other) {
+            e.transferTo = found.id
+        } else {
+            return Err("there is no account \"{other}\"")
+        }
+    }
+    if let problem = ledger.problemWith(e) {
+        return Err(problem)
+    }
+    Ok(e)
+}
+
+// What importing the table would do. A row is a duplicate when the ledger has
+// more transactions like it than the rows before it have claimed, so two equal
+// purchases in one file are both kept the first time.
+fn planImport(table: CsvTable, mapping: Mapping, ledger: Ledger) -> ImportPlan {
+    var plan = ImportPlan()
+    plan.errors = table.errors
+    if mapping.date < 0 || mapping.amount < 0 || mapping.payee < 0 {
+        plan.errors.append(CsvError(1, "choose the columns for date, payee and amount"))
+        return plan
+    }
+    var present: [String: Int] = [:]
+    for e in ledger.entries {
+        let key = duplicateKey(e)
+        present.insert(key, present.value(key, 0) + 1)
+    }
+    let first = if mapping.header { 1 } else { 0 }
+    for i in first..table.rows.size() {
+        let row = table.rows[i]
+        match rowEntry(row, mapping, ledger) {
+            Ok(e) => {
+                let key = duplicateKey(e)
+                let left = present.value(key, 0)
+                if left > 0 {
+                    present.insert(key, left - 1)
+                    plan.duplicates.append(row.line)
+                } else {
+                    plan.entries.append(e)
+                }
+            }
+            Err(reason) => plan.errors.append(CsvError(row.line, reason))
+        }
+    }
+    plan.errors.sort(|a, b| a.line < b.line)
+    plan
+}
+
+fn importCommand(plan: ImportPlan, ledger: Ledger) -> Command {
+    var added: [Entry] = []
+    added.reserve(plan.entries.size())
+    for planned in plan.entries {
+        var e = planned
+        e.id = ledger.takeId()
+        added.append(e)
+    }
+    AddEntries("Import {added.size()} transactions", added)
+}
+
+// The transactions as CSV, with ISO dates and the locale's decimal point. A
+// locale with a decimal comma gets semicolons between the fields.
+fn exportCsv(ledger: Ledger, entries: [Entry], locale: QLocale) -> String {
+    let point = if locale.decimalPoint() == "," { "," } else { "." }
+    let separator = if point == "," { ";" } else { "," }
+    var names: [Int: String] = [:]
+    for a in ledger.accounts {
+        names.insert(a.id, a.name)
+    }
+    var lines = [csvLine(columnNames(), separator)]
+    for e in entries {
+        lines.append(csvLine([
+            e.date.toString(Qt.ISODate),
+            names.value(e.account, ""),
+            names.value(e.transferTo, ""),
+            e.payee,
+            e.category,
+            e.amount.plain(point),
+            e.note,
+        ], separator))
+    }
+    lines.join("")
+}

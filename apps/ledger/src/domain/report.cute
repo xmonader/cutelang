@@ -1,0 +1,100 @@
+// Sums for the report and budget views. Transfers move money between a
+// person's own accounts, so they count neither as income nor as spending.
+
+struct MonthTotal {
+    month: String = ""
+    income: Money = Money()
+    expense: Money = Money()
+}
+
+struct CategoryTotal {
+    category: String = ""
+    spent: Money = Money()
+}
+
+struct BudgetLine {
+    category: String = ""
+    limit: Money = Money()
+    spent: Money = Money()
+
+    // Spent as a percentage of the limit, rounded down and at most 999.
+    fn percent() -> Int {
+        if limit.cents <= 0 {
+            return 0
+        }
+        min(spent.cents * 100 / limit.cents, 999)
+    }
+}
+
+fn uncategorized() -> String { "(no category)" }
+
+// Income and spending in each of the `count` months that end with `last`.
+fn monthlyTotals(entries: [Entry], last: String, count: Int) -> [MonthTotal] {
+    var totals: [MonthTotal] = []
+    var rows: [String: Int] = [:]
+    let end = monthStart(last)
+    for i in 0..count {
+        let month = monthKey(end.addMonths(i - count + 1))
+        rows.insert(month, i)
+        totals.append(MonthTotal(month: month))
+    }
+    for e in entries {
+        if e.isTransfer() {
+            continue
+        }
+        let row = rows.value(monthKey(e.date), -1)
+        if row < 0 {
+            continue
+        }
+        var total = totals[row]
+        if e.amount.isNegative() {
+            total.expense = total.expense.minus(e.amount)
+        } else {
+            total.income = total.income.plus(e.amount)
+        }
+        totals.replace(row, total)
+    }
+    totals
+}
+
+// What was spent per category in a month. Refunds reduce their category; a
+// category that ends up with nothing spent is left out. Largest first.
+fn spentByCategory(entries: [Entry], month: String) -> [CategoryTotal] {
+    var net: [String: Int] = [:]
+    var spending: Set<String> = []
+    for e in entries {
+        if e.isTransfer() || monthKey(e.date) != month {
+            continue
+        }
+        let name = if e.category.isEmpty() { uncategorized() } else { e.category }
+        net.insert(name, net.value(name, 0) - e.amount.cents)
+        if e.amount.isNegative() {
+            spending.insert(name)
+        }
+    }
+    var result: [CategoryTotal] = []
+    for name in spending.values() {
+        let cents = net.value(name, 0)
+        if cents > 0 {
+            result.append(CategoryTotal(name, Money(cents)))
+        }
+    }
+    result.sort(|a, b| a.spent.cents > b.spent.cents || a.spent.cents == b.spent.cents && a.category < b.category)
+    result
+}
+
+// The budgets of a month with what has been spent against each, by category.
+fn budgetLines(entries: [Entry], budgets: [Budget], month: String) -> [BudgetLine] {
+    var spent: [String: Int] = [:]
+    for total in spentByCategory(entries, month) {
+        spent.insert(total.category, total.spent.cents)
+    }
+    var lines: [BudgetLine] = []
+    for b in budgets {
+        if b.month == month {
+            lines.append(BudgetLine(b.category, b.limit, Money(spent.value(b.category, 0))))
+        }
+    }
+    lines.sort(|a, b| a.category < b.category)
+    lines
+}

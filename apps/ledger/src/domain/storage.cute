@@ -1,0 +1,69 @@
+// Where a ledger is kept. The interface lets tests replace the file system.
+
+interface Storage {
+    // Null when there is nothing at `path` yet.
+    fn load(path: String) -> Result<Snapshot?, String>
+    fn save(path: String, data: Snapshot) -> Result<Unit, String>
+}
+
+// A file larger than this is not a ledger.
+fn mostBytes() -> Int { 512 * 1024 * 1024 }
+
+class FileStorage: Storage {
+    fn load(path: String) -> Result<Snapshot?, String> {
+        if !QFileInfo.exists(path) {
+            return Ok(null)
+        }
+        let bytes = readFile(path)?
+        match fromJson(bytes) {
+            Ok(data) => Ok(data)
+            Err(reason) => Err("Cannot open {path}: {reason}.")
+        }
+    }
+
+    // Keeps the previous file as `path.bak`, then replaces the file in one step.
+    fn save(path: String, data: Snapshot) -> Result<Unit, String> {
+        let folder = QFileInfo(path).absolutePath()
+        if !QDir().mkpath(folder) {
+            return Err("Cannot create the folder {folder}.")
+        }
+        if QFileInfo(path).size() > 0 {
+            writeFile("{path}.bak", readFile(path)?)?
+        }
+        writeFile(path, toJson(data))
+    }
+}
+
+fn readFile(path: String) -> Result<QByteArray, String> {
+    let file = QFile(path)
+    if QFileInfo(path).isDir() || !file.open(QIODevice.ReadOnly) {
+        let reason = if QFileInfo(path).isDir() { "it is a folder" } else { file.errorString() }
+        return Err("Cannot read {path}: {reason}.")
+    }
+    if file.size() > mostBytes() {
+        return Err("Cannot read {path}: it is larger than 512 MB.")
+    }
+    Ok(file.readAll())
+}
+
+// Writes the whole file or leaves what was there.
+fn writeFile(path: String, bytes: QByteArray) -> Result<Unit, String> {
+    let file = QSaveFile(path)
+    if !file.open(QIODevice.WriteOnly) {
+        return Err("Cannot write {path}: {file.errorString()}.")
+    }
+    if file.write(bytes) != bytes.size() || !file.commit() {
+        return Err("Cannot write {path}: {file.errorString()}.")
+    }
+    Ok()
+}
+
+// Text files come in UTF-8 or, from older banks, in Latin-1.
+fn readText(path: String) -> Result<String, String> {
+    let bytes = readFile(path)?
+    let text = String.fromUtf8(bytes)
+    if text.contains("\u{FFFD}") {
+        return Ok(String.fromLatin1(bytes))
+    }
+    Ok(text)
+}

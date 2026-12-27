@@ -1,0 +1,120 @@
+// Reading and writing comma separated values as RFC 4180 describes them: quoted
+// fields may hold separators, quotes written twice, and line breaks.
+
+struct CsvRow {
+    // The line of the file on which the row starts, counted from 1.
+    line: Int = 0
+    fields: [String] = []
+}
+
+struct CsvError {
+    line: Int = 0
+    reason: String = ""
+}
+
+struct CsvTable {
+    rows: [CsvRow] = []
+    errors: [CsvError] = []
+}
+
+// The separator that splits the first line into the most fields.
+fn detectSeparator(text: String) -> String {
+    let end = text.indexOf("\n")
+    let first = if end < 0 { text } else { text.left(end) }
+    var best = ","
+    var most = 0
+    for candidate in [",", ";", "\t"] {
+        let found = first.count(candidate)
+        if found > most {
+            most = found
+            best = candidate
+        }
+    }
+    best
+}
+
+fn parseCsv(input: String, separator: String) -> CsvTable {
+    var table = CsvTable()
+    var text = input
+    if text.startsWith("\u{FEFF}") {
+        text = text.mid(1)
+    }
+    var fields: [String] = []
+    var field = ""
+    var quoted = false
+    var wasQuoted = false
+    var broken = ""
+    var line = 1
+    var rowLine = 1
+    var i = 0
+    let size = text.size()
+    while i <= size {
+        // One past the end closes the last row, like a line break.
+        let c = if i < size { text.mid(i, 1) } else { "\n" }
+        if quoted && i < size {
+            if c == "\"" {
+                if text.mid(i + 1, 1) == "\"" {
+                    field += c
+                    i += 1
+                } else {
+                    quoted = false
+                }
+            } else {
+                if c == "\n" {
+                    line += 1
+                }
+                field += c
+            }
+        } else if c == "\"" {
+            if field.isEmpty() && !wasQuoted {
+                quoted = true
+                wasQuoted = true
+            } else {
+                broken = "a quote inside a field that does not start with one"
+                field += c
+            }
+        } else if c == separator {
+            fields.append(field)
+            field = ""
+            wasQuoted = false
+        } else if c == "\n" {
+            fields.append(field)
+            if quoted {
+                broken = "a quoted field is never closed"
+                quoted = false
+            }
+            if !broken.isEmpty() {
+                table.errors.append(CsvError(rowLine, broken))
+            } else if fields.size() > 1 || !fields[0].trimmed().isEmpty() {
+                table.rows.append(CsvRow(rowLine, fields))
+            }
+            fields = []
+            field = ""
+            wasQuoted = false
+            broken = ""
+            line += 1
+            rowLine = line
+        } else if c != "\r" {
+            if wasQuoted {
+                broken = "text after the closing quote of a field"
+            }
+            field += c
+        }
+        i += 1
+    }
+    table
+}
+
+fn csvField(value: String, separator: String) -> String {
+    if value.contains(separator) || value.contains("\"") || value.contains("\n") || value.contains("\r") {
+        var doubled = value
+        // QString.replace changes the string and returns nothing in Cute.
+        doubled.replace("\"", "\"\"")
+        return "\"{doubled}\""
+    }
+    value
+}
+
+fn csvLine(fields: [String], separator: String) -> String {
+    fields.map(|f| csvField(f, separator)).join(separator) + "\r\n"
+}

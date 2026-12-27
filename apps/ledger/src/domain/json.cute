@@ -1,0 +1,281 @@
+// The ledger file: one JSON object with a version number. Version 2 is written;
+// version 1 is still read.
+//
+// Version 1 named accounts by their names, wrote amounts as strings such as
+// "-12.50", and had one budget per category that applied to every month:
+//
+//   {"version": 1, "accounts": ["Cash"],
+//    "transactions": [{"date", "account", "payee", "category", "amount", "note"}],
+//    "budgets": {"Food": "300.00"}}
+//
+// Version 2 gives accounts and rules ids, writes amounts as whole cents, and
+// has transfers, budgets per month and recurring rules.
+
+fn currentVersion() -> Int { 2 }
+
+fn toJson(data: Snapshot) -> QByteArray {
+    var accounts = QJsonArray()
+    for a in data.accounts {
+        var o = QJsonObject()
+        o.insert("id", a.id)
+        o.insert("name", a.name)
+        o.insert("opening", a.opening.cents)
+        accounts.append(o)
+    }
+    var entries = QJsonArray()
+    for e in data.entries {
+        entries.append(entryJson(e))
+    }
+    var budgets = QJsonArray()
+    for b in data.budgets {
+        var o = QJsonObject()
+        o.insert("category", b.category)
+        o.insert("month", b.month)
+        o.insert("limit", b.limit.cents)
+        budgets.append(o)
+    }
+    var rules = QJsonArray()
+    for r in data.rules {
+        var o = entryJson(r.template)
+        o.insert("id", r.id)
+        o.insert("frequency", frequencyName(r.frequency))
+        o.insert("start", r.start.toString(Qt.ISODate))
+        o.insert("created", r.created)
+        rules.append(o)
+    }
+    var root = QJsonObject()
+    root.insert("version", currentVersion())
+    root.insert("nextId", data.nextId)
+    root.insert("accounts", accounts)
+    root.insert("transactions", entries)
+    root.insert("budgets", budgets)
+    root.insert("recurring", rules)
+    QJsonDocument(root).toJson()
+}
+
+fn entryJson(e: Entry) -> QJsonObject {
+    var o = QJsonObject()
+    o.insert("id", e.id)
+    o.insert("date", e.date.toString(Qt.ISODate))
+    o.insert("account", e.account)
+    if e.isTransfer() {
+        o.insert("transferTo", e.transferTo)
+    }
+    o.insert("payee", e.payee)
+    o.insert("category", e.category)
+    o.insert("note", e.note)
+    o.insert("amount", e.amount.cents)
+    o
+}
+
+fn fromJson(bytes: QByteArray) -> Result<Snapshot, String> {
+    // The binding of fromJson has no QJsonParseError argument, so the message
+    // cannot say what is wrong or where.
+    let document = QJsonDocument.fromJson(bytes)
+    if document.isNull() {
+        return Err("it is not valid JSON, perhaps because it was only half written")
+    }
+    if !document.isObject() {
+        return Err("it does not hold a ledger")
+    }
+    let root = document.object()
+    let version = root.value("version").toInteger(0)
+    if version == 1 {
+        return fromVersion1(root)
+    }
+    if version == currentVersion() {
+        return fromVersion2(root)
+    }
+    if version > currentVersion() {
+        return Err("it was written by a newer version of Ledger (file version {version})")
+    }
+    Err("it has no version number")
+}
+
+fn listIn(root: QJsonObject, key: String) -> Result<QJsonArray, String> {
+    if !root.value(key).isArray() {
+        return Err("\"{key}\" is missing or is not a list")
+    }
+    Ok(root.value(key).toArray())
+}
+
+// A whole number; fractions and other types are refused, not rounded.
+fn wholeIn(o: QJsonObject, key: String) -> Result<Int, String> {
+    let value = o.value(key)
+    let fallback = -9_000_000_000_000_000
+    let number = value.toInteger(fallback)
+    if !value.isDouble() || number == fallback {
+        return Err("\"{key}\" is not a whole number")
+    }
+    Ok(number)
+}
+
+fn moneyIn(o: QJsonObject, key: String) -> Result<Money, String> {
+    let cents = wholeIn(o, key)?
+    if abs(cents) > maxCents() {
+        return Err("\"{key}\" is too large")
+    }
+    Ok(Money(cents))
+}
+
+fn textIn(o: QJsonObject, key: String) -> Result<String, String> {
+    if !o.value(key).isString() {
+        return Err("\"{key}\" is not text")
+    }
+    Ok(o.value(key).toString())
+}
+
+fn dateIn(o: QJsonObject, key: String) -> Result<QDate, String> {
+    let date = QDate.fromString(textIn(o, key)?, Qt.ISODate)
+    if !date.isValid() {
+        return Err("\"{key}\" is not a date")
+    }
+    Ok(date)
+}
+
+fn entryFrom(o: QJsonObject, accounts: Set<Int>) -> Result<Entry, String> {
+    var e = Entry()
+    e.date = dateIn(o, "date")?
+    e.account = wholeIn(o, "account")?
+    if o.contains("transferTo") {
+        e.transferTo = wholeIn(o, "transferTo")?
+    }
+    e.payee = textIn(o, "payee")?
+    e.category = textIn(o, "category")?
+    e.note = textIn(o, "note")?
+    e.amount = moneyIn(o, "amount")?
+    if !accounts.contains(e.account) || e.isTransfer() && !accounts.contains(e.transferTo) {
+        return Err("it names an account that does not exist")
+    }
+    Ok(e)
+}
+
+fn fromVersion2(root: QJsonObject) -> Result<Snapshot, String> {
+    var data = Snapshot()
+    var accounts: Set<Int> = []
+    var highest = 0
+    let accountList = listIn(root, "accounts")?
+    for i in 0..accountList.size() {
+        let o = accountList.at(i).toObject()
+        let a = AccountData(wholeIn(o, "id")?, textIn(o, "name")?, moneyIn(o, "opening")?)
+        if a.id <= 0 || accounts.contains(a.id) {
+            return Err("two accounts share an id")
+        }
+        accounts.insert(a.id)
+        highest = max(highest, a.id)
+        data.accounts.append(a)
+    }
+    let entryList = listIn(root, "transactions")?
+    var ids: Set<Int> = []
+    data.entries.reserve(entryList.size())
+    for i in 0..entryList.size() {
+        let o = entryList.at(i).toObject()
+        match entryFrom(o, accounts) {
+            Ok(read) => {
+                var e = read
+                e.id = wholeIn(o, "id")?
+                if e.id <= 0 || ids.contains(e.id) {
+                    return Err("transaction {i + 1}: its id is used twice or is not positive")
+                }
+                ids.insert(e.id)
+                highest = max(highest, e.id)
+                data.entries.append(e)
+            }
+            Err(reason) => return Err("transaction {i + 1}: {reason}")
+        }
+    }
+    data.entries.sort(|a, b| a.id < b.id)
+    let budgetList = listIn(root, "budgets")?
+    for i in 0..budgetList.size() {
+        let o = budgetList.at(i).toObject()
+        let b = Budget(textIn(o, "category")?, textIn(o, "month")?, moneyIn(o, "limit")?)
+        if !monthStart(b.month).isValid() {
+            return Err("budget {i + 1}: \"{b.month}\" is not a month")
+        }
+        data.budgets.append(b)
+    }
+    let ruleList = listIn(root, "recurring")?
+    for i in 0..ruleList.size() {
+        let o = ruleList.at(i).toObject()
+        let name = textIn(o, "frequency")?
+        if let frequency = frequencyFromName(name) {
+            match entryFrom(ruleTemplate(o), accounts) {
+                Ok(template) => {
+                    let r = Recurrence(wholeIn(o, "id")?, frequency, dateIn(o, "start")?, wholeIn(o, "created")?, template)
+                    if r.created < 0 {
+                        return Err("recurring rule {i + 1}: \"created\" is negative")
+                    }
+                    highest = max(highest, r.id)
+                    data.rules.append(r)
+                }
+                Err(reason) => return Err("recurring rule {i + 1}: {reason}")
+            }
+        } else {
+            return Err("recurring rule {i + 1}: unknown frequency \"{name}\"")
+        }
+    }
+    data.nextId = max(highest + 1, root.value("nextId").toInteger(1))
+    Ok(data)
+}
+
+// A rule is written like a transaction without a date of its own.
+fn ruleTemplate(rule: QJsonObject) -> QJsonObject {
+    var o = rule
+    o.insert("date", rule.value("start"))
+    o
+}
+
+// An amount of version 1, always with a decimal point.
+fn oldMoney(value: QJsonValue) -> Result<Money, String> {
+    if !value.isString() {
+        return Err("an amount is not text")
+    }
+    let text = value.toString()
+    parseMoney(text, QLocale.c())
+}
+
+fn fromVersion1(root: QJsonObject) -> Result<Snapshot, String> {
+    var data = Snapshot()
+    var ids: [String: Int] = [:]
+    let names = listIn(root, "accounts")?
+    for i in 0..names.size() {
+        let name = names.at(i).toString()
+        if name.isEmpty() || ids.contains(name) {
+            return Err("account {i + 1} has no name or repeats one")
+        }
+        ids.insert(name, data.nextId)
+        data.accounts.append(AccountData(data.nextId, name))
+        data.nextId += 1
+    }
+    let list = listIn(root, "transactions")?
+    var months: Set<String> = []
+    for i in 0..list.size() {
+        let o = list.at(i).toObject()
+        let name = textIn(o, "account")?
+        if !ids.contains(name) {
+            return Err("transaction {i + 1}: there is no account \"{name}\"")
+        }
+        var e = Entry(id: data.nextId, account: ids.value(name, 0))
+        data.nextId += 1
+        e.date = dateIn(o, "date")?
+        e.payee = textIn(o, "payee")?
+        e.category = textIn(o, "category")?
+        e.note = o.value("note").toString()
+        match oldMoney(o.value("amount")) {
+            Ok(amount) => e.amount = amount
+            Err(reason) => return Err("transaction {i + 1}: {reason}")
+        }
+        months.insert(monthKey(e.date))
+        data.entries.append(e)
+    }
+    // A budget of version 1 held every month; it is kept for each month that has
+    // transactions.
+    let budgets = root.value("budgets").toObject()
+    for category in budgets.keys() {
+        let limit = oldMoney(budgets.value(category))?
+        for month in months.values().sorted() {
+            data.budgets.append(Budget(category, month, limit))
+        }
+    }
+    Ok(data)
+}

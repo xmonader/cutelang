@@ -1,0 +1,214 @@
+// Real files in a temporary folder.
+
+test fn write(path: String, text: String) {
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly)
+    let bytes = text.toUtf8()
+    assert file.write(bytes) == bytes.size()
+}
+
+test fn read(path: String) -> String {
+    match readText(path) {
+        Ok(text) => text
+        Err(reason) => {
+            assert false, reason
+            ""
+        }
+    }
+}
+
+// QString.replace changes the string it is called on.
+fn swapped(text: String, from: String, to: String) -> String {
+    var result = text
+    result.replace(from, to)
+    result
+}
+
+test fn full() -> Snapshot {
+    Snapshot(
+        [AccountData(1, "Checking \u{00E9}", Money(-5)), AccountData(2, "Savings")],
+        [
+            Entry(3, QDate(2026, 1, 2), 1, 0, "Shop \"A\"", "Food", "two\nlines", Money(-99999999999999)),
+            Entry(4, QDate(2026, 1, 3), 1, 2, "", "", "", Money(-100)),
+        ],
+        [Budget("Food", "2026-01", Money(30000))],
+        [Recurrence(5, Frequency.Yearly, QDate(2025, 6, 1), 1, Entry(account: 2, payee: "Tax", amount: Money(-1)))],
+        9,
+    )
+}
+
+test fn loaded(path: String) -> Snapshot {
+    match FileStorage().load(path) {
+        Ok(found) => {
+            assert found != null, "there is no file at {path}"
+            found!
+        }
+        Err(reason) => {
+            assert false, reason
+            Snapshot()
+        }
+    }
+}
+
+test fn refusal(path: String) -> String {
+    match FileStorage().load(path) {
+        Ok(_) => {
+            assert false, "{path} was accepted"
+            ""
+        }
+        Err(reason) => reason
+    }
+}
+
+test fn saved(path: String, data: Snapshot) {
+    match FileStorage().save(path, data) {
+        Ok() => {}
+        Err(reason) => assert false, reason
+    }
+}
+
+test "what is saved is read back" {
+    let path = Test.tempDir() + "/new folder/ledger.json"
+    assert FileStorage().load(path) == Ok(null)
+    saved(path, full())
+    let back = loaded(path)
+    assert back.accounts.map(|a| a.name) == ["Checking \u{00E9}", "Savings"]
+    assert back.accounts[0].opening.cents == -5
+    assert back.entries.map(|e| e.amount.cents) == [-99999999999999, -100]
+    assert back.entries[0].note == "two\nlines"
+    assert back.entries[0].payee == "Shop \"A\""
+    assert back.entries[1].transferTo == 2
+    assert back.budgets[0].limit.cents == 30000
+    assert back.rules[0].created == 1
+    assert back.rules[0].frequency == Frequency.Yearly
+    assert back.rules[0].template.payee == "Tax"
+    assert back.nextId == 9
+    assert read(path).contains("\"version\": 2")
+}
+
+test "saving keeps the previous file as a backup" {
+    let path = Test.tempDir() + "/ledger.json"
+    saved(path, full())
+    assert !QFile.exists("{path}.bak")
+    let first = read(path)
+    saved(path, Snapshot())
+    assert read("{path}.bak") == first
+    assert loaded(path).accounts.isEmpty()
+    assert loaded("{path}.bak").accounts.size() == 2
+}
+
+test "a file that cannot be written is reported and left as it was" {
+    let folder = Test.tempDir()
+    let path = folder + "/ledger.json"
+    saved(path, full())
+    let before = read(path)
+    assert QFile.setPermissions(folder, QFileDevice.ReadOwner | QFileDevice.ExeOwner)
+    let result = FileStorage().save(path, Snapshot())
+    assert QFile.setPermissions(folder, QFileDevice.ReadOwner | QFileDevice.WriteOwner | QFileDevice.ExeOwner)
+    match result {
+        Ok() => assert false, "it was written"
+        Err(reason) => assert reason.contains(path)
+    }
+    assert read(path) == before
+}
+
+test "a file without read permission is reported" {
+    let path = Test.tempDir() + "/ledger.json"
+    saved(path, full())
+    assert QFile.setPermissions(path, QFileDevice.WriteOwner)
+    let reason = refusal(path)
+    assert reason.contains(path)
+    assert reason.contains("ermission")
+}
+
+test "damaged and foreign files are refused with the path and the reason" {
+    let folder = Test.tempDir()
+    let path = folder + "/ledger.json"
+    saved(path, full())
+    let whole = read(path)
+    write(path, whole.left(whole.size() / 2))
+    assert refusal(path).contains("not valid JSON")
+    assert refusal(path).contains(path)
+    write(path, "")
+    assert refusal(path).contains("not valid JSON")
+    write(path, "[1, 2]")
+    assert refusal(path).contains("does not hold a ledger")
+    write(path, "\{\}")
+    assert refusal(path).contains("no version number")
+    write(path, "\{\"version\": 3\}")
+    assert refusal(path).contains("newer version")
+    write(path, "\{\"version\": 2\}")
+    assert refusal(path).contains("\"accounts\" is missing")
+    write(path, swapped(whole, "\"amount\": -100", "\"amount\": -1.5"))
+    assert refusal(path).contains("transaction 2: \"amount\" is not a whole number")
+    write(path, swapped(whole, "\"transferTo\": 2", "\"transferTo\": 7"))
+    assert refusal(path).contains("does not exist")
+    write(path, swapped(whole, "\"2026-01-02\"", "\"2026-13-02\""))
+    assert refusal(path).contains("is not a date")
+    write(path, swapped(whole, "\"id\": 4", "\"id\": 3"))
+    assert refusal(path).contains("used twice")
+    write(path, swapped(whole, "\"yearly\"", "\"daily\""))
+    assert refusal(path).contains("unknown frequency")
+    assert refusal(folder).contains("folder")
+}
+
+test "a session does not take over a damaged file" {
+    let path = Test.tempDir() + "/ledger.json"
+    write(path, "\{\"version\": 2,")
+    let session = Session(FileStorage(), SystemClock())
+    session.history.run(AddAccount(AccountData(session.ledger.takeId(), "Kept")))
+    assert session.open(path) != Ok()
+    assert session.path == ""
+    assert session.ledger.accounts.size() == 1, "what was open stays"
+    assert session.save() != Ok()
+    assert read(path) == "\{\"version\": 2,"
+}
+
+test "a session opens, saves and is clean again" {
+    let path = Test.tempDir() + "/ledger.json"
+    let session = Session(FileStorage(), SystemClock())
+    assert session.open(path) == Ok()
+    session.history.run(AddAccount(AccountData(session.ledger.takeId(), "Cash")))
+    assert session.isDirty()
+    assert session.save() == Ok()
+    assert !session.isDirty()
+    let again = Session(FileStorage(), SystemClock())
+    assert again.open(path) == Ok()
+    assert again.ledger.accountName(1) == "Cash"
+    assert !again.isDirty()
+    assert !again.history.canUndo()
+}
+
+test "a file of version 1 is migrated" {
+    let path = Test.tempDir() + "/old.json"
+    write(path, [
+        "\{\"version\": 1, \"accounts\": [\"Cash\", \"Bank\"], \"transactions\": [",
+        "\{\"date\": \"2025-11-03\", \"account\": \"Cash\", \"payee\": \"Kiosk\", \"category\": \"Food\", \"amount\": \"-2.50\", \"note\": \"\"\},",
+        "\{\"date\": \"2025-12-01\", \"account\": \"Bank\", \"payee\": \"Employer\", \"category\": \"Salary\", \"amount\": \"2500\"\}",
+        "], \"budgets\": \{\"Food\": \"100.00\"\}\}",
+    ].join("\n"))
+    let data = loaded(path)
+    assert data.accounts.map(|a| a.name) == ["Cash", "Bank"]
+    assert data.entries.map(|e| e.amount.cents) == [-250, 250000]
+    assert data.entries.map(|e| e.account) == [data.accounts[0].id, data.accounts[1].id]
+    assert data.budgets.map(|b| b.month) == ["2025-11", "2025-12"]
+    assert data.budgets[0].limit.cents == 10000
+    assert data.nextId > data.entries[1].id
+    // Saved again it is version 2, with the old file as the backup.
+    saved(path, data)
+    assert read(path).contains("\"version\": 2")
+    assert read("{path}.bak").contains("\"version\": 1")
+    assert loaded(path).entries.size() == 2
+
+    write(path, "\{\"version\": 1, \"accounts\": [], \"transactions\": [\{\"account\": \"Gone\"\}]\}")
+    assert refusal(path).contains("there is no account \"Gone\"")
+}
+
+test "text in Latin-1 is read" {
+    let path = Test.tempDir() + "/latin.csv"
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly)
+    file.write("Caf\u{00E9}".toLatin1())
+    file.close()
+    assert read(path) == "Caf\u{00E9}"
+}

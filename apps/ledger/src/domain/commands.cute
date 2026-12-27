@@ -1,0 +1,194 @@
+// Every change to a ledger is a command that can be applied and taken back. A
+// command keeps what it removed until it is undone.
+
+interface Command {
+    fn text() -> String
+    fn apply(ledger: Ledger)
+    fn revert(ledger: Ledger)
+}
+
+class AddEntries: Command {
+    var label: String = ""
+    var added: [Entry] = []
+
+    init(label: String, added: [Entry]) {
+        self.label = label
+        self.added = added
+    }
+
+    fn text() -> String { label }
+    fn apply(ledger: Ledger) { ledger.insertEntries(added) }
+    fn revert(ledger: Ledger) { ledger.removeEntries(idsOf(added)) }
+}
+
+class RemoveEntries: Command {
+    var ids: Set<Int> = []
+    var removed: [Entry] = []
+
+    init(ids: Set<Int>) { self.ids = ids }
+
+    fn text() -> String {
+        if ids.size() == 1 { "Delete transaction" } else { "Delete {ids.size()} transactions" }
+    }
+    fn apply(ledger: Ledger) { removed = ledger.removeEntries(ids) }
+    fn revert(ledger: Ledger) {
+        ledger.insertEntries(removed)
+        removed.clear()
+    }
+}
+
+class ChangeEntry: Command {
+    var before: Entry = Entry()
+    var after: Entry = Entry()
+
+    init(before: Entry, after: Entry) {
+        self.before = before
+        self.after = after
+    }
+
+    fn text() -> String { "Edit transaction" }
+    fn apply(ledger: Ledger) { ledger.replaceEntry(after) }
+    fn revert(ledger: Ledger) { ledger.replaceEntry(before) }
+}
+
+class AddAccount: Command {
+    var data: AccountData = AccountData()
+
+    init(data: AccountData) { self.data = data }
+
+    fn text() -> String { "Add account" }
+    fn apply(ledger: Ledger) { ledger.insertAccount(ledger.accounts.size(), Account(data)) }
+    fn revert(ledger: Ledger) {
+        let index = ledger.accountIndex(data.id)
+        if index >= 0 {
+            ledger.takeAccount(index)
+        }
+    }
+}
+
+class ChangeAccount: Command {
+    var before: AccountData = AccountData()
+    var after: AccountData = AccountData()
+
+    init(before: AccountData, after: AccountData) {
+        self.before = before
+        self.after = after
+    }
+
+    fn text() -> String { "Edit account" }
+    fn apply(ledger: Ledger) { ledger.renameAccount(after) }
+    fn revert(ledger: Ledger) { ledger.renameAccount(before) }
+}
+
+// Removes an account with its transactions and recurring rules. The command
+// owns the account until it is undone.
+class RemoveAccount: Command {
+    var id: Int = 0
+    var index: Int = 0
+    var held: [owned Account] = []
+    var entries: [Entry] = []
+    var rules: [Recurrence] = []
+
+    init(id: Int) { self.id = id }
+
+    fn text() -> String { "Delete account" }
+
+    fn apply(ledger: Ledger) {
+        index = ledger.accountIndex(id)
+        if index < 0 {
+            return
+        }
+        var doomed: Set<Int> = []
+        for e in ledger.entries {
+            if e.touches(id) {
+                doomed.insert(e.id)
+            }
+        }
+        entries = ledger.removeEntries(doomed)
+        rules = ledger.rules
+        ledger.replaceRules(rules.filter(|r| !r.template.touches(id)))
+        held.append(ledger.takeAccount(index))
+    }
+
+    fn revert(ledger: Ledger) {
+        if held.isEmpty() {
+            return
+        }
+        ledger.insertAccount(index, held.takeAt(0))
+        ledger.insertEntries(entries)
+        ledger.replaceRules(rules)
+    }
+}
+
+class SetBudgets: Command {
+    var label: String = ""
+    var after: [Budget] = []
+    var before: [Budget] = []
+
+    init(label: String, after: [Budget]) {
+        self.label = label
+        self.after = after
+    }
+
+    fn text() -> String { label }
+    fn apply(ledger: Ledger) {
+        before = after.map(|b| Budget(b.category, b.month, ledger.budgetFor(b.category, b.month)))
+        for b in after {
+            ledger.setBudget(b)
+        }
+    }
+    fn revert(ledger: Ledger) {
+        for b in before {
+            ledger.setBudget(b)
+        }
+    }
+}
+
+class SetRules: Command {
+    var label: String = ""
+    var after: [Recurrence] = []
+    var before: [Recurrence] = []
+
+    init(label: String, after: [Recurrence]) {
+        self.label = label
+        self.after = after
+    }
+
+    fn text() -> String { label }
+    fn apply(ledger: Ledger) {
+        before = ledger.rules
+        ledger.replaceRules(after)
+    }
+    fn revert(ledger: Ledger) { ledger.replaceRules(before) }
+}
+
+// Several commands that are undone together.
+class Batch: Command {
+    var label: String = ""
+    var parts: [Command] = []
+
+    init(label: String, parts: [Command]) {
+        self.label = label
+        self.parts = parts
+    }
+
+    fn text() -> String { label }
+    fn apply(ledger: Ledger) {
+        for part in parts {
+            part.apply(ledger)
+        }
+    }
+    fn revert(ledger: Ledger) {
+        for i in 0..parts.size() {
+            parts[parts.size() - 1 - i].revert(ledger)
+        }
+    }
+}
+
+fn idsOf(entries: [Entry]) -> Set<Int> {
+    var ids: Set<Int> = []
+    for e in entries {
+        ids.insert(e.id)
+    }
+    ids
+}

@@ -1,0 +1,278 @@
+// The accounts, transactions, budgets and recurring rules in memory, with the
+// signals that views follow. Commands are the only callers of the methods that
+// change it.
+
+object Ledger: QObject {
+    var accounts: [owned Account] = []
+    // Ordered by id, which is the order of creation.
+    var entries: [Entry] = []
+    var budgets: [Budget] = []
+    var rules: [Recurrence] = []
+    private var nextId: Int = 1
+
+    signal entriesAboutToBeInserted(first: Int, count: Int)
+    signal entriesInserted()
+    signal entriesAboutToBeRemoved(first: Int, count: Int)
+    signal entriesRemoved()
+    signal entryChanged(row: Int)
+    signal entriesAboutToBeReset()
+    signal entriesReset()
+    signal accountsChanged()
+    signal budgetsChanged()
+    signal rulesChanged()
+
+    // An id that nothing in this ledger uses or has used since it was opened.
+    fn takeId() -> Int {
+        let id = nextId
+        nextId += 1
+        id
+    }
+
+    fn account(id: Int) -> Account? {
+        for a in accounts {
+            if a.id == id {
+                return a
+            }
+        }
+        null
+    }
+
+    fn accountName(id: Int) -> String { account(id)?.name ?? "" }
+
+    fn accountByName(name: String) -> Account? {
+        let wanted = name.trimmed().toLower()
+        for a in accounts {
+            if a.name.toLower() == wanted {
+                return a
+            }
+        }
+        null
+    }
+
+    fn balance(id: Int) -> Money {
+        var total = account(id)?.opening ?? Money()
+        for e in entries {
+            if e.account == id {
+                total = total.plus(e.amount)
+            }
+            if e.transferTo == id {
+                total = total.minus(e.amount)
+            }
+        }
+        total
+    }
+
+    // Where the entry with this id is, or -1.
+    fn rowOf(id: Int) -> Int {
+        var low = 0
+        var high = entries.size()
+        while low < high {
+            let middle = (low + high) / 2
+            if entries[middle].id < id {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        if low < entries.size() && entries[low].id == id { low } else { -1 }
+    }
+
+    fn entry(id: Int) -> Entry? { entries.value(rowOf(id)) }
+
+    fn categories() -> [String] {
+        var found: Set<String> = []
+        for e in entries {
+            found.insert(e.category)
+        }
+        for b in budgets {
+            found.insert(b.category)
+        }
+        for r in rules {
+            found.insert(r.template.category)
+        }
+        found.remove("")
+        found.values().sorted()
+    }
+
+    // Why `e` cannot be in this ledger, or null when it can.
+    fn problemWith(e: Entry) -> String? {
+        if !e.date.isValid() || e.date.year() < 1900 || e.date.year() > 9999 {
+            return "Enter a date between 1900 and 9999."
+        }
+        if account(e.account) == null {
+            return "Choose an account."
+        }
+        if e.amount.isZero() {
+            return "The amount cannot be zero."
+        }
+        if abs(e.amount.cents) > maxCents() {
+            return "The amount is too large."
+        }
+        if e.isTransfer() {
+            if account(e.transferTo) == null {
+                return "Choose the account to transfer to."
+            }
+            if e.transferTo == e.account {
+                return "A transfer needs two different accounts."
+            }
+        } else if e.payee.trimmed().isEmpty() {
+            return "Enter a payee."
+        }
+        if e.payee.size() > 500 || e.category.size() > 200 || e.note.size() > 5000 {
+            return "The text is too long."
+        }
+        null
+    }
+
+    fn snapshot() -> Snapshot {
+        Snapshot(accounts.map(|a| a.data()), entries, budgets, rules, nextId)
+    }
+
+    fn load(data: Snapshot) {
+        entriesAboutToBeReset()
+        accounts.clear()
+        for a in data.accounts {
+            accounts.append(Account(a))
+        }
+        entries = data.entries
+        budgets = data.budgets
+        rules = data.rules
+        nextId = data.nextId
+        entriesReset()
+        accountsChanged()
+        budgetsChanged()
+        rulesChanged()
+    }
+
+    // Adds entries, which are ordered by id and not yet in the ledger, each at
+    // its place in that order.
+    fn insertEntries(added: [Entry]) {
+        if added.isEmpty() {
+            return
+        }
+        let atEnd = entries.isEmpty() || entries[entries.size() - 1].id < added[0].id
+        if atEnd {
+            entriesAboutToBeInserted(entries.size(), added.size())
+            entries.append(added)
+            entriesInserted()
+        } else if added.size() == 1 {
+            var row = 0
+            while entries[row].id < added[0].id {
+                row += 1
+            }
+            entriesAboutToBeInserted(row, 1)
+            entries.insert(row, added[0])
+            entriesInserted()
+        } else {
+            entriesAboutToBeReset()
+            var merged: [Entry] = []
+            merged.reserve(entries.size() + added.size())
+            var next = 0
+            for e in entries {
+                while next < added.size() && added[next].id < e.id {
+                    merged.append(added[next])
+                    next += 1
+                }
+                merged.append(e)
+            }
+            while next < added.size() {
+                merged.append(added[next])
+                next += 1
+            }
+            entries = merged
+            entriesReset()
+        }
+        accountsChanged()
+    }
+
+    // Removes the entries with these ids and returns them, ordered by id.
+    fn removeEntries(ids: Set<Int>) -> [Entry] {
+        var removed: [Entry] = []
+        var kept: [Entry] = []
+        var firstRow = -1
+        for row in 0..entries.size() {
+            if ids.contains(entries[row].id) {
+                if firstRow < 0 {
+                    firstRow = row
+                }
+                removed.append(entries[row])
+            } else {
+                kept.append(entries[row])
+            }
+        }
+        if removed.isEmpty() {
+            return removed
+        }
+        if removed.size() == 1 {
+            entriesAboutToBeRemoved(firstRow, 1)
+            entries.removeAt(firstRow)
+            entriesRemoved()
+        } else {
+            entriesAboutToBeReset()
+            entries = kept
+            entriesReset()
+        }
+        accountsChanged()
+        removed
+    }
+
+    fn replaceEntry(changed: Entry) {
+        let row = rowOf(changed.id)
+        if row >= 0 {
+            entries.replace(row, changed)
+            entryChanged(row)
+            accountsChanged()
+        }
+    }
+
+    fn insertAccount(index: Int, account: owned Account) {
+        accounts.insert(index, account)
+        accountsChanged()
+    }
+
+    fn takeAccount(index: Int) -> owned Account {
+        let taken = accounts.takeAt(index)
+        accountsChanged()
+        taken
+    }
+
+    fn accountIndex(id: Int) -> Int {
+        for i in 0..accounts.size() {
+            if accounts[i].id == id {
+                return i
+            }
+        }
+        -1
+    }
+
+    fn renameAccount(data: AccountData) {
+        if let a = account(data.id) {
+            a.name = data.name
+            a.opening = data.opening
+            accountsChanged()
+        }
+    }
+
+    // Sets the limit of a category in a month; a zero limit removes it.
+    fn setBudget(budget: Budget) {
+        budgets.removeIf(|b| b.category == budget.category && b.month == budget.month)
+        if !budget.limit.isZero() {
+            budgets.append(budget)
+        }
+        budgetsChanged()
+    }
+
+    fn budgetFor(category: String, month: String) -> Money {
+        for b in budgets {
+            if b.category == category && b.month == month {
+                return b.limit
+            }
+        }
+        Money()
+    }
+
+    fn replaceRules(changed: [Recurrence]) {
+        rules = changed
+        rulesChanged()
+    }
+}

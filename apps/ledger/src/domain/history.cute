@@ -1,0 +1,78 @@
+// The undo and redo stacks.
+//
+// Cute cannot derive from QUndoCommand (it is not a QObject), so QUndoStack
+// cannot hold these commands and this class takes its place.
+
+struct Step {
+    serial: Int
+    command: Command
+}
+
+object History: QObject {
+    private weak var ledger: Ledger? = null
+    private var done: [Step] = []
+    private var undone: [Step] = []
+    private var serial: Int = 0
+    // The serial of the step that was on top when the file was saved.
+    private var saved: Int = 0
+    private var limit: Int = 500
+    // The oldest step still kept sits on this one.
+    private var floor: Int = 0
+
+    signal changed()
+
+    init(ledger: Ledger, @parent parent: QObject? = null) {
+        self.ledger = ledger
+    }
+
+    fn run(command: Command) {
+        command.apply(ledger!)
+        serial += 1
+        done.append(Step(serial, command))
+        undone.clear()
+        if done.size() > limit {
+            floor = done[0].serial
+            done.removeAt(0)
+        }
+        changed()
+    }
+
+    fn canUndo() -> Bool { !done.isEmpty() }
+    fn canRedo() -> Bool { !undone.isEmpty() }
+    fn undoText() -> String { done.value(done.size() - 1)?.command?.text() ?? "" }
+    fn redoText() -> String { undone.value(undone.size() - 1)?.command?.text() ?? "" }
+
+    fn undo() {
+        if let step = done.takeLast() {
+            step.command.revert(ledger!)
+            undone.append(step)
+            changed()
+        }
+    }
+
+    fn redo() {
+        if let step = undone.takeLast() {
+            step.command.apply(ledger!)
+            done.append(step)
+            changed()
+        }
+    }
+
+    private fn top() -> Int { done.value(done.size() - 1)?.serial ?? floor }
+
+    fn isClean() -> Bool { top() == saved }
+
+    fn markClean() {
+        saved = top()
+        changed()
+    }
+
+    fn clear() {
+        done.clear()
+        undone.clear()
+        serial = 0
+        saved = 0
+        floor = 0
+        changed()
+    }
+}
