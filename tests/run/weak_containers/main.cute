@@ -1,0 +1,71 @@
+// Weak lists and maps: in fields and properties, as type arguments, through
+// calls, signals and `Result`, with objects that are deleted on the way.
+object Hub: QObject {
+    // `Peer` is defined further down.
+    var peers: [weak Peer?] = []
+    prop shown: [weak Peer?] = []
+    var byName: [String: weak Peer?] = [:]
+    signal changed(peers: [weak Peer?])
+    on changed(p) { print("changed {p.size()} {p[0] == null}") }
+}
+
+object Peer: QObject {
+    prop name: String = ""
+    var hub: [weak Hub?] = []
+}
+
+object Holder: QObject {
+    owned var peer: Peer? = null
+    signal drop()
+    on drop { peer = null }
+}
+
+struct Group { peers: [weak Peer?] = [] }
+
+class Box<T> {
+    var x: T
+    var more: [T] = []
+    init(x: T) { self.x = x }
+}
+
+fn show(ps: [Peer?]) -> String { ps.map(|p| p?.name ?? "-").join(" ") }
+fn keep(ps: [weak Peer?]) -> Result<[weak Peer?], String> { Ok(ps) }
+fn passed(ps: [weak Peer?]) -> [Peer?] { ps }
+
+fn main() {
+    let hub = Hub()
+    let holder = Holder()
+    let a = Peer(name: "a")
+    holder.peer = Peer(name: "gone")
+    let gone = holder.peer!
+    hub.peers = [a, gone, null]
+    hub.shown = [gone, a]
+    hub.byName["a"] = a
+    hub.byName["gone"] = gone
+    a.hub.append(hub)
+    var local: [weak Peer?] = [gone]
+    local.append(a)
+    local.insert(1, a)
+    let group = Group(peers: local)
+    let box = Box<weak Peer?>(gone)
+    box.more.append(a)
+    box.more.append(box.x)
+    print("{show(hub.peers)} | {show(hub.shown)} | {show(passed(local))}")
+    holder.drop()
+    print("{show(hub.peers)} | {show(hub.shown)} | {show(passed(local))}")
+    print("{hub.peers.size()} {hub.peers.contains(a)} {hub.peers.indexOf(a)} {hub.peers.contains(null)}")
+    print("{local[0]?.name ?? "-"} {local[1]?.name ?? "-"} {local.first()?.name ?? "-"} {local.last()?.name ?? "-"}")
+    print("{hub.byName["a"]?.name ?? "-"} {hub.byName["gone"] == null} {show(hub.byName.values().filter(|p| p != null))}")
+    print("{show(group.peers)} {box.x == null} {box.more.size()} {box.more[0]?.name ?? "-"}")
+    match keep(local) {
+        Ok(ps) => print("{ps.size()} {ps[0] == null}")
+        Err(e) => print(e)
+    }
+    hub.changed(local)
+    print("{local.removeOne(a)} {local.size()} {local.takeFirst() == null} {local.takeAt(0)?.name ?? "-"}")
+    print("{a.hub.live().size()} {names(hub.peers.live())} {hub.peers.filter(|p| p == null).size()}")
+    hub.peers.removeAll(null)
+    print("{hub.peers.size()}")
+}
+
+fn names(ps: [Peer]) -> String { ps.map(|p| p.name).join(" ") }

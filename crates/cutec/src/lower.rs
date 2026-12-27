@@ -324,6 +324,14 @@ pub fn plain_literal(code: &str) -> &str {
 }
 
 /// `T?` in a generic class: null or `std::optional`, depending on `T`.
+/// The type an element of a weak list, `weak T?`, has when it is read.
+fn as_read(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Weak(n) => Ty::Object(n.clone()).optional(),
+        t => t.clone(),
+    }
+}
+
 fn is_generic(ty: &Ty) -> bool {
     matches!(ty, Ty::Optional(t) if matches!(**t, Ty::Param(_)))
 }
@@ -575,6 +583,7 @@ impl<'a> Lowerer<'a> {
     pub fn cpp_element(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Object(n) if !self.raw_types => format!("cute::Checked<{}>", self.use_type(n)),
+            Ty::Weak(n) => format!("cute::Weak<{}>", self.use_type(n)),
             Ty::Optional(t) if !self.raw_types && self.is_weak(ty) => {
                 let class = t.object().unwrap_or_default().to_string();
                 format!("cute::Weak<{}>", self.use_type(&class))
@@ -1350,6 +1359,9 @@ impl<'a> Lowerer<'a> {
             (Ty::Null, Ty::Optional(_) | Ty::Weak(_)) => Some(0),
             (Ty::Null, Ty::Owned(t)) => plain(matches!(**t, Ty::Optional(_)), 0),
             (Ty::EmptyList, Ty::List(_) | Ty::Set(_)) | (Ty::EmptyMap, Ty::Map(..)) => Some(0),
+            // `[weak T?]` and `[T?]` are one C++ type.
+            (Ty::List(a), Ty::List(b)) if as_read(a) == as_read(b) => Some(0),
+            (Ty::Map(k, a), Ty::Map(l, b)) if k == l && as_read(a) == as_read(b) => Some(0),
             (Ty::Int, Ty::IntN("Int32")) | (Ty::IntN(_), Ty::Int) => Some(1),
             (Ty::Int | Ty::IntN(_), Ty::IntN(_)) => Some(2),
             (a, Ty::Float | Ty::Float32) if a.is_float() => Some(1),
@@ -1697,7 +1709,7 @@ impl<'a> Lowerer<'a> {
         let source = self.expr(iter, None);
         let elem = match &source.ty {
             Ty::Range => Ty::Int,
-            Ty::List(t) | Ty::Set(t) => (**t).clone(),
+            Ty::List(t) | Ty::Set(t) => as_read(t),
             Ty::Error => Ty::Error,
             Ty::Map(..) => {
                 self.error("iterate over `.keys()` or `.values()` of a map", iter.span);
@@ -1713,11 +1725,7 @@ impl<'a> Lowerer<'a> {
         let range = self.fresh();
         self.emit(format!("const auto {range} = {};", source.code));
         self.push_scope();
-        let ty = if elem == Ty::Weak(String::new()) {
-            Ty::Error
-        } else {
-            elem
-        };
+        let ty = elem;
         let cname = self.declare(var, ty.clone(), false);
         self.declared_from(&source.borrow);
         let place = self.source_of(iter, &ty);
@@ -3962,7 +3970,7 @@ impl<'a> Lowerer<'a> {
             return Val::new("", Ty::Unit);
         }
         let code = self.element(format!("std::move({tmp}).value()"), &ok);
-        Val::new(code, ok)
+        self.read(Val::new(code, ok))
     }
 
     fn else_expr(&mut self, inner: &Expr, fallback: &Block) -> Val {
@@ -5001,7 +5009,7 @@ impl<'a> Lowerer<'a> {
             if m.ret.has_param() {
                 code = self.element(code, &ret);
             }
-            return Val::new(code, ret);
+            return self.read(Val::new(code, ret));
         }
         let val = self.invoke(recv.dot(), &methods, &name.text, args, &*map, name.span, span);
         if self.sym.owns(&recv.ty) {
@@ -5048,6 +5056,8 @@ impl<'a> Lowerer<'a> {
             _ => return None,
         };
         let is_list = matches!(recv.ty, Ty::List(_));
+        // What a closure is given for an element.
+        let read = as_read(&elem);
         let closure = |s: &mut Self, types: &[Ty], what: &str| {
             let arg = s.single_arg(what, args, span)?;
             let val = match &arg.kind {
@@ -5073,7 +5083,7 @@ impl<'a> Lowerer<'a> {
             }
         };
         let val = match name.text.as_str() {
-            "map" => match closure(self, &[elem], "map") {
+            "map" => match closure(self, &[read], "map") {
                 Some((_, Ty::Unit, at)) => self.fail("the closure for `map` returns nothing", at),
                 Some((_, Ty::Owned(_), at)) => self.fail("a list cannot own objects; give them a parent", at),
                 Some((code, ret, _)) => {
@@ -5085,7 +5095,7 @@ impl<'a> Lowerer<'a> {
                 }
                 None => Val::error(),
             },
-            "filter" => match closure(self, std::slice::from_ref(&elem), "filter") {
+            "filter" => match closure(self, std::slice::from_ref(&read), "filter") {
                 Some((code, Ty::Bool, _)) => {
                     Val::new(format!("cute::filter({}, {code})", recv.code), Ty::List(Box::new(elem)))
                 }
@@ -5098,11 +5108,19 @@ impl<'a> Lowerer<'a> {
                 }
                 t => self.fail(format!("`{t}` has no order; use `sorted(|a, b| ...)`"), name.span),
             },
-            "sorted" if is_list => match closure(self, &[elem.clone(), elem], "sorted") {
+            "sorted" if is_list => match closure(self, &[read.clone(), read], "sorted") {
                 Some((code, Ty::Bool, _)) => Val::new(format!("cute::sorted({}, {code})", recv.code), recv.ty.clone()),
                 Some((_, ret, at)) => self.fail(format!("the closure for `sorted` returns `{ret}`, not `Bool`"), at),
                 None => Val::error(),
             },
+            // The elements of a weak list that are still there.
+            "live" if is_list && matches!(read, Ty::Optional(ref t) if matches!(**t, Ty::Object(_))) => {
+                if !args.is_empty() {
+                    return Some(self.fail("`live` takes no arguments", name.span));
+                }
+                let object = read.non_null()?;
+                Val::new(format!("cute::live({})", recv.code), Ty::List(Box::new(object)))
+            }
             "join" if is_list => {
                 if !matches!(elem, Ty::String | Ty::Error) {
                     return Some(self.fail(

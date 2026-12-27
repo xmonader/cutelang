@@ -1,0 +1,11 @@
+a gone - | gone a | gone a a
+a - - | - a | - a a
+3 true 0 true
+- a - a
+a true a
+- a a true 2 a
+3 true
+changed 3 true
+true 2 true a
+1 a 2
+1

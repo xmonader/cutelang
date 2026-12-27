@@ -1,0 +1,22 @@
+// An element of a weak list whose object is deleted reads null and keeps its
+// place.
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+    deinit { print("free {name}") }
+}
+fn names(xs: [N]) -> String { xs.map(|x| x.name).join(" ") }
+
+fn main() {
+    var w: [weak N?] = []
+    let a = N("a")
+    w.append(a)
+    if true {
+        let b = N("b")
+        w.append(b)
+    }
+    for x in w { print(x?.name ?? "-") }
+    print("{w.size()} {names(w.live())}")
+    w.removeAll(null)
+    print("{w.size()}")
+}
