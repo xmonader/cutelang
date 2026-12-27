@@ -8,6 +8,7 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::diag::{Diagnostic, SourceFile};
 use crate::generics::Kind;
+use crate::lower::FUNCTIONS;
 use crate::modules::{self, Context};
 use crate::parser;
 use crate::resolve;
@@ -320,7 +321,6 @@ pub fn qualified_cpp(name: &str) -> String {
 }
 
 /// The C++ name a declaration has where it is declared.
-#[allow(dead_code)]
 pub fn decl_name(name: &str) -> String {
     cpp_name(resolve::local(name))
 }
@@ -548,19 +548,47 @@ impl Symbols {
     }
 
     /// The module that declares `name`, when it is another one.
-    #[allow(dead_code)]
     pub fn module_of(&self, name: &str) -> Option<&str> {
         let def = self.def_of(name)?;
         let found = self.ctx.deps.iter().find(|d| d.own.contains(&def.file));
         found.map(|d| d.name.as_str())
     }
 
-    #[allow(dead_code)]
     pub fn def_of(&self, name: &str) -> Option<Span> {
         let of_type = self.types.get(name).filter(|t| !t.is_extern).map(|t| t.def);
         of_type
             .or_else(|| self.enums.get(name).filter(|e| !e.is_extern).map(|e| e.def))
             .or_else(|| self.functions.get(name).filter(|f| !f.is_extern).map(|f| f.def))
+    }
+
+    /// The module that file `index` is part of.
+    pub fn file_module(&self, index: usize) -> Option<&str> {
+        if self.ctx.own.contains(&index) {
+            return self.ctx.module.as_deref();
+        }
+        let found = self.ctx.deps.iter().find(|d| d.own.contains(&index));
+        found.map(|d| d.name.as_str())
+    }
+
+    /// The name of the files generated from file `index`, without the ending:
+    /// `item`, or `Models.item` in a named module.
+    pub fn output_stem(&self, index: usize) -> String {
+        let path = std::path::Path::new(&self.files[index].path);
+        let stem = path
+            .file_stem()
+            .map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned());
+        match self.file_module(index) {
+            Some(module) => format!("{module}.{stem}"),
+            None => stem,
+        }
+    }
+
+    /// How C++ calls the function of the module or of a module it uses.
+    pub fn function_ref(&self, name: &str) -> String {
+        match name.split_once('.') {
+            Some((module, rest)) => format!("::{module}::{FUNCTIONS}::{}", cpp_name(rest)),
+            None => format!("{FUNCTIONS}::{}", cpp_name(name)),
+        }
     }
 
     /// The declarations of the modules used, as their own checks left them.

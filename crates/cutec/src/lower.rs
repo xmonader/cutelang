@@ -305,6 +305,10 @@ pub struct Lowerer<'a> {
     /// Type parameters of generic classes that are used as keys somewhere in
     /// the class, also in a method body.
     pub key_uses: HashSet<(String, String)>,
+    /// Files of the modules used whose declarations the C++ names.
+    pub used_files: BTreeSet<usize>,
+    /// Modules used whose template bodies the C++ instantiates.
+    pub used_templates: BTreeSet<String>,
     /// The generic classes created, with their type arguments.
     pub instances: Vec<(String, Vec<Ty>, Span)>,
     /// What generic bodies do with their type parameters.
@@ -497,6 +501,8 @@ impl<'a> Lowerer<'a> {
             qml: None,
             checked,
             key_uses: HashSet::new(),
+            used_files: BTreeSet::new(),
+            used_templates: BTreeSet::new(),
             instances: Vec::new(),
             needs: Vec::new(),
             uses: Vec::new(),
@@ -599,7 +605,23 @@ impl<'a> Lowerer<'a> {
 
     // ----- C++ names -----
 
+    /// Records that the C++ names a declaration of a module that is used.
+    pub fn note_use(&mut self, name: &str) {
+        if !name.contains('.') {
+            return;
+        }
+        if let Some(def) = self.sym.def_of(name).filter(|d| !self.sym.is_own(*d)) {
+            self.used_files.insert(def.file);
+        }
+    }
+
+    pub fn function_ref(&mut self, name: &str) -> String {
+        self.note_use(name);
+        self.sym.function_ref(name)
+    }
+
     pub fn use_type(&mut self, name: &str) -> String {
+        self.note_use(name);
         match self.sym.types.get(name) {
             Some(t) => {
                 if let Some(h) = &t.header {
@@ -616,10 +638,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn use_enum(&mut self, name: &str) -> String {
+        self.note_use(name);
         if let Some(h) = self.sym.enums.get(name).and_then(|e| e.header.clone()) {
             self.headers.insert(h);
         }
-        match name.contains('.') {
+        // Only a nested Qt enum has a dot that is not a module's.
+        match self.sym.enums.get(name).is_some_and(|e| e.is_extern) && name.contains('.') {
             true => name.replace('.', "::"),
             false => self.sym.global_name(name),
         }
@@ -5324,7 +5348,7 @@ impl<'a> Lowerer<'a> {
             self.after_call(name, at);
             self.may_take(&self.borrow.clone());
             self.returned_from(name, &f.ret, "");
-            let code = format!("{FUNCTIONS}::{}({})", cpp_name(name), join_codes(&vals));
+            let code = format!("{}({})", self.function_ref(name), join_codes(&vals));
             let (code, ret) = if f.is_async {
                 (code, Ty::Task(Box::new(f.ret.clone())))
             } else if f.raw_return {

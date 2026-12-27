@@ -59,6 +59,8 @@ pub struct Facts {
     pub virtuals: HashSet<(String, String)>,
     /// What QML can see.
     pub interface: qml::Interface,
+    /// The files with template bodies of their own, as generated names.
+    pub templates: Vec<String>,
 }
 
 /// A checked module, as its importers see it.
