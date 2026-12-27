@@ -241,6 +241,76 @@ methods can still hand it to QML.
 - A `struct` cannot have an `async fn`, and an `async fn` cannot borrow a list of
   objects or an object that is not a QObject.
 
+## Generics
+
+```
+fn first<T>(xs: [T]) -> T? { xs.first() }
+fn largest<T: Comparable>(xs: [T]) -> T? { ... }
+fn describe<K: Hashable + Printable, V>(m: [K: V]) -> String { ... }
+class Cache<K, V> { var items: [K: V] = [:] ... }
+
+largest([3, 9, 4])              // T is Int, taken from the argument
+let none = empty<String>()      // written out: all parameters or none
+let names: [String] = empty()   // taken from the type the result must have
+```
+
+A function of the program, also a `test fn`, can have type parameters. A
+method, `main`, an `extern` function, a struct and an `object` cannot. The name
+of a type parameter starts with a capital letter and is not the name of a type.
+
+**Type arguments.** The compiler takes them from the arguments, then from the
+type that the result must have. An owned object counts as borrowed, `Int32`
+and the other sized numbers as `Int`, `Float32` as `Float`, and `[]` and
+`null` say nothing. Two arguments that disagree are an error, unless one type
+converts to the other without changing the value: `T` to `T?`, or a class to
+its base. Before the name of a function, `<` must sit on the name and the
+matching `>` must be followed by `(`, so `f(a < b, c > (d))` stays two
+comparisons. `await` does not pass the type of its result on: write
+`await empty<String>()`.
+
+**Constraints.** Without one, a `T` can only be passed on, returned and kept in
+variables, lists, map values, `Result` and generic classes.
+
+| Constraint | Allows | Types that have it |
+|------------|--------|--------------------|
+| `Equatable` | `==`, `!=`, `contains`, `indexOf`, `removeAll` and the other list methods that compare | every type that `==` works on |
+| `Comparable`, includes `Equatable` | `<` `<=` `>` `>=`, `sorted()`, `min`, `max` | numbers, `String`, ordered Qt types such as `QDate` |
+| `Hashable`, includes `Equatable` | `Set<T>`, map keys | every type that can be a map key |
+| `Printable` | `"{x}"` | numbers, `Bool`, `String` |
+
+There are no other constraints, a type of the program cannot declare that it is
+`Comparable` or `Printable`, and arithmetic on `T` is an error. The body of a
+function is checked once, with `T` unknown: an error names the line in the body
+and the missing constraint. A call is checked against the constraints.
+
+**Classes** take no constraints. The compiler finds what each member does with
+a parameter (compares, orders, puts it into a string, uses it as a key) and
+checks that where an instance is made, for the members that the program uses:
+
+```
+let s = Show(Q(3))   // error: `Show<Q>` needs `Q` to be `Printable`,
+print(s.text())      //        because `Show.text` puts `v` into a string
+```
+
+A generic function that uses a class with its own `T` needs the matching
+constraint. A parameter that a class uses as a key in a field or a body must be
+hashable in every instance.
+
+**What `T` can be.** Any type that a variable can have, except `Unit`, a
+closure and an owned object; `owned T` cannot be written. An object given as
+`T` is borrowed and checked at run time, as in a list. When `T` is nullable,
+such as `Int?`, `T?` is the same type, so a null `T` and "no value" cannot be
+told apart, and `!` stops on either.
+
+An `async` generic function cannot be given an object that is not a QObject, or
+a list or generic class that holds objects: it could be deleted while the
+function waits. A function that keeps a `T` in a connected closure has the same
+limit.
+
+A default value is written into every call. It cannot name a type parameter and
+must fit every `T`, as `null` fits `T?` and `[]` fits `[T]`. A function cannot
+call itself, directly or through others, with a larger type (`[T]` for `T`).
+
 ## Statements and expressions
 
 - A `let` and a parameter cannot be reassigned, and a value they hold (struct,
