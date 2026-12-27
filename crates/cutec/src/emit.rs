@@ -1478,6 +1478,11 @@ impl<'a> Emitter<'a> {
     fn enter_function(&mut self, f: &FnDecl, info: &Method) {
         self.lw.ctx.type_params = info.generics.iter().map(|g| g.name.clone()).collect();
         self.lw.ctx.param_defs = info.generics.iter().map(|g| (g.name.clone(), g.def)).collect();
+        for c in f.type_params.iter().flat_map(|p| &p.constraints) {
+            if let Some(t) = self.lw.sym.types.get(&c.text) {
+                self.lw.refs.push((c.span, t.def));
+            }
+        }
         let bounds = info.generics.iter().flat_map(|g| {
             g.constraints.iter().filter_map(|c| match c {
                 Kind::Interface(i) => Some((g.name.clone(), i.to_string())),
