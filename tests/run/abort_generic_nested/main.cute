@@ -1,0 +1,28 @@
+// Objects inside a list inside a generic class, and in a `Result`.
+object N: QObject { prop v: Int = 3 }
+object App: QObject {
+    owned var n: N? = null
+    signal drop()
+    on drop { n = null }
+}
+
+class Keep<T> {
+    var x: T
+    init(x: T) { self.x = x }
+    fn get() -> T { x }
+}
+
+fn wrap(n: N) -> Result<N, String> { Ok(n) }
+
+fn main() {
+    let app = App()
+    app.n = N()
+    let keep = Keep(x: [[app.n!]])
+    let r = wrap(app.n!)
+    print("x {keep.x[0][0].v}")
+    app.drop()
+    match r {
+        Ok(n) => print("{keep.get()[0][0].v} {n.v}")
+        Err(e) => print(e)
+    }
+}

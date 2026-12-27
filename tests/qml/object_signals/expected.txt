@@ -1,0 +1,17 @@
+list 2item
+count 2
+table item
+sum x
+qml both 1 item
+both 1 item
+two 2 true -1
+qml two 2 1 null
+fire undefined
+qml two 1 1 4
+two 1 true 4
+emit undefined
+qml two 1 9 4
+bad ERR cute: Backend.two: parameter `kind` cannot take this number
+qml both 2 item
+both 2 item
+both undefined

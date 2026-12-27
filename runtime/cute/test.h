@@ -173,7 +173,10 @@ template <class T, class E> QString repr(const cute::Result<T, E> &result) {
 
 template <class T> QString repr(const cute::Owned<T> &object) { return repr(object.get()); }
 template <class T> QString repr(const cute::Child<T> &object) { return repr(object.data()); }
-template <class T> QString repr(const cute::Checked<T> &object) { return repr(static_cast<T *>(object)); }
+template <class T> QString repr(const cute::Checked<T> &object) {
+    // Printing a list for a message must not stop the program.
+    return object.alive() ? repr(static_cast<T *>(object)) : QStringLiteral("<deleted>");
+}
 template <class T> QString repr(const cute::Weak<T> &object) { return repr(object.data()); }
 template <class T> QString repr(const QPointer<T> &object) { return repr(object.data()); }
 

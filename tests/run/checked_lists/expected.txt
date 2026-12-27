@@ -1,0 +1,45 @@
+b a a c | a a b c | b c
+true 1 2 true true
+4 a b c a
+b c a c a c a c
+1 0
+2 true false 2
+3 first true true
+b 2 a
+a b
+a c
+4 - a true
+a
+-
+b
+c
+a c
+a
+1 -1
+c a
+a a a b a 2
+b - b
+b true true
+- true
+a 2 - a
+item item item item
+2 2 1
+-
+a b a b
+2 0 true
+child of true
+child of true
+2 true 1
+first second
+2 true
+2 2 z
+2 x y
+all a a
+again 2
+maybe 1 true
+2 2 2 2 2
+true 0 true 1 true
+- - -
+- true
+false false false
+live 1 0

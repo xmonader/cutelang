@@ -1,0 +1,50 @@
+// The body of a generic class whose `T` is an object, a nullable object or a
+// plain value.
+object N: QObject { prop v: Int = 3 }
+class Cell<T> {
+    var item: T? = null
+    var list: [T] = []
+    var table: [String: T] = [:]
+    fn put(x: T) { item = x
+        list.append(x)
+        table["a"] = x }
+    fn get() -> T? { item }
+    fn must() -> T { item! }
+    fn pick() -> T {
+        for x in list { return x }
+        must()
+    }
+    fn either(d: T) -> T { item ?? d }
+    fn second() -> T? {
+        let y = list.last()
+        if let z = item { z } else { y }
+    }
+    fn kind(x: T?) -> String {
+        match x {
+            null => "none"
+            y => "some"
+        }
+    }
+    fn look() -> T? { table["a"] }
+    fn wrap() -> Result<T, String> {
+        match item {
+            null => Err("empty")
+            v => Ok(v!)
+        }
+    }
+    fn size() -> Int { list.map(|x| x).filter(|x| true).size() }
+}
+fn main() {
+    let a = N()
+    let c = Cell<N>()
+    c.put(a)
+    print("{c.get()!.v} {c.must().v} {c.pick().v} {c.either(a).v} {c.second()?.v ?? 0} {c.kind(a)} {c.kind(null)} {c.look()!.v} {c.size()}")
+    match c.wrap() { Ok(n) => print("{n.v}")
+        Err(e) => print(e) }
+    let d = Cell<Int>()
+    d.put(1)
+    print("{d.get()!} {d.must()} {d.either(2)} {d.second() ?? 0} {d.kind(1)} {d.look() ?? 0} {d.size()}")
+    let e = Cell<N?>()
+    e.put(null)
+    print("{e.get() == null} {e.pick() == null} {e.either(a)?.v ?? 0} {e.look() == null}")
+}

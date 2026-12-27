@@ -1,0 +1,23 @@
+import Qt.Qml
+enum Kind { Low, Mid }
+object Item: QObject { prop label: String = "item" }
+@qml object Backend: QObject {
+    child var a: Item
+    signal both(items: [Item], one: Item)
+    signal two(items: [Item], kind: Kind, n: Int?)
+    init() {
+        self.a = Item(parent: self)
+        on self.both(items, one) { print("both {items.size()} {one.label}") }
+        on self.two(items, kind, n) { print("two {items.size()} {kind == Kind.Mid} {n ?? -1}") }
+    }
+    @invokable fn item() -> Item { a }
+    @invokable fn list() -> [Item] { [a, a] }
+    @invokable fn count(xs: [Item]) -> Int { xs.size() }
+    @invokable fn table() -> [String: Item] { ["a": a] }
+    @invokable fn sum(t: [String: Item]) -> String { t.keys().join(",") }
+    @invokable fn fire() {
+        both([a], a)
+        two([a, a], Kind.Mid, null)
+    }
+    @invokable fn say(s: String) { print(s) }
+}

@@ -1,0 +1,16 @@
+// A list keeps a reference to an object that is deleted; reading it stops.
+object N: QObject { prop v: Int = 3 }
+object App: QObject {
+    owned var n: N? = null
+    signal drop()
+    on drop { n = null }
+}
+
+fn main() {
+    let app = App()
+    app.n = N()
+    var xs: [N] = []
+    xs.append(app.n!)
+    app.drop()
+    print("list {xs[0].v}")
+}

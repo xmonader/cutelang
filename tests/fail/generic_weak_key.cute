@@ -1,0 +1,19 @@
+object N: QObject {
+    prop name: String = "a"
+}
+
+class Box<T> {
+    var x: T
+    init(x: T) { self.x = x }
+    // The set is local, so only the body says that `T` is a key.
+    fn count() -> Int {
+        var seen: Set<T> = []
+        seen.insert(x)
+        seen.size()
+    }
+}
+
+fn main() {
+    let a = N()
+    print("{Box<N?>(a).count()}")   // error: `N?` cannot be a map key or set element
+}

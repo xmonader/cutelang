@@ -1,0 +1,6 @@
+free b
+a
+-
+2 a
+1
+free a

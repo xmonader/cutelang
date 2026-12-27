@@ -112,8 +112,15 @@ FAIL!  : CuteTests::a_block_that_the_second_run_does_not_reach() the second run 
 shop.stops_test.every_turn_of_a_loop_has_its_own_block Passed
 shop.stops_test.stops_after_waiting Passed
 shop.stops_test.a_temporary_directory Passed
+shop.deleted_test.prints_deleted ***Failed
+FAIL!  : CuteTests::prints_deleted() assert xs == [a]
+   left:  [Thing "", <deleted>]
+   right: [Thing ""]
+   Loc: [deleted_test.cute(11)]
 
-28% tests passed, 18 tests failed out of 25
+shop.deleted_test.stops_in_a_loop Passed
+
+30% tests passed, 19 tests failed out of 27
 
 
 The following tests FAILED:
@@ -135,3 +142,4 @@ The following tests FAILED:
   - shop.stops_test.index_0_does_not_stop (Failed)
   - shop.stops_test.the_text_has_to_match (Failed)
   - shop.stops_test.a_block_that_the_second_run_does_not_reach (Failed)
+  - shop.deleted_test.prints_deleted (Failed)

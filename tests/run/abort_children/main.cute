@@ -1,0 +1,23 @@
+// The list that `children()` returns is checked: reading an element that was
+// deleted since stops.
+object Row: QObject {
+    prop name: String = ""
+}
+
+object App: QObject {
+    owned var table: QObject? = null
+    signal drop()
+    on drop { table = null }
+}
+
+fn main() {
+    let app = App()
+    app.table = QObject()
+    let a = Row(name: "a", parent: app.table!)
+    let b = Row(name: "b", parent: app.table!)
+    let rows = app.table!.children()
+    print("{rows.size()} {rows.contains(a)} {rows.contains(b)}")
+    app.drop()
+    print("{rows.size()}")
+    print("{rows[1].parent() == null}")
+}

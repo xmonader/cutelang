@@ -1,0 +1,18 @@
+object Thing: QObject { prop label: String = "item" }
+object Holder: QObject {
+    owned var it: Thing? = Thing()
+    fn drop() { it = null }
+}
+test "prints deleted" {
+    let a = Thing()
+    let h = Holder()
+    let xs = [a, h.it!]
+    h.drop()
+    assert xs == [a]
+}
+test "stops in a loop" {
+    let h = Holder()
+    let xs = [h.it!]
+    h.drop()
+    assert stops("already deleted") { for x in xs { print("no") } }
+}

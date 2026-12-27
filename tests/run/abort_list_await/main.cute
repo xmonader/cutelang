@@ -1,0 +1,26 @@
+// An object in a list is deleted while an `async fn` waits.
+object N: QObject {
+    prop v: Int = 3
+}
+
+object Holder: QObject {
+    owned var n: N? = null
+    signal drop()
+    on drop { n = null }
+}
+
+async fn run(holder: Holder, app: QObject) {
+    holder.n = N()
+    let xs: [N] = [holder.n!]
+    print("before {xs[0].v}")
+    await sleep(10)
+    holder.drop()
+    print("after {xs[0].v}")
+}
+
+fn main(args: [String]) {
+    let app = QCoreApplication(args)
+    let holder = Holder()
+    run(holder, app)
+    app.exec()
+}

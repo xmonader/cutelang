@@ -1,0 +1,46 @@
+// Containers are checked at run time, so a call whose name may replace an
+// owner no longer makes the compiler reject their use.
+object Doc: QObject {
+    prop title: String = ""
+}
+
+object Shelf: QObject {
+    owned var doc: Doc? = null
+    fn open(title: String) { doc = Doc(title: title) }
+    fn count(docs: [Doc]) -> Int { docs.size() }
+}
+
+class Log {
+    var lines: [String] = []
+    // Has the name of a method that replaces `doc`.
+    fn open(line: String) { lines.append(line) }
+}
+
+class Keep<T> {
+    var x: T
+    init(x: T) { self.x = x }
+}
+
+fn both(shelf: Shelf, docs: [Doc], title: String) -> Int {
+    shelf.open(title)
+    docs.size()
+}
+
+fn main() {
+    let shelf = Shelf()
+    let spare = Doc(title: "spare")
+    shelf.open("one")
+    var docs: [Doc] = [spare, shelf.doc!]
+    let keep = Keep(x: shelf.doc!)
+    let log = Log()
+    log.open("first")
+    print("{docs[0].title} {shelf.count(docs)} {log.lines.size()}")
+    print("{both(shelf, docs, "two")}")
+    // `docs` also holds objects that are still there.
+    print("{docs[0].title} {docs.size()} {docs.contains(spare)}")
+    let other: Keep<Doc> = keep
+    shelf.open("three")
+    print("{docs[0].title} {shelf.count([spare])}")
+    // The one object that was replaced still stops the program when used.
+    print(other.x.title)
+}

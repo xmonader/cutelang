@@ -60,6 +60,9 @@ pub struct Method {
     /// returns a checked one, which also notices an object that a local of the
     /// function takes with it.
     pub raw_return: bool,
+    /// Containers in the C++ signature hold plain pointers: Qt, or QML, or a
+    /// method of Qt that this one overrides.
+    pub raw_lists: bool,
     pub is_static: bool,
     pub is_const: bool,
     /// Changes something other than its receiver.
@@ -1097,6 +1100,7 @@ impl Symbols {
             is_slot: f.is_slot,
             // Qt, moc and coroutines need the plain pointer.
             raw_return: is_extern || f.is_async || f.is_slot || has("invokable"),
+            raw_lists: is_extern,
             is_static: has("static"),
             is_const: has("const"),
             acts: has("acts"),
@@ -1143,6 +1147,15 @@ impl Symbols {
     /// A method returns what the methods it overrides, and those that override
     /// it, return.
     pub fn adapt_raw_returns(&mut self) {
+        // QML calls these, with plain pointers.
+        if self.uses_qml {
+            let types = self.types.values_mut().filter(|t| !t.is_extern);
+            for m in types.flat_map(|t| t.methods.values_mut().flatten()) {
+                if m.is_invokable || m.is_slot {
+                    Rc::make_mut(m).raw_lists = true;
+                }
+            }
+        }
         loop {
             let mut found = HashSet::new();
             for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
@@ -1152,11 +1165,11 @@ impl Symbols {
                             if base.is_extern && !b.is_virtual {
                                 continue;
                             }
-                            if b.raw_return && !m.raw_return {
-                                found.insert((name.clone(), m.name.clone()));
+                            if b.raw_return && !m.raw_return || b.raw_lists && !m.raw_lists {
+                                found.insert((name.clone(), m.name.clone(), b.raw_lists));
                             }
-                            if m.raw_return && !b.raw_return {
-                                found.insert((base.name.clone(), b.name.clone()));
+                            if m.raw_return && !b.raw_return || m.raw_lists && !b.raw_lists && !base.is_extern {
+                                found.insert((base.name.clone(), b.name.clone(), m.raw_lists));
                             }
                         }
                     }
@@ -1165,12 +1178,14 @@ impl Symbols {
             if found.is_empty() {
                 return;
             }
-            for (owner, method) in found {
+            for (owner, method, lists) in found {
                 let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
                     continue;
                 };
                 for m in own {
-                    Rc::make_mut(m).raw_return = true;
+                    let m = Rc::make_mut(m);
+                    m.raw_return = true;
+                    m.raw_lists |= lists;
                 }
             }
         }
@@ -1335,12 +1350,19 @@ impl Symbols {
                 if *elem == Ty::Unit {
                     return fail("a list of `Unit` holds nothing".into());
                 }
+                if matches!(*elem, Ty::Owned(_)) {
+                    return fail("a list cannot own objects; give them a parent".into());
+                }
                 Ty::List(elem)
             }
             TypeBase::Map(k, v) => {
                 let key = inner(k)?;
                 self.check_key(&key, k.span)?;
-                Ty::Map(key, inner(v)?)
+                let value = inner(v)?;
+                if matches!(*value, Ty::Owned(_)) {
+                    return fail("a map cannot own objects; give them a parent".into());
+                }
+                Ty::Map(key, value)
             }
             TypeBase::Optional(t) => {
                 let t = self.resolve(t, type_params)?;
@@ -1495,7 +1517,11 @@ impl Symbols {
                         TypeKind::Object => Ty::Object(name.to_string()),
                         TypeKind::Class => {
                             let args: Result<Vec<Ty>, _> = args.iter().map(|a| self.resolve(a, type_params)).collect();
-                            Ty::Class(name.to_string(), args?)
+                            let args = args?;
+                            if args.iter().any(|a| matches!(a, Ty::Owned(_))) {
+                                return fail("a type argument cannot own objects".into());
+                            }
+                            Ty::Class(name.to_string(), args)
                         }
                     }
                 } else if let Some(e) = self.enums.get(name) {
