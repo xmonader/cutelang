@@ -470,6 +470,8 @@ and after `let f = name` when there is one version of it: `square`,
 `repo.save`, `self.refresh`. `repo.save` holds `repo` as `|x| repo.save(x)`
 would. Default arguments are not part of the value. For an overloaded Qt method
 the expected type picks the version. A `test fn` cannot be used as a value.
+A generic function is a value where the expected function type says what all
+its type arguments are: `let f: fn(Int) -> [Int] = twice`, `xs.map(id)`.
 
 A value in a field, list or map is called like a function: `self.onPick(3)`,
 `onPick(3)`, `ops["sq"]!(7)`. `x.name(...)` looks for a method first. A

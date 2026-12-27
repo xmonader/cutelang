@@ -1,0 +1,4 @@
+fn make<T>(n: Int) -> Int { n }
+fn main() {
+    let f: fn(Int) -> Int = make // error: does not say what `T` of `make` is
+}

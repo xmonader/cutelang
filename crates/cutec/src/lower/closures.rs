@@ -2,6 +2,7 @@
 //! signal. A local one refers to the variables around it; a stored one holds
 //! its own copies and checked references, so it may outlive them.
 
+use super::generics::{substitute, type_arguments};
 use super::*;
 
 /// What a closure's frame needs when it may be kept.
@@ -589,13 +590,18 @@ impl Lowerer<'_> {
             Some((_, ty)) => self.member_owner(ty).1,
             None => Box::new(Ty::clone),
         };
-        let candidates: Vec<(Rc<Method>, Vec<Ty>, Ty)> = methods
+        let mut candidates: Vec<(Rc<Method>, Vec<Ty>, Ty)> = methods
             .iter()
             .map(|m| {
                 let params = m.params.iter().map(|p| as_stored(&map(&p.ty))).collect();
                 (m.clone(), params, map(&result_of(m)))
             })
             .collect();
+        for (method, params, ret) in &mut candidates {
+            if !method.generics.is_empty() && !self.fix_types(method, &name, &want, params, ret, e.span) {
+                return Some(Val::error());
+            }
+        }
         let wanted = want.clone();
         let (index, expected) = self.pick_function(&candidates, &name, want, e.span)?;
         let Some(index) = index else { return Some(Val::error()) };
@@ -664,6 +670,39 @@ impl Lowerer<'_> {
             Some(expected) => self.closure(&params, &body, None, None, Some(expected)),
             None => self.closure(&params, &body, Some(&types), None, None),
         })
+    }
+
+    /// Puts the type arguments of a generic function into `params` and `ret`,
+    /// when the function type that is wanted says what all of them are. The
+    /// call in the value then infers the same ones.
+    fn fix_types(&mut self, f: &Method, name: &str, want: &Want, params: &mut [Ty], ret: &mut Ty, at: Span) -> bool {
+        let (given, result) = match want {
+            Want::Typed(expected) => (&expected.sig.params[..], Some(&*expected.sig.ret)),
+            Want::Elements(types) | Want::Kept(types) => (*types, None),
+            Want::Infer => {
+                let message = format!("`{name}` is generic; write the type: `let f: fn(...) = {name}`");
+                self.error(message, at);
+                return false;
+            }
+        };
+        let known = match type_arguments(params, ret, given, result) {
+            // A different number of parameters is reported as a mismatch.
+            _ if given.len() != params.len() => return true,
+            known => known,
+        };
+        if let Some(open) = f.generics.iter().find(|g| !known.contains_key(&g.name)) {
+            let message = format!(
+                "the function type does not say what `{}` of `{name}` is; write a closure",
+                open.name
+            );
+            self.error(message, at);
+            return false;
+        }
+        for t in params.iter_mut() {
+            *t = substitute(t, &known);
+        }
+        *ret = substitute(ret, &known);
+        true
     }
 
     /// Which version of a function fits, and the type the value gets. The outer

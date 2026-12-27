@@ -45,7 +45,7 @@ fn collect(pattern: &Ty, found: &Ty, arg: usize, out: &mut Findings) {
 }
 
 /// Replaces the type parameters in `ty`.
-fn substitute(ty: &Ty, known: &HashMap<String, Ty>) -> Ty {
+pub(super) fn substitute(ty: &Ty, known: &HashMap<String, Ty>) -> Ty {
     ty.map(&|t| match t {
         Ty::Param(p) => known.get(p).cloned(),
         _ => None,
@@ -332,4 +332,18 @@ impl Lowerer<'_> {
         }
         None
     }
+}
+
+/// What the types of a function value say the type parameters are; the first
+/// one that mentions a parameter decides.
+pub(super) fn type_arguments(params: &[Ty], ret: &Ty, given: &[Ty], result: Option<&Ty>) -> HashMap<String, Ty> {
+    let mut found = Findings::new();
+    for (i, (pattern, ty)) in params.iter().zip(given).enumerate() {
+        collect(pattern, ty, i, &mut found);
+    }
+    if let Some(result) = result {
+        collect(ret, result, params.len(), &mut found);
+    }
+    let first = |(name, list): (String, Vec<(Ty, usize)>)| Some((name, list.into_iter().next()?.0));
+    found.into_iter().filter_map(first).collect()
 }

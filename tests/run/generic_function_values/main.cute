@@ -1,0 +1,30 @@
+// A generic function as a value, where the function type fixes its types.
+object Item: QObject { var name: String = "alice" }
+fn twice<T>(x: T) -> [T] { [x, x] }
+fn same<T: Equatable>(a: T, b: T) -> Bool { a == b }
+fn show<T: Printable>(x: T) { print("{x}") }
+fn id<T>(x: T) -> T { x }
+async fn later<T>(x: T) -> T { x }
+fn apply(f: fn(Int) -> [Int]) -> Int { f(1).size() }
+fn wrap<T>(x: T) {
+    let f: fn(T) -> [T] = twice
+    print("{f(x).size()}")
+}
+class C {
+    var f: fn(Int) -> [Int] = twice
+}
+async fn main() {
+    let f: fn(Int) -> [Int] = twice
+    print("{f(2).size()} {apply(twice)} {C().f(3).size()}")
+    let g: fn(Int, Int) -> Bool = same
+    print("{g(1, 1)}")
+    print("{[1, 2].map(id).size()}")
+    print("{[1, 2].map(twice).size()}")
+    let h: fn(Item?) -> Item? = id
+    print(h(Item())?.name ?? "none")
+    let w: async fn(String) -> String = later
+    print(await w("later"))
+    let s: (fn(String))? = show
+    s!("opt")
+    wrap("s")
+}
