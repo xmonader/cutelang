@@ -259,7 +259,7 @@ inline Selves::~Selves() {
 template <class T> class Running : public Frame {
 public:
     explicit Running(T *object) : object_(object) {
-        if constexpr (requires { object->cute_selves; }) enter(object->cute_selves);
+        if constexpr (requires { object->cute_selves; }) enter(const_cast<Selves &>(object->cute_selves));
     }
     T *get() const {
         if (gone_) fail("used a borrowed object that was already deleted");
