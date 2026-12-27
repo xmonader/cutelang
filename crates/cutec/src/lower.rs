@@ -3268,6 +3268,28 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The local that `e` is, or holds through fields and elements that keep
+    /// what is in them alive: what `b.gen` keeps, `b` keeps.
+    fn held_by(&mut self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            ExprKind::Force(obj) | ExprKind::Index(obj, _) => self.held_by(obj),
+            ExprKind::Member {
+                obj,
+                name,
+                optional: false,
+            } => {
+                let ty = self.probe(obj);
+                let (class, _) = self.member_owner(&ty.non_null().unwrap_or(ty));
+                let field = self.sym.field_of(&class?, &name.text)?;
+                if matches!(field.ty, Ty::Weak(_) | Ty::WeakClass(_)) {
+                    return None;
+                }
+                self.held_by(obj)
+            }
+            _ => self.local_of(e),
+        }
+    }
+
     fn local_of(&mut self, e: &Expr) -> Option<String> {
         match &e.kind {
             ExprKind::Ident(name, _) => self.var_mut(name).map(|v| v.cname.clone()),
@@ -5405,9 +5427,9 @@ impl<'a> Lowerer<'a> {
         // `x.keep(f)`, or `x.ops.append(f)` for a list, set or map in `x`.
         self.keeper = match &obj.kind {
             ExprKind::Member { obj: owner, .. } if matches!(recv.ty, Ty::List(_) | Ty::Set(_) | Ty::Map(..)) => {
-                self.local_of(owner)
+                self.held_by(owner)
             }
-            _ => self.local_of(obj),
+            _ => self.held_by(obj),
         };
         let collection = self.collection_call(&recv, name, args, span);
         self.elements = None;
