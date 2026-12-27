@@ -1,0 +1,34 @@
+// `async test`: a helper reports its own line, and a test that waits too long
+// is stopped. The timeout ends the run, so it comes last.
+
+cleanup {
+    print("cleanup")
+}
+
+test async fn check_later(value: Int) {
+    await sleep(10)
+    assert value == 42
+}
+
+async test "waits and passes" {
+    await check_later(42)
+}
+
+async test "the helper fails after waiting" {
+    await check_later(41)
+    print("NOT REACHED")
+}
+
+async test "a signal emitted by a timer" {
+    let timer = QTimer()
+    timer.setSingleShot(true)
+    timer.start(1)
+    await timer.timeout
+    assert !timer.isActive()
+}
+
+@timeout(300) async test "never answers" {
+    let silent = QTimer()
+    await silent.timeout
+    print("NOT REACHED")
+}

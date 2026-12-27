@@ -79,8 +79,22 @@ shop.repr_test.a_condition_that_is_not_a_comparison ***Failed
 FAIL!  : CuteTests::a_condition_that_is_not_a_comparison() assert names.isEmpty() || names.contains("saw")
    Loc: [repr_test.cute(58)]
 
+shop.async_test.waits_and_passes Passed
+shop.async_test.the_helper_fails_after_waiting ***Failed
+FAIL!  : CuteTests::the_helper_fails_after_waiting() assert value == 42
+   left:  41
+   right: 42
+   Loc: [async_test.cute(10)]
+cleanup
 
-7% tests passed, 13 tests failed out of 14
+shop.async_test.a_signal_emitted_by_a_timer Passed
+shop.async_test.never_answers ***Failed
+FAIL!  : CuteTests::never_answers() timed out after 300 ms; the rest of this run is skipped
+   Loc: [async_test.cute(30)]
+cleanup
+
+
+17% tests passed, 15 tests failed out of 18
 
 
 The following tests FAILED:
@@ -97,3 +111,5 @@ The following tests FAILED:
   - shop.repr_test.floats__ints_and_a_Qt_value (Failed)
   - shop.repr_test.floats_compare_exactly (Failed)
   - shop.repr_test.a_condition_that_is_not_a_comparison (Failed)
+  - shop.async_test.the_helper_fails_after_waiting (Failed)
+  - shop.async_test.never_answers (Failed)
