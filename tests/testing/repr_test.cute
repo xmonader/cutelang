@@ -1,0 +1,59 @@
+// How values appear in a failure.
+
+test "a struct" {
+    assert Item(name: "a \"b\"\n", price: 1) == Item(name: "a", price: 2)
+}
+
+test "enums in a struct" {
+    let a = Order(color: Color.Red, shape: Shape.Square(3), items: [], note: null)
+    let b = Order(color: Color.Green, shape: Shape.Dot, items: [Item(name: "saw", price: 30)], note: "rush")
+    assert a == b
+}
+
+test "a map" {
+    let stock = ["saw": 1, "nail": 100]
+    let wanted: [String: Int] = [:]
+    assert stock == wanted
+}
+
+test "a set" {
+    let a: Set<Int> = [10, 9, 2]
+    let b: Set<Int> = []
+    assert a == b
+}
+
+test "nullable values" {
+    assert find("nail") == null
+}
+
+test "null and a value" {
+    let none: Int? = null
+    let some: Int? = 4
+    assert none == some
+}
+
+test "objects" {
+    let a = Till()
+    a.objectName = "front"
+    let b = Till()
+    assert a == b
+}
+
+test "a class" {
+    let a: Basket? = Basket()
+    assert a == null
+}
+
+test "floats, ints and a Qt value" {
+    let p = QPoint(1, 2)
+    assert p == QPoint(2, 1), "with {0.1 + 0.2}"
+}
+
+test "floats compare exactly" {
+    assert 0.1 + 0.2 == 0.3
+}
+
+test "a condition that is not a comparison" {
+    let names = ["nail"]
+    assert names.isEmpty() || names.contains("saw")
+}

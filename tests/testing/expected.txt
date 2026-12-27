@@ -15,10 +15,85 @@ FAIL!  : CuteTests::needs_the_database() assert 1 + 1 == 3: no database
    Loc: [setup_test.cute(5)]
 cleanup
 
+shop.repr_test.a_struct ***Failed
+FAIL!  : CuteTests::a_struct() assert Item(name: "a \"b\"\n", price: 1) == Item(name: "a", price: 2)
+   left:  Item(name: "a \"b\"\n", price: 1)
+   right: Item(name: "a", price: 2)
+   Loc: [repr_test.cute(4)]
 
-33% tests passed, 2 tests failed out of 3
+shop.repr_test.enums_in_a_struct ***Failed
+FAIL!  : CuteTests::enums_in_a_struct() assert a == b
+   left:  Order(color: Red, shape: Square(side: 3), items: [], note: null)
+   right: Order(color: Green, shape: Dot, items: [Item(name: "saw", price: 30)], note: "rush")
+   Loc: [repr_test.cute(10)]
+
+shop.repr_test.a_map ***Failed
+FAIL!  : CuteTests::a_map() assert stock == wanted
+   left:  ["nail": 100, "saw": 1]
+   right: [:]
+   Loc: [repr_test.cute(16)]
+
+shop.repr_test.a_set ***Failed
+FAIL!  : CuteTests::a_set() assert a == b
+   left:  Set[2, 9, 10]
+   right: Set[]
+   Loc: [repr_test.cute(22)]
+
+shop.repr_test.nullable_values ***Failed
+FAIL!  : CuteTests::nullable_values() assert find("nail") == null
+   left:  Item(name: "nail", price: 2)
+   right: null
+   Loc: [repr_test.cute(26)]
+
+shop.repr_test.null_and_a_value ***Failed
+FAIL!  : CuteTests::null_and_a_value() assert none == some
+   left:  null
+   right: 4
+   Loc: [repr_test.cute(32)]
+
+shop.repr_test.objects ***Failed
+FAIL!  : CuteTests::objects() assert a == b
+   left:  Till "front"
+   right: Till ""
+   Loc: [repr_test.cute(39)]
+
+shop.repr_test.a_class ***Failed
+FAIL!  : CuteTests::a_class() assert a == null
+   left:  <Basket>
+   right: null
+   Loc: [repr_test.cute(44)]
+
+shop.repr_test.floats__ints_and_a_Qt_value ***Failed
+FAIL!  : CuteTests::floats__ints_and_a_Qt_value() assert p == QPoint(2, 1): with 0.30000000000000004
+   left:  QPoint(1,2)
+   right: QPoint(2,1)
+   Loc: [repr_test.cute(49)]
+
+shop.repr_test.floats_compare_exactly ***Failed
+FAIL!  : CuteTests::floats_compare_exactly() assert 0.1 + 0.2 == 0.3
+   left:  0.30000000000000004
+   right: 0.3
+   Loc: [repr_test.cute(53)]
+
+shop.repr_test.a_condition_that_is_not_a_comparison ***Failed
+FAIL!  : CuteTests::a_condition_that_is_not_a_comparison() assert names.isEmpty() || names.contains("saw")
+   Loc: [repr_test.cute(58)]
+
+
+7% tests passed, 13 tests failed out of 14
 
 
 The following tests FAILED:
   - shop.basics_test.joins_names (Failed)
   - shop.setup_test.needs_the_database (Failed)
+  - shop.repr_test.a_struct (Failed)
+  - shop.repr_test.enums_in_a_struct (Failed)
+  - shop.repr_test.a_map (Failed)
+  - shop.repr_test.a_set (Failed)
+  - shop.repr_test.nullable_values (Failed)
+  - shop.repr_test.null_and_a_value (Failed)
+  - shop.repr_test.objects (Failed)
+  - shop.repr_test.a_class (Failed)
+  - shop.repr_test.floats__ints_and_a_Qt_value (Failed)
+  - shop.repr_test.floats_compare_exactly (Failed)
+  - shop.repr_test.a_condition_that_is_not_a_comparison (Failed)

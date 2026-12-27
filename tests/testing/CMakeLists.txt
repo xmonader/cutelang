@@ -11,4 +11,4 @@ qt_add_executable(shop)
 cute_target_sources(shop app.cute)
 target_link_libraries(shop PRIVATE Qt6::Widgets)
 
-cute_add_test(shop TARGET shop FILES basics_test.cute setup_test.cute)
+cute_add_test(shop TARGET shop FILES basics_test.cute setup_test.cute repr_test.cute)

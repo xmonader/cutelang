@@ -5,12 +5,38 @@ struct Item {
     price: Int
 }
 
+enum Color { Red, Green }
+
+enum Shape {
+    Dot
+    Square(side: Int)
+}
+
+struct Order {
+    color: Color
+    shape: Shape
+    items: [Item]
+    note: String?
+}
+
+class Basket {
+    var count: Int = 0
+}
+
+object Till: QObject {
+    prop open: Bool = false
+}
+
 fn total(items: [Item]) -> Int {
     var sum = 0
     for item in items {
         sum += item.price
     }
     sum
+}
+
+fn find(name: String) -> Item? {
+    if name == "nail" { Item(name: "nail", price: 2) } else { null }
 }
 
 fn main() {
