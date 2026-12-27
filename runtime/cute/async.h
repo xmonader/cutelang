@@ -79,6 +79,16 @@ template <class T> const QObject *watched(const Weak<T> &object) {
     }
 }
 
+/// What `co_return` is given. QCoro moves what it names, also out of an lvalue
+/// that lives on, so a value that can be copied goes as `const &`.
+template <class T> decltype(auto) returned(T &&value) {
+    if constexpr (std::is_lvalue_reference_v<T> && std::is_copy_constructible_v<std::remove_reference_t<T>>) {
+        return std::as_const(value);
+    } else {
+        return std::forward<T>(value);
+    }
+}
+
 /// Awaits one emission of a signal.
 template <class T, class Signal> auto wait(T *sender, Signal signal) { return qCoro(sender, signal); }
 template <class T, class Signal> auto wait(const Checked<T> &sender, Signal signal) {

@@ -1377,7 +1377,12 @@ impl<'a> Lowerer<'a> {
         var.used = true;
         let var = var.clone();
         self.refs.push((span, var.def));
-        if var.state.moved {
+        if var.state.moved && matches!(var.ty, Ty::Task(_)) {
+            self.error(
+                format!("`{name}` was already awaited; its result can be taken once"),
+                span,
+            );
+        } else if var.state.moved {
             self.error(format!("`{name}` was moved and can no longer be used"), span);
         } else if var.state.awaited {
             self.error(
@@ -1710,6 +1715,13 @@ impl<'a> Lowerer<'a> {
             out.borrow = borrow;
         }
         out
+    }
+
+    /// Whether `code` names a variable that ends with the function or closure
+    /// whose first scope is `frame`. Returning such a variable may empty it.
+    fn ends_here(&self, code: &str, frame: usize) -> bool {
+        let mut vars = self.scopes.iter().skip(frame).flat_map(|s| &s.vars);
+        vars.any(|v| v.cname == code && v.part_of.is_none())
     }
 
     fn is_param_value(&self, code: &str) -> bool {
@@ -2237,7 +2249,11 @@ impl<'a> Lowerer<'a> {
                     .any(|v| v.part_of.is_some() && Some(&*v.cname) == moved);
                 let is_name = |c: &&str| !is_reference && is_word(c);
                 let code = moved.filter(is_name).unwrap_or(plain_literal(&val.code));
-                self.emit(format!("{word} {code};"));
+                if self.ctx.is_async && !val.code.starts_with("std::move(") && !self.ends_here(code, limit) {
+                    self.emit(format!("{word} cute::returned({code});"));
+                } else {
+                    self.emit(format!("{word} {code};"));
+                }
                 true
             }
             Sink::Slot(i) => {
@@ -4525,7 +4541,11 @@ impl<'a> Lowerer<'a> {
         } else {
             let val = self.expr(inner, None);
             match val.ty.clone() {
-                Ty::Task(t) if val.lvalue => (format!("std::move({})", val.code), *t),
+                // The result is moved out of the task, so it can be awaited once.
+                Ty::Task(t) if val.lvalue => {
+                    let ty = val.ty.clone();
+                    (self.move_out(val, ty, inner.span).code, *t)
+                }
                 Ty::Task(t) => (val.code, *t),
                 Ty::Error => return val,
                 t => {

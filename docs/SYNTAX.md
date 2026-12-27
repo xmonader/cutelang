@@ -371,6 +371,10 @@ call itself, directly or through others, with a larger type (`[T]` for `T`).
 - `a[i]` outside a list, `a!` on null and an integer division by zero end the
   program with a message that names the `.cute` line.
 - `await e` inside `async fn`; `await obj.signal` waits for one emission.
+  An `async` call kept in a variable (`let t = load()`) can be awaited once.
+- What an `async fn` returns is a copy of what it names, as in a plain `fn`: a
+  field, a list element or a captured variable keeps its value. A local that
+  ends with the function may be moved, and an `owned` value is moved.
 - Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.`),
   unary (`-` `!`), `* / %`, `+ -`, `..` `..=`, `< <= > >=`, `== !=`, `&&`,
   `||`, `??`, `|` (flags), assignment.

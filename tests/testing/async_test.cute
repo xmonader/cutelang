@@ -10,8 +10,20 @@ test async fn check_later(value: Int) {
     assert value == 42
 }
 
+object Named: QObject {
+    var name: String = "alice"
+}
+
+test async fn name_of(item: Named) -> String {
+    await sleep(1)
+    item.name
+}
+
 async test "waits and passes" {
     await check_later(42)
+    let item = Named()
+    assert await name_of(item) == "alice"
+    assert item.name == "alice"
 }
 
 async test "the helper fails after waiting" {

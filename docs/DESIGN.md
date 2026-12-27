@@ -404,6 +404,12 @@ type `T` is read back as a plain pointer and checked at the call. An `async`
 function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
 bare `T` parameter into its `cute::Guard` through `cute::watched`.
 
+QCoro's `return_value` moves what `co_return` names, also out of an lvalue. So
+generated code writes `co_return cute::returned(x)`, which hands a copyable
+lvalue over as `const &`. Only a variable that ends with the function or closure
+and an explicit `std::move` are written bare. Awaiting a task moves the result
+out of it, so `cutec` counts an `await` of a variable as a move.
+
 `cutec` checks a generic body once, with `T` unknown, and records what it needs
 of each parameter (`generics.rs`). A function must name these as constraints.
 A generic class names nothing, so the records are kept per member, because C++

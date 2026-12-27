@@ -90,7 +90,7 @@ cleanup
 shop.async_test.a_signal_emitted_by_a_timer Passed
 shop.async_test.never_answers ***Failed
 FAIL!  : CuteTests::never_answers() timed out after 300 ms; the rest of this run is skipped
-   Loc: [async_test.cute(30)]
+   Loc: [async_test.cute(42)]
 cleanup
 
 shop.stops_test.index_5_of_a_one_element_list_stops Passed
