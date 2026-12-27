@@ -1701,11 +1701,7 @@ impl Symbols {
                     Some(t) => self.resolve(t, type_params)?,
                     None => Ty::Unit,
                 };
-                Ty::Fn(FnSig {
-                    is_async: *is_async,
-                    params: types,
-                    ret: Box::new(ret),
-                })
+                Ty::Fn(FnSig::new(*is_async, types, ret))
             }
             TypeBase::Named(name, args) => match (name.as_str(), args.len()) {
                 ("Set", 1) => {

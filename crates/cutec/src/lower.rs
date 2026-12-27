@@ -4570,7 +4570,11 @@ impl<'a> Lowerer<'a> {
         self.emit(format!("auto {tmp} = co_await {code};"));
         self.check_guard();
         self.after_await();
-        if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
+        if let Ty::Weak(class) = &ty {
+            // A `weak T?` type argument: read it as `T?`.
+            let class = self.use_type(class);
+            Val::new(format!("static_cast<{class} *>({tmp})"), ty.optional())
+        } else if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
             Val::new(format!("std::move({tmp})"), ty)
         } else if raw {
             let code = self.checked_from_qt(tmp, &ty);

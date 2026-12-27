@@ -1,0 +1,45 @@
+// `weak T?` as a type argument, with function types that mention the parameter.
+object Item: QObject { var name: String = "alice" }
+fn show(x: Item?) { print(x?.name ?? "none") }
+class Bag<T> {
+    var items: [T] = []
+    var pick: (fn(T) -> T)? = null
+    fn each(f: fn(T)) {
+        for x in items { f(x) }
+    }
+    fn first(f: fn(T) -> T) -> T { f(items[0]) }
+    fn maybe(f: fn(T?) -> Bool) -> Bool { f(items[0]) }
+    fn lists(f: fn([T]) -> [T]) -> Int { f(items).size() }
+    async fn later(@stored f: async fn(T) -> T) -> T { await f(items[0]) }
+}
+fn apply<T>(x: T, f: fn(T)) { f(x) }
+fn id<T>(x: T) -> T { x }
+async fn later<T>(x: T) -> T { x }
+class H {
+    fn show(x: Item?) { print(x?.name ?? "none") }
+}
+async fn main() {
+    let a = Item()
+    let h = H()
+    let bag = Bag<weak Item?>()
+    bag.items.append(a)
+    bag.items.append(null)
+    bag.each(|x| print("{x == null}"))
+    bag.each(show)
+    bag.each(h.show)
+    let back = bag.first(|x| x)
+    print(back?.name ?? "none")
+    print("{bag.maybe(|x| x != null)}")
+    print("{bag.lists(|l| l)}")
+    bag.pick = |x| x
+    print(bag.pick!(a)?.name ?? "none")
+    let l = await bag.later(|x| x)
+    print(l?.name ?? "none")
+    apply(bag.items[0], |x| print(x?.name ?? "none"))
+    apply(bag.items[1], show)
+    let g: fn(weak Item?) = |x| print(x?.name ?? "none")
+    g(a)
+    print(id(bag.items[0])?.name ?? "none")
+    let n = await later(bag.items[1])
+    print(n?.name ?? "none")
+}

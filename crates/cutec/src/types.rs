@@ -59,12 +59,23 @@ pub struct FnSig {
 }
 
 impl FnSig {
-    fn map(&self, f: &dyn Fn(&Ty) -> Option<Ty>) -> FnSig {
+    /// A call passes a `weak T?` as `T?`, also where the `weak` comes from a
+    /// type argument.
+    pub fn new(is_async: bool, params: Vec<Ty>, ret: Ty) -> FnSig {
+        let passed = |t: Ty| match t {
+            Ty::Weak(_) => t.optional(),
+            t => t,
+        };
         FnSig {
-            is_async: self.is_async,
-            params: self.params.iter().map(|t| t.map(f)).collect(),
-            ret: Box::new(self.ret.map(f)),
+            is_async,
+            params: params.into_iter().map(passed).collect(),
+            ret: Box::new(passed(ret)),
         }
+    }
+
+    fn map(&self, f: &dyn Fn(&Ty) -> Option<Ty>) -> FnSig {
+        let params = self.params.iter().map(|t| t.map(f)).collect();
+        FnSig::new(self.is_async, params, self.ret.map(f))
     }
 }
 

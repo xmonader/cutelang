@@ -398,7 +398,8 @@ A generic function lowers to a C++ template in the generated header, after the
 declarations of all files, where the member functions of generic classes are.
 Every call writes the template arguments, so C++ deduces nothing. They are the
 types that lists and generic classes hold: `cute::Checked<X>` for an object,
-`cute::Weak<X>` for a nullable one. Parameters and locals of type `T` are
+`cute::Weak<X>` for a nullable one, also in the signature of a function type
+that mentions the parameter, where a call passes it as `X?`. Parameters and locals of type `T` are
 therefore checked references without further code in the body, and a result of
 type `T` is read back as a plain pointer and checked at the call. An `async`
 function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
