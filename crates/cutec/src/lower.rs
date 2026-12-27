@@ -2179,7 +2179,15 @@ impl<'a> Lowerer<'a> {
             Ty::List(t) if source.ty.owns_elements() => t.object().map_or(Ty::Error, |n| Ty::Object(n.into())),
             Ty::Range => Ty::Int,
             Ty::List(t) | Ty::Set(t) => as_read(t),
+            Ty::Struct(n) if n == "QJsonArray" => {
+                self.use_type("QJsonValue");
+                Ty::Struct("QJsonValue".into())
+            }
             Ty::Error => Ty::Error,
+            Ty::Struct(n) if n == "QJsonObject" => {
+                self.error("iterate over `.keys()` of a `QJsonObject`", iter.span);
+                Ty::Error
+            }
             Ty::Map(..) => {
                 self.error("iterate over `.keys()` or `.values()` of a map", iter.span);
                 Ty::Error

@@ -571,7 +571,8 @@ object that a value takes over and that holds that value again.
   setter, which emits the change signal when the value differs).
 - `if c { } else if c { } else { }`, `if let x = optional { }`.
 - `for x in iterable { }`, `for i in a..b` (exclusive), `a..=b` (inclusive),
-  `while c { }`. A map is iterated through `.keys()` or `.values()`. `break`, `continue`, `return e`.
+  `while c { }`. A map is iterated through `.keys()` or `.values()`, a
+  `QJsonObject` through `.keys()`; a `QJsonArray` gives its `QJsonValue`s. `break`, `continue`, `return e`.
 - `while let x = optional { }` evaluates `optional` before every round, binds the
   value to `x` and ends when it is `null`.
 - Blocks are expressions: the last expression without a trailing statement is
