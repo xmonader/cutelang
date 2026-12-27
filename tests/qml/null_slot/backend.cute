@@ -1,0 +1,12 @@
+// QML passes null to a slot whose object parameter is not nullable.
+import Qt.Qml
+
+object Item: QObject {}
+
+@qml
+object Backend: QObject {
+    child var item: Item
+    init(@parent parent: QObject? = null) { self.item = Item(parent: self) }
+    slot fn adopt(i: Item) { print("adopted {i.objectName.isEmpty()}") }
+    @invokable fn start() { self.adopt(self.item) }
+}

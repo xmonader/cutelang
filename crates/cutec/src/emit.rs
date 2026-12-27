@@ -1033,8 +1033,15 @@ impl<'a> Emitter<'a> {
                 *text = text.replacen(&format!("{ty} "), &format!("const {ty} &"), 1);
             }
         }
-        if self.sym.is_invokable(&t.name.text, &m.name.text) {
-            let checks = self.null_checks(t, m, &params, &plist);
+        // Slots of a type that QML cannot reach are only called from C++.
+        let from_qml = self.sym.is_invokable(&t.name.text, &m.name.text)
+            || self.qml.objects.contains(&t.name.text) && self.sym.qml_callable(&t.name.text, &m.name.text);
+        if from_qml {
+            let names: Vec<String> = plist
+                .iter()
+                .map(|p| p.rsplit(' ').next().unwrap_or_default().to_string())
+                .collect();
+            let checks = self.null_checks(t, &m.name, &params, &names);
             body.splice(0..0, checks);
         }
         let mut cpp_ret = self.lw.cpp_return(&ret, info.raw_return);
@@ -1056,23 +1063,22 @@ impl<'a> Emitter<'a> {
     }
 
     /// QML passes null for any object parameter, whatever Cute declares.
-    fn null_checks(&self, t: &TypeDecl, m: &FnDecl, params: &[ParamInfo], cpp: &[String]) -> Vec<String> {
-        let file = &self.sym.files[m.name.span.file];
+    fn null_checks(&self, t: &TypeDecl, member: &Name, params: &[ParamInfo], cpp: &[String]) -> Vec<String> {
+        let file = &self.sym.files[member.span.file];
         let source = std::path::Path::new(&file.path)
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let at = format!("{source}:{}", file.line(m.name.span.start));
+        let at = format!("{source}:{}", file.line(member.span.start));
         params
             .iter()
             .zip(cpp)
             .filter(|(p, _)| matches!(p.ty, Ty::Object(_)))
-            .filter_map(|(p, text)| {
-                let name = text.rsplit(' ').next()?;
+            .map(|(p, name)| {
                 let message = format!(
                     "{}.{}: parameter `{}` cannot be null, but the call passed null ({at})",
-                    t.name.text, m.name.text, p.name
+                    t.name.text, member.text, p.name
                 );
-                Some(format!("if ({name} == nullptr) cute::fail({});", c_string(&message)))
+                format!("if ({name} == nullptr) cute::fail({});", c_string(&message))
             })
             .collect()
     }
@@ -1654,17 +1660,51 @@ impl<'a> Emitter<'a> {
         (typed, facing)
     }
 
-    /// The bodies behind the adapted signals of `t`: the connections that pass
-    /// on what QML emits, for the start of the constructor, and the methods
-    /// that Cute code emits with.
+    /// The connections for the start of the constructor that stand between an
+    /// emission by QML and Cute handlers: they pass on what an adapted signal
+    /// is given, and stop a null object. Also defines the methods that Cute
+    /// code emits adapted signals with.
     fn signal_bodies(&mut self, t: &TypeDecl, info: &TypeInfo) -> Vec<String> {
         let mut signals: Vec<_> = info.signals.values().flatten().cloned().collect();
         signals.sort_by_key(|s| s.def.start);
-        signals.retain(|s| self.adapted_signal(t, &s.name));
+        let in_qml = self.qml.objects.contains(&t.name.text);
+        signals.retain(|s| {
+            let takes_object = s.params.iter().any(|p| matches!(p.ty, Ty::Object(_)));
+            self.adapted_signal(t, &s.name) || in_qml && takes_object
+        });
         let class = cpp_name(&t.name.text);
         let mut connections = Vec::new();
         for s in signals {
             let (typed, facing) = self.signal_params(&s);
+            let names: Vec<String> = s.params.iter().map(|p| cpp_name(&p.name)).collect();
+            let member = Name {
+                text: s.name.clone(),
+                span: s.def,
+            };
+            let null_checks = self.null_checks(t, &member, &s.params, &names);
+            if !self.adapted_signal(t, &s.name) {
+                // The unused parameters have no names.
+                let params: Vec<String> = s
+                    .params
+                    .iter()
+                    .zip(&names)
+                    .map(|(p, name)| {
+                        let ty = self.lw.cpp(&p.ty);
+                        match p.ty {
+                            Ty::Object(_) => format!("{ty} {name}"),
+                            _ => ty,
+                        }
+                    })
+                    .collect();
+                let signal = self.lw.signal_ref(&t.name.text, &s.name, &class);
+                connections.push(format!(
+                    "this->cute_links.add(QObject::connect(this, {signal}, this, []({}) {{",
+                    params.join(", ")
+                ));
+                connections.extend(null_checks);
+                connections.push("}, Qt::DirectConnection));".into());
+                continue;
+            }
             let (cpp, sig, own) = (
                 cpp_name(&s.name),
                 qml::signal_name(&s.name),
@@ -1688,6 +1728,7 @@ impl<'a> Emitter<'a> {
                     views.push(name);
                 }
             }
+            body.extend(null_checks);
             body.push(format!("Q_EMIT {sig}({});", args.join(", ")));
             connections.push(format!(
                 "this->cute_links.add(QObject::connect(this, &{class}::{cpp}, this, [this]({}) {{",
@@ -1696,7 +1737,6 @@ impl<'a> Emitter<'a> {
             connections.extend(body);
             // Direct, so that the flag is read during the emission it belongs to.
             connections.push("}, Qt::DirectConnection));".into());
-            let names: Vec<String> = s.params.iter().map(|p| cpp_name(&p.name)).collect();
             self.define(
                 t,
                 format!("void {class}::{}({}) {{", qml::emit_name(&s.name), typed.join(", ")),

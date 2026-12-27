@@ -167,7 +167,10 @@ warning names the property: `cute: Backend.kind cannot be set to this number`.
 
 Parameters of QObject and Qt value types are checked by QML itself,
 whose error does not name the method. A `null` object for a parameter that is
-not nullable stops the program.
+not nullable stops the program with a message that names the method or signal,
+the parameter and the line. That holds for `@invokable` methods, for slots of
+objects QML can reach, and for signals QML emits, whose Cute handlers then do
+not run.
 
 A slot that is not `@invokable` has checked enums of the program, lists, maps
 and nullable values. Its other parameters keep their C++ types, which C++ signals connect to, so

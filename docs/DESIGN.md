@@ -245,8 +245,10 @@ or `import Qt.Qml` or `Qt.Quick`) the declared type decides who owns what an
 - `owned T`, `owned T?`: QML gets the object and collects it when nothing refers
   to it. A Cute caller of the same method owns the result as usual.
 
-QML can also pass `null` for any object parameter. An `@invokable` whose
-parameter is not nullable stops the program with the method, parameter and line.
+QML can also pass `null` for any object parameter. An `@invokable`, a slot of an
+object QML can reach, or a signal that QML emits stops the program when the
+parameter is not nullable, with the name, parameter and line. For a signal that
+is a connection made first in the constructor, ahead of the Cute handlers.
 
 QML also converts what it passes without saying so: `"a"` becomes `0`, and
 `[{ x: 4 }]` a list with a default struct. So a method that QML calls with
