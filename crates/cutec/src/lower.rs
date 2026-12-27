@@ -5086,6 +5086,7 @@ impl<'a> Lowerer<'a> {
             "map" => match closure(self, &[read], "map") {
                 Some((_, Ty::Unit, at)) => self.fail("the closure for `map` returns nothing", at),
                 Some((_, Ty::Owned(_), at)) => self.fail("a list cannot own objects; give them a parent", at),
+                Some((_, Ty::Fn(..), at)) => self.fail("a list cannot hold closures", at),
                 Some((code, ret, _)) => {
                     let element = self.cpp_element(&ret);
                     Val::new(
