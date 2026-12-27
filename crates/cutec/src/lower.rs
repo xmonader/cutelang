@@ -979,6 +979,20 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// What to write instead of setting a `child` field from a method that
+    /// `init` calls, which is not followed.
+    fn child_hint(&self, name: &str) -> String {
+        let owner = self.ctx.self_ty.as_ref();
+        let field = owner.and_then(|t| self.sym.field_of(t, name));
+        match field {
+            Some(f) if f.ref_kind == RefKind::Child && !matches!(f.ty, Ty::Optional(_)) => format!(
+                "; assign it in `init` itself, or declare it `child var {name}: {}?` to fill it in a method",
+                f.ty
+            ),
+            _ => String::new(),
+        }
+    }
+
     /// C++ name of a parameter that generated code uses.
     pub fn use_var(&mut self, name: &str) -> String {
         let Some(var) = self.var_mut(name) else {
@@ -996,7 +1010,8 @@ impl<'a> Lowerer<'a> {
             .map(|v| (v.name["self.".len()..].to_string(), v.def))
             .collect();
         for (name, def) in unset {
-            let message = format!("`{name}` has no default and `init` does not set it");
+            let hint = self.child_hint(&name);
+            let message = format!("`{name}` has no default and `init` does not set it{hint}");
             let message = if at.is_some() {
                 message + " before this `return`"
             } else {
@@ -6247,7 +6262,9 @@ impl<'a> Lowerer<'a> {
             let vars = self.scopes.iter().flat_map(|s| &s.vars);
             if let Some(field) = vars.into_iter().find(|v| v.state.unset).map(|v| v.name.clone()) {
                 let field = field.trim_start_matches("self.");
-                self.error(format!("`{name}` is called before `init` sets `{field}`"), at);
+                let hint = self.child_hint(field);
+                let message = format!("`{name}` is called before `init` sets `{field}`{hint}");
+                self.error(message, at);
             }
         }
         let key = (method.owner.clone(), name.to_string());

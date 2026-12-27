@@ -1,0 +1,15 @@
+import Qt.Widgets
+
+object Window: QMainWindow {
+    child var open: QAction   // error: declare it `child var open: QAction?` to fill it in a method
+
+    init() {
+        actions()
+    }
+
+    fn actions() {
+        open = QAction("Open", parent: self)
+    }
+}
+
+fn main() {}

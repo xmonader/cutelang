@@ -251,6 +251,18 @@ reassignable.
 
 ### Initialisation
 
+- A method cannot set a field for `init`: the compiler does not follow the call,
+  and no method of the type can be called while a field is unset. A `child`
+  field that a helper fills is declared nullable:
+
+  ```cute
+  object Window: QMainWindow {
+      child var open: QAction?
+      init() { actions() }
+      fn actions() { open = QAction("Open", parent: self) }
+  }
+  ```
+
 - A field whose type has no zero value (a class, a struct, an enum, a `Result`,
   an object) and no default must be set by `init` on every path. Until then it
   cannot be read, and methods of the type's own cannot be called.
