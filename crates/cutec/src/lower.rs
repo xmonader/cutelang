@@ -571,7 +571,11 @@ impl<'a> Lowerer<'a> {
     }
 
     fn cpp_class(&mut self, name: &str, args: &[Ty]) -> String {
+        // Qt fixes no signature with a generic class or a `Result`, so their
+        // arguments are checked also inside one.
+        let raw = std::mem::replace(&mut self.raw_types, false);
         let args: Vec<String> = args.iter().map(|t| self.cpp_element(t)).collect();
+        self.raw_types = raw;
         let name = self.use_type(name);
         if args.is_empty() {
             name
@@ -583,10 +587,12 @@ impl<'a> Lowerer<'a> {
     /// As the argument of `Result`, where `void` is not allowed.
     fn cpp_arg(&mut self, ty: &Ty) -> String {
         if *ty == Ty::Unit {
-            "std::monostate".into()
-        } else {
-            self.cpp_element(ty)
+            return "std::monostate".into();
         }
+        let raw = std::mem::replace(&mut self.raw_types, false);
+        let cpp = self.cpp_element(ty);
+        self.raw_types = raw;
+        cpp
     }
 
     /// The type of what a list, set, map or generic class holds: references to

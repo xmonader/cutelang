@@ -795,3 +795,6 @@ struct Cast<std::optional<A>, std::optional<B>> {
 };
 
 } // namespace cute
+
+// Qt treats `Weak` as it treats `QPointer`, so that QML can read a list of them.
+Q_DECLARE_SMART_POINTER_METATYPE(cute::Weak)

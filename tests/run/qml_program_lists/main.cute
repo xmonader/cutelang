@@ -1,0 +1,60 @@
+// In a program that runs QML, Qt fixes the signatures of slots and signals:
+// lists of objects are plain pointers there. A generic class or a `Result`
+// keeps its checked arguments, so does the result of an `async` slot, and QML
+// can still read the length of a weak list.
+import Qt.Qml
+
+object N: QObject {
+    prop name: String = "a"
+}
+
+class Box<T> {
+    var x: T
+    init(x: T) { self.x = x }
+}
+
+object Hub: QObject {
+    prop peers: [weak N?] = []
+    signal got(ns: [weak N?])
+    signal boxed(box: Box<N>)
+    signal found(result: Result<N, String>)
+
+    on boxed(b) { print("boxed {b.x.name}") }
+    on found(r) {
+        match r {
+            Ok(n) => print("found {n.name}")
+            Err(e) => print(e)
+        }
+    }
+
+    slot fn take(box: Box<N>) -> String { box.x.name }
+
+    slot async fn all(n: N) -> [N] {
+        await sleep(1)
+        [n]
+    }
+
+    async fn go(n: N) {
+        boxed(Box(x: n))
+        found(Ok(n))
+        print("took {take(Box(x: n))}")
+        let v = await all(n)
+        print("later {v.size()} {v[0].name}")
+        QCoreApplication.quit()
+    }
+}
+
+fn main(args: [String]) {
+    let app = QCoreApplication(args)
+    let h = Hub()
+    let a = N(name: "zed")
+    h.peers = [a]
+    let engine = QQmlEngine()
+    engine.rootContext().setContextProperty("hub", h)
+    let c = QQmlComponent(engine)
+    c.setData("import QtQml\nQtObject \{ Component.onCompleted: console.log(\"len\", hub.peers.length) ; property var cx: Connections \{ target: hub; function onGot(ns) \{ console.log(\"got\", ns.length) \} \} \}".toUtf8(), QUrl())
+    let o = c.create()
+    h.got([a])
+    h.go(a)
+    app.exec()
+}

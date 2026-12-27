@@ -765,7 +765,8 @@ impl<'a> Emitter<'a> {
     }
 
     fn method_return(&mut self, info: &Method, ty: &Ty) -> String {
-        if info.raw_lists {
+        // Qt and QML cannot take the result of an `async fn`.
+        if info.raw_lists && !info.is_async {
             self.lw.cpp_raw(ty)
         } else {
             self.lw.cpp_return(ty, info.raw_return)
@@ -1034,7 +1035,7 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.gives_ret = releases && qml;
         self.lw.ctx.keeps_ret = !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_));
         self.lw.ctx.checked_ret = !info.raw_return;
-        self.lw.ctx.raw_ret = info.raw_lists;
+        self.lw.ctx.raw_ret = info.raw_lists && !info.is_async;
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.raw_ret = false;
         self.lw.ctx.releases_ret = false;
