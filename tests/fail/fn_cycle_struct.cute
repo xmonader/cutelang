@@ -1,0 +1,13 @@
+struct Wrap {
+    f: fn() -> String
+}
+
+class Node {
+    var name: String = "a"
+    var w: (Wrap)? = null
+}
+
+fn main() {
+    let a = Node()
+    a.w = if true { Wrap(f: || a.name) } else { null }   // error: `a.w` would keep `a` alive forever
+}

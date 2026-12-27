@@ -1,0 +1,36 @@
+test "tasks run in the order they were added" {
+    let runner = Runner()
+    runner.add("a", suffix("a"))
+    runner.add("b", suffix("b"))
+    let seen = Editor()
+    runner.onDone = |name| seen.append(name)
+    match runner.run("x") {
+        Ok(text) => assert text == "xab"
+        Err(_) => assert false
+    }
+    assert seen.text == "ab"
+}
+
+test "a failing task stops the ones after it" {
+    let runner = Runner()
+    runner.add("check", required)
+    runner.add("greet", suffix("!"))
+    let seen = Editor()
+    runner.onDone = |name| seen.append(name)
+    match runner.run("  ") {
+        Ok(_) => assert false
+        Err(TaskError.Failed(reason)) => assert reason == "nothing to work on"
+    }
+    assert seen.text == ""
+}
+
+test "undo takes changes back one at a time" {
+    let editor = Editor()
+    editor.append("one")
+    editor.append(" two")
+    assert editor.undo()
+    assert editor.text == "one"
+    assert editor.undo()
+    assert editor.text == ""
+    assert !editor.undo()
+}

@@ -1,0 +1,3 @@
+object Button: QObject {
+    signal done(then: fn())   // error: a signal cannot carry a function value
+}

@@ -1,0 +1,6 @@
+fn add(a: Int, b: Int = 2) -> Int { a + b }
+
+fn main() {
+    let f: fn(Int) -> Int = add   // error: `add` is a `fn(Int, Int) -> Int`, not a `fn(Int) -> Int`; default arguments are not part of a function value
+    print("{f(1)}")
+}

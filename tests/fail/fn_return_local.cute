@@ -1,0 +1,4 @@
+fn adder(n: Int) -> fn(Int) -> Int {
+    let add = |x: Int| x + n
+    add     // error: `add` refers to the variables around it, so it cannot be kept
+}

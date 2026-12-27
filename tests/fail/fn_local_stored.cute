@@ -1,0 +1,5 @@
+fn main() {
+    let add = |x: Int| x + 1
+    let ops: [fn(Int) -> Int] = [add]   // error: `add` refers to the variables around it, so it cannot be kept; give it a type: `let add: fn(Int) -> Int = ...`
+    print("{ops.size()}")
+}

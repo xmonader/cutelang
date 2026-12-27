@@ -1,0 +1,5 @@
+fn main() {
+    let f: fn() = || print("a")
+    let all: [fn()] = [f]
+    print("{all.contains(f)}")   // error: values of `fn()` cannot be compared
+}

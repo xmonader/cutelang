@@ -1,0 +1,9 @@
+tasks: trim, greet, end (1 with a short name)
+plain: hello, world.
+loud: HELLO, WORLD.!
+quoted: 'hello, world.'
+failed: nothing to work on
+log: [trim][greet][end] (3 shown)
+undo: '[trim][greet]'
+undo: '[trim]'
+undo: ''

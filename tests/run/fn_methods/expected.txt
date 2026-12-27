@@ -1,0 +1,6 @@
+30 40 hello
+5
+2.5
+again
+true
+true false

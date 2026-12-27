@@ -7,6 +7,9 @@ use super::*;
 pub(super) const ASSERT_PLACE: &str =
     "`assert` works only in `test`, `setup`, `cleanup` and `test fn`: Qt cannot unwind through a handler";
 
+const STORED_PLACE: &str =
+    "`assert` cannot be in a stored closure: it may run from a handler, and Qt cannot unwind through one";
+
 /// The comparison at the top of an `assert`, whose operands are printed when
 /// it fails.
 pub(super) struct Comparison {
@@ -55,7 +58,8 @@ impl Lowerer<'_> {
 
     pub(super) fn assert_stmt(&mut self, cond: &Expr, note: Option<&Expr>, span: Span) {
         if !self.ctx.may_assert {
-            self.error(ASSERT_PLACE, span);
+            let place = if self.ctx.in_stored { STORED_PLACE } else { ASSERT_PLACE };
+            self.error(place, span);
         }
         let outer = self.comparison.take();
         self.comparison = matches!(cond.kind, ExprKind::Binary(..)).then_some(Comparison {
@@ -82,7 +86,8 @@ impl Lowerer<'_> {
 
     pub(super) fn assert_stops_stmt(&mut self, text: &Expr, body: &Block, span: Span) {
         if !self.ctx.may_assert {
-            self.error(ASSERT_PLACE, span);
+            let place = if self.ctx.in_stored { STORED_PLACE } else { ASSERT_PLACE };
+            self.error(place, span);
         }
         if self.ctx.in_stops {
             self.error("`assert stops` cannot be inside another one", span);

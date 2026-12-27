@@ -26,6 +26,7 @@ How the example runner treats a directory:
 | `09-qml-counter` | M5 | `@qml`, `@invokable`, `qt_add_qml_module`, a QML file driving a Cute object |
 | `10-config` | M6 | `Result`, `?`, `expr else { fallback }`, exhaustive `match` on nested enum patterns |
 | `11-async` | M6 | `async fn`, `await` on a coroutine and on a signal, `async fn main`, owned reply with `deleteLater` |
+| `12-callbacks` | M2 | function types, stored closures and `@stored`, function names as values, closures in maps and structs, an undo stack with a `weak` reference |
 | `fail/` | M3 | programs that must not compile; see below |
 
 ## Failure cases

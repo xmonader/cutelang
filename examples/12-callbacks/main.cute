@@ -1,0 +1,34 @@
+fn main() {
+    let runner = Runner()
+    runner.add("trim", required)
+    runner.add("greet", suffix(", world"))
+    runner.add("end", suffix("."))
+
+    var finished = 0
+    var short = 0
+    let listed = runner.names(|n| {
+        if n.size() < 4 { short += 1 }
+        true
+    })
+    print("tasks: {listed.join(", ")} ({short} with a short name)")
+
+    let log = Editor()
+    runner.onDone = |name| log.append("[{name}]")
+    let style = styles()
+    for input in ["  hello ", "   "] {
+        match runner.run(input) {
+            Ok(text) => for key in ["plain", "loud", "quoted"] {
+                if let show = style[key] {
+                    print("{key}: {show(text)}")
+                    finished += 1
+                }
+            }
+            Err(TaskError.Failed(reason)) => print("failed: {reason}")
+        }
+    }
+    print("log: {log.text} ({finished} shown)")
+
+    while log.undo() {
+        print("undo: '{log.text}'")
+    }
+}

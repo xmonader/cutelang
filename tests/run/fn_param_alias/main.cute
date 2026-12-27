@@ -1,0 +1,80 @@
+// A function parameter keeps its value when the callee replaces or moves what
+// the argument was read from.
+
+class Sub {
+    var cb: fn() -> Int = || 1
+}
+
+class Holder {
+    var cbs: [fn() -> Int] = []
+    var cb: fn() -> Int = || 1
+    var sub: Sub = Sub()
+    var peer: weak Holder? = null
+    var greet: (fn() -> String)? = null
+    var name: String = "a"
+}
+
+class Box<T> {
+    var v: T
+
+    init(v: T) { self.v = v }
+
+    fn same(other: T) -> Bool { v == other }
+}
+
+fn grow(f: fn() -> Int, h: Holder) -> Int {
+    for i in 0..100 { h.cbs.append(|| 2) }
+    f()
+}
+
+fn replace(f: fn() -> Int, h: Holder) -> Int {
+    h.sub = Sub()
+    h.cb = || 2
+    f()
+}
+
+fn apply(f: fn() -> Result<Int, String>) -> Int {
+    match f() {
+        Ok(n) => n
+        Err(_) => -1
+    }
+}
+
+object Source: QObject {
+    signal fired()
+    var total: Int = 0
+
+    init() {
+        on fired() {
+            total = apply(|| {
+                let parsed: Result<Int, String> = Ok(20)
+                let n = parsed?
+                Ok(n + 1)
+            })
+        }
+    }
+}
+
+fn main() {
+    let h = Holder()
+    let k = 41
+    h.cbs.append(|| k)
+    let first = grow(h.cbs[0], h)
+    let second = replace(h.sub.cb, h)
+    let third = replace(h.cb, h)
+    print("{first} {second} {third}")
+
+    // `other` keeps the closure, and only holds this object weakly.
+    let other = Holder()
+    h.peer = other
+    h.peer!.greet = || h.name
+    print(other.greet!())
+
+    let f: fn() = || print("x")
+    let box = Box(f)
+    print("{box.same(f)} {box.same(|| print("y"))}")
+
+    let s = Source()
+    s.fired()
+    print("{s.total}")
+}

@@ -1,0 +1,55 @@
+object Item: QObject { prop title: String = "item" }
+
+object Owner: QObject {
+    var kept: (fn())? = null
+    var tag: String = "owner"
+    var slow: (async fn())? = null
+
+    fn selfClear() {
+        let word = "captured word that is long enough to live on the heap"
+        kept = || {
+            kept = null
+            print("{word} {tag}")
+        }
+        kept!()
+        print("{kept == null}")
+    }
+
+    var again: fn() = || {}
+
+    fn selfReplace() {
+        let word = "first closure, still alive after it replaced itself"
+        again = || {
+            again = || print("second")
+            print("{word.size()} {word}")
+        }
+        again()
+        again()
+    }
+}
+
+fn weakly(o: Item?) -> fn() -> String { || o?.title ?? "gone" }
+
+object Holder: QObject {
+    weak var item: Item? = null
+
+    fn reader() -> fn() -> String {
+        let w = item
+        || w?.title ?? "gone too"
+    }
+}
+
+fn main() {
+    let o = Owner()
+    o.selfClear()
+    o.selfReplace()
+
+    var item: owned Item? = Item()
+    let a = weakly(item!)
+    let h = Holder()
+    h.item = item!
+    let b = h.reader()
+    print("{a()} {b()}")
+    item = null
+    print("{a()} {b()}")
+}

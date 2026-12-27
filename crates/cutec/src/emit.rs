@@ -187,6 +187,13 @@ fn element_types(ty: &Ty, out: &mut Vec<String>) {
                 element_types(t, out);
             }
         }
+        // A signature only needs the names, but a call needs the types whole.
+        Ty::Fn(sig) | Ty::LocalFn(sig) => {
+            for t in sig.params.iter().chain([&*sig.ret]) {
+                inline_types(t, out);
+                element_types(t, out);
+            }
+        }
         _ => {}
     }
 }
@@ -200,7 +207,11 @@ fn referenced_types<'a>(ty: &'a Ty, out: &mut Vec<&'a str>) {
             out.push(n);
             args.iter().for_each(|t| referenced_types(t, out));
         }
-        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => referenced_types(t, out),
+        Ty::Fn(sig) | Ty::LocalFn(sig) => {
+            sig.params.iter().for_each(|t| referenced_types(t, out));
+            referenced_types(&sig.ret, out);
+        }
+        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) | Ty::WeakClass(t) => referenced_types(t, out),
         Ty::Map(a, b) | Ty::Result(a, b) => {
             referenced_types(a, out);
             referenced_types(b, out);
@@ -1056,7 +1067,14 @@ impl<'a> Emitter<'a> {
                     .all(|(b, own)| same_shape(&b.ty, &own.ty))
         });
         let Some(base) = matching.cloned() else {
-            let list: Vec<String> = bases[0].params.iter().map(|p| p.ty.to_string()).collect();
+            let list: Vec<String> = bases[0]
+                .params
+                .iter()
+                .map(|p| match p.ty {
+                    Ty::Fn(_) => format!("@stored {}", p.ty),
+                    _ => p.ty.to_string(),
+                })
+                .collect();
             self.lw.error(
                 format!(
                     "`{}` must take ({}) to override `{}.{}`",
@@ -1261,7 +1279,7 @@ impl<'a> Emitter<'a> {
         for (text, info) in params.iter_mut().zip(infos) {
             // Callers pass a plain pointer; the body checks it when it is used.
             let (local, plain) = (self.lw.cpp_local(&info.ty), self.lw.cpp(&info.ty));
-            if local != plain && !self.lw.ctx.in_init {
+            if local != plain && !self.lw.ctx.in_init && !info.ty.is_local_fn() {
                 if let Some((_, name)) = text.rsplit_once(' ') {
                     lines.insert(0, format!("{text}{{cute_arg_{name}}};"));
                     *text = format!("{plain} cute_arg_{name}");
@@ -1423,6 +1441,7 @@ impl<'a> Emitter<'a> {
                 // The parent goes to the base class, and is a plain pointer.
                 let ty = match &p.ty {
                     t if p.parent && t.non_null().is_some() => self.lw.cpp(t),
+                    t if t.is_local_fn() => self.lw.cpp(t),
                     t => self.lw.cpp_local(t),
                 };
                 format!("{ty} {}{default}", cpp_name(&p.name))
@@ -1509,6 +1528,8 @@ impl<'a> Emitter<'a> {
         };
         let fields = info.fields.clone();
         let (lines, _) = self.lw.capture(|lw| {
+            // A default is part of the constructor.
+            lw.ctx.self_forbidden = Some("init");
             for f in fields {
                 let Some(default) = &f.default else { continue };
                 let ty = if f.ref_kind == RefKind::Owned {
@@ -1535,6 +1556,7 @@ impl<'a> Emitter<'a> {
                 }
                 lw.field_is_set(&f.name);
             }
+            lw.ctx.self_forbidden = None;
         });
         // Marks alone would only add noise.
         if lines.iter().all(|l| l.starts_with(LINE_MARK)) {

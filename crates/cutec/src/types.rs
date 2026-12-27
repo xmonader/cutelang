@@ -38,10 +38,46 @@ pub enum Ty {
     /// Holds `Object` or `Optional(Object)`.
     Owned(Box<Ty>),
     Weak(String),
+    /// `weak C?` of a class: a `std::weak_ptr`, read as `C?`.
+    WeakClass(Box<Ty>),
     Param(String),
-    Fn(Vec<Ty>, Box<Ty>),
+    /// A function value that may be kept: `cute::Fn` in C++.
+    Fn(FnSig),
+    /// A local closure, or a parameter without `@stored`: valid while the
+    /// variables around it are.
+    LocalFn(FnSig),
     /// Result of calling an `async fn` without awaiting it.
     Task(Box<Ty>),
+}
+
+/// What a function value takes and returns.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FnSig {
+    pub is_async: bool,
+    pub params: Vec<Ty>,
+    pub ret: Box<Ty>,
+}
+
+impl FnSig {
+    fn map(&self, f: &dyn Fn(&Ty) -> Option<Ty>) -> FnSig {
+        FnSig {
+            is_async: self.is_async,
+            params: self.params.iter().map(|t| t.map(f)).collect(),
+            ret: Box::new(self.ret.map(f)),
+        }
+    }
+}
+
+impl fmt::Display for FnSig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let params: Vec<String> = self.params.iter().map(Ty::to_string).collect();
+        let prefix = if self.is_async { "async " } else { "" };
+        write!(f, "{prefix}fn({})", params.join(", "))?;
+        if *self.ret != Ty::Unit {
+            write!(f, " -> {}", self.ret)?;
+        }
+        Ok(())
+    }
 }
 
 /// Cute name and C++ name of the sized integers.
@@ -60,6 +96,7 @@ impl Ty {
         match self {
             Ty::Optional(_) | Ty::Error => self,
             Ty::Weak(n) => Ty::Optional(Box::new(Ty::Object(n))),
+            Ty::WeakClass(t) => Ty::Optional(t),
             other => Ty::Optional(Box::new(other)),
         }
     }
@@ -74,7 +111,7 @@ impl Ty {
 
     /// Null is represented by the C++ value itself, not by `std::optional`.
     pub fn is_pointer(&self) -> bool {
-        matches!(self, Ty::Object(_) | Ty::Class(..))
+        matches!(self, Ty::Object(_) | Ty::Class(..) | Ty::Fn(_) | Ty::LocalFn(_))
     }
 
     /// The object class behind any kind of object reference.
@@ -91,6 +128,7 @@ impl Ty {
         match self {
             Ty::Optional(t) => Some((**t).clone()),
             Ty::Weak(n) => Some(Ty::Object(n.clone())),
+            Ty::WeakClass(t) => Some((**t).clone()),
             Ty::Owned(t) => t.non_null().map(|t| Ty::Owned(Box::new(t))),
             _ => None,
         }
@@ -107,10 +145,39 @@ impl Ty {
         }
     }
 
+    /// The signature of a function type, nullable or not.
+    pub fn signature(&self) -> Option<&FnSig> {
+        match self {
+            Ty::Fn(sig) | Ty::LocalFn(sig) => Some(sig),
+            Ty::Optional(t) => t.signature(),
+            _ => None,
+        }
+    }
+
+    /// A function type that nobody may keep, nullable or not.
+    pub fn is_local_fn(&self) -> bool {
+        match self {
+            Ty::LocalFn(_) => true,
+            Ty::Optional(t) => t.is_local_fn(),
+            _ => false,
+        }
+    }
+
+    /// Is or contains a function value or a local closure.
+    pub fn holds_fn(&self) -> bool {
+        match self {
+            Ty::Fn(_) | Ty::LocalFn(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => t.holds_fn(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.holds_fn() || v.holds_fn(),
+            Ty::Class(_, args) => args.iter().any(Ty::holds_fn),
+            _ => false,
+        }
+    }
+
     /// Is or contains a closure.
     pub fn holds_closure(&self) -> bool {
         match self {
-            Ty::Fn(..) => true,
+            Ty::LocalFn(_) => true,
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => t.holds_closure(),
             Ty::Map(k, v) | Ty::Result(k, v) => k.holds_closure() || v.holds_closure(),
             Ty::Class(_, args) => args.iter().any(Ty::holds_closure),
@@ -141,7 +208,7 @@ impl Ty {
 
     /// Can depend on an object that somebody else owns.
     pub fn borrows(&self) -> bool {
-        self.holds_object() || matches!(self, Ty::Fn(..) | Ty::Task(_))
+        self.holds_object() || self.signature().is_some() || matches!(self, Ty::Task(_))
     }
 
     /// Cannot be copied in C++, only moved.
@@ -176,8 +243,10 @@ impl Ty {
             Ty::Result(t, e) => Ty::Result(go(t), go(e)),
             Ty::Class(n, args) => Ty::Class(n.clone(), args.iter().map(|t| t.map(f)).collect()),
             Ty::Owned(t) => Ty::Owned(go(t)),
-            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|t| t.map(f)).collect(), go(r)),
+            Ty::Fn(sig) => Ty::Fn(sig.map(f)),
+            Ty::LocalFn(sig) => Ty::LocalFn(sig.map(f)),
             Ty::Task(t) => Ty::Task(go(t)),
+            Ty::WeakClass(t) => Ty::WeakClass(go(t)),
             other => other.clone(),
         }
     }
@@ -202,6 +271,7 @@ impl fmt::Display for Ty {
             Ty::Map(k, v) => write!(f, "[{k}: {v}]"),
             Ty::Set(t) => write!(f, "Set<{t}>"),
             Ty::Range => write!(f, "Range"),
+            Ty::Optional(t) if matches!(**t, Ty::Fn(_) | Ty::LocalFn(_)) => write!(f, "({t})?"),
             Ty::Optional(t) => write!(f, "{t}?"),
             Ty::Result(t, e) => write!(f, "Result<{t}, {e}>"),
             Ty::Class(n, args) if !args.is_empty() => {
@@ -214,10 +284,8 @@ impl fmt::Display for Ty {
             Ty::Flags(n) => write!(f, "flags of {n}"),
             Ty::Owned(t) => write!(f, "owned {t}"),
             Ty::Weak(n) => write!(f, "weak {n}?"),
-            Ty::Fn(ps, r) => {
-                let ps: Vec<String> = ps.iter().map(Ty::to_string).collect();
-                write!(f, "|{}| -> {r}", ps.join(", "))
-            }
+            Ty::WeakClass(t) => write!(f, "weak {t}?"),
+            Ty::Fn(sig) | Ty::LocalFn(sig) => write!(f, "{sig}"),
             Ty::Task(t) => write!(f, "un-awaited {t}"),
         }
     }

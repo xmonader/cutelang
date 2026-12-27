@@ -1,0 +1,6 @@
+import Qt.Widgets
+
+fn show(item: QListWidgetItem) {
+    let text: fn() -> String = || item.text()   // error: a stored closure cannot capture `item`: a `QListWidgetItem` cannot be checked later
+    print(text())
+}

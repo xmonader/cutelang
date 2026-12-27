@@ -1,0 +1,13 @@
+class Loader { var f: (async fn(String) -> Int)? = null }
+
+async fn main() {
+    let l = Loader()
+    let tag = "tag"
+    l.f = |s| {
+        await sleep(1)
+        s.size() + tag.size()
+    }
+    let task = l.f!("abcd")
+    l.f = null
+    print("{await task}")
+}

@@ -1,0 +1,44 @@
+fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }
+fn square(x: Int) -> Int { x * x }
+
+fn apply(xs: [Int], f: fn(Int) -> Int) -> [Int] { xs.map(f) }
+
+fn pass_on(f: fn(Int) -> Int) -> Int { twice(f, 2) }
+
+fn maybe(f: (fn(Int))? = null) {
+    if let g = f {
+        g(1)
+    }
+}
+
+class Tally {
+    var total: Int = 0
+
+    fn each(xs: [Int], f: fn(Int) -> Int) {
+        for x in xs { total += f(x) }
+    }
+}
+
+fn main() {
+    var calls = 0
+    let a = twice(|x| { calls += 1; x + 1 }, 1)
+    print("{a} {calls} {twice(square, 3)}")
+
+    var total = 0
+    let doubled = apply([1, 2], |x| {
+        total += x
+        x * 2
+    })
+    print("{doubled[0]} {doubled[1]} {total}")
+
+    let add = |x: Int| x + total
+    print("{pass_on(add)} {pass_on(square)}")
+
+    maybe()
+    maybe(|x| total += x * 100)
+    print("{total}")
+
+    let t = Tally()
+    t.each([1, 2, 3], square)
+    print("{t.total}")
+}

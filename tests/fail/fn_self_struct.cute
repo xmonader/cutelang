@@ -1,0 +1,5 @@
+struct P {
+    x: Int
+
+    fn getter() -> fn() -> Int { || x }   // error: a stored closure cannot use `self` of a `struct`
+}

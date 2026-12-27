@@ -1,0 +1,8 @@
+async fn load(n: Int) -> Int {
+    await sleep(n)
+    n
+}
+
+fn main() {
+    print("{[1].map(load).size()}")   // error: `load` is `async`, so `map`, `filter` and `sorted` cannot call it
+}

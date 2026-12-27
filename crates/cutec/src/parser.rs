@@ -440,7 +440,20 @@ impl<'a> Parser<'a> {
         } else {
             RefKind::Plain
         };
-        let base = if self.eat("[") {
+        if self.at_word("async") && matches!(self.peek(1), Tok::Ident(w) if w == "fn") || self.at_word("fn") {
+            return self.fn_type(kind, start);
+        }
+        let base = if self.eat("(") {
+            let inner = self.nested(Self::type_ref)?;
+            self.expect(")")?;
+            if inner.kind != RefKind::Plain {
+                return Err(Diagnostic::new(
+                    "`owned`, `child` and `weak` go before the parentheses",
+                    inner.span,
+                ));
+            }
+            inner.base
+        } else if self.eat("[") {
             let key = self.nested(Self::type_ref)?;
             if self.eat(":") {
                 let value = self.nested(Self::type_ref)?;
@@ -464,6 +477,9 @@ impl<'a> Parser<'a> {
             base,
             span: start.to(self.prev_span()),
         };
+        if self.at("?") && matches!(ty.base, TypeBase::Optional(_)) {
+            return Err(Diagnostic::new("a type can be nullable only once", self.span()));
+        }
         if self.eat("?") {
             ty = TypeRef {
                 kind: RefKind::Plain,
@@ -476,6 +492,34 @@ impl<'a> Parser<'a> {
         }
         ty.kind = kind;
         Ok(ty)
+    }
+
+    /// `fn(A, B) -> R`. A `?` after the result belongs to the result, so a
+    /// nullable function is written `(fn() -> R)?`.
+    fn fn_type(&mut self, kind: RefKind, start: Span) -> PResult<TypeRef> {
+        let is_async = self.eat_word("async");
+        self.bump();
+        self.expect("(")?;
+        let params = self.list(")", |p| p.nested(Self::type_ref))?;
+        let ret = if self.eat("->") {
+            Some(Box::new(self.nested(Self::type_ref)?))
+        } else {
+            None
+        };
+        if self.at("??") {
+            return Err(Diagnostic::new("a type can be nullable only once", self.span()));
+        }
+        if self.at("?") {
+            return Err(Diagnostic::new(
+                "put a function type in parentheses to make it nullable: `(fn())?`",
+                self.span(),
+            ));
+        }
+        Ok(TypeRef {
+            kind,
+            base: TypeBase::Fn { is_async, params, ret },
+            span: start.to(self.prev_span()),
+        })
     }
 
     fn enum_decl(&mut self, m: Modifiers) -> PResult<EnumDecl> {

@@ -1,0 +1,639 @@
+Program {
+    imports: [],
+    items: [
+        Fn(
+            FnDecl {
+                name: Name {
+                    text: "every_form",
+                },
+                is_async: false,
+                is_override: false,
+                is_slot: false,
+                is_private: false,
+                is_test: false,
+                attrs: [],
+                params: [
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "a",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Fn {
+                                is_async: false,
+                                params: [
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "Int",
+                                            [],
+                                        ),
+                                    },
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "String",
+                                            [],
+                                        ),
+                                    },
+                                ],
+                                ret: Some(
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "Bool",
+                                            [],
+                                        ),
+                                    },
+                                ),
+                            },
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "b",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Fn {
+                                is_async: false,
+                                params: [],
+                                ret: None,
+                            },
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "c",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Fn {
+                                is_async: false,
+                                params: [
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "Int",
+                                            [],
+                                        ),
+                                    },
+                                ],
+                                ret: Some(
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Optional(
+                                            TypeRef {
+                                                kind: Plain,
+                                                base: Named(
+                                                    "Int",
+                                                    [],
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                ),
+                            },
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "d",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Optional(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Fn {
+                                        is_async: false,
+                                        params: [
+                                            TypeRef {
+                                                kind: Plain,
+                                                base: Named(
+                                                    "Int",
+                                                    [],
+                                                ),
+                                            },
+                                        ],
+                                        ret: Some(
+                                            TypeRef {
+                                                kind: Plain,
+                                                base: Named(
+                                                    "Int",
+                                                    [],
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "e",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Fn {
+                                is_async: true,
+                                params: [
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "String",
+                                            [],
+                                        ),
+                                    },
+                                ],
+                                ret: Some(
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "Int",
+                                            [],
+                                        ),
+                                    },
+                                ),
+                            },
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "f",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Fn {
+                                is_async: false,
+                                params: [
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "String",
+                                            [],
+                                        ),
+                                    },
+                                ],
+                                ret: Some(
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "Result",
+                                            [
+                                                TypeRef {
+                                                    kind: Plain,
+                                                    base: Named(
+                                                        "Int",
+                                                        [],
+                                                    ),
+                                                },
+                                                TypeRef {
+                                                    kind: Plain,
+                                                    base: Named(
+                                                        "String",
+                                                        [],
+                                                    ),
+                                                },
+                                            ],
+                                        ),
+                                    },
+                                ),
+                            },
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [
+                            Attr {
+                                name: "stored",
+                                args: [],
+                            },
+                        ],
+                        name: Name {
+                            text: "g",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Fn {
+                                is_async: false,
+                                params: [],
+                                ret: Some(
+                                    TypeRef {
+                                        kind: Owned,
+                                        base: Named(
+                                            "QWidget",
+                                            [],
+                                        ),
+                                    },
+                                ),
+                            },
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "h",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: List(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Fn {
+                                        is_async: false,
+                                        params: [
+                                            TypeRef {
+                                                kind: Plain,
+                                                base: Named(
+                                                    "Int",
+                                                    [],
+                                                ),
+                                            },
+                                        ],
+                                        ret: Some(
+                                            TypeRef {
+                                                kind: Plain,
+                                                base: Named(
+                                                    "Int",
+                                                    [],
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "i",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Map(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "String",
+                                        [],
+                                    ),
+                                },
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Fn {
+                                        is_async: false,
+                                        params: [],
+                                        ret: None,
+                                    },
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "j",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Fn {
+                                is_async: false,
+                                params: [
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Named(
+                                            "Int",
+                                            [],
+                                        ),
+                                    },
+                                ],
+                                ret: Some(
+                                    TypeRef {
+                                        kind: Plain,
+                                        base: Fn {
+                                            is_async: false,
+                                            params: [
+                                                TypeRef {
+                                                    kind: Plain,
+                                                    base: Named(
+                                                        "Int",
+                                                        [],
+                                                    ),
+                                                },
+                                            ],
+                                            ret: Some(
+                                                TypeRef {
+                                                    kind: Plain,
+                                                    base: Named(
+                                                        "Int",
+                                                        [],
+                                                    ),
+                                                },
+                                            ),
+                                        },
+                                    },
+                                ),
+                            },
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "k",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Optional(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Fn {
+                                        is_async: false,
+                                        params: [],
+                                        ret: None,
+                                    },
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "l",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: List(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Optional(
+                                        TypeRef {
+                                            kind: Plain,
+                                            base: Fn {
+                                                is_async: false,
+                                                params: [
+                                                    TypeRef {
+                                                        kind: Plain,
+                                                        base: Fn {
+                                                            is_async: false,
+                                                            params: [
+                                                                TypeRef {
+                                                                    kind: Plain,
+                                                                    base: Named(
+                                                                        "Int",
+                                                                        [],
+                                                                    ),
+                                                                },
+                                                            ],
+                                                            ret: None,
+                                                        },
+                                                    },
+                                                ],
+                                                ret: None,
+                                            },
+                                        },
+                                    ),
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                ],
+                ret: Some(
+                    TypeRef {
+                        kind: Plain,
+                        base: Optional(
+                            TypeRef {
+                                kind: Plain,
+                                base: Fn {
+                                    is_async: false,
+                                    params: [],
+                                    ret: None,
+                                },
+                            },
+                        ),
+                    },
+                ),
+                body: Some(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "s",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Ident(
+                                                    "Stack",
+                                                    [
+                                                        TypeRef {
+                                                            kind: Plain,
+                                                            base: Fn {
+                                                                is_async: false,
+                                                                params: [
+                                                                    TypeRef {
+                                                                        kind: Plain,
+                                                                        base: Named(
+                                                                            "Int",
+                                                                            [],
+                                                                        ),
+                                                                    },
+                                                                ],
+                                                                ret: None,
+                                                            },
+                                                        },
+                                                    ],
+                                                ),
+                                            },
+                                            [],
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "add",
+                                    },
+                                    ty: Some(
+                                        TypeRef {
+                                            kind: Plain,
+                                            base: Fn {
+                                                is_async: false,
+                                                params: [
+                                                    TypeRef {
+                                                        kind: Plain,
+                                                        base: Named(
+                                                            "Int",
+                                                            [],
+                                                        ),
+                                                    },
+                                                ],
+                                                ret: Some(
+                                                    TypeRef {
+                                                        kind: Plain,
+                                                        base: Named(
+                                                            "Int",
+                                                            [],
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                        },
+                                    ),
+                                    init: Expr {
+                                        kind: Closure(
+                                            [
+                                                (
+                                                    Name {
+                                                        text: "x",
+                                                    },
+                                                    None,
+                                                ),
+                                            ],
+                                            Expr {
+                                                kind: Binary(
+                                                    "+",
+                                                    Expr {
+                                                        kind: Ident(
+                                                            "x",
+                                                            [],
+                                                        ),
+                                                    },
+                                                    Expr {
+                                                        kind: Int(
+                                                            1,
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "bump",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Closure(
+                                            [],
+                                            Expr {
+                                                kind: Block(
+                                                    Block {
+                                                        stmts: [
+                                                            Stmt {
+                                                                kind: Assign {
+                                                                    target: Expr {
+                                                                        kind: Ident(
+                                                                            "n",
+                                                                            [],
+                                                                        ),
+                                                                    },
+                                                                    op: "+=",
+                                                                    value: Expr {
+                                                                        kind: Int(
+                                                                            1,
+                                                                        ),
+                                                                    },
+                                                                },
+                                                            },
+                                                        ],
+                                                    },
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                ),
+            },
+        ),
+        Type(
+            TypeDecl {
+                kind: Object,
+                name: Name {
+                    text: "Keeper",
+                },
+                attrs: [],
+                is_extern: false,
+                type_params: [],
+                base: Some(
+                    Name {
+                        text: "QObject",
+                    },
+                ),
+                fields: [
+                    FieldDecl {
+                        kind: Var,
+                        is_private: false,
+                        attrs: [],
+                        name: Name {
+                            text: "onDone",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Optional(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Fn {
+                                        is_async: false,
+                                        params: [
+                                            TypeRef {
+                                                kind: Plain,
+                                                base: Named(
+                                                    "String",
+                                                    [],
+                                                ),
+                                            },
+                                        ],
+                                        ret: None,
+                                    },
+                                },
+                            ),
+                        },
+                        default: Some(
+                            Expr {
+                                kind: Null,
+                            },
+                        ),
+                    },
+                ],
+                methods: [],
+                signals: [],
+                inits: [],
+                deinit: None,
+                handlers: [],
+                tree: None,
+            },
+        ),
+    ],
+}

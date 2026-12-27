@@ -1,0 +1,7 @@
+struct Op {
+    run: (fn())?
+}
+
+object Button: QObject {
+    signal done(op: Op)   // error: a signal cannot carry a function value
+}

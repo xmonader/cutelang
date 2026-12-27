@@ -1,0 +1,4 @@
+class Counter {
+    var n: Int = 0
+    var bump: fn() = || print("{n}")   // error: a stored closure cannot use `self` of a class in `init`
+}

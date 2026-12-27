@@ -1,0 +1,7 @@
+class Runner {
+    var all: [fn()] = []
+
+    fn add(f: fn()) {
+        all.append(f)   // error: `f` is only valid during this call; mark the parameter `@stored` to keep it
+    }
+}

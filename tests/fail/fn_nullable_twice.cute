@@ -1,0 +1,2 @@
+fn f(x: fn(Int)??) {} // error: a type can be nullable only once
+fn main() {}

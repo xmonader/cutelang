@@ -1,0 +1,7 @@
+fn main() {
+    let make = |n: Int| {
+        let add = |x: Int| x + n
+        add   // error: a closure cannot return a local closure
+    }
+    print("{make(1)(2)}")
+}

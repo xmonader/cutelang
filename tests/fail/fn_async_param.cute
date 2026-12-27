@@ -1,0 +1,4 @@
+async fn run(done: fn()) {   // error: a function parameter of an `async fn` must be `@stored`
+    await sleep(1)
+    done()
+}

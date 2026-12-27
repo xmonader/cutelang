@@ -182,13 +182,15 @@ Rules the checker enforces:
    depends on every object passed to it. An object owned by a `class` instance
    depends on the variable that holds the instance (see below for instances a
    function handed out). For references without a run-time check (a QObject
-   held as a base class that is not a QObject, and closures), calling a
+   held as a base class that is not a QObject, and local closures), calling a
    function of the module that may replace an `owned` field ends them. Only an `owned var` field with a nullable type can be moved out of; it is
    null afterwards.
 6. Borrowed references cannot be stored in fields. A connection closure may
    capture objects only if they are `self`, the sender, the connection context
    (`on obj.sig in ctx`), or `weak`: Qt drops the connection when the sender or
-   context dies, so those captures cannot dangle.
+   context dies, so those captures cannot dangle. A stored closure (see
+   "Function values") may be kept in a field with captured objects, because
+   each is a checked or weak reference.
 7. Generic QObject classes are rejected: moc cannot process class templates.
    Generic non-QObject classes are fine and lower to templates.
 
@@ -286,10 +288,44 @@ Known holes, where a deleted object can be used without a message:
 - A list passed to Qt is a copy of plain pointers. A deleted object in it stops
   the program before the call for `[T]` and is null for `[T?]`; an object that
   Qt itself deletes during the call is not noticed.
-- A closure that captures a reference and is called after an `await`.
+- A local closure that captures a reference and is called after an `await`.
+- A generic class whose methods compare elements may be used with a function
+  type: two function values are then equal when they are the same value.
+- A cycle of stored closures that is longer than one statement, or goes through
+  `let me = self`, is not detected and leaks.
 - A closure, `async fn`, slot, invokable method or override of a Qt method that
   returns an object which a `deinit` deletes as it returns.
 - An object that a signal handler deletes while one of its own methods runs.
+
+### Function values
+
+A function type lowers to `cute::Fn<R(A...)>`, a shared pointer to a
+`std::function`. A call takes a copy of the pointer first, so a callback that
+clears or replaces the field holding it finishes on the closure it started. An
+empty one is null.
+
+A closure is local (`[&]`, its type cannot be written) or stored. A stored one
+is a `cute::Fn` whose lambda captures by value: values are copied, an object is
+a `cute::Checked<T>` or, when nullable or weak, a `cute::Weak<T>`, an instance
+of a class is a `std::shared_ptr`, `self` of an object is a
+`cute::Checked<Self>`, and `self` of a class is a `std::weak_ptr` that the
+closure locks on entry. A stored closure never owns an object. An `async`
+closure copies its captures and parameters into the frame of an inner
+coroutine, so that clearing the field that holds it while it waits frees
+nothing the coroutine reads.
+
+A parameter of function type is only called unless it is `@stored`. That keeps
+closures over `var` locals legal where the callee cannot keep them. It is
+passed by value: a reference could be into a field that the callee replaces.
+
+An object of a type that is not a QObject can be captured unless Qt hands out
+objects of that type (or of a class derived from it) that it created itself:
+those have no liveness token. `cute::kept` also stops a capture at run time when
+the registry has no token for the object.
+
+A call of a function value may replace any `owned` field that some closure or
+function used as a value in the module replaces; the compiler applies this as it
+does for calls of functions (rule 5).
 
 ### Objects that QML sees
 

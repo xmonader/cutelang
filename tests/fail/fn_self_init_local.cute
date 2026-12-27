@@ -1,0 +1,12 @@
+class Counter {
+    var n: Int = 7
+    var read: (fn() -> Int)? = null
+
+    init() {
+        let set = || {
+            let s: fn() -> Int = || n   // error: a stored closure cannot use `self` of a class in `init`
+            read = s
+        }
+        set()
+    }
+}

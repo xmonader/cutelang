@@ -1,0 +1,6 @@
+class Node {}
+
+fn main() {
+    let xs: [weak Node?] = []   // error: `weak` for a class works only for a variable, parameter or field
+    print("{xs.size()}")
+}

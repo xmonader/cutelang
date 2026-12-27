@@ -1,0 +1,5 @@
+@qml
+object Model: QObject {
+    @invokable
+    fn run(@stored f: fn()) {}   // error: which QML cannot use
+}

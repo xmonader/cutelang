@@ -1,0 +1,11 @@
+class Counter {
+    var n: Int = 0
+    var bump: (fn())? = null
+
+    fn onBump(@stored f: fn()) { bump = f }
+}
+
+fn main() {
+    let c = Counter()
+    c.onBump(|| c.n += 1)   // error: would keep `c` alive forever; capture a `weak` reference
+}

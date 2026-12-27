@@ -1,0 +1,4 @@
+fn main() {
+    let f: fn(Int) -> Int = |a, b| a   // error: `fn(Int) -> Int` needs a closure with 1 parameter, not 2
+    print("{f(1)}")
+}
