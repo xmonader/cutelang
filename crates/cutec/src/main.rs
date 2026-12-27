@@ -133,7 +133,9 @@ fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
             test_of: None,
         }],
     };
-    let read = |path: &str| std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"));
+    // A manifest is written by CMake, which has to see the change.
+    let hint = if opts.manifest.is_some() { "; re-run cmake" } else { "" };
+    let read = |path: &str| std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}{hint}"));
     let (files, ranges) = modules::load(&units, &read)?;
     let built = modules::build(&units, files, &ranges, &opts.bindings, opts.checked)?;
     if !built.errors.is_empty() {
