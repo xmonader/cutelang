@@ -21,7 +21,7 @@ fn many(count: Int) -> Snapshot {
     data
 }
 
-test "a hundred thousand transactions" {
+test "loading, filtering, sorting and scrolling 100,000 rows" {
     QLocale.setDefault(QLocale("en_US"))
     let count = 100_000
     let path = Test.tempDir() + "/large.json"
@@ -73,7 +73,19 @@ test "a hundred thousand transactions" {
         slowest = max(slowest, each.nsecsElapsed())
     }
     print("100 scrolled frames: {clock.restart()} ms, slowest {slowest / 1000000} ms")
+}
 
+test "changing, reporting and CSV with 100,000 rows" {
+    QLocale.setDefault(QLocale("en_US"))
+    let count = 100_000
+    let session = Session(FileStorage(), FixedToday())
+    session.ledger.load(many(count))
+    let window = MainWindow(session, DialogPrompts(), QLocale("en_US"))
+    window.show()
+    QCoreApplication.processEvents()
+    let page = window.transactions
+    var clock = QElapsedTimer()
+    clock.start()
     let index = page.proxy.index(50, amountColumn())
     assert page.proxy.setData(index, QVariant("1.00"))
     QCoreApplication.processEvents()
