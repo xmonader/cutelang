@@ -11,6 +11,7 @@ use crate::qml::{self, Interface, View};
 use crate::symbols::*;
 use crate::types::Ty;
 
+mod interfaces;
 mod testing;
 
 pub struct Output {
@@ -38,6 +39,8 @@ struct Emitter<'a> {
     /// The module has test files, and so no `main`.
     testing: bool,
     decls: Vec<String>,
+    /// The interfaces of the file, which its headers need before any other.
+    interfaces: Vec<String>,
     templates: Vec<String>,
     defs: Vec<String>,
 }
@@ -88,6 +91,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             virtuals: virtuals.clone(),
             testing: sym.files.iter().any(|f| f.is_test),
             decls: Vec::new(),
+            interfaces: Vec::new(),
             templates: Vec::new(),
             defs: Vec::new(),
         };
@@ -324,7 +328,10 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
                 Item::Test(_) => {}
                 Item::Enum(e) => types.extend(stored_types(sym, &e.name.text)),
                 Item::Type(t) => {
-                    types.extend(stored_types(sym, &t.name.text));
+                    // An interface only declares what mentions its types.
+                    if t.kind != TypeKind::Interface {
+                        types.extend(stored_types(sym, &t.name.text));
+                    }
                     if let Some(info) = sym.types.get(&t.name.text) {
                         needed.extend(info.base.clone());
                         for m in info.methods.values().flatten() {
@@ -374,6 +381,18 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
             }
             if seen.insert(f) {
                 stack.extend(&includes[f]);
+            }
+        }
+    }
+    // A conforming type derives from its interface. These cannot make a cycle
+    // that matters, because interfaces come before the includes.
+    for (i, program) in programs.iter().enumerate() {
+        for item in &program.items {
+            let Item::Type(t) = item else { continue };
+            let interfaces = sym.types.get(&t.name.text).map(|t| t.interfaces.as_slice());
+            for interface in interfaces.unwrap_or_default() {
+                let file = def_of(interface).map(|d| d.file);
+                includes[i].extend(file.filter(|f| *f != i));
             }
         }
     }
@@ -432,22 +451,39 @@ fn render_file(
     if em.lw.uses_qml_runtime {
         h.push("#include \"cute/qml.h\"".into());
     }
-    h.extend(includes.iter().map(|i| format!("#include \"{}.cute.h\"", stems[*i])));
-    h.push(String::new());
+    let own_includes = includes.iter().map(|i| format!("#include \"{}.cute.h\"", stems[*i]));
     // Pointers and shared pointers only need the names.
+    let mut names = Vec::new();
     for program in programs {
         for item in &program.items {
             let Item::Type(t) = item else { continue };
             let name = cpp_name(&t.name.text);
             match t.kind {
-                TypeKind::Object => h.push(format!("class {name};")),
-                TypeKind::Class if t.type_params.is_empty() => h.push(format!("class {name};")),
-                TypeKind::Class => h.push(format!("{} class {name};", template_head(&t.type_params))),
+                TypeKind::Object => names.push(format!("class {name};")),
+                TypeKind::Class if t.type_params.is_empty() => names.push(format!("class {name};")),
+                TypeKind::Class => names.push(format!("{} class {name};", template_head(&t.type_params))),
+                TypeKind::Interface => names.push(format!("struct {name};")),
                 TypeKind::Struct => {}
             }
         }
     }
-    h.push(String::new());
+    if em.interfaces.is_empty() {
+        h.extend(own_includes);
+        h.push(String::new());
+        h.extend(names);
+        h.push(String::new());
+    } else {
+        // A conforming type derives from its interface, so the interfaces of a
+        // file come before what it includes: two files may refer to each other.
+        // What an interface mentions is only declared by them.
+        h.push(String::new());
+        h.extend(names);
+        h.extend(value_names(sym, programs));
+        h.push(String::new());
+        h.extend(em.interfaces);
+        h.extend(own_includes);
+        h.push(String::new());
+    }
     h.extend(em.decls);
     h.push(format!("#endif // CUTE_GEN_{guard}_H"));
     if !em.templates.is_empty() {
@@ -478,6 +514,7 @@ fn render_file(
         .zip(stems)
         .filter(|(p, _)| {
             p.items.iter().any(|i| match i {
+                Item::Type(t) if t.kind == TypeKind::Interface => t.methods.iter().any(|m| m.body.is_some()),
                 Item::Type(t) => !t.type_params.is_empty(),
                 Item::Fn(f) => !f.type_params.is_empty(),
                 _ => false,
@@ -572,6 +609,25 @@ fn braces(line: &str) -> (usize, usize, usize) {
     (opens, closes, leading)
 }
 
+/// Declares the structs and enums of the module without defining them.
+fn value_names(sym: &Symbols, programs: &[Program]) -> Vec<String> {
+    let items = programs.iter().flat_map(|p| &p.items);
+    items
+        .filter_map(|item| match item {
+            Item::Type(t) if t.kind == TypeKind::Struct => Some(format!("struct {};", cpp_name(&t.name.text))),
+            Item::Enum(e) => sym.enums.get(&e.name.text).map(|info| {
+                let name = cpp_name(&info.name);
+                if info.is_plain() {
+                    format!("enum class {name};")
+                } else {
+                    format!("struct {name};")
+                }
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 fn template_head(params: &[Name]) -> String {
     let params: Vec<String> = params.iter().map(|p| format!("class {}", p.text)).collect();
     format!("template <{}>", params.join(", "))
@@ -632,17 +688,22 @@ impl<'a> Emitter<'a> {
         let mut objects: Vec<&TypeDecl> = Vec::new();
         let mut classes: Vec<&TypeDecl> = Vec::new();
         let mut functions: Vec<&FnDecl> = Vec::new();
+        let mut interfaces: Vec<&TypeDecl> = Vec::new();
         for item in &program.items {
             match item {
                 Item::Fn(f) => functions.push(f),
                 Item::Test(_) => {}
                 Item::Enum(e) => values.push((&e.name.text, item)),
                 Item::Type(t) => match t.kind {
+                    TypeKind::Interface => interfaces.push(&**t),
                     TypeKind::Struct => values.push((&t.name.text, item)),
                     TypeKind::Class => classes.push(t),
                     TypeKind::Object => objects.push(t),
                 },
             }
+        }
+        for t in &interfaces {
+            self.interface_decl(t);
         }
         for name in self.value_order(&values) {
             match values.iter().find(|(n, _)| *n == name).map(|(_, i)| *i) {
@@ -669,16 +730,22 @@ impl<'a> Emitter<'a> {
         // Everything so far that declarations mention belongs in the header;
         // bodies are lowered below and only affect the source file.
         let decl_headers = std::mem::take(&mut self.lw.headers);
+        for t in &interfaces {
+            self.interface_bodies(t);
+        }
         for (_, item) in &values {
             if let Item::Type(t) = item {
                 self.methods(t);
+                self.forward_bodies(t);
             }
         }
         for t in &classes {
             self.class_bodies(t);
+            self.forward_bodies(t);
         }
         for t in &objects {
             self.object_bodies(t);
+            self.forward_bodies(t);
         }
         for f in functions.iter().filter(|f| f.name.text != "main") {
             self.free_function_body(f);
@@ -847,6 +914,7 @@ impl<'a> Emitter<'a> {
         };
         let fields: Vec<(String, Ty)> = info.fields.iter().map(|f| (f.getter.clone(), f.ty.clone())).collect();
         let mut methods: Vec<String> = t.methods.iter().map(|m| self.prototype(t, m)).collect();
+        methods.extend(self.forward_decls(t));
         let head = if self.qml.structs.contains(&t.name.text) {
             let public = info.fields.iter().filter(|f| !f.is_private);
             let public: Vec<(String, Ty)> = public.map(|f| (f.getter.clone(), f.ty.clone())).collect();
@@ -990,8 +1058,10 @@ impl<'a> Emitter<'a> {
         }
         let sig = self.signature(&info);
         let is_virtual = self.virtuals.contains(&(t.name.text.clone(), info.name.clone()));
+        // An adapted method has another name, which no interface has.
+        let mark = if adapted { "" } else { self.override_mark(t, m) };
         format!(
-            "{invokable}{}{} {name}({}){};",
+            "{invokable}{}{} {name}({}){}{mark};",
             if is_virtual { "virtual " } else { "" },
             sig.ret,
             sig.params.join(", "),
@@ -1341,7 +1411,7 @@ impl<'a> Emitter<'a> {
                 lines.push("[[maybe_unused]] const auto cute_self = cute::self(this);".into());
             }
             Some(TypeKind::Object) => watched.push("this".to_string()),
-            None => {}
+            Some(TypeKind::Interface) | None => {}
         }
         for (p, info) in params.iter().zip(infos) {
             let is_owned = matches!(&info.ty, Ty::Owned(_));
@@ -1408,6 +1478,13 @@ impl<'a> Emitter<'a> {
     fn enter_function(&mut self, f: &FnDecl, info: &Method) {
         self.lw.ctx.type_params = info.generics.iter().map(|g| g.name.clone()).collect();
         self.lw.ctx.param_defs = info.generics.iter().map(|g| (g.name.clone(), g.def)).collect();
+        let bounds = info.generics.iter().flat_map(|g| {
+            g.constraints.iter().filter_map(|c| match c {
+                Kind::Interface(i) => Some((g.name.clone(), i.to_string())),
+                _ => None,
+            })
+        });
+        self.lw.ctx.bounds = bounds.collect();
         let generic = !info.generics.is_empty();
         self.lw.ctx.owner = generic.then(|| Body::function(&f.name.text));
     }
@@ -1682,10 +1759,9 @@ impl<'a> Emitter<'a> {
         if !t.type_params.is_empty() {
             self.decls.push(template_head(&t.type_params));
         }
-        self.decls.push(format!(
-            "class {name} : public std::enable_shared_from_this<{}> {{",
-            qualified(t)
-        ));
+        let mut bases = self.interface_bases(info);
+        bases.push(format!("public std::enable_shared_from_this<{}>", qualified(t)));
+        self.decls.push(format!("class {name} : {} {{", bases.join(", ")));
         self.decls.push("public:".into());
         let params = self.init_params(t).join(", ");
         self.decls.push(format!("explicit {name}({params});"));
@@ -1700,6 +1776,8 @@ impl<'a> Emitter<'a> {
             let line = self.prototype(t, m);
             self.decls.push(line);
         }
+        let forwards = self.forward_decls(t);
+        self.decls.extend(forwards);
         self.decls.push("};".into());
         self.decls.push(String::new());
         self.leave();
@@ -1763,7 +1841,9 @@ impl<'a> Emitter<'a> {
         self.enter(t);
         let name = cpp_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
-        let mut lines = vec![format!("class {name} : public {base} {{"), "Q_OBJECT".into()];
+        let mut bases = vec![format!("public {base}")];
+        bases.extend(self.interface_bases(info));
+        let mut lines = vec![format!("class {name} : {} {{", bases.join(", ")), "Q_OBJECT".into()];
         let is_element = attr(&t.attrs, "qml").is_some();
         let creation = if is_element {
             lines.push("QML_ELEMENT".into());
@@ -1866,6 +1946,7 @@ impl<'a> Emitter<'a> {
                 lines.push(decl);
             }
         }
+        lines.extend(self.forward_decls(t));
         if !slots.is_empty() {
             lines.push("public Q_SLOTS:".into());
             lines.extend(slots);

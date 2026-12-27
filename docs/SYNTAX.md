@@ -300,6 +300,7 @@ variables, lists, map values, `Result` and generic classes.
 | `Hashable`, includes `Equatable` | `Set<T>`, map keys | every type that can be a map key |
 | `Printable` | `"{x}"` | numbers, `Bool`, `String` |
 
+An interface is also a constraint, see Interfaces.
 There are no other constraints, a type of the program cannot declare that it is
 `Comparable` or `Printable`, and arithmetic on `T` is an error. The body of a
 function is checked once, with `T` unknown: an error names the line in the body
@@ -332,6 +333,53 @@ limit.
 A default value is written into every call. It cannot name a type parameter and
 must fit every `T`, as `null` fits `T?` and `[]` fits `[T]`. A function cannot
 call itself, directly or through others, with a larger type (`[T]` for `T`).
+
+## Interfaces
+
+```
+interface Store {
+    fn add(item: String)
+    fn count() -> Int
+    fn summary() -> String { "{count()} items" }     // default method
+    prop name: String                                // read-only requirement
+}
+
+class MemoryStore: Store {
+    var name: String = "memory"                      // a field meets a prop
+    var items: [String] = []
+    fn add(item: String) { items.append(item) }
+    fn count() -> Int { items.size() }
+}
+
+object SqlStore: QObject, Store { ... }              // the Qt base comes first
+struct Fixed: Store2 { ... }
+```
+
+`interface` is a word only where a declaration can start, so existing names keep
+working. An interface has methods, `prop` requirements and signals. It has no
+fields, takes no type parameters, extends nothing and cannot be `extern`.
+
+**Conformance** is declared after `:`, never guessed. A `class` or `struct`
+lists only interfaces. An `object` names its Qt or Cute base first, which is
+required, and then any number of interfaces. Every member without a body must be
+present with the same parameter types, result and `@stored`, also one that the
+base of an object declares. A private member does not count. A method with a
+body is a default: a type that does not write the method gets it, and a type
+that writes it replaces it, without `override`. A subclass of a conforming
+object conforms too; to replace a method there, write `override fn`.
+
+A `prop` requirement is met by a property or a field of that name and type, and
+is read-only through the interface. A default method can only use the members of
+its interface, by name or through `self.`; it cannot pass `self` on or use it in
+a stored closure. A `struct` cannot be changed through an interface, so a method
+of a struct that changes `self` cannot meet a requirement. Two interfaces of one
+type cannot ask for one name with different types, and when both have a default
+of that name the type writes the method. An `async` method in an interface is
+not supported yet.
+
+**As a constraint**, `fn run<T: Store>(s: T)` works for every conforming type,
+structs included, and the calls are resolved when compiled. `T: Store +
+Printable` asks for both.
 
 ## Statements and expressions
 

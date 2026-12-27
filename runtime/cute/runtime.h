@@ -627,6 +627,16 @@ private:
     qsizetype limit_ = 32;
 };
 
+/// The object behind a value of a type parameter that an interface constrains:
+/// `T` may be a struct, or a reference of any kind to a conforming instance.
+template <class T> auto via(T &&value) {
+    if constexpr (requires { value.operator->(); }) {
+        return value.operator->();
+    } else {
+        return std::addressof(value);
+    }
+}
+
 /// `self` of a `class` as a value.
 template <class T> std::shared_ptr<T> self(T *object) {
     auto shared = object->weak_from_this().lock();

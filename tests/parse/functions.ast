@@ -592,6 +592,7 @@ Program {
                         text: "QObject",
                     },
                 ),
+                more: [],
                 fields: [
                     FieldDecl {
                         kind: Var,

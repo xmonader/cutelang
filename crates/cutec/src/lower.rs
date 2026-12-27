@@ -200,6 +200,8 @@ pub struct Ctx {
     pub in_stored: bool,
     /// `init` or `deinit`, where a stored closure cannot use `self` of a class.
     pub self_forbidden: Option<&'static str>,
+    /// The interfaces that constrain type parameters: `(parameter, interface)`.
+    pub bounds: Vec<(String, String)>,
     /// Where each of them is declared.
     pub param_defs: Vec<(String, Span)>,
     /// The generic declaration whose body is lowered, which records what it
@@ -607,6 +609,7 @@ impl<'a> Lowerer<'a> {
         }
         match ty {
             Ty::Error | Ty::Never | Ty::Null | Ty::EmptyList | Ty::EmptyMap => "int".into(),
+            Ty::Interface(n) => format!("cute::Any<{}>", self.use_type(n)),
             Ty::Unit => "void".into(),
             Ty::Int => "qint64".into(),
             Ty::IntN(n) => SIZED_INTS
@@ -1508,7 +1511,11 @@ impl<'a> Lowerer<'a> {
                 stored = frame.stored.as_ref().map(|s| s.at).or(stored);
             }
         }
-        let Some(at) = stored else { return "this" };
+        // A default method is a function that is given the object.
+        let interface = self.default_of().is_some();
+        let Some(at) = stored else {
+            return if interface { "cute_this" } else { "this" };
+        };
         let kind = self
             .ctx
             .self_ty
@@ -1528,8 +1535,37 @@ impl<'a> Lowerer<'a> {
             }
             _ => {}
         }
+        if interface {
+            self.error("a stored closure in a default method cannot use `self`", at);
+            return "cute_this";
+        }
         // Checked at each use, as every reference is.
         "cute_self.get()"
+    }
+
+    /// The interface of which a default method is being lowered.
+    fn default_of(&self) -> Option<&str> {
+        let name = self.ctx.self_ty.as_deref()?;
+        self.sym.is_interface(name).then_some(name)
+    }
+
+    /// A value of a constrained `T` has the members of its interfaces.
+    fn through_constraint(&mut self, recv: Val, member: &str) -> Val {
+        let Ty::Param(param) = &recv.ty else { return recv };
+        let found = self.ctx.bounds.iter().find(|(p, interface)| {
+            let info = &self.sym.types[interface];
+            p == param && (info.methods.contains_key(member) || info.fields.iter().any(|f| f.name == member))
+        });
+        match found {
+            Some((_, interface)) => Val {
+                code: format!("cute::via({})", recv.code),
+                ty: Ty::Interface(interface.clone()),
+                lvalue: false,
+                atom: true,
+                ..recv
+            },
+            None => recv,
+        }
     }
 
     // ----- conversions -----
@@ -3605,6 +3641,13 @@ impl<'a> Lowerer<'a> {
         let kind = self.sym.types.get(&name).map(|t| t.kind);
         let params = self.ctx.type_params.clone();
         let this = self.this();
+        if kind == Some(TypeKind::Interface) {
+            if std::mem::take(&mut self.member_of_self) {
+                return Val::new(this, Ty::Interface(name));
+            }
+            let message = format!("a default method can only use the members of `{name}`, not `self` as a value");
+            return self.fail(message, span);
+        }
         if std::mem::take(&mut self.member_of_self) && kind == Some(TypeKind::Class) {
             let args = params.into_iter().map(Ty::Param).collect();
             return Val::new(this, Ty::Class(name, args));
@@ -3790,7 +3833,7 @@ impl<'a> Lowerer<'a> {
             Ty::Map(k, v) => ("Map".into(), vec![(**k).clone(), (**v).clone()]),
             Ty::Range => ("Range".into(), vec![]),
             Ty::Flags(_) => ("Flags".into(), vec![]),
-            Ty::Struct(n) | Ty::Object(n) => (n.clone(), vec![]),
+            Ty::Struct(n) | Ty::Object(n) | Ty::Interface(n) => (n.clone(), vec![]),
             Ty::Owned(t) if t.object().is_some() => (t.object().unwrap_or_default().into(), vec![]),
             Ty::Class(n, args) => (n.clone(), args.clone()),
             _ => return (None, Box::new(Ty::clone)),
@@ -3856,6 +3899,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn member_of(&mut self, recv: Val, obj: &Expr, name: &Name, span: Span) -> Val {
+        let recv = self.through_constraint(recv, &name.text);
         let (class, map) = self.member_owner(&recv.ty);
         if let Some(class) = &class {
             if let Some(field) = self.sym.field_of(class, &name.text) {
@@ -5296,6 +5340,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn method_call(&mut self, recv: Val, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
+        let recv = self.through_constraint(recv, &name.text);
         if recv.ty == Ty::Error {
             return recv;
         }
@@ -6092,6 +6137,10 @@ impl<'a> Lowerer<'a> {
             self.effects += 1;
         }
         match info.kind {
+            TypeKind::Interface => {
+                let message = format!("`{name}` is an interface: create a type that conforms to it");
+                self.fail(message, at)
+            }
             TypeKind::Struct if !info.is_extern => {
                 let mut params = Vec::new();
                 for f in &info.fields {

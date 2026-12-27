@@ -134,6 +134,7 @@ pub enum TypeKind {
     Struct,
     Class,
     Object,
+    Interface,
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +145,8 @@ pub struct TypeDecl {
     pub is_extern: bool,
     pub type_params: Vec<Name>,
     pub base: Option<Name>,
+    /// The names after the first one in the base list.
+    pub more: Vec<Name>,
     pub fields: Vec<FieldDecl>,
     pub methods: Vec<FnDecl>,
     pub signals: Vec<SignalDecl>,

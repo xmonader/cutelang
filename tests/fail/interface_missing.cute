@@ -1,0 +1,10 @@
+interface Shape {
+    fn area() -> Int
+    fn describe() -> String { "area {area()}" }
+}
+
+struct Square: Shape { // error: `Square` does not have `area() -> Int`, which `Shape` requires
+    side: Int
+}
+
+fn main() {}

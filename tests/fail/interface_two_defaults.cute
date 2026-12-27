@@ -1,0 +1,6 @@
+interface Store { fn show() { print("store") } }
+interface Titled { fn show() { print("title") } }
+
+class Both: Store, Titled {} // error: `Store` and `Titled` both have `show`; write it in `Both`
+
+fn main() {}

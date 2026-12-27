@@ -1,0 +1,5 @@
+interface Loader {
+    async fn load() -> Int // error: an `async` method in an interface is not supported yet
+}
+
+fn main() {}

@@ -1,0 +1,8 @@
+interface Shape { fn area() -> Int }
+class Logger {}
+
+fn show<T: Shape>(s: T) { print("{s.area()}") }
+
+fn main() {
+    show(Logger()) // error: `show` needs `T: Shape`, and `Logger` is not
+}

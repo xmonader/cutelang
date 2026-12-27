@@ -11,6 +11,8 @@ use crate::generics::Kind;
 use crate::parser;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
+mod interfaces;
+
 /// Importable modules: name, binding file, modules it re-exports.
 const MODULES: &[(&str, &str, &[&str])] = &[
     ("Qt.Core", "QtCore", &[]),
@@ -170,6 +172,8 @@ pub struct TypeInfo {
     pub header: Option<String>,
     pub type_params: Vec<String>,
     pub base: Option<String>,
+    /// The interfaces this type declares that it conforms to.
+    pub interfaces: Vec<String>,
     /// Further C++ bases: `QWidget` is a `QPaintDevice` too.
     pub also: Vec<String>,
     /// Bindings only: cannot be created directly.
@@ -227,6 +231,8 @@ pub struct Symbols {
     /// Every first half of a key in `constants`.
     scopes: HashSet<String>,
     pub functions: HashMap<String, Rc<Method>>,
+    /// Methods of interfaces that have a body, as `(interface, method)`.
+    pub defaults: HashSet<(String, String)>,
     /// Names that mean something else inside some class: nested Qt types and
     /// members of the module's own types.
     hidden: HashSet<String>,
@@ -444,7 +450,9 @@ impl Symbols {
                 sym.errors.push(d);
             }
         }
+        sym.split_bases(programs);
         sym.check_hierarchy();
+        sym.conform();
         sym.find_hidden(programs);
         sym.find_owning();
         sym.find_qobject_bases();
@@ -505,6 +513,7 @@ impl Symbols {
                             header: attr_value(&t.attrs, "cpp", "header"),
                             type_params: t.type_params.iter().map(|p| p.text.clone()).collect(),
                             base,
+                            interfaces: Vec::new(),
                             also: attr_values(&t.attrs, "also"),
                             is_abstract: attr(&t.attrs, "abstract").is_some(),
                             unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),
@@ -1049,7 +1058,7 @@ impl Symbols {
             }
         }
         for f in &t.fields {
-            if f.kind == FieldKind::Prop && !t.is_extern {
+            if f.kind == FieldKind::Prop && !t.is_extern && t.kind != TypeKind::Interface {
                 if cpp_name(&f.name.text) != f.name.text {
                     let message = format!("`{}` is a reserved word in C++ and cannot name a `prop`", f.name.text);
                     self.errors.push(Diagnostic::new(message, f.name.span));
@@ -1095,6 +1104,12 @@ impl Symbols {
             self.errors
                 .push(Diagnostic::new("only one `init` is allowed", t.inits[1].span));
         }
+        let interface = t.kind == TypeKind::Interface;
+        if interface {
+            let with_body = t.methods.iter().filter(|m| m.body.is_some());
+            self.defaults
+                .extend(with_body.map(|m| (owner.clone(), m.name.text.clone())));
+        }
         let Some(info) = self.types.get_mut(owner) else { return };
         if info.is_extern != t.is_extern {
             return;
@@ -1105,6 +1120,9 @@ impl Symbols {
         for (name, overloads) in methods {
             // The prelude is loaded first and wins over generated overloads.
             info.methods.entry(name).or_insert(overloads);
+        }
+        if interface {
+            self.check_interface(t);
         }
     }
 
@@ -1127,12 +1145,13 @@ impl Symbols {
         };
         let is_object = ty.object().is_some() && !matches!(ty, Ty::Owned(_));
         let mut ty = ty;
-        if !t.is_extern && !is_object && ty.holds_object() {
+        let interface = t.kind == TypeKind::Interface;
+        if !t.is_extern && !interface && !is_object && ty.holds_object() {
             let message = "a field cannot keep borrowed or owned objects in a container; use `weak` elements";
             self.errors.push(Diagnostic::new(message, f.ty.span));
             ty = Ty::Error;
         }
-        if !t.is_extern {
+        if !t.is_extern && !interface {
             let mut fail = |message: &str| self.errors.push(Diagnostic::new(message, f.name.span));
             match f.ty.kind {
                 RefKind::Plain if is_object => {
@@ -1176,14 +1195,20 @@ impl Symbols {
             }
         }
         let is_prop = f.kind == FieldKind::Prop;
-        let getter = attr_value(&f.attrs, "getter", "").unwrap_or_else(|| cpp_name(&name));
-        let setter = if !is_prop || attr(&f.attrs, "readonly").is_some() {
+        let getter = attr_value(&f.attrs, "getter", "").unwrap_or_else(|| {
+            if interface {
+                format!("cute_get_{name}")
+            } else {
+                cpp_name(&name)
+            }
+        });
+        let setter = if !is_prop || interface || attr(&f.attrs, "readonly").is_some() {
             None
         } else {
             Some(attr_value(&f.attrs, "setter", "").unwrap_or_else(|| format!("set{}", capitalize(&name))))
         };
         let notify = match (is_prop, t.is_extern) {
-            (true, false) => Some(format!("{name}Changed")),
+            (true, false) if !interface => Some(format!("{name}Changed")),
             (true, true) => attr_value(&f.attrs, "notify", ""),
             _ => None,
         };
@@ -1395,7 +1420,8 @@ impl Symbols {
             }
             let mut constraints = Vec::new();
             for c in &p.constraints {
-                match Kind::named(&c.text) {
+                let interface = self.is_interface(&c.text).then(|| Kind::interface(&c.text));
+                match Kind::named(&c.text).or(interface) {
                     Some(kind) => constraints.push(kind),
                     None => {
                         let message = format!("`{}` is not a constraint or an interface", c.text);
@@ -1919,6 +1945,11 @@ impl Symbols {
                     match t.kind {
                         TypeKind::Struct => Ty::Struct(name.to_string()),
                         TypeKind::Object => Ty::Object(name.to_string()),
+                        TypeKind::Interface => {
+                            return fail(format!(
+                                "a value of type `{name}` is not supported yet; use `<T: {name}>`"
+                            ))
+                        }
                         TypeKind::Class => {
                             let args: Result<Vec<Ty>, _> = args.iter().map(|a| self.resolve(a, type_params)).collect();
                             let args = args?;

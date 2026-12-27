@@ -1,0 +1,7 @@
+interface Store { fn add(item: String) }
+
+object SqlStore: Store { // error: an `object` needs a Qt base first: `object SqlStore: QObject, Store`
+    fn add(item: String) {}
+}
+
+fn main() {}

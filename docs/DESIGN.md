@@ -406,6 +406,26 @@ A generic function never owns a `T`. The result of a call depends on every
 object passed to it (rule 5 above), and a generic class among the arguments
 counts as keeping the others.
 
+## Interfaces
+
+An interface lowers to a plain C++ struct of pure virtual functions with a
+virtual destructor and no `Q_OBJECT`. A `prop name` requirement is
+`cute_get_name()`. A conforming `class` or `object` derives from it, an object
+after its one QObject base. A `struct` has no base, so it stays an aggregate.
+
+A default method is one template, `cute_Store_summary(Self *)`, checked once
+against the interface. A conforming type gets members that answer for what it
+does not declare itself: the defaults, the `prop` getters, and methods that a
+base of an object declares, which C++ does not count for another base. A method
+that QML calls has another C++ name, so it gets such a member too.
+
+`<T: Store>` uses no virtual call: the body reaches the object through
+`cute::via`, which works for a struct value and for every kind of reference.
+
+Interface structs come first in their header, before the headers it includes.
+Two files may then refer to each other: what an interface mentions only has to
+be declared by then, and what derives from it needs it defined.
+
 ## Errors
 
 Qt documents that throwing an exception out of a slot invoked by a signal is
