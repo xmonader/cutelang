@@ -112,7 +112,8 @@ the objects QML can reach, and the structs in them, may use:
   pass along the ones it cannot look into. Views such as `QStringView` are
   refused, because QML could keep one longer than the text it points at;
 - QObjects, structs, and lists of the above. The public fields of a struct can
-  be read from QML;
+  be read from QML. Such a field cannot have a name that C++ has taken, such as
+  `int`, `main`, `std` or `errno`;
 - `T?` of a value, which QML sees as the value or `null`, and `[String: V]`,
   which it sees as an object: as properties, struct fields, parameters and
   results of methods and slots, and signal arguments;

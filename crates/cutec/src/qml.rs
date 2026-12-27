@@ -417,10 +417,16 @@ impl Walk<'_> {
         let Some(info) = self.sym.types.get(name) else { return };
         for f in info.fields.iter().filter(|f| !f.is_private) {
             if f.getter != f.name {
-                let message = format!(
-                    "`{name}.{}` cannot be read from QML, because it is a C++ keyword; rename it",
-                    f.name
-                );
+                // Keywords are not the only such names: `main` or `std` are taken too.
+                let why = if f.getter == cpp_name(&f.name) {
+                    format!(
+                        "C++ reserves the name `{}`, so the field is `{}` there; rename it",
+                        f.name, f.getter
+                    )
+                } else {
+                    format!("`@getter` calls it `{}` in C++; leave out the `@getter`", f.getter)
+                };
+                let message = format!("`{name}.{}` cannot be read from QML, because {why}", f.name);
                 self.error(message, f.def);
             }
             self.check(&f.ty, Place::Stored, &format!("`{name}.{}`", f.name), f.def);
