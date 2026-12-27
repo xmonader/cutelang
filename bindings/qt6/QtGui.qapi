@@ -5782,8 +5782,8 @@ extern object QStandardItem {
     fn insertRow(row: Int32, @transfer @releases item: QStandardItem?)
     fn appendRow(@transfer @releases item: QStandardItem?)
     @owned fn takeChild(row: Int32, column: Int32 = 0) -> QStandardItem?
-    @releases fn takeRow(row: Int32) -> [QStandardItem]
-    @releases fn takeColumn(column: Int32) -> [QStandardItem]
+    @releases @owned fn takeRow(row: Int32) -> [QStandardItem]
+    @releases @owned fn takeColumn(column: Int32) -> [QStandardItem]
     fn sortChildren(column: Int32, @optional order: Qt.SortOrder)
     @const @virtual @owned fn clone() -> QStandardItem?
     @const @virtual fn type() -> Int32
@@ -5841,8 +5841,8 @@ extern object QStandardItemModel: QAbstractItemModel {
     fn insertRow(row: Int32, @optional @ref parent: QModelIndex) -> Bool
     fn insertColumn(column: Int32, @optional @ref parent: QModelIndex) -> Bool
     @owned fn takeItem(row: Int32, column: Int32 = 0) -> QStandardItem?
-    @releases fn takeRow(row: Int32) -> [QStandardItem]
-    @releases fn takeColumn(column: Int32) -> [QStandardItem]
+    @releases @owned fn takeRow(row: Int32) -> [QStandardItem]
+    @releases @owned fn takeColumn(column: Int32) -> [QStandardItem]
     @owned fn takeHorizontalHeaderItem(column: Int32) -> QStandardItem?
     @owned fn takeVerticalHeaderItem(row: Int32) -> QStandardItem?
     fn setItemPrototype(@transfer item: QStandardItem?)

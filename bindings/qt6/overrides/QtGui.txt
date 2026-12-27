@@ -45,9 +45,13 @@ QStandardItem.parent @lends
 QStandardItem.child @lends
 QStandardItemModel.clear @clears
 QStandardItem.takeRow @releases
+QStandardItem.takeRow @owned
 QStandardItem.takeColumn @releases
+QStandardItem.takeColumn @owned
 QStandardItemModel.takeRow @releases
+QStandardItemModel.takeRow @owned
 QStandardItemModel.takeColumn @releases
+QStandardItemModel.takeColumn @owned
 QStandardItem.setChild.item @releases
 QStandardItem.appendRow.item @releases
 QStandardItem.insertRow.item @releases

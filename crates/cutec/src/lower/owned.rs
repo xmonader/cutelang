@@ -501,6 +501,29 @@ impl Lowerer<'_> {
         ty.owns_elements().then_some((text, matches!(ty, Ty::Map(..))))
     }
 
+    /// A list passed to a Qt parameter that takes over its objects: an owned
+    /// list is emptied into the call, and a borrowed one of objects that
+    /// nothing else would keep track of is rejected.
+    pub(super) fn hand_over_list(&mut self, e: &Expr, val: Val, what: &str) -> Val {
+        let Ty::List(element) = &val.ty else { return val };
+        if val.ty.owns_elements() {
+            let view = val.ty.view_of_owned().unwrap_or(Ty::Error);
+            let ty = val.ty.clone();
+            // Naming a list moves it, which also says why a field cannot be.
+            let val = self.coerce(val, &ty, e.span);
+            if val.ty == Ty::Error {
+                return val;
+            }
+            return Val::new(format!("{}.release_all()", val.op()), view);
+        }
+        let shared = element.object().is_some_and(|class| !self.sym.is_qobject(class));
+        if shared && !matches!(e.kind, ExprKind::Array(_)) {
+            let message = format!("`{what}` takes ownership; pass an `[owned T]` list or new objects");
+            return self.fail(message, e.span);
+        }
+        val
+    }
+
     /// Reports an element of an owned list that is passed to something that
     /// takes it over. A QObject gets a parent, which the list respects; any
     /// other object would be deleted twice.

@@ -293,6 +293,7 @@ QFormLayout.takeAt @releases
 QGridLayout.takeAt @releases
 QStackedLayout.takeAt @releases
 QTreeWidgetItem.takeChildren @releases
+QTreeWidgetItem.takeChildren @owned
 QFormLayout.takeRow @releases_all
 QGraphicsItem.setParentItem @releases_self
 QGraphicsItem.setGroup @releases_self

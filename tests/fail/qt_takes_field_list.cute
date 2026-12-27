@@ -1,0 +1,8 @@
+import Qt.Widgets
+
+class Sheet {
+    var row: [owned QStandardItem] = []
+    fn add(model: QStandardItemModel) {
+        model.appendRow(row) // error: `row` owns its objects and cannot be copied; move them with `takeAll()`
+    }
+}

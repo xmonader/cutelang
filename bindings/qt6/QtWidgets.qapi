@@ -7995,7 +7995,7 @@ extern object QTreeWidgetItem {
     @owned fn takeChild(index: Int32) -> QTreeWidgetItem?
     fn addChildren(@ref @transfer @releases children: [QTreeWidgetItem])
     fn insertChildren(index: Int32, @ref @transfer @releases children: [QTreeWidgetItem])
-    @releases fn takeChildren() -> [QTreeWidgetItem]
+    @releases @owned fn takeChildren() -> [QTreeWidgetItem]
     @const fn type() -> Int32
     fn sortChildren(column: Int32, order: Qt.SortOrder)
     @protected fn emitDataChanged()

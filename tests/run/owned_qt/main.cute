@@ -1,0 +1,51 @@
+// Qt calls that take objects over give them up from an owned list, and calls
+// that hand objects back return one.
+import Qt.Widgets
+
+fn texts(xs: [QStandardItem]) -> String { xs.map(|x| x.text()).join(" ") }
+
+fn rows() {
+    let model = QStandardItemModel()
+    var row: [owned QStandardItem] = [QStandardItem("a"), QStandardItem("b")]
+    model.appendRow(row.takeAll())
+    print("{row.size()} {model.rowCount()} {model.columnCount()}")
+    let back = model.takeRow(0)
+    print("{back.size()} {back[1].text()} {model.rowCount()}")
+
+    // A short row leaves an empty cell, which keeps its place in what comes back.
+    var short: [owned QStandardItem] = [QStandardItem("only")]
+    model.appendRow(short)
+    var taken = model.takeRow(0)
+    print("{taken.size()} {taken.value(0)?.text() ?? "-"} {taken.value(1) == null}")
+    for item in taken {
+        print("has {item.text()}")
+    }
+    model.appendColumn([QStandardItem("c"), QStandardItem("d")])
+    let column = model.takeColumn(0)
+    print("{column.size()} {model.columnCount()}")
+
+    // Items of a list can become rows of one item.
+    var more: [owned QStandardItem] = [QStandardItem("x"), QStandardItem("y")]
+    while !more.isEmpty() {
+        model.appendRow(more.takeFirst())
+    }
+    print("{model.rowCount()} {model.item(1)?.text() ?? "-"}")
+}
+
+fn children() {
+    let root = QTreeWidgetItem()
+    var kids: [owned QTreeWidgetItem] = [QTreeWidgetItem(), QTreeWidgetItem()]
+    kids[0].setText(0, "first")
+    kids[1].setText(0, "second")
+    root.addChildren(kids)
+    let back = root.takeChildren()
+    print("{back.size()} {back[0].text(0)} {back[1].text(0)} {root.childCount()}")
+    root.addChild(QTreeWidgetItem())
+    print("{root.childCount()} {root.takeChildren().size()} {root.childCount()}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    rows()
+    children()
+}

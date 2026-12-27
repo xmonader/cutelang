@@ -5654,7 +5654,10 @@ impl<'a> Lowerer<'a> {
         };
         let ret = map(&method.ret);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
-        if method.raw_lists && !method.ret.has_param() && !method.is_async {
+        // Objects that come with the list go into an owned one, which takes
+        // plain pointers.
+        let owned_objects = method.ret_ownership != Ownership::Borrowed && ret.clone().owned_result().owns_elements();
+        if method.raw_lists && !method.ret.has_param() && !method.is_async && !owned_objects {
             code = self.checked_from_qt(code, &ret);
         }
         if method.is_async {
@@ -5676,7 +5679,11 @@ impl<'a> Lowerer<'a> {
                 }
                 None => code,
             };
-            let ty = Ty::Owned(Box::new(ret));
+            let ty = ret.owned_result();
+            if let Some(object) = ty.owned_class().map(str::to_string) {
+                let class = self.use_type(&object);
+                return Val::new(format!("cute::own_all<{class}>({code})"), ty);
+            }
             let cpp = self.cpp(&ty);
             return Val::new(format!("{cpp}({code}{deferred})"), ty);
         }
@@ -5995,6 +6002,10 @@ impl<'a> Lowerer<'a> {
             if param.parent && val.ty.non_null().is_some() {
                 self.error("parent may be null, so ownership is unknown", arg.value.span);
                 failed = true;
+            }
+            let mut val = val;
+            if param.transfer && param.ty.object().is_none() {
+                val = self.hand_over_list(&arg.value, val, what);
             }
             if param.transfer {
                 self.check_still_owned(&arg.value, &val);

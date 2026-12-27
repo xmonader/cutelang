@@ -188,8 +188,10 @@ public:
     /// Every object gets another owner, such as a model that takes a list of
     /// items. The list keeps referring to them.
     QList<Checked<T>> release_all() {
-        for (Owned<T> &object : slots_) static_cast<void>(object.release());
-        return view_;
+        OwnedList gone;
+        gone.swap(*this);
+        for (Owned<T> &object : gone.slots_) static_cast<void>(object.release());
+        return gone.view_;
     }
 
 private:
