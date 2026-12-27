@@ -50,7 +50,7 @@ impl Lowerer<'_> {
     /// Records that the body being lowered does something with values of `ty`
     /// that not every type can do. `false` when no type argument could make it
     /// work.
-    pub(super) fn require(&mut self, kind: Kind, ty: &Ty, span: Span, what: &str, why: &str) -> bool {
+    pub fn require(&mut self, kind: Kind, ty: &Ty, span: Span, what: &str, why: &str) -> bool {
         if !ty.has_param() {
             return true;
         }
@@ -217,6 +217,16 @@ impl Lowerer<'_> {
         Some(known)
     }
 
+    fn probe_once(&mut self, expr: &Expr) -> Ty {
+        let at = (expr.span.file, expr.span.start, expr.span.end);
+        if let Some(ty) = self.probed.get(&at) {
+            return ty.clone();
+        }
+        let ty = self.probe(expr);
+        self.probed.insert(at, ty.clone());
+        ty
+    }
+
     /// Finds the type arguments from the arguments and, for what they leave
     /// open, from the type the result has to have.
     fn infer(
@@ -243,7 +253,7 @@ impl Lowerer<'_> {
             if !pattern.has_param() || matches!(arg.value.kind, ExprKind::Closure(..)) {
                 continue;
             }
-            let ty = match self.probe(&arg.value).widened() {
+            let ty = match self.probe_once(&arg.value).widened() {
                 // A type parameter borrows objects, it never owns them.
                 Ty::Owned(t) => *t,
                 t => t,

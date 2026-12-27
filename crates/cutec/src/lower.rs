@@ -264,6 +264,9 @@ pub struct Lowerer<'a> {
     pub instances: Vec<(String, Vec<Ty>, Span)>,
     /// What generic bodies do with their type parameters.
     pub needs: Vec<crate::generics::Need>,
+    /// The types of the arguments of generic calls, by where they are. Without
+    /// this, every level of nested calls lowers its arguments twice.
+    probed: HashMap<(usize, usize, usize), Ty>,
     /// The generic functions and members of generic classes that are used.
     pub uses: Vec<crate::generics::Use>,
     /// `cpp` spells containers with plain pointers.
@@ -436,6 +439,7 @@ impl<'a> Lowerer<'a> {
             instances: Vec::new(),
             needs: Vec::new(),
             uses: Vec::new(),
+            probed: HashMap::new(),
             raw_types: false,
             raw_handler: false,
             hold_index: false,
@@ -4658,7 +4662,10 @@ impl<'a> Lowerer<'a> {
             for a in args {
                 self.expr(&a.value, None);
             }
-            return self.fail(format!("`{name}` takes no type arguments"), at);
+            return self.fail(
+                format!("`{name}` takes no type arguments; put spaces around `<` to compare"),
+                at,
+            );
         }
         if self.is_local(name) {
             let Some(val) = self.lookup(name, at) else {

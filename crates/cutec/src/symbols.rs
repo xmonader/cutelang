@@ -1181,6 +1181,13 @@ impl Symbols {
                 def: p.name.span,
             });
         }
+        // C++ does not let a parameter shadow a template parameter.
+        for p in &f.params {
+            if out.iter().any(|g| g.name == p.name.text) {
+                let message = format!("`{}` is the name of a type parameter", p.name.text);
+                self.errors.push(Diagnostic::new(message, p.name.span));
+            }
+        }
         out
     }
 

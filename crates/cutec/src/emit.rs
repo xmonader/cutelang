@@ -444,6 +444,9 @@ fn render_file(
             "#if defined(CUTE_TEMPLATE_BODIES) && !defined(CUTE_GEN_{guard}_BODIES)"
         ));
         h.push(format!("#define CUTE_GEN_{guard}_BODIES"));
+        // Other files of the module instantiate these too.
+        let bodies = em.lw.headers.iter().filter(|h| !decl_headers.contains(*h));
+        h.extend(bodies.map(|p| format!("#include <{p}>")));
         h.extend(em.templates);
         h.push("#endif".into());
     }
@@ -1331,6 +1334,11 @@ impl<'a> Emitter<'a> {
             if bare && kind.is_none() {
                 watched.push(format!("cute::watched({})", self.lw.use_var(&p.name.text)));
                 continue;
+            }
+            if kind.is_none() && info.ty.has_param() {
+                let why = format!("keeps `{}` while it waits", p.name.text);
+                self.lw
+                    .require(Kind::Plain, &info.ty, p.name.span, "an `async fn`", &why);
             }
             match info.ty.object() {
                 _ if is_owned => {}
