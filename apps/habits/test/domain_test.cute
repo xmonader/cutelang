@@ -130,3 +130,18 @@ test "a name must have a visible character and at most 60" {
     assert nameProblem(longName(61)) == "the name is longer than 60 characters"
     assert nameProblem(longName(60)) == ""
 }
+
+test "the form numbers are the inverse of the choice" {
+    assert scheduleKind(Schedule.EveryDay) == 0
+    assert scheduleKind(Schedule.Weekdays(5)) == 1
+    assert scheduleKind(Schedule.TimesPerWeek(2)) == 2
+    assert scheduleValue(Schedule.Weekdays(5)) == 5
+    assert scheduleValue(Schedule.TimesPerWeek(2)) == 2
+    assert scheduleFromChoice(scheduleKind(Schedule.Weekdays(5)), scheduleValue(Schedule.Weekdays(5))) == Ok(Schedule.Weekdays(5))
+}
+
+test "the schedule line names the days in order" {
+    assert scheduleText(Schedule.Weekdays(1 + 4 + 16)) == "Mon, Wed, Fri"
+    assert scheduleText(Schedule.TimesPerWeek(1)) == "Once a week"
+    assert scheduleText(Schedule.EveryDay) == "Every day"
+}

@@ -247,3 +247,20 @@ fn scheduleText(s: Schedule) -> String {
         TimesPerWeek(times) => "{times} times a week"
     }
 }
+
+// The inverse of scheduleFromChoice: the numbers the form shows for a schedule.
+fn scheduleKind(s: Schedule) -> Int {
+    match s {
+        EveryDay => 0
+        Weekdays(_) => 1
+        TimesPerWeek(_) => 2
+    }
+}
+
+fn scheduleValue(s: Schedule) -> Int {
+    match s {
+        EveryDay => 0
+        Weekdays(mask) => mask
+        TimesPerWeek(times) => times
+    }
+}

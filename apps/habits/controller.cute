@@ -78,6 +78,8 @@ object HabitController: QAbstractListModel {
         names[Qt.UserRole + 6] = "archived".toUtf8()
         names[Qt.UserRole + 7] = "focusSessions".toUtf8()
         names[Qt.UserRole + 8] = "doneToday".toUtf8()
+        names[Qt.UserRole + 9] = "scheduleKind".toUtf8()
+        names[Qt.UserRole + 10] = "scheduleValue".toUtf8()
         names
     }
 
@@ -92,6 +94,8 @@ object HabitController: QAbstractListModel {
         if role == Qt.UserRole + 6 { return QVariant(h.archived) }
         if role == Qt.UserRole + 7 { return QVariant(h.focusSessions) }
         if role == Qt.UserRole + 8 { return QVariant(h.ticks.contains(isoKey(clock.today()))) }
+        if role == Qt.UserRole + 9 { return QVariant(scheduleKind(h.schedule)) }
+        if role == Qt.UserRole + 10 { return QVariant(scheduleValue(h.schedule)) }
         QVariant()
     }
 

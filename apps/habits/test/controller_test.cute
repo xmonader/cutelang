@@ -127,6 +127,19 @@ test "a past day can be ticked from the calendar, a later day cannot" {
     assert c.toggleDay(0, "2026-02-30") == "\"2026-02-30\" is not a date"
 }
 
+test "the list gives the schedule as the form takes it" {
+    let c = HabitController(MemoryStore(), ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.addHabit("Gym", "#3366cc", 1, 31)
+    c.addHabit("Run", "#3366cc", 2, 4)
+    assert c.data(c.index(0, 0), Qt.UserRole + 9).toInt() == 0
+    assert c.data(c.index(1, 0), Qt.UserRole + 9).toInt() == 1
+    assert c.data(c.index(1, 0), Qt.UserRole + 10).toInt() == 31
+    assert c.data(c.index(2, 0), Qt.UserRole + 9).toInt() == 2
+    assert c.data(c.index(2, 0), Qt.UserRole + 10).toInt() == 4
+    assert c.data(c.index(2, 0), Qt.UserRole + 3).toString() == "4 times a week"
+}
+
 test "the streak in the list follows the ticks" {
     let c = HabitController(MemoryStore(), ManualClock())
     c.addHabit("Read", "#3366cc", 0, 0)
