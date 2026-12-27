@@ -322,8 +322,25 @@ Known holes, where a deleted object can be used without a message:
   fields of the derived class, as `owned` fields of a base class do, so a
   `deinit` that reaches a derived field through a `weak` reference reads a
   destroyed one.
-- A borrowed element that a function passes to a Qt call which takes it over,
-  while the caller's list still owns it, is deleted twice.
+- An object that a Qt call was given to take over, and that Qt then refused
+  (an item that is already in a widget, `setItem` outside the table), has no
+  owner left and leaks. So does a widget added to a layout that no widget ever
+  gets, and an item that `removeItem` hands back after a helper had passed it
+  on.
+
+### Objects that a Qt call takes over
+
+A function can pass an object it only borrows to a parameter marked
+`@transfer`, while the caller still has the `owned` variable, field or list for
+it. The compiler wraps every such argument in `cute::taken<T>`, which records
+the address of the object with a running number (`cute::Takeovers`). A
+`cute::Owned` remembers the number it saw when it got its object, and one whose
+object was taken later deletes nothing. An `Owned` made afterwards, from what
+`takeItem` returns, owns the object again.
+
+The other choice was to make such a parameter `owned T`. That refuses ordinary
+programs: a helper that adds a borrowed item taken from another widget, and a
+caller that goes on using the variable it passed to the helper.
 
 ### Collections that own their objects
 

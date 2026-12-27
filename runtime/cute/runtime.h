@@ -140,6 +140,56 @@ template <class T> bool same(const T &a, const T &b) {
 /// `a == id(a)`: compares a value with itself without a compiler warning.
 template <class T> const T &id(const T &v) { return v; }
 
+// ----- which objects Qt took over -----
+
+/// The memory an object starts at, whichever of its bases `object` points to.
+template <class T> const void *whole(const T *object) {
+    if constexpr (std::is_polymorphic_v<T>) {
+        return dynamic_cast<const void *>(object);
+    } else {
+        return object;
+    }
+}
+
+/// The objects that a Qt call took over while somebody else may still hold the
+/// `Owned` for them. An owner that is older than the takeover deletes nothing.
+/// Never destroyed, as the registry.
+class Takeovers {
+public:
+    static Takeovers &instance() {
+        static Takeovers *const takeovers = new Takeovers;
+        return *takeovers;
+    }
+    std::uint64_t now() const { return count_; }
+    void add(const void *object) {
+        if (object == nullptr) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        taken_.insert(object, ++count_);
+    }
+    /// Whether `object` was taken over after `then`.
+    bool since(const void *object, std::uint64_t then) {
+        if (count_ == then) return false;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return taken_.value(object, 0) > then;
+    }
+
+private:
+    std::mutex mutex_;
+    QHash<const void *, std::uint64_t> taken_;
+    std::atomic<std::uint64_t> count_{0};
+};
+
+/// For an argument that a Qt call takes over. The call looks the same whether
+/// the object is borrowed here or has no owner at all.
+template <class T> T *taken(std::type_identity_t<T> *object) {
+    if (object != nullptr) Takeovers::instance().add(whole(object));
+    return object;
+}
+template <class T, class U> QList<U> taken(const QList<U> &objects) {
+    for (const U &object : objects) taken<T>(static_cast<T *>(object));
+    return objects;
+}
+
 // ----- which objects are still there -----
 
 /// Liveness of one object that is not a QObject.
@@ -526,6 +576,10 @@ public:
     Owned(std::nullptr_t) {}
     explicit Owned(T *object, bool delete_later = false) : object_(object), whole_(object), later_(delete_later) {
         owns_ = object != nullptr;
+        if (owns_) {
+            key_ = whole(object);
+            born_ = Takeovers::instance().now();
+        }
         if constexpr (std::is_base_of_v<QObject, T>) {
             watch_ = Watch(object);
         } else if (owns_) {
@@ -555,12 +609,12 @@ public:
         requires std::is_convertible_v<U *, T *>
     Owned(Owned<U> &&other)
         : object_(other.get()), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_) {
+          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_) {
         other.object_ = nullptr;
     }
     Owned(Owned &&other) noexcept
         : object_(other.object_), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_) {
+          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_) {
         other.object_ = nullptr;
     }
     Owned &operator=(Owned &&other) noexcept {
@@ -570,6 +624,8 @@ public:
             whole_ = other.whole_;
             drop_ = other.drop_;
             watch_ = other.watch_;
+            key_ = other.key_;
+            born_ = other.born_;
             owns_ = std::exchange(other.owns_, false);
             later_ = other.later_;
         }
@@ -578,7 +634,11 @@ public:
     Owned(const Owned &) = delete;
     Owned &operator=(const Owned &) = delete;
     ~Owned() {
-        if (std::exchange(owns_, false) && get() != nullptr) drop_(whole_, later_);
+        // A takeover comes first: an object that Qt has since deleted may not
+        // be looked at, and `get` does not notice that for every one.
+        if (std::exchange(owns_, false) && !Takeovers::instance().since(key_, born_) && get() != nullptr) {
+            drop_(whole_, later_);
+        }
     }
 
     T *get() const { return watch_.gone() ? nullptr : object_; }
@@ -609,6 +669,10 @@ private:
     void *whole_ = nullptr;
     void (*drop_)(void *, bool) = nullptr;
     Watch watch_;
+    /// Where the object starts, and how many takeovers there were before this
+    /// owner had it.
+    const void *key_ = nullptr;
+    std::uint64_t born_ = 0;
     bool owns_ = false;
     bool later_ = false;
 };

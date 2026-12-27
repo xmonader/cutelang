@@ -6196,6 +6196,22 @@ impl<'a> Lowerer<'a> {
         (!self.sym.is_qobject(class)).then(|| class.to_string())
     }
 
+    /// Records that a Qt call takes over the object or objects in `code`. An
+    /// owner that is passed as it is releases; only a list can still hold some.
+    fn take_over(&mut self, code: &mut String, ty: &Ty, borrowed: bool) {
+        let (ty, list) = match ty.non_null().as_ref().unwrap_or(ty) {
+            Ty::List(element) => ((**element).clone(), true),
+            t => (t.clone(), false),
+        };
+        let Some(class) = ty.non_null().as_ref().unwrap_or(&ty).object().map(str::to_string) else {
+            return;
+        };
+        if borrowed || list {
+            let class = self.use_type(&class);
+            *code = format!("cute::taken<{class}>({code})");
+        }
+    }
+
     /// Records that the item or items in `code` leave their owner.
     fn release(&mut self, code: &mut String, ty: &Ty) {
         if let Some(class) = self.item_class(ty) {
@@ -6525,6 +6541,7 @@ impl<'a> Lowerer<'a> {
                     self.kept_by_receiver(name, receiver.depth());
                 }
             }
+            let borrowed = !matches!(val.ty, Ty::Owned(_));
             let val = if param.transfer && matches!(val.ty, Ty::Owned(_)) {
                 let ty = match &val.ty {
                     Ty::Owned(t) => (**t).clone(),
@@ -6539,6 +6556,12 @@ impl<'a> Lowerer<'a> {
             } else {
                 self.coerce(val, &param.ty, arg.value.span)
             };
+            let mut val = val;
+            // What is borrowed here may have an owner elsewhere, which has to
+            // learn that Qt deletes the object from now on.
+            if is_extern && param.transfer && !matches!(arg.value.kind, ExprKind::Null) && val.ty != Ty::Error {
+                self.take_over(&mut val.code, &param.ty, borrowed);
+            }
             failed |= val.ty == Ty::Error;
             out[*slot] = Some(val);
         }

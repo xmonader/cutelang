@@ -169,6 +169,11 @@ w.clear()
 print("{first == null}")     // true
 ```
 
+A function may pass an object that it only borrows to a Qt call that takes it
+over, such as `model.appendRow(item)` with `item: QStandardItem` as a
+parameter. Whoever held the object as `owned`, in a variable, a field or a
+list, then deletes nothing: Qt does.
+
 ## Declarations
 
 ```
