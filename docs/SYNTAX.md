@@ -46,6 +46,8 @@ modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
 | `Set<T>` | `QSet<T>` |
 | `T?` | `std::optional<T>` for values, nullable pointer for objects |
 | `Result<T, E>` | `cute::Result<T, E>` |
+| `fn(A, B) -> R`, `async fn(A) -> R`, `(fn())?` | `cute::Fn<R(A, B)>`, see Function values |
+| `weak C?` of a class | `std::weak_ptr<C>`, read as `C?` |
 | `owned T`, `child T`, `weak T?`, `T` | see ownership in `DESIGN.md` |
 
 `Int` is 64-bit because Qt 6 container sizes are `qsizetype`. Qt APIs taking
@@ -70,8 +72,8 @@ elements and map keys and values follow the same rules. `first()`, `last()`
 and `takeFirst()` give null for a deleted element. `size`, `contains`,
 `indexOf`, `==` and the removing methods never stop, and `removeAll(null)`
 drops the deleted elements of a weak list. A list that borrows objects cannot
-be a field; one of `weak T?` can. A list cannot own objects or hold closures:
-give the objects a parent.
+be a field; one of `weak T?` can. A list cannot own objects: give them a
+parent. A list can hold function values, not local closures.
 
 ## Declarations
 
@@ -250,7 +252,7 @@ methods can still hand it to QML.
 - Optional access: `a?.b`, `a ?? b`, force unwrap `a!` (aborts with a message
   when null).
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`.
-- Closures: `|a, b| expr` or `|a| { stmts }`.
+- Closures: `|a, b| expr` or `|a| { stmts }`. See Function values.
 - `super.method(args)` in an override calls the base class.
 - `Int` arithmetic wraps around on overflow.
 - `a!.b = v` and `m[k]!.b = v` change the value in place.
@@ -262,6 +264,90 @@ methods can still hand it to QML.
 - Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.`),
   unary (`-` `!`), `* / %`, `+ -`, `..` `..=`, `< <= > >=`, `== !=`, `&&`,
   `||`, `??`, `|` (flags), assignment.
+
+## Function values
+
+```
+fn(Int, String) -> Bool        // two parameters, Bool result
+fn()                           // no parameters, no result
+fn(Int) -> Int?                // the result is nullable
+(fn(Int) -> Int)?              // the function value is nullable
+async fn(String) -> Int        // calling it gives something to `await`
+fn() -> owned QWidget          // a factory
+[fn(Int) -> Int]               // list
+[String: fn()]                 // map
+```
+
+`->` groups to the right. The parameters of a function type have no names,
+defaults or attributes, and cannot be `owned`.
+
+A closure is local or stored, and the place it goes to decides which.
+
+```
+let add = |x: Int| x + total          // local: no type is written
+let keep: fn(Int) -> Int = |x| x + k  // stored: the type is written
+```
+
+A local closure refers to the variables around it, and may change a `var`. It
+cannot be kept. A closure given to a parameter of function type is local too,
+unless the parameter is `@stored`:
+
+```
+fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }   // only calls `f`
+fn setClick(@stored f: fn()) { onClick = f }             // keeps `f`
+```
+
+A parameter without `@stored` can be called, or passed to another such
+parameter. Every function parameter of an `async fn` must be `@stored`, because
+the function may run after its caller has moved on.
+
+A stored closure is one that goes into a variable or field with a function
+type, a list, map or struct, a `return`, or a `@stored` parameter. It holds its
+own copy of what it uses, taken when it is made:
+
+| It uses | It holds | When the object is gone at a call |
+|---------|----------|-----------------------------------|
+| a number, `String`, struct, enum, list, map, set | a copy; a later change of the original is not seen | |
+| a `var` local | error: copy it into a `let` first | |
+| an instance of a `class` | the instance, which it keeps alive | |
+| a `weak C?` of a class | a weak reference | reads as null |
+| `self` of an `object` | a checked reference | stops with a message |
+| `self` of a `class` | a weak reference | stops with a message |
+| `self` of a `struct` | error: copy what is needed into a `let` | |
+| a borrowed or `owned` object | a checked reference; ownership stays where it was | stops with a message |
+| a nullable or `weak` object | a weak reference | reads as null |
+| an object of a type that Qt creates itself and that is not a QObject, such as `QListWidgetItem` | error | |
+| a function value | a copy | by its own rules |
+| a local closure | error | |
+
+A stored closure never owns an object, and never keeps `self` alive. To keep a
+class instance alive on purpose, name it first: `let me = self`, then use `me`.
+`self` of a class cannot be used in `init`, `deinit` or a field default.
+
+`let w: weak C? = x` makes a weak reference to an instance of a class. It works
+for locals, parameters and fields, not inside lists or other containers. A
+stored closure that keeps `x` and is then put into a field of `x`, or given to a
+`@stored` parameter of a method of `x`, would keep it alive forever, which is an
+error. Longer cycles (A holds a closure over B, and B one over A, or one made
+through `let me = self`) are not detected and leak.
+
+A closure takes the types of its parameters, its result, and whether it is
+`async` from the expected type. `return` returns from the closure. `?` works
+when the result is a `Result`, `await` when the type is `async fn`. `assert`
+cannot be in a stored closure.
+
+The name of a function or method is a value where a function type is expected,
+and after `let f = name` when there is one version of it: `square`,
+`repo.save`, `self.refresh`. `repo.save` holds `repo` as `|x| repo.save(x)`
+would. Default arguments are not part of the value. For an overloaded Qt method
+the expected type picks the version. A `test fn` cannot be used as a value.
+
+A value in a field, list or map is called like a function: `self.onPick(3)`,
+`onPick(3)`, `ops["sq"]!(7)`. `x.name(...)` looks for a method first. A
+nullable one needs `if let f = onPick { f(3) }` or `!`. A callback may clear or
+replace the field that holds it while it runs. Function values cannot be
+compared, hashed, or used as set elements or map keys. A `prop` or a signal
+cannot carry one, and QML cannot use one.
 
 ## Connections
 
@@ -280,6 +366,10 @@ methods can still hand it to QML.
   do. Otherwise write its body in the handler or use a function.
 - `obj.sig.connect(closure)` returns a `Connection`; `link.disconnect()` ends
   it and returns whether it was still connected.
+- `connect` also takes a function value or the name of a function. It may take
+  fewer parameters than the signal sends. It cannot be `async`. What it
+  captured was fixed when it was made and is checked at each call. The context
+  is `self` in a method of an object and the sender elsewhere.
 
 ## Trees
 
@@ -451,6 +541,7 @@ Test files can use these without an import. The widget functions need
 `@parent` (constructor parameter that sets the Qt parent), `@transfer`
 (parameter takes ownership), `@owned` (return value is owned by the caller),
 `@owned(deleteLater)` (owned, deleted with `deleteLater()`), `@tree_child`,
+`@stored` (a parameter of function type that may be kept),
 `@cpp(header: "...", name: "...")`, `@qml`, `@invokable`. The attributes that
 occur only in generated bindings are described in `crates/cute-bindgen`. One of
 them is `@static`, which marks a static function of Qt, called as
