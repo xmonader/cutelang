@@ -53,6 +53,25 @@ assert the value fits. Unscoped Qt enums (`Qt.DisplayRole`) compare and match
 against `Int`. `+ - * / %` between a Qt enum and an integer give an `Int`, so
 model roles can be written `Qt.UserRole + 1`.
 
+### Objects in containers
+
+A list, set, map or generic class of objects is checked at run time.
+
+```
+var items: [Item] = [a, b]       // reading a deleted element stops the program
+var seen: [weak Item?] = [a]     // a deleted element reads null, keeps its place
+let here: [Item] = seen.live()   // the objects that are still there
+```
+
+`for x in items` stops at a deleted element, also when the body does not use
+`x`. `[T?]` behaves like `[weak T?]`, and the two convert into each other. Set
+elements and map keys and values follow the same rules. `first()`, `last()`
+and `takeFirst()` give null for a deleted element. `size`, `contains`,
+`indexOf`, `==` and the removing methods never stop, and `removeAll(null)`
+drops the deleted elements of a weak list. A list that borrows objects cannot
+be a field; one of `weak T?` can. A list cannot own objects or hold closures:
+give the objects a parent.
+
 ## Declarations
 
 ```
@@ -261,6 +280,7 @@ occur only in generated bindings are described in `crates/cute-bindgen`.
 
 `print(String)` writes a line to stdout. `abs`, `min`, `max`. On `[T]` and ranges:
 `map`, `filter`, `sorted`, `contains`, and every `QList` method. `[String]`
-also has every `QStringList` method (`join`). `sleep(ms)` inside `async fn`.
+also has every `QStringList` method (`join`). A list of `T?` or `weak T?` of
+objects also has `live()`, which gives a `[T]`. `sleep(ms)` inside `async fn`.
 An empty set is written `[]` where a `Set<T>` is expected. The methods of the
 built-in types are declared in `bindings/qt6/Cute.qapi`.
