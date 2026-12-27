@@ -1164,6 +1164,8 @@ impl<'a> Emitter<'a> {
 
     fn signature(&mut self, info: &Method) -> Signature {
         let ret = self.method_return(info, &info.ret);
+        // Also for a requirement of an interface, which has no body to say so.
+        self.lw.uses_async |= info.is_async;
         Signature {
             ret: if info.is_async {
                 format!("QCoro::Task<{ret}>")
