@@ -1,0 +1,19 @@
+// One test passes and one fails; `setup` and `cleanup` run around both.
+
+setup {
+    print("setup")
+}
+
+cleanup {
+    print("cleanup")
+}
+
+test "adds prices" {
+    let items = [Item(name: "nail", price: 2), Item(name: "saw", price: 30)]
+    assert total(items) == 32
+}
+
+test "joins names" {
+    let names = ["nail", "saw"]
+    assert names == ["nail", "hammer"], "second element"
+}

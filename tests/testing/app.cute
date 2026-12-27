@@ -1,0 +1,18 @@
+// The application under test. Its `main` must not run in a test executable.
+
+struct Item {
+    name: String
+    price: Int
+}
+
+fn total(items: [Item]) -> Int {
+    var sum = 0
+    for item in items {
+        sum += item.price
+    }
+    sum
+}
+
+fn main() {
+    print("the main of the app ran")
+}

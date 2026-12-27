@@ -1,0 +1,14 @@
+// A failing `setup` skips the test; `cleanup` runs all the same.
+
+setup {
+    print("setup")
+    assert 1 + 1 == 3, "no database"
+}
+
+cleanup {
+    print("cleanup")
+}
+
+test "needs the database" {
+    print("THE BODY RAN")
+}

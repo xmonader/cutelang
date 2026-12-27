@@ -1,0 +1,24 @@
+shop.basics_test.adds_prices Passed
+shop.basics_test.joins_names ***Failed
+setup
+FAIL!  : CuteTests::joins_names() assert names == ["nail", "hammer"]: second element
+   left:  ["nail", "saw"]
+   right: ["nail", "hammer"]
+   Loc: [basics_test.cute(18)]
+cleanup
+
+shop.setup_test.needs_the_database ***Failed
+setup
+FAIL!  : CuteTests::needs_the_database() assert 1 + 1 == 3: no database
+   left:  2
+   right: 3
+   Loc: [setup_test.cute(5)]
+cleanup
+
+
+33% tests passed, 2 tests failed out of 3
+
+
+The following tests FAILED:
+  - shop.basics_test.joins_names (Failed)
+  - shop.setup_test.needs_the_database (Failed)
