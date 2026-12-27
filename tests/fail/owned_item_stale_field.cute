@@ -1,0 +1,9 @@
+import Qt.Widgets
+class Hub {
+    var items: [owned QLayoutItem] = []
+    fn drop() {
+        let item = items[0]
+        items.clear()
+        print(item.isEmpty()) // error: `item` refers to an element of `items`, which `clear` may have removed
+    }
+}

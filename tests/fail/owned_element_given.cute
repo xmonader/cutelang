@@ -1,0 +1,11 @@
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+}
+
+import Qt.Widgets
+fn main() {
+    let widget = QListWidget()
+    var items: [owned QListWidgetItem] = [QListWidgetItem("a")]
+    widget.addItem(items[0]) // error: `items` still owns this element; use `items.takeAt(..)` to give it away
+}

@@ -7,6 +7,7 @@
 //! apply; the calls that change it are checked here.
 
 use super::*;
+use crate::borrow::Owner;
 
 /// A literal of new objects whose type nobody wrote.
 pub(super) const UNTYPED_LIST: &str =
@@ -483,6 +484,46 @@ impl Lowerer<'_> {
         let ty = self.probe(from);
         let text = expr_text(from).trim_start_matches("self.").to_string();
         ty.owns_elements().then_some((text, matches!(ty, Ty::Map(..))))
+    }
+
+    /// Reports an element of an owned list that is passed to something that
+    /// takes it over. A QObject gets a parent, which the list respects; any
+    /// other object would be deleted twice.
+    pub(super) fn check_still_owned(&mut self, e: &Expr, val: &Val) {
+        let Some(class) = val
+            .ty
+            .non_null()
+            .as_ref()
+            .unwrap_or(&val.ty)
+            .object()
+            .map(str::to_string)
+        else {
+            return;
+        };
+        if matches!(val.ty, Ty::Owned(_)) || self.sym.is_qobject(&class) {
+            return;
+        }
+        let owns = |owner: &Owner| match owner.code.strip_prefix("field:") {
+            Some(name) => self
+                .sym
+                .types
+                .values()
+                .any(|t| t.fields.iter().any(|f| f.name == name && f.ty.owns_elements())),
+            None => self
+                .scopes
+                .iter()
+                .flat_map(|s| &s.vars)
+                .any(|v| v.cname == owner.code && v.ty.owns_elements()),
+        };
+        let lender = val.borrow.owners.iter().find(|o| owns(o)).map(|o| {
+            let name = o.text.trim_matches('`');
+            name.to_string()
+        });
+        let from = self.element_of(e).map(|(from, _)| from).or(lender);
+        if let Some(from) = from {
+            let message = format!("`{from}` still owns this element; use `{from}.takeAt(..)` to give it away");
+            self.error(message, e.span);
+        }
     }
 
     /// `xs.append(n)` with an `owned` local: the list owns the object from here

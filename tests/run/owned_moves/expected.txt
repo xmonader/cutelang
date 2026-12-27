@@ -1,0 +1,66 @@
+x z | y
+free x
+w z
+visit w
+free z
+free w
+0 1
+free y
+-- order
+2 3 4 1
+3 2 4 1
+3 replaced: 5 2 4 1
+free 4
+true 5 2 1
+5 1 left 2
+free 1
+free 5
+0 1
+2 6 7
+free 7
+free 6
+free 2
+free 3
+-- empty
+true true true true
+-- borrowed
+kept now in b
+free kept
+-- deleted elsewhere
+free q
+still p
+still r
+3 true
+free r
+free p
+-- parented
+the list is gone, 1 child left
+free adopted
+-- reentrant
+a goes while the list has 2
+c goes while the list has 0
+b goes while the list has 0
+after clear-in-deinit: 
+d goes while the list has 2
+after add-in-deinit: f e born
+born goes while the list has 3
+after take-in-deinit: f e g
+g goes while the list has 0
+took -
+e goes while the list has 0
+f goes while the list has 0
+i goes while the list has 0
+h goes while the list has 1
+born goes while the list has 0
+after clear: 
+-- owner dies
+k goes while the list has 0
+j goes while the list has 0
+born goes while the list has 0
+table gone
+-- leaves
+self goes while the list has 1
+after dismiss: later
+after later: 
+later goes while the list has 0
+loop done

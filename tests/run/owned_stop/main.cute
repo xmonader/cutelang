@@ -1,0 +1,17 @@
+// A reference to an element stops the program once the list has deleted it.
+import Qt.Widgets
+
+class Shelf {
+    var items: [owned QListWidgetItem] = []
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let shelf = Shelf()
+    shelf.items.append(QListWidgetItem("book"))
+    let book = shelf.items[0]
+    print(book.text())
+    shelf.items.removeAt(0)
+    print(book.text())
+    print("not reached")
+}

@@ -5993,6 +5993,9 @@ impl<'a> Lowerer<'a> {
                 self.error("parent may be null, so ownership is unknown", arg.value.span);
                 failed = true;
             }
+            if param.transfer {
+                self.check_still_owned(&arg.value, &val);
+            }
             let gives_away = param.ty.is_unique() || param.transfer && matches!(val.ty, Ty::Owned(_));
             if self.sym.owns(&val.ty) {
                 anchors.add(&self.anchor(&arg.value));
