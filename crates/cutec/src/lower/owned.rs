@@ -100,6 +100,22 @@ impl<'e> Call<'e> {
 }
 
 impl Lowerer<'_> {
+    /// `return` from a method whose caller takes the objects: the list gives
+    /// them up, to QML or to the Cute caller's new list.
+    pub(super) fn release_list(&mut self, code: &str, ty: &Ty) {
+        let cpp = self.cpp(ty);
+        let mut out = format!("{cpp}({code}).release_all()");
+        if self.ctx.raw_ret {
+            let view = ty.view_of_owned().unwrap_or(Ty::Error);
+            out = self.plain_for_qt(out, &view);
+        }
+        if self.ctx.gives_ret {
+            self.uses_qml_runtime = true;
+            out = format!("cute::give_all({out})");
+        }
+        self.emit(format!("return {out};"));
+    }
+
     /// Reads an owned list or map as the borrowed `[T]` or `[K: T]` that `to`
     /// says, which does not live longer than the owner.
     pub(super) fn borrowed_view(&mut self, val: Val, to: &Ty) -> Val {

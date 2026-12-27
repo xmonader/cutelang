@@ -290,6 +290,35 @@ template <class T> bool from_variant(const QVariant &given, QHash<QString, T> &o
 }
 
 
+/// `keep`, `give` and the null test for a list and a map of objects.
+template <class T> QList<T *> keep_all(QList<T *> objects) {
+    for (T *object : std::as_const(objects)) keep(object);
+    return objects;
+}
+template <class K, class T> QHash<K, T *> keep_all(QHash<K, T *> objects) {
+    for (T *object : std::as_const(objects)) keep(object);
+    return objects;
+}
+template <class T> QList<T *> give_all(QList<T *> objects) {
+    for (T *object : std::as_const(objects)) give(object);
+    return objects;
+}
+template <class T> QList<T *> reclaim_all(QList<T *> objects) {
+    for (T *object : std::as_const(objects)) reclaim(object);
+    return objects;
+}
+template <class T> QList<Checked<T>> reclaim_all(QList<Checked<T>> objects) {
+    for (const Checked<T> &object : std::as_const(objects)) reclaim(static_cast<T *>(object));
+    return objects;
+}
+template <class T> bool has_null(const QList<T *> &objects) { return objects.contains(nullptr); }
+template <class K, class T> bool has_null(const QHash<K, T *> &objects) {
+    for (const T *object : objects) {
+        if (object == nullptr) return true;
+    }
+    return false;
+}
+
 /// A value that QML writes to a property. False, with a warning, when it does
 /// not fit.
 template <class T> bool from_qml(const QVariant &value, T &out, const char *what) {

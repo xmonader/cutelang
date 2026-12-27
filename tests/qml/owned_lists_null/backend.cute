@@ -1,0 +1,15 @@
+// QML may put null into a list, which `[Row]` cannot hold.
+import Qt.Qml
+
+@qml
+object Row: QObject {
+    prop name: String = "row"
+}
+
+@qml
+object Backend: QObject {
+    var items: [owned Row] = [Row()]
+
+    @invokable fn rows() -> [Row] { items }
+    @invokable fn show(rows: [Row]) { print(rows.map(|r| r.name).join(" ")) }
+}

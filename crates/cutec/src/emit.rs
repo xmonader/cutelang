@@ -546,6 +546,22 @@ fn braces(line: &str) -> (usize, usize, usize) {
     (opens, closes, leading)
 }
 
+/// The names behind the `std::move(..)` of converted arguments.
+fn args_of(args: &[String]) -> Vec<String> {
+    let name = |a: &String| {
+        a.strip_prefix("std::move(")
+            .and_then(|a| a.strip_suffix(')'))
+            .unwrap_or(a)
+            .to_string()
+    };
+    args.iter().map(name).collect()
+}
+
+/// `[T]` and `[String: T]` of objects that cannot be null.
+fn lists_objects(ty: &Ty) -> bool {
+    matches!(ty, Ty::List(t) | Ty::Map(_, t) if matches!(**t, Ty::Object(_)))
+}
+
 /// The member names of the lists and maps that own objects.
 fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
     fields
@@ -1041,7 +1057,9 @@ impl<'a> Emitter<'a> {
         self.lw.uses_qml_runtime = true;
         // What QML passes holds plain pointers.
         let cpp = self.lw.cpp_raw(ty);
-        let nulls = qml::has_nullable_objects(ty);
+        // A null in a list of objects is let through, for `null_checks` to
+        // report like any other null object.
+        let nulls = qml::has_nullable_objects(ty) || lists_objects(ty);
         vec![
             format!("{cpp} cute_in_{name}{{}};"),
             format!("if (!cute::from_variant({name}, cute_in_{name}, {nulls})) {{"),
@@ -1181,14 +1199,15 @@ impl<'a> Emitter<'a> {
         }
         let releases = info.ret_ownership != Ownership::Borrowed;
         let body_ret = if releases {
-            Ty::Owned(Box::new(ret.clone()))
+            ret.clone().owned_result()
         } else {
             ret.clone()
         };
         self.lw.ctx.releases_ret = releases;
         let qml = self.sym.uses_qml && self.sym.qml_callable(&t.name.text, &m.name.text);
         self.lw.ctx.gives_ret = releases && qml;
-        self.lw.ctx.keeps_ret = !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_));
+        self.lw.ctx.keeps_ret =
+            !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_) | Ty::List(_) | Ty::Map(..));
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.raw_ret = info.raw_lists && !info.is_async;
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
@@ -1283,13 +1302,17 @@ impl<'a> Emitter<'a> {
         params
             .iter()
             .zip(cpp)
-            .filter(|(p, _)| matches!(p.ty, Ty::Object(_)))
-            .map(|(p, name)| {
+            .filter_map(|(p, name)| {
+                let null = match &p.ty {
+                    Ty::Object(_) => format!("{name} == nullptr"),
+                    ty if lists_objects(ty) => format!("cute::has_null({name})"),
+                    _ => return None,
+                };
                 let message = format!(
                     "{}.{}: parameter `{}` cannot be null, but the call passed null ({at})",
                     t.name.text, member.text, p.name
                 );
-                format!("if ({name} == nullptr) cute::fail({});", c_string(&message))
+                Some(format!("if ({null}) cute::fail({});", c_string(&message)))
             })
             .collect()
     }
@@ -1981,6 +2004,8 @@ impl<'a> Emitter<'a> {
                     views.push(name);
                 }
             }
+            // A converted list is in its `cute_in_` variable by now.
+            let null_checks = self.null_checks(t, &member, &s.params, &args_of(&args));
             body.extend(null_checks);
             body.push(format!("Q_EMIT {sig}({});", args.join(", ")));
             connections.push(format!(

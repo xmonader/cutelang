@@ -1498,7 +1498,7 @@ impl Symbols {
                 };
                 let for_qml = self.uses_qml && t.kind == TypeKind::Object && !m.is_async;
                 let overrides_qt = || self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a));
-                if matches!(m.ret, Ty::Owned(_)) && (for_qml || overrides_qt()) {
+                if m.ret.is_owner() && (for_qml || overrides_qt()) {
                     found.push((name.clone(), m.name.clone()));
                 }
             }
@@ -1509,8 +1509,12 @@ impl Symbols {
             };
             for m in own {
                 let mut adapted = (**m).clone();
-                if let Ty::Owned(inner) = &adapted.ret {
-                    adapted.ret = (**inner).clone();
+                let plain = match &adapted.ret {
+                    Ty::Owned(inner) => Some((**inner).clone()),
+                    t => t.view_of_owned(),
+                };
+                if let Some(plain) = plain {
+                    adapted.ret = plain;
                     adapted.ret_ownership = Ownership::Owned;
                 }
                 *m = Rc::new(adapted);

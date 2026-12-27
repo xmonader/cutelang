@@ -2186,8 +2186,13 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 let mut val = self.coerce(val, &ty, e.span);
-                if self.ctx.raw_ret && !self.ctx.in_closure {
+                // An owned list is turned into plain pointers as it is released.
+                if self.ctx.raw_ret && !self.ctx.in_closure && !ty.owns_elements() {
                     val.code = self.plain_for_qt(val.code, &ty);
+                }
+                if self.ctx.releases_ret && !self.ctx.in_closure && ty.owns_elements() {
+                    self.release_list(&val.code, &ty);
+                    return true;
                 }
                 if self.ctx.releases_ret && !self.ctx.in_closure {
                     let cpp = self.cpp(&ty);
@@ -2203,6 +2208,11 @@ impl<'a> Lowerer<'a> {
                     return true;
                 }
                 if self.ctx.keeps_ret && !self.ctx.in_closure {
+                    if matches!(&ty, Ty::List(t) | Ty::Map(_, t) if t.object().is_some()) {
+                        self.uses_qml_runtime = true;
+                        self.emit(format!("return cute::keep_all({});", val.code));
+                        return true;
+                    }
                     if let Some(object) = ty.object().map(str::to_string) {
                         self.uses_qml_runtime = true;
                         let class = self.use_type(&object);
@@ -5671,7 +5681,7 @@ impl<'a> Lowerer<'a> {
             };
             // It may have belonged to QML; from here on C++ owns it.
             let qobject = ret.object().filter(|o| self.sym.uses_qml && self.sym.is_qobject(o));
-            let code = match qobject.map(str::to_string) {
+            let mut code = match qobject.map(str::to_string) {
                 Some(object) => {
                     self.uses_qml_runtime = true;
                     let class = self.use_type(&object);
@@ -5682,6 +5692,10 @@ impl<'a> Lowerer<'a> {
             let ty = ret.owned_result();
             if let Some(object) = ty.owned_class().map(str::to_string) {
                 let class = self.use_type(&object);
+                if self.sym.uses_qml && self.sym.is_qobject(&object) {
+                    self.uses_qml_runtime = true;
+                    code = format!("cute::reclaim_all({code})");
+                }
                 return Val::new(format!("cute::own_all<{class}>({code})"), ty);
             }
             let cpp = self.cpp(&ty);

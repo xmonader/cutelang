@@ -223,9 +223,9 @@ template <class T, class... A> OwnedList<T> owned_list(A &&...objects) {
 }
 /// What Qt returned with its objects, which are the caller's. A null entry, an
 /// empty cell of a model, keeps its place and reads as a deleted object.
-template <class T> OwnedList<T> own_all(const QList<T *> &objects) {
+template <class T, class L> OwnedList<T> own_all(const L &objects) {
     OwnedList<T> out;
-    for (T *object : objects) out.append(Owned<T>(object));
+    for (const auto &object : objects) out.append(Owned<T>(static_cast<T *>(object)));
     return out;
 }
 /// `map` with a closure that returns new objects.
