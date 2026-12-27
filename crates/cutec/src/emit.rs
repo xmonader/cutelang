@@ -616,6 +616,13 @@ impl<'a> Emitter<'a> {
             let cases: Vec<String> = info.cases.iter().map(|c| cpp_name(&c.name)).collect();
             self.decls
                 .push(format!("enum class {name} {{ {} }};", cases.join(", ")));
+            if self.sym.uses_qml {
+                // How many cases there are, to check the numbers QML passes.
+                self.decls.push(format!(
+                    "constexpr int cute_cases({name}) {{ return {}; }}",
+                    cases.len()
+                ));
+            }
             self.decls.push(String::new());
             return;
         }
@@ -692,7 +699,7 @@ impl<'a> Emitter<'a> {
         let head = if self.qml.structs.contains(&t.name.text) {
             let public = info.fields.iter().filter(|f| !f.is_private);
             let public: Vec<(String, Ty)> = public.map(|f| (f.getter.clone(), f.ty.clone())).collect();
-            self.gadget(&public, &mut methods)
+            self.gadget(&t.name.text, &public, &mut methods)
         } else {
             Vec::new()
         };
@@ -702,19 +709,31 @@ impl<'a> Emitter<'a> {
 
     /// What makes the fields of a struct readable from QML: the lines for the
     /// start of the struct, and accessors added to `methods`.
-    fn gadget(&mut self, fields: &[(String, Ty)], methods: &mut Vec<String>) -> Vec<String> {
+    fn gadget(&mut self, name: &str, fields: &[(String, Ty)], methods: &mut Vec<String>) -> Vec<String> {
         let mut head = vec!["Q_GADGET".to_string()];
         for (field, ty) in fields {
             let accessor = format!("cute_qml_{field}");
-            let (qt, body) = match (ty, qml::view(ty)) {
+            let mut write = String::new();
+            let (qt, body) = match (ty, qml::stored_view(ty)) {
                 (Ty::Weak(n), _) => (format!("{}*", self.lw.use_type(n)), format!("{field}.data()")),
-                (_, Some(view)) => (view_type(view).to_string(), self.qml_value(field)),
+                (_, Some(view)) => {
+                    // Nullable values and maps stay read-only in a struct.
+                    if qml::view(ty).is_none() {
+                        let cpp = self.lw.cpp(ty);
+                        let what = c_string(&format!("{name}.{field}"));
+                        methods.push(format!(
+                            "void cute_qml_set_{field}(const QVariant &value) {{ {cpp} out{{}}; if (cute::from_qml(value, out, {what})) {field} = std::move(out); }}"
+                        ));
+                        write = format!(" WRITE cute_qml_set_{field}");
+                    }
+                    (view_type(view).to_string(), self.qml_value(field))
+                }
                 _ => {
                     head.push(format!("Q_PROPERTY({} {field} MEMBER {field})", self.lw.cpp(ty)));
                     continue;
                 }
             };
-            head.push(format!("Q_PROPERTY({qt} {field} READ {accessor})"));
+            head.push(format!("Q_PROPERTY({qt} {field} READ {accessor}{write})"));
             methods.push(format!("{qt} {accessor}() const {{ return {body}; }}"));
         }
         // `Q_GADGET` leaves the struct private.
@@ -1494,7 +1513,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             let setter = p.setter.clone().unwrap_or_default();
-            let (ty, read, write) = match qml::view(&p.ty).filter(|_| in_qml) {
+            let (ty, read, write) = match qml::stored_view(&p.ty).filter(|_| in_qml) {
                 Some(view) => (
                     view_type(view).to_string(),
                     format!("cute_qml_{}", p.name),
@@ -1526,13 +1545,13 @@ impl<'a> Emitter<'a> {
             let out = if p.is_private { &mut private } else { &mut lines };
             out.push(format!("{ty} {}() const {{ return m_{}{read}; }}", p.getter, p.name));
             out.push(format!("void {setter}({ty} value);"));
-            if let Some(view) = qml::view(&p.ty).filter(|_| in_qml) {
+            if let Some(view) = qml::stored_view(&p.ty).filter(|_| in_qml) {
                 let qt = view_type(view);
                 let read = self.qml_value(&format!("m_{}", p.name));
                 let what = format!("{}.{}", t.name.text, p.name);
                 out.push(format!("{qt} cute_qml_{}() const {{ return {read}; }}", p.name));
                 out.push(format!(
-                    "void cute_qml_set_{}(const {qt} &value) {{ {ty} out; if (cute::from_qml(value, out, {})) {setter}(std::move(out)); }}",
+                    "void cute_qml_set_{}(const {qt} &value) {{ {ty} out{{}}; if (cute::from_qml(value, out, {})) {setter}(std::move(out)); }}",
                     p.name,
                     c_string(&what)
                 ));
@@ -1624,7 +1643,7 @@ impl<'a> Emitter<'a> {
         for p in &s.params {
             let name = cpp_name(&p.name);
             let ty = format!("{} {name}", self.lw.cpp(&p.ty));
-            facing.push(match qml::view(&p.ty) {
+            facing.push(match qml::stored_view(&p.ty) {
                 Some(view) => format!("{} {name}", view_type(view)),
                 None => ty.clone(),
             });
@@ -1657,7 +1676,7 @@ impl<'a> Emitter<'a> {
             let mut views = Vec::new();
             for p in &s.params {
                 let name = cpp_name(&p.name);
-                if qml::view(&p.ty).is_some() {
+                if qml::stored_view(&p.ty).is_some() {
                     let what = format!("{}.{}: parameter `{}`", t.name.text, s.name, p.name);
                     body.extend(self.convert(&p.ty, &name, &what, "this", "return;"));
                     args.push(format!("std::move(cute_in_{name})"));

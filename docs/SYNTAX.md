@@ -142,12 +142,25 @@ struct, list, map and nullable parameters. A list parameter also takes
 a list property of QML, such as `children`. Numbers are not rounded or cut off:
 `1.5` is not an `Int`, and `300` is not an `Int8`. `null` is not `0` or `""`.
 Strings that read as numbers are accepted for numbers, and numbers and URLs for
-`String`. Parameters of QObject and Qt value types are checked by QML itself,
+`String`. A `Float32` does not take a finite number outside its range, which
+would become infinity.
+
+An enum of the program takes the numbers of its cases only, so `7`, `-1` and
+`1.5` are errors for an enum with three cases, and so is `true`. An enum of Qt
+takes any whole number that its C++ type can hold, because Qt leaves many of
+them open (`Qt.UserRole + 1`); a `QFlags` type such as `Qt.Alignment` takes any
+whole 32-bit number, so combined flags work.
+
+A write from QML to a property or a struct field that holds an enum of the
+program is checked the same way. A value that does not fit is not stored, and a
+warning names the property: `cute: Backend.kind cannot be set to this number`.
+
+Parameters of QObject and Qt value types are checked by QML itself,
 whose error does not name the method. A `null` object for a parameter that is
 not nullable stops the program.
 
-A slot that is not `@invokable` has checked lists, maps and nullable values.
-Its other parameters keep their C++ types, which C++ signals connect to, so
+A slot that is not `@invokable` has checked enums of the program, lists, maps
+and nullable values. Its other parameters keep their C++ types, which C++ signals connect to, so
 QML converts to them as JavaScript does (`"a"` arrives as `0`).
 
 Elements of a list are converted by `QVariant`, not by the QML engine: pass
@@ -157,7 +170,7 @@ Elements of a list are converted by `QVariant`, not by the QML engine: pass
 
 For a method that needs converting, the Cute code is the C++ method
 `cute_do_name`, and `name` is a method that takes `QVariant`s, converts them
-and calls it. A signal with a nullable or map argument is two signals:
+and calls it. A signal with a nullable, map or enum argument is two signals:
 `cute_sig_name` with the typed values, which `on`, `.connect` and `await` use,
 and `name` with `QVariant` and `QVariantMap`, which QML handles. Emitting it
 from Cute emits both, Cute handlers first. QML can emit it too: the values are

@@ -3,14 +3,17 @@
 #pragma once
 
 #include <QtCore/QAssociativeIterable>
+#include <QtCore/QFlags>
 #include <QtCore/QHash>
 #include <QtCore/QList>
+#include <QtCore/QMetaEnum>
 #include <QtCore/QSequentialIterable>
 #include <QtCore/QVariant>
 #include <QtQml/QJSEngine>
 #include <QtQml/QJSValue>
 #include <QtQml/QQmlListReference>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -46,6 +49,20 @@ template <class T> T *reclaim(T *object) {
 
 template <class T> QVariant to_qml(const T &value) { return QVariant::fromValue(value); }
 inline QVariant to_qml(const QVariant &value) { return value; }
+template <class T> QVariant to_qml(const std::optional<T> &value);
+// QML sees no array in a `QVariant` holding a list of an enum, so such a list
+// goes element by element.
+template <class T> constexpr bool holds_enum = std::is_enum_v<T>;
+template <class T> constexpr bool holds_enum<QList<T>> = holds_enum<T>;
+template <class T> QVariant to_qml(const QList<T> &list) {
+    if constexpr (holds_enum<T>) {
+        QVariantList out;
+        for (const T &item : list) out.append(to_qml(item));
+        return out;
+    } else {
+        return QVariant::fromValue(list);
+    }
+}
 template <class T> QVariant to_qml(const std::optional<T> &value) {
     return value.has_value() ? to_qml(*value) : QVariant::fromValue(nullptr);
 }
@@ -80,6 +97,73 @@ inline const char *kind_of(const QVariant &value) {
     }
 }
 
+template <class T> constexpr bool is_flags = false;
+template <class E> constexpr bool is_flags<QFlags<E>> = true;
+
+/// The numbers that an enum of Qt or C++ can hold. Without a fixed underlying
+/// type that is fewer than its integer type holds, and converting another
+/// number is undefined.
+template <class E> std::pair<qint64, qint64> enum_range() {
+    using U = std::underlying_type_t<E>;
+    const std::pair<qint64, qint64> whole{static_cast<qint64>(std::numeric_limits<U>::min()),
+                                          static_cast<qint64>(std::numeric_limits<U>::max())};
+    // Only an enum with a fixed underlying type can be written `E{0}`.
+    if constexpr (requires { E{0}; }) {
+        return whole;
+    } else {
+        QMetaEnum meta;
+        if constexpr (QtPrivate::IsQEnumHelper<E>::Value) {
+            meta = QMetaEnum::fromType<E>();
+        } else if constexpr (QtPrivate::IsQEnumHelper<QFlags<E>>::Value) {
+            meta = QMetaEnum::fromType<QFlags<E>>();
+        }
+        if (!meta.isValid()) return whole;
+        qint64 low = 0;
+        qint64 high = 0;
+        for (int i = 0; i < meta.keyCount(); ++i) {
+            const qint64 key = std::is_unsigned_v<U> ? static_cast<qint64>(static_cast<quint32>(meta.value(i)))
+                                                     : static_cast<qint64>(meta.value(i));
+            low = std::min(low, key);
+            high = std::max(high, key);
+        }
+        // The smallest bit field that holds every case.
+        qint64 size = 1;
+        while (size - 1 < high || -size > (low < 0 ? low : -size)) size *= 2;
+        return {low < 0 ? -size : 0, size - 1};
+    }
+}
+
+/// An enum or `QFlags` from a number. For an enum of the program the number has
+/// to be one of its cases.
+template <class T> bool to_enum(const QVariant &value, T &out) {
+    if (value.metaType() == QMetaType::fromType<bool>()) return false;
+    constexpr bool ours = requires { cute_cases(T{}); };
+    bool ok = false;
+    const double number = value.toDouble(&ok);
+    if (!ok) {
+        // The name of a case of Qt, such as "Vertical".
+        QVariant converted = value;
+        if (ours || !converted.convert(QMetaType::fromType<T>())) return false;
+        out = converted.value<T>();
+        return true;
+    }
+    if (std::trunc(number) != number) return false;
+    if constexpr (is_flags<T>) {
+        if (number < std::numeric_limits<qint32>::min() || number > std::numeric_limits<quint32>::max()) return false;
+        out = T::fromInt(static_cast<typename T::Int>(static_cast<qint64>(number)));
+    } else {
+        std::pair<qint64, qint64> range;
+        if constexpr (ours) {
+            range = {0, cute_cases(T{}) - 1};
+        } else {
+            range = enum_range<T>();
+        }
+        if (number < static_cast<double>(range.first) || number > static_cast<double>(range.second)) return false;
+        out = static_cast<T>(static_cast<std::underlying_type_t<T>>(number));
+    }
+    return true;
+}
+
 // What QML passes, converted to the type Cute declares. False when it does not
 // fit: QML itself would pass 0, "" or a default struct. `null_objects` says
 // that the elements of a list or map are nullable objects.
@@ -111,6 +195,8 @@ template <class T> bool from_variant(const QVariant &given, T &out, bool null_ob
             if (is_null(value) && wanted.id() != QMetaType::QJsonValue) return false;
             if constexpr (std::is_same_v<T, bool>) {
                 return false;
+            } else if constexpr (std::is_enum_v<T> || is_flags<T>) {
+                return to_enum(value, out);
             } else {
                 if constexpr (std::is_arithmetic_v<T>) {
                     if (value.metaType() == QMetaType::fromType<bool>()) return false;
@@ -122,6 +208,13 @@ template <class T> bool from_variant(const QVariant &given, T &out, bool null_ob
                     const double low = static_cast<double>(std::numeric_limits<T>::min());
                     const double high = static_cast<double>(std::numeric_limits<T>::max());
                     if (!ok || std::trunc(number) != number || number < low || number >= high + 1.0) return false;
+                }
+                if constexpr (std::is_same_v<T, float>) {
+                    // Not turned into infinity.
+                    bool ok = false;
+                    const double number = value.toDouble(&ok);
+                    if (ok && std::isfinite(number) && std::abs(number) > std::numeric_limits<float>::max())
+                        return false;
                 }
                 if constexpr (std::is_same_v<T, QString>) {
                     // A list of one string would convert to that string.

@@ -1,0 +1,46 @@
+// QML passes any number for an enum. Only the cases of an enum of the program
+// get through, and only whole numbers that the type can hold for an enum of Qt
+// or a `Float32`.
+import Qt.Qml
+
+enum Kind { Low, Mid, High }
+
+struct Info {
+    kind: Kind = Kind.Low
+    kinds: [Kind] = []
+    maybe: Kind? = null
+}
+
+@qml
+object Backend: QObject {
+    prop kind: Kind = Kind.Low
+    prop info: Info = Info()
+    prop maybe: Kind? = null
+    prop list: [Kind] = []
+    prop table: [String: Kind] = [:]
+    signal chose(k: Kind)
+    signal some(ks: [Kind])
+
+    on chose(k) { print("cute chose {k == Kind.High}") }
+    on some(ks) { print("cute some {ks.size()}") }
+
+    @invokable fn label(k: Kind) -> String {
+        match k {
+            Low => "low"
+            Mid => "mid"
+            High => "high"
+        }
+    }
+    @invokable fn maybeKind(k: Kind?) { print("ran maybe {k != null}") }
+    @invokable fn kinds(ks: [Kind]) { print("ran kinds {ks.size()}") }
+    @invokable fn nested(ks: [[Kind]]) { print("ran nested {ks.size()}") }
+    @invokable fn named(ks: [String: Kind]) { print("ran named {ks.size()}") }
+    @invokable fn read(i: Info) { print("ran read {i.kind == Kind.Low} {i.kind == Kind.High} {i.kinds.size()}") }
+    slot fn pick(k: Kind) { print("ran pick {k == Kind.High}") }
+
+    @invokable fn align(a: Qt.Alignment) -> Qt.Alignment { a }
+    @invokable fn flag(a: Qt.AlignmentFlag) -> Qt.AlignmentFlag { a }
+    @invokable fn way(o: Qt.Orientation) -> Qt.Orientation { o }
+    @invokable fn real(f: Float32) -> Float32 { f }
+    @invokable fn say(line: String) { print(line) }
+}

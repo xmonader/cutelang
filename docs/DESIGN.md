@@ -253,7 +253,10 @@ QML also converts what it passes without saying so: `"a"` becomes `0`, and
 such a parameter takes a `QVariant` and converts it itself
 (`cute::from_variant`), and reports what does not fit with
 `QJSEngine::throwError`. The same method carries the values QML cannot read,
-`std::optional` and `QHash`. It cannot be an overload: two methods that differ
+`std::optional` and `QHash`. An enum of the program is converted the same way,
+because QML passes any number for one; the header of the enum says how many
+cases it has (`cute_cases`). A property or struct field that holds such an enum
+is a `QVariant` in the meta-object, so that writes are checked too. It cannot be an overload: two methods that differ
 only in their result do not compile, and moc clones methods with default
 arguments. The Cute implementation therefore has another name, under the
 `cute_` prefix that user code cannot use, and Cute calls it directly, with no

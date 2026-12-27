@@ -102,6 +102,22 @@ pub fn view(ty: &Ty) -> Option<View> {
     }
 }
 
+/// Whether a value of this type holds an enum of the program. QML passes any
+/// number for one, so the interface has to check what it is given.
+fn has_enum(ty: &Ty) -> bool {
+    match ty {
+        Ty::Enum(_) => true,
+        Ty::Optional(t) | Ty::List(t) | Ty::Map(_, t) => has_enum(t),
+        _ => false,
+    }
+}
+
+/// The accessor for a place that QML can also write: a property, a struct
+/// field, or an argument of a signal. Unlike `view`, it covers enums.
+pub fn stored_view(ty: &Ty) -> Option<View> {
+    view(ty).or_else(|| has_enum(ty).then_some(View::Variant))
+}
+
 /// What to write in place of a type that QML cannot use.
 fn instead(ty: &Ty, place: Place) -> &'static str {
     match ty {
@@ -176,7 +192,7 @@ impl Walk<'_> {
         for s in signals {
             for p in &s.params {
                 let what = format!("parameter `{}` of `{name}.{}`", p.name, s.name);
-                let place = if view(&p.ty).is_some() {
+                let place = if stored_view(&p.ty).is_some() {
                     self.out.signals.insert((name.to_string(), s.name.clone()));
                     Place::Converted
                 } else {
@@ -248,7 +264,7 @@ impl Walk<'_> {
         };
         if view(ty).is_some() {
             self.usable(ty, Place::Converted)
-        } else if matches!(ty, Ty::List(_)) || unchecked && invokable {
+        } else if matches!(ty, Ty::List(_)) || has_enum(ty) || unchecked && invokable {
             self.usable(ty, Place::In)
         } else {
             false
