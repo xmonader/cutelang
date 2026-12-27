@@ -1,0 +1,92 @@
+// What QXmlStreamReader cannot tell Cute. Its name(), text() and
+// attributes().value() return QStringView, which the bindings leave out, so the
+// tag is read from the source text in front of characterOffset() instead. The
+// reader has already checked that the document is well formed up to there.
+
+struct Tag {
+    name: String = ""               // as written, with its prefix: "content:encoded"
+    attributes: [String: String] = [:]
+
+    /// The name without its namespace prefix, in lower case.
+    fn local() -> String {
+        name.mid(name.indexOf(":") + 1).toLower()
+    }
+
+    fn attribute(key: String) -> String {
+        attributes[key] ?? ""
+    }
+}
+
+/// The start tag that the reader has just read from `source`.
+fn startTag(source: String, reader: QXmlStreamReader) -> Tag {
+    let end = reader.characterOffset()
+    let start = source.lastIndexOf("<", end - 1)
+    let text = source.mid(start + 1, end - start - 1)
+    let head = QRegularExpression("^[^\\s/>]+").match(text)
+    var attributes: [String: String] = [:]
+    let pair = QRegularExpression("([^\\s=/]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
+    var at = head.capturedEnd()
+    while true {
+        let m = pair.match(text, at)
+        if !m.hasMatch() { break }
+        attributes[m.captured(1).toLower()] = unescapeXml(m.captured(2) + m.captured(3))
+        at = m.capturedEnd()
+    }
+    Tag(head.captured(), attributes)
+}
+
+/// The five entities of XML and numeric references, as in an attribute value.
+fn unescapeXml(raw: String) -> String {
+    if !raw.contains("&") { return raw }
+    let probe = QXmlStreamReader("<a>" + raw + "</a>")
+    if probe.readNextStartElement() {
+        let text = probe.readElementText()
+        if !probe.hasError() { return text }
+    }
+    raw
+}
+
+fn escapeXml(text: String) -> String {
+    text.toHtmlEscaped()
+}
+
+/// Repairs what many feeds get wrong and a strict XML parser refuses: HTML
+/// entities that XML does not know, and a bare `&`. CDATA is left alone.
+fn repairEntities(source: String) -> String {
+    let named = ["nbsp": 160, "copy": 169, "reg": 174, "trade": 8482, "hellip": 8230,
+        "mdash": 8212, "ndash": 8211, "lsquo": 8216, "rsquo": 8217, "ldquo": 8220, "rdquo": 8221,
+        "bull": 8226, "middot": 183, "laquo": 171, "raquo": 187, "deg": 176, "times": 215,
+        "euro": 8364, "pound": 163, "eacute": 233, "egrave": 232, "agrave": 224, "ouml": 246,
+        "uuml": 252, "auml": 228, "szlig": 223, "ccedil": 231, "ntilde": 241]
+    let pattern = QRegularExpression(
+        "<!\\[CDATA\\[.*?\\]\\]>|&(#\\d+;|#x[0-9A-Fa-f]+;|amp;|lt;|gt;|quot;|apos;|([A-Za-z][A-Za-z0-9]*);)?",
+        QRegularExpression.DotMatchesEverythingOption)
+    var parts: [String] = []
+    var done = 0
+    var from = 0
+    while true {
+        let m = pattern.match(source, from)
+        if !m.hasMatch() { break }
+        from = m.capturedEnd()
+        let whole = m.captured()
+        if !whole.startsWith("&") { continue }
+        var replacement = ""
+        if whole == "&" {
+            replacement = "&amp;"
+        } else if !m.captured(2).isEmpty() {
+            if let code = named[m.captured(2)] {
+                replacement = "&#{code};"
+            } else {
+                replacement = "&amp;" + whole.mid(1)
+            }
+        } else {
+            continue
+        }
+        parts.append(source.mid(done, m.capturedStart() - done))
+        parts.append(replacement)
+        done = m.capturedEnd()
+    }
+    if parts.isEmpty() { return source }
+    parts.append(source.mid(done))
+    parts.join("")
+}

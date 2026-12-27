@@ -1,0 +1,244 @@
+// The application without its widgets: the library, what is stored, the
+// refresher and the downloads, and the actions a user can take on them.
+
+object Session: QObject {
+    /// Feeds, folders or counts changed.
+    signal changed()
+    /// Something the user should know.
+    signal notice(text: String, isError: Bool)
+
+    let storage: Storage
+    let library: Library
+    var settings: Settings
+    child var refresher: Refresher
+    child var downloads: DownloadQueue
+    /// Files that could not be read at start.
+    var problems: [String] = []
+
+    /// Feeds typed in by hand whose first fetch has not ended.
+    var trial: Set<Int> = []
+    var dirtyFeeds: Set<Int> = []
+    var dirtyLibrary: Bool = false
+    var dirtyDownloads: Bool = false
+    var closed: Bool = false
+    child var saveTimer: QTimer
+
+    init(storage: Storage, http: Http, @parent parent: QObject? = null) {
+        self.storage = storage
+        let loaded = storage.load()
+        library = loaded.library
+        settings = loaded.settings
+        problems = loaded.problems
+        refresher = Refresher(library, http, parent: self)
+        downloads = DownloadQueue(parent: self)
+        downloads.limit = settings.parallelDownloads
+        downloads.restore(loaded.downloads)
+        saveTimer = QTimer(parent: self)
+        saveTimer.setSingleShot(true)
+        on saveTimer.timeout { flush() }
+        on refresher.feedDone(feedId, added) { feedRefreshed(feedId) }
+        on refresher.feedFailed(feedId, message, notAFeed) { feedProblem(feedId, message, notAFeed) }
+        on refresher.idle(ok, bad) { refreshEnded(ok, bad) }
+        on downloads.stateChanged() { touchDownloads() }
+        refresher.setInterval(settings.refreshMinutes)
+    }
+
+    fn downloadDir() -> String {
+        if !settings.downloadDir.isEmpty() { return settings.downloadDir }
+        QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) + "/Feeds"
+    }
+
+    // Saving. Changes are collected for a moment and written together.
+
+    fn schedule() {
+        if !closed && !saveTimer.isActive() { saveTimer.start(400) }
+    }
+
+    fn touchFeed(id: Int) {
+        dirtyFeeds.insert(id)
+        dirtyLibrary = true
+        schedule()
+    }
+
+    fn touchLibrary() {
+        dirtyLibrary = true
+        schedule()
+    }
+
+    fn touchDownloads() {
+        dirtyDownloads = true
+        schedule()
+    }
+
+    /// Writes what changed. What could not be written stays marked.
+    fn flush() {
+        var failure = ""
+        for id in dirtyFeeds.values() {
+            if let f = library.feed(id) {
+                if let error = storage.saveArticles(f) {
+                    failure = error
+                } else {
+                    dirtyFeeds.remove(id)
+                }
+            } else {
+                dirtyFeeds.remove(id)
+            }
+        }
+        if dirtyLibrary {
+            if let error = storage.saveSubscriptions(library, settings) {
+                failure = error
+            } else {
+                dirtyLibrary = false
+            }
+        }
+        if dirtyDownloads {
+            if let error = storage.saveDownloads(downloads.saved()) {
+                failure = error
+            } else {
+                dirtyDownloads = false
+            }
+        }
+        if !failure.isEmpty() { notice(failure, true) }
+    }
+
+    fn unsaved() -> Bool {
+        dirtyLibrary || dirtyDownloads || !dirtyFeeds.isEmpty()
+    }
+
+    /// Stops all transfers and saves. Downloads continue at the next start.
+    fn close() {
+        if closed { return }
+        refresher.setInterval(0)
+        refresher.cancel()
+        downloads.shutdown()
+        dirtyDownloads = true
+        saveTimer.stop()
+        flush()
+        closed = true
+    }
+
+    // Feeds and folders.
+
+    fn subscribe(text: String, folder: String) -> Result<Int, String> {
+        let address = normalizeAddress(text)?
+        let added = library.subscribe(address, folder, "")?
+        trial.insert(added.id)
+        touchFeed(added.id)
+        changed()
+        refresher.refresh([added.id])
+        Ok(added.id)
+    }
+
+    fn unsubscribe(id: Int) {
+        if library.unsubscribe(id) {
+            storage.removeArticles(id)
+            dirtyFeeds.remove(id)
+            touchLibrary()
+            changed()
+        }
+    }
+
+    fn addFolder(path: String) {
+        library.addFolder(path)
+        touchLibrary()
+        changed()
+    }
+
+    fn removeFolder(path: String) {
+        library.removeFolder(path)
+        touchLibrary()
+        changed()
+    }
+
+    fn moveFeed(id: Int, folder: String) {
+        library.move(id, folder)
+        touchLibrary()
+        changed()
+    }
+
+    // Articles.
+
+    fn setRead(feedId: Int, articleId: String, read: Bool) -> Bool {
+        if !library.setRead(feedId, articleId, read) { return false }
+        touchFeed(feedId)
+        true
+    }
+
+    fn toggleStar(feedId: Int, articleId: String) -> Bool {
+        if !library.toggleStar(feedId, articleId) { return false }
+        touchFeed(feedId)
+        true
+    }
+
+    fn markAllRead(scope: Scope) {
+        for id in library.markAllRead(scope) {
+            touchFeed(id)
+        }
+        changed()
+    }
+
+    // Refreshing.
+
+    fn feedRefreshed(id: Int) {
+        trial.remove(id)
+        touchFeed(id)
+        changed()
+    }
+
+    fn feedProblem(id: Int, message: String, notAFeed: Bool) {
+        // A subscription typed in by hand to something that is no feed is taken
+        // back. Imported ones stay: a sign-in page of a hotel network also
+        // answers with a web page.
+        if notAFeed && trial.contains(id) {
+            unsubscribe(id)
+            notice("Not subscribed. {message}", true)
+        } else {
+            notice(message, true)
+        }
+    }
+
+    fn refreshEnded(ok: Int, bad: Int) {
+        if ok + bad > 1 {
+            let text = if bad == 0 { "Refreshed {ok} feeds." } else { "Refreshed {ok} feeds, {bad} failed. Hover a feed for the reason." }
+            notice(text, bad > 0)
+        }
+    }
+
+    // Files.
+
+    fn importOpml(path: String) -> Result<Int, String> {
+        let file = QFile(path)
+        if !file.open(QIODevice.ReadOnly) {
+            return Err("Cannot read {path}: {file.errorString()}.")
+        }
+        let outline = parseOpml(file.read(maxFeedBytes() + 1), path)?
+        file.close()
+        let added = importOutline(library, outline)
+        var ids: [Int] = []
+        for f in added {
+            ids.append(f.id)
+            touchFeed(f.id)
+        }
+        touchLibrary()
+        changed()
+        refresher.refresh(ids)
+        Ok(added.size())
+    }
+
+    fn exportOpml(path: String) -> String? {
+        writeFile(path, writeOpml(library).toUtf8())
+    }
+
+    fn download(url: String) -> Result<Int, String> {
+        downloads.add(url, downloadDir())
+    }
+
+    fn applySettings(changedSettings: Settings) {
+        settings = changedSettings
+        library.articleLimit = settings.articleLimit
+        downloads.limit = settings.parallelDownloads
+        downloads.pump()
+        refresher.setInterval(settings.refreshMinutes)
+        touchLibrary()
+    }
+}

@@ -1,0 +1,204 @@
+// Refreshing feeds: a queue worked off by at most `concurrency` coroutines,
+// with retries for temporary errors, and a timer.
+
+/// A wait that can be ended early.
+object Pause: QObject {
+    signal done()
+
+    fn start(ms: Int) {
+        QTimer.singleShot(ms, self, || done())
+    }
+
+    fn stop() {
+        QTimer.singleShot(0, self, || done())
+    }
+}
+
+object Refresher: QObject {
+    /// A feed was fetched, with success or not.
+    signal feedDone(feedId: Int, added: Int)
+    /// A feed could not be refreshed. `notAFeed` when the address answered with
+    /// something else.
+    signal feedFailed(feedId: Int, message: String, notAFeed: Bool)
+    signal busyChanged()
+    signal idle(ok: Int, failed: Int)
+
+    let library: Library
+    let http: Http
+    var concurrency: Int = 4
+    var attempts: Int = 3
+    var retryDelayMs: Int = 2000      // doubled for each further attempt
+
+    var queue: [Int] = []
+    var working: Set<Int> = []
+    var workers: Int = 0
+    var succeeded: Int = 0
+    var failed: Int = 0
+    var stopping: Bool = false
+
+    var fetches: [Int: owned Fetch] = [:]
+    var pauses: [Int: owned Pause] = [:]
+    child var timer: QTimer
+
+    init(library: Library, http: Http, @parent parent: QObject? = null) {
+        self.library = library
+        self.http = http
+        timer = QTimer(parent: self)
+        on timer.timeout { refreshAll() }
+    }
+
+    fn isBusy() -> Bool {
+        workers > 0
+    }
+
+    fn pending() -> Int {
+        queue.size() + working.size()
+    }
+
+    /// 0 minutes switches the timer off.
+    fn setInterval(minutes: Int) {
+        if minutes <= 0 {
+            timer.stop()
+        } else {
+            timer.start(minutes * 60000)
+        }
+    }
+
+    fn refreshAll() {
+        var ids: [Int] = []
+        for f in library.feeds {
+            ids.append(f.id)
+        }
+        refresh(ids)
+    }
+
+    fn refresh(ids: [Int]) {
+        if stopping { return }
+        for id in ids {
+            if !working.contains(id) && !queue.contains(id) && library.feed(id) != null {
+                queue.append(id)
+            }
+        }
+        var wanted = min(concurrency - workers, queue.size())
+        while wanted > 0 {
+            wanted -= 1
+            workers += 1
+            work()
+        }
+        busyChanged()
+    }
+
+    /// Forgets the queue and ends the requests under way. The object can be
+    /// used again once `idle` was emitted.
+    fn cancel() {
+        queue.clear()
+        if workers == 0 { return }
+        stopping = true
+        for id in fetches.keys() {
+            if let f = fetches[id] { f.cancel() }
+        }
+        for id in pauses.keys() {
+            if let p = pauses[id] { p.stop() }
+        }
+    }
+
+    async fn work() {
+        // A worker starts from the event loop, so that `refresh` has finished.
+        await sleep(0)
+        while let id = queue.takeFirst() {
+            working.insert(id)
+            await refreshOne(id)
+            working.remove(id)
+            busyChanged()
+        }
+        workers -= 1
+        if workers == 0 {
+            let ok = succeeded
+            let bad = failed
+            succeeded = 0
+            failed = 0
+            stopping = false
+            busyChanged()
+            idle(ok, bad)
+        }
+    }
+
+    async fn refreshOne(id: Int) {
+        var attempt = 1
+        while !stopping {
+            var url = ""
+            var etag = ""
+            var lastModified = ""
+            if let f = library.feed(id) {
+                url = f.url
+                etag = f.etag
+                lastModified = f.lastModified
+            } else {
+                return
+            }
+            fetches.insert(id, http.get(url, etag, lastModified))
+            let fetch = fetches[id]!
+            await fetch.done
+            let response = fetch.response
+            fetches.remove(id)
+            if stopping { return }
+            if response.failure.isEmpty() {
+                apply(id, response)
+                return
+            }
+            if !response.temporary || attempt >= attempts {
+                fail(id, response.failure, false)
+                return
+            }
+            var wait = retryDelayMs
+            for i in 1..attempt {
+                wait *= 2
+            }
+            wait = max(wait, min(response.retryAfter, 60) * 1000)
+            let pause = Pause()
+            pause.start(wait)
+            pauses.insert(id, pause)
+            let waiting = pauses[id]!
+            await waiting.done
+            pauses.remove(id)
+            attempt += 1
+        }
+    }
+
+    fn apply(id: Int, response: Response) {
+        if let f = library.feed(id) {
+            let now = QDateTime.currentMSecsSinceEpoch()
+            var added = 0
+            if response.status != 304 {
+                match parseFeed(response.body, f.url) {
+                    Ok(parsed) => {
+                        added = library.merge(f, parsed, now)
+                        // Kept only for a document that could be read.
+                        f.etag = response.etag
+                        f.lastModified = response.lastModified
+                    }
+                    Err(message) => {
+                        fail(id, message, true)
+                        return
+                    }
+                }
+            }
+            if !response.movedTo.isEmpty() && library.feedByUrl(response.movedTo) == null {
+                f.url = response.movedTo
+            }
+            f.lastFetched = now
+            f.lastError = ""
+            succeeded += 1
+            feedDone(id, added)
+        }
+    }
+
+    fn fail(id: Int, message: String, notAFeed: Bool) {
+        if let f = library.feed(id) {
+            f.lastError = message
+            failed += 1
+            feedFailed(id, message, notAFeed)
+            feedDone(id, 0)
+        }
+    }
+}

@@ -1,0 +1,127 @@
+// The list of articles and the reading pane.
+
+import Qt.Widgets
+
+object ArticleModel: QAbstractTableModel {
+    var rows: [Entry] = []
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { rows.size() }
+    }
+
+    override fn columnCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { 4 }
+    }
+
+    override fn headerData(section: Int, orientation: Qt.Orientation, role: Int = Qt.DisplayRole) -> QVariant {
+        if orientation != Qt.Horizontal || role != Qt.DisplayRole { return QVariant() }
+        let names = ["", "Title", "Feed", "Date"]
+        QVariant(names.value(section) ?? "")
+    }
+
+    override fn data(index: QModelIndex, role: Int = Qt.DisplayRole) -> QVariant {
+        if !index.isValid() || index.row() >= rows.size() { return QVariant() }
+        let e = rows[index.row()]
+        let a = e.article
+        match role {
+            Qt.DisplayRole => match index.column() {
+                // A dot for unread and a star: the bindings have no way to put a
+                // QFont into a QVariant, so the model cannot make unread rows bold.
+                0 => QVariant((if a.read { "" } else { "\u{25CF}" }) + (if a.starred { "\u{2605}" } else { "" }))
+                1 => QVariant(a.title)
+                2 => QVariant(e.feedName)
+                3 => QVariant(shortDate(a.published))
+                _ => QVariant()
+            }
+            Qt.ToolTipRole => QVariant(if index.column() == 0 { markerText(a) } else { a.title.toHtmlEscaped() })
+            _ => QVariant()
+        }
+    }
+
+    fn show(entries: [Entry]) {
+        beginResetModel()
+        rows = entries
+        endResetModel()
+    }
+
+    /// Takes over a changed article without moving or removing the row.
+    fn update(row: Int, article: Article) {
+        let old = rows[row]
+        rows[row] = Entry(old.feedId, old.feedName, article)
+        dataChanged(index(row, 0), index(row, 3))
+    }
+
+    fn rowOf(feedId: Int, articleId: String) -> Int {
+        for i in 0..rows.size() {
+            if rows[i].feedId == feedId && rows[i].article.id == articleId { return i }
+        }
+        -1
+    }
+}
+
+fn markerText(a: Article) -> String {
+    let read = if a.read { "Read" } else { "Unread" }
+    if a.starred { "{read}, starred" } else { read }
+}
+
+fn shortDate(ms: Int) -> String {
+    if ms == 0 { return "" }
+    let when = QDateTime.fromMSecsSinceEpoch(ms)
+    if when.date() == QDate.currentDate() {
+        when.toString("hh:mm")
+    } else {
+        when.toString("d MMM yyyy")
+    }
+}
+
+/// A browser that fetches nothing: no image, style sheet or file that an
+/// article names is loaded, and links open only when the user clicks them.
+object ArticleView: QTextBrowser {
+    var blocked: Int = 0
+
+    init(@parent parent: QWidget? = null) {
+        setOpenLinks(false)
+        setOpenExternalLinks(false)
+    }
+
+    override fn loadResource(type: Int32, name: QUrl) -> QVariant {
+        blocked += 1
+        // An empty but valid answer, so that Qt does not load it another way.
+        QVariant(QByteArray())
+    }
+
+    fn showArticle(e: Entry) {
+        setHtml(articleHtml(e))
+    }
+
+    fn showText(text: String) {
+        setHtml("<p style='color:gray'>{text.toHtmlEscaped()}</p>")
+    }
+}
+
+/// The article's own HTML without what would fetch, run or restyle.
+fn cleanHtml(html: String) -> String {
+    var text = html
+    let dot = QRegularExpression.DotMatchesEverythingOption | QRegularExpression.CaseInsensitiveOption
+    text.replace(QRegularExpression("<(script|style|iframe|object|video|audio|svg|head)\\b.*?</\\1\\s*>", dot), "")
+    text.replace(QRegularExpression("<img\\b[^>]*?\\balt\\s*=\\s*\"([^\"<>]+)\"[^>]*>", dot), "<i>[image: \\1]</i>")
+    text.replace(QRegularExpression("<img\\b[^>]*>", dot), "<i>[image]</i>")
+    text.replace(QRegularExpression("</?(script|style|iframe|object|embed|link|meta|base|frame|form|input)\\b[^>]*>", dot), "")
+    text
+}
+
+fn articleHtml(e: Entry) -> String {
+    let a = e.article
+    var parts = ["<h2>{a.title.toHtmlEscaped()}</h2>"]
+    var info = [e.feedName.toHtmlEscaped()]
+    if !a.author.isEmpty() { info.append(a.author.toHtmlEscaped()) }
+    if a.published != 0 {
+        info.append(QDateTime.fromMSecsSinceEpoch(a.published).toString("d MMM yyyy, hh:mm"))
+    }
+    parts.append("<p style='color:gray'>{info.join(" | ")}</p>")
+    if isWebScheme(QUrl(a.link).scheme()) {
+        parts.append("<p><a href=\"{a.link.toHtmlEscaped()}\">Open the original page</a></p>")
+    }
+    parts.append("<div>{cleanHtml(a.content)}</div>")
+    parts.join("")
+}

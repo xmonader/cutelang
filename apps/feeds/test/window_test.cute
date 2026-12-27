@@ -1,0 +1,319 @@
+// The user's main flows, driven through the real widgets against the local
+// server. Run in a folder that has a "shots" subfolder, the screenshot test
+// writes pictures of the window there.
+
+import Qt.Widgets
+
+fn quickHttp() -> owned NetworkHttp {
+    let http = NetworkHttp()
+    http.timeoutMs = 2000
+    http
+}
+
+test fn openSession(dir: String) -> owned Session {
+    let session = Session(JsonStorage(dir), quickHttp())
+    session.refresher.retryDelayMs = 20
+    var settings = session.settings
+    settings.downloadDir = dir + "/files"
+    session.applySettings(settings)
+    session
+}
+
+test fn openWindow(session: Session) -> owned MainWindow {
+    let window = MainWindow(session)
+    window.confirm = |question| true
+    window.show()
+    window.activateWindow()
+    window
+}
+
+test async fn waitFor(@stored condition: fn() -> Bool, what: String) {
+    for i in 0..500 {
+        if condition() { return }
+        await sleep(10)
+    }
+    assert false, "timed out waiting for {what}"
+}
+
+/// A feed of three items with HTML, an attached file and a tracking picture.
+test fn serve(server: TestServer) {
+    let pixel = server.url("/pixel.png")
+    let episode = server.url("/episode.mp3")
+    let body = "<rss version=\"2.0\"><channel><title>Radio Hour</title>" +
+        "<item><title>Episode two: tides</title><guid>2</guid><author>Mara Quinn</author>" +
+        "<pubDate>Tue, 10 Jun 2025 09:00:00 GMT</pubDate>" +
+        "<description><![CDATA[<p>How the <b>moon</b> moves water, and why harbours print tables of it.</p>" +
+        "<img src=\"{pixel}\" alt=\"tide chart\"><link rel=\"stylesheet\" href=\"{pixel}\">" +
+        "<ul><li>Spring tides</li><li>Neap tides</li></ul>]]></description>" +
+        "<enclosure url=\"{episode}\" length=\"40000\" type=\"audio/mpeg\"/></item>" +
+        "<item><title>Episode one: clocks</title><guid>1</guid><pubDate>Tue, 03 Jun 2025 09:00:00 GMT</pubDate><description>Pendulums.</description></item>" +
+        "<item><title>Trailer</title><guid>0</guid><pubDate>Sun, 01 Jun 2025 09:00:00 GMT</pubDate></item>" +
+        "</channel></rss>"
+    server.page("/radio.xml", body)
+    let data = pattern(40000)
+    server.route("/episode.mp3", |r| fileReply(r, data, "\"a\""))
+}
+
+test async fn subscribeByTyping(window: MainWindow, session: Session, url: String) {
+    window.address.clear()
+    Test.type(window.address, url)
+    Test.click(window.subscribeButton)
+    let r = session.refresher
+    await waitFor(|| !r.isBusy(), "the first fetch")
+}
+
+test fn clickRow(window: MainWindow, row: Int) {
+    let cell = window.model.index(row, 1)
+    Test.click(window.list.viewport(), at: window.list.visualRect(cell).center())
+}
+
+@timeout(10000) async test "subscribe, read, star and search" {
+    let server = TestServer()
+    serve(server)
+    let dir = Test.tempDir()
+    let session = openSession(dir)
+    let window = openWindow(session)
+    assert window.view.toPlainText().contains("No feeds yet")
+    assert !window.panel.isVisible(), "no list without downloads"
+
+    await subscribeByTyping(window, session, server.url("/radio.xml"))
+    assert window.address.text == ""
+    assert window.model.rows.size() == 3
+    assert window.tree.labelOf("feed:1") == "Radio Hour (3)"
+
+    clickRow(window, 0)
+    let shown = window.view.toPlainText()
+    assert shown.contains("Episode two: tides") && shown.contains("moves water"), shown
+    assert shown.contains("[image: tide chart]")
+    assert window.tree.labelOf("all") == "All articles (2)"
+    assert window.fileBar.isVisible()
+
+    Test.key(window.list, Qt.Key_D, Qt.ControlModifier)
+    assert window.tree.labelOf("starred") == "Starred"
+    assert window.model.rows[0].article.starred
+    Test.key(window.list, Qt.Key_M, Qt.ControlModifier)
+    assert window.tree.labelOf("all") == "All articles (3)"
+
+    Test.type(window.search, "pendul")
+    assert window.model.rows.size() == 1
+    assert window.model.rows[0].article.title == "Episode one: clocks"
+    window.search.clear()
+
+    assert window.tree.select("starred")
+    window.showArticles()
+    assert window.model.rows.size() == 1
+
+    // What was read and starred is there at the next start.
+    window.close()
+    let again = openSession(dir)
+    assert again.library.feeds[0].articles[0].starred
+}
+
+@timeout(10000) async test "the article view loads nothing from the network" {
+    let server = TestServer()
+    let session = openSession(Test.tempDir())
+    let window = openWindow(session)
+    let url = server.url("/pixel.png")
+    // Past the cleaning of article HTML: the browser itself must refuse.
+    window.view.setHtml("<style>@import url({url});</style><img src=\"{url}\"><link rel=stylesheet href=\"{url}\">")
+    await sleep(150)
+    assert window.view.blocked > 0
+    assert server.requests.isEmpty()
+}
+
+@timeout(10000) async test "an attached file is downloaded from the article" {
+    let server = TestServer()
+    serve(server)
+    let session = openSession(Test.tempDir())
+    let window = openWindow(session)
+    await subscribeByTyping(window, session, server.url("/radio.xml"))
+    clickRow(window, 0)
+    Test.click(window.downloadButton)
+    let table = window.panel.table
+    assert table.rowCount == 1
+    await waitFor(|| session.downloads.items[0].state == DownloadState.Done, "the download")
+    assert table.item(0, 3)!.text() == "Done"
+    assert table.item(0, 2)!.text() == "39.0 KB of 39.0 KB"
+    assert QFileInfo(session.downloadDir() + "/episode.mp3").size() == 40000
+    Test.click(window.panel.clearButton)
+    assert table.rowCount == 0
+}
+
+@timeout(10000) async test "pause and resume with the buttons" {
+    let server = TestServer()
+    serve(server)
+    let data = pattern(40000)
+    server.route("/episode.mp3", |r| {
+        var reply = fileReply(r, data, "\"a\"")
+        if r.number == 0 {
+            reply.chunk = 1000
+            reply.everyMs = 20
+        }
+        reply
+    })
+    let session = openSession(Test.tempDir())
+    let window = openWindow(session)
+    await subscribeByTyping(window, session, server.url("/radio.xml"))
+    clickRow(window, 0)
+    Test.click(window.downloadButton)
+    let d = session.downloads.items[0]
+    await waitFor(|| d.received > 2000, "some bytes")
+    let panel = window.panel
+    panel.table.selectRow(0)
+    assert panel.pauseButton.isEnabled() && !panel.resumeButton.isEnabled()
+    Test.click(panel.pauseButton)
+    assert d.state == DownloadState.Paused
+    assert panel.table.item(0, 3)!.text() == "Paused"
+    Test.click(panel.resumeButton)
+    await waitFor(|| d.state == DownloadState.Done, "the rest")
+}
+
+@timeout(10000) async test "errors are shown, folders and removal work" {
+    let server = TestServer()
+    serve(server)
+    server.page("/page", "<html><body>no feed</body></html>")
+    let session = openSession(Test.tempDir())
+    let window = openWindow(session)
+    await subscribeByTyping(window, session, server.url("/page"))
+    assert window.message.text.contains("web page, not a feed")
+    assert session.library.feeds.isEmpty()
+
+    await subscribeByTyping(window, session, "ftp://old.test/feed")
+    assert window.message.text.contains("only http and https")
+
+    session.addFolder("Audio/Science")
+    assert window.tree.select("folder:Audio/Science")
+    await subscribeByTyping(window, session, server.url("/radio.xml"))
+    assert session.library.feeds[0].folder == "Audio/Science"
+    assert window.tree.labelOf("folder:Audio") == "Audio (3)"
+    assert !window.address.text.contains("radio")
+
+    await subscribeByTyping(window, session, server.url("/radio.xml"))
+    assert window.message.text.contains("already subscribed")
+
+    Test.key(window.list, Qt.Key_A, Qt.ControlModifier | Qt.ShiftModifier)
+    assert window.tree.labelOf("folder:Audio") == "Audio"
+
+    window.tree.select("folder:Audio")
+    window.removeChosen()
+    assert session.library.folders.isEmpty()
+    assert session.library.feeds[0].folder == ""
+    assert window.tree.select("feed:2"), "the id of the refused page is not used again"
+    window.removeChosen()
+    assert session.library.feeds.isEmpty()
+    assert window.view.toPlainText().contains("No feeds yet")
+}
+
+@timeout(10000) async test "OPML through the window" {
+    let server = TestServer()
+    serve(server)
+    let dir = Test.tempDir()
+    let session = openSession(dir)
+    let window = openWindow(session)
+    let opml = "<opml><body><outline text=\"Audio\"><outline xmlUrl=\"{server.url("/radio.xml")}\"/></outline></body></opml>"
+    assert writeFile(dir + "/in.opml", opml.toUtf8()) == null
+    window.importFile(dir + "/in.opml")
+    assert window.message.text.contains("Imported 1 new feed")
+    let r = session.refresher
+    await waitFor(|| !r.isBusy(), "the fetch")
+    assert window.tree.labelOf("folder:Audio") == "Audio (3)"
+    window.exportFile(dir + "/out.opml")
+    let file = QFile(dir + "/out.opml")
+    assert file.open(QIODevice.ReadOnly)
+    assert String.fromUtf8(file.readAll()).contains("title=\"Radio Hour\"")
+    window.importFile(dir + "/missing.opml")
+    assert window.message.text.contains("missing.opml")
+}
+
+@timeout(10000) async test "closing during transfers stops them" {
+    let server = TestServer()
+    serve(server)
+    server.route("/episode.mp3", |r| {
+        var reply = fileReply(r, pattern(40000), "\"a\"")
+        reply.chunk = 1000
+        reply.everyMs = 30
+        reply
+    })
+    server.route("/hang", |r| Reply(hang: true))
+    let dir = Test.tempDir()
+    let session = openSession(dir)
+    let window = openWindow(session)
+    await subscribeByTyping(window, session, server.url("/radio.xml"))
+    clickRow(window, 0)
+    Test.click(window.downloadButton)
+    assert session.subscribe(server.url("/hang"), "") == Ok(2)
+    let d = session.downloads.items[0]
+    await waitFor(|| d.received > 0 && !server.asked("/hang").isEmpty(), "both transfers")
+    assert window.close()
+    assert d.state == DownloadState.Queued
+    let r = session.refresher
+    await waitFor(|| !r.isBusy(), "the refresh to stop")
+    let loaded = JsonStorage(dir).load()
+    assert loaded.downloads[0].state == "queued"
+    assert loaded.library.feeds.size() == 2
+}
+
+@timeout(10000) async test "quitting with changes that cannot be saved is asked about" {
+    let dir = Test.tempDir()
+    assert writeFile(dir + "/blocker", "x".toUtf8()) == null
+    let session = Session(JsonStorage(dir + "/blocker/data"), quickHttp())
+    let window = openWindow(session)
+    session.addFolder("News")
+    window.confirm = |question| false
+    assert !window.close()
+    assert window.isVisible() && !session.closed
+    assert window.message.text.contains("blocker")
+    window.confirm = |question| true
+    assert window.close()
+    assert session.closed
+}
+
+@timeout(10000) async test "an imported address that answers with a web page stays subscribed" {
+    let server = TestServer()
+    server.page("/portal", "<html><body>Please sign in</body></html>")
+    let dir = Test.tempDir()
+    let session = openSession(dir)
+    let window = openWindow(session)
+    let opml = "<opml><body><outline xmlUrl=\"{server.url("/portal")}\"/></body></opml>"
+    assert writeFile(dir + "/in.opml", opml.toUtf8()) == null
+    window.importFile(dir + "/in.opml")
+    let r = session.refresher
+    await waitFor(|| !r.isBusy(), "the fetch")
+    assert session.library.feeds.size() == 1
+    assert session.library.feeds[0].lastError.contains("web page")
+}
+
+@timeout(15000) async test "screenshots" {
+    if !QDir("shots").exists() { return }
+    let server = TestServer()
+    serve(server)
+    let session = openSession(Test.tempDir())
+    let window = openWindow(session)
+    await sleep(100)
+    window.grab().save("shots/empty.png")
+
+    session.addFolder("Audio")
+    window.tree.select("folder:Audio")
+    await subscribeByTyping(window, session, server.url("/radio.xml"))
+    clickRow(window, 0)
+    Test.key(window.list, Qt.Key_D, Qt.ControlModifier)
+    Test.click(window.downloadButton)
+    let d = session.downloads.items[0]
+    await waitFor(|| d.state == DownloadState.Done, "the download")
+    server.route("/slow.bin", |r| Reply(200, [:], pattern(9000), chunk: 3000, everyMs: 4000))
+    assert session.download(server.url("/slow.bin")) == Ok(2)
+    await sleep(100)
+    window.grab().save("shots/normal.png")
+
+    window.tree.select("all")
+    await subscribeByTyping(window, session, server.url("/missing.xml"))
+    assert session.download(server.url("/gone.zip")) == Ok(3)
+    await sleep(300)
+    window.grab().save("shots/error.png")
+}
+
+test "article HTML cannot fetch or run anything" {
+    let html = cleanHtml("<p onclick=x>a<img src='http://t.test/p.gif'><img alt=\"cat\" src=c><script>alert(1)</script><iframe src=x></iframe><link rel=stylesheet href=y>b</p>")
+    assert !html.contains("<img") && !html.contains("alert") && !html.contains("iframe") && !html.contains("<link")
+    assert html.contains("[image: cat]")
+}

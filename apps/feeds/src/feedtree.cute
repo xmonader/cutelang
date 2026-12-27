@@ -1,0 +1,148 @@
+// The tree of folders and feeds with their unread counts.
+
+import Qt.Widgets
+
+/// The scope a row stands for, written as the key kept in the row.
+fn scopeOfKey(key: String) -> Scope {
+    if key == "starred" {
+        Scope.Starred
+    } else if key.startsWith("folder:") {
+        Scope.Folder(key.mid(7))
+    } else if key.startsWith("feed:") {
+        Scope.One(key.mid(5).toInt() ?? 0)
+    } else {
+        Scope.Everything
+    }
+}
+
+fn countedLabel(name: String, unread: Int) -> String {
+    if unread > 0 { "{name} ({unread})" } else { name }
+}
+
+object FeedTree: QTreeWidget {
+    /// The user chose a row, or the chosen row disappeared.
+    signal chosen(key: String)
+
+    var key: String = "all"
+    var rebuilding: Bool = false
+    var closedFolders: Set<String> = []
+
+    init(@parent parent: QWidget? = null) {
+        setHeaderHidden(true)
+        setMinimumWidth(180)
+        on currentItemChanged(current, previous) { picked() }
+        on itemCollapsed(item) { folded(item, true) }
+        on itemExpanded(item) { folded(item, false) }
+    }
+
+    fn scope() -> Scope {
+        scopeOfKey(key)
+    }
+
+    fn keyOf(item: QTreeWidgetItem) -> String {
+        item.data(0, Qt.UserRole).toString()
+    }
+
+    fn picked() {
+        if rebuilding { return }
+        if let item = currentItem() {
+            key = keyOf(item)
+            chosen(key)
+        }
+    }
+
+    fn folded(item: QTreeWidgetItem, closed: Bool) {
+        if rebuilding { return }
+        let k = keyOf(item)
+        if closed {
+            closedFolders.insert(k)
+        } else {
+            closedFolders.remove(k)
+        }
+    }
+
+    fn row(parent: QTreeWidgetItem, rowKey: String, label: String) -> QTreeWidgetItem {
+        let item = QTreeWidgetItem([label])
+        item.setData(0, Qt.UserRole, QVariant(rowKey))
+        parent.addChild(item)
+        item
+    }
+
+    fn rebuild(library: Library) {
+        rebuilding = true
+        clear()
+        let root = invisibleRootItem()
+        row(root, "all", countedLabel("All articles", library.unreadIn(Scope.Everything)))
+        row(root, "starred", countedLabel("Starred", library.unreadIn(Scope.Starred)))
+        fill(library, root, "")
+        rebuilding = false
+        if !select(key) {
+            select("all")
+            chosen(key)
+        }
+    }
+
+    fn fill(library: Library, parent: QTreeWidgetItem, folder: String) {
+        for child in library.folders {
+            let slash = child.lastIndexOf("/")
+            let above = if slash < 0 { "" } else { child.left(slash) }
+            if above != folder { continue }
+            let k = "folder:" + child
+            let count = library.unreadIn(Scope.Folder(child))
+            let item = row(parent, k, countedLabel(child.mid(slash + 1), count))
+            item.setToolTip(0, "Folder {child.toHtmlEscaped()}")
+            fill(library, item, child)
+            item.setExpanded(!closedFolders.contains(k))
+        }
+        for f in library.feeds {
+            if f.folder != folder { continue }
+            let failed = !f.lastError.isEmpty()
+            let name = if failed { "\u{26A0} {f.name()}" } else { f.name() }
+            let item = row(parent, "feed:{f.id}", countedLabel(name, f.unread()))
+            let tip = if failed { f.url + "\n" + f.lastError } else { f.url }
+            item.setToolTip(0, "<p>{tip.toHtmlEscaped()}</p>")
+        }
+    }
+
+    /// The row with this key, wherever it is.
+    fn find(parent: QTreeWidgetItem, wanted: String) -> QTreeWidgetItem? {
+        for i in 0..parent.childCount() {
+            if let child = parent.child(i) {
+                if keyOf(child) == wanted { return child }
+                if let below = find(child, wanted) { return below }
+            }
+        }
+        null
+    }
+
+    fn labelOf(wanted: String) -> String {
+        if let item = find(invisibleRootItem(), wanted) { return item.text(0) }
+        ""
+    }
+
+    /// False when there is no such row.
+    fn select(wanted: String) -> Bool {
+        if let item = find(invisibleRootItem(), wanted) {
+            key = wanted
+            rebuilding = true
+            setCurrentItem(item)
+            rebuilding = false
+            return true
+        }
+        false
+    }
+
+    /// The folder of the chosen row: itself for a folder, a feed's own folder.
+    fn chosenFolder(library: Library) -> String {
+        match scope() {
+            Scope.Folder(path) => path
+            Scope.One(id) => folderOf(library, id)
+            _ => ""
+        }
+    }
+}
+
+fn folderOf(library: Library, id: Int) -> String {
+    if let f = library.feed(id) { return f.folder }
+    ""
+}

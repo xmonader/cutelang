@@ -1,0 +1,208 @@
+// A small HTTP server for the tests. It can be slow, hold a request, cut the
+// connection, redirect, send errors, serve or ignore ranges, and it records
+// what it was asked. Shared by the network and window tests.
+
+import Qt.Network
+
+struct Request {
+    path: String = ""
+    headers: [String: String] = [:]     // names in lower case
+    var number: Int = 0                 // how often this path was asked before
+
+    fn header(name: String) -> String {
+        headers[name] ?? ""
+    }
+}
+
+struct Reply {
+    var status: Int = 200
+    var headers: [String: String] = [:]
+    var body: QByteArray = QByteArray()
+    var delayMs: Int = 0
+    var cutAfter: Int = -1          // send this much of the body, then hang up
+    var hang: Bool = false          // never answer
+    var chunk: Int = 0              // with `everyMs`: send the body in pieces
+    var everyMs: Int = 0
+}
+
+fn text(body: String, status: Int = 200) -> Reply {
+    Reply(status, [:], body.toUtf8())
+}
+
+/// An answer for a file, honouring Range and If-Range as a good server does.
+fn fileReply(request: Request, data: QByteArray, etag: String) -> Reply {
+    var reply = Reply(200, ["ETag": etag, "Accept-Ranges": "bytes"], data)
+    let range = request.header("range")
+    let ifRange = request.header("if-range")
+    if range.startsWith("bytes=") && (ifRange.isEmpty() || ifRange == etag) {
+        let from = range.mid(6).split("-")[0].toInt() ?? 0
+        if from >= data.size() {
+            return Reply(416, ["Content-Range": "bytes */{data.size()}"])
+        }
+        reply.status = 206
+        reply.headers["Content-Range"] = "bytes {from}-{data.size() - 1}/{data.size()}"
+        reply.body = data.mid(from)
+    }
+    reply
+}
+
+fn pattern(size: Int) -> QByteArray {
+    var parts: [String] = []
+    var i = 0
+    while i * 10 < size {
+        parts.append("{i}".rightJustified(9, QChar(46, 0)) + "|")
+        i += 1
+    }
+    parts.join("").left(size).toUtf8()
+}
+
+object Peer: QObject {
+    weak var socket: QTcpSocket? = null
+    weak var server: TestServer? = null
+    var buffer: String = ""
+    var answered: Bool = false
+    var counted: Bool = false
+    var sent: Int = 0
+    var pending: Reply = Reply()
+    child var timer: QTimer
+
+    init(socket: QTcpSocket, server: TestServer, @parent parent: QObject? = null) {
+        self.socket = socket
+        self.server = server
+        timer = QTimer(parent: self)
+        on socket.readyRead { read() }
+        on socket.disconnected { gone() }
+        on timer.timeout { sendPiece() }
+    }
+
+    fn read() {
+        if answered { return }
+        if let s = socket { buffer += String.fromLatin1(s.readAll()) }
+        let end = buffer.indexOf("\r\n\r\n")
+        if end < 0 { return }
+        answered = true
+        let lines = buffer.left(end).split("\r\n")
+        var headers: [String: String] = [:]
+        for i in 1..lines.size() {
+            let colon = lines[i].indexOf(":")
+            headers[lines[i].left(colon).toLower()] = lines[i].mid(colon + 1).trimmed()
+        }
+        let path = lines[0].split(" ")[1]
+        counted = true
+        server!.arrived(self, Request(path, headers))
+    }
+
+    fn answer(reply: Reply) {
+        pending = reply
+        if reply.hang { return }
+        QTimer.singleShot(reply.delayMs, self, || begin())
+    }
+
+    fn begin() {
+        if let s = socket {
+            var head = "HTTP/1.1 {pending.status} Reason\r\nConnection: close\r\n"
+            for name in pending.headers.keys() {
+                head += "{name}: {pending.headers[name]!}\r\n"
+            }
+            if !pending.headers.contains("Content-Length") {
+                head += "Content-Length: {pending.body.size()}\r\n"
+            }
+            s.write((head + "\r\n").toUtf8())
+            if pending.everyMs > 0 {
+                timer.start(pending.everyMs)
+                return
+            }
+            let body = if pending.cutAfter >= 0 { pending.body.left(pending.cutAfter) } else { pending.body }
+            s.write(body)
+            finish()
+        }
+    }
+
+    fn sendPiece() {
+        if let s = socket {
+            let limit = if pending.cutAfter >= 0 { pending.cutAfter } else { pending.body.size() }
+            let size = min(pending.chunk, limit - sent)
+            s.write(pending.body.mid(sent, size))
+            s.flush()
+            sent += size
+            if sent >= limit {
+                timer.stop()
+                finish()
+            }
+        }
+    }
+
+    fn finish() {
+        release()
+        if let s = socket { s.disconnectFromHost() }
+    }
+
+    fn release() {
+        if counted {
+            counted = false
+            if let s = server { s.open -= 1 }
+        }
+    }
+
+    fn gone() {
+        timer.stop()
+        release()
+    }
+}
+
+object TestServer: QObject {
+    child var server: QTcpServer
+    var routes: [String: fn(Request) -> Reply] = [:]
+    var requests: [Request] = []
+    var open: Int = 0
+    var mostOpen: Int = 0
+
+    init(@parent parent: QObject? = null) {
+        server = QTcpServer(parent: self)
+        server.listen(QHostAddress(QHostAddress.LocalHost), 0)
+        on server.newConnection { accept() }
+    }
+
+    fn url(path: String) -> String {
+        "http://127.0.0.1:{server.serverPort()}{path}"
+    }
+
+    fn route(path: String, @stored answer: fn(Request) -> Reply) {
+        routes[path] = answer
+    }
+
+    fn page(path: String, body: String) {
+        route(path, |r| text(body))
+    }
+
+    fn asked(path: String) -> [Request] {
+        requests.filter(|r| r.path == path)
+    }
+
+    fn accept() {
+        while let socket = server.nextPendingConnection() {
+            Peer(socket, self, parent: self)
+        }
+    }
+
+    fn arrived(peer: Peer, request: Request) {
+        var r = request
+        r.number = asked(r.path).size()
+        requests.append(r)
+        open += 1
+        mostOpen = max(mostOpen, open)
+        if let answer = routes[r.path] {
+            peer.answer(answer(r))
+        } else {
+            peer.answer(text("not found", 404))
+        }
+    }
+}
+
+fn rssWith(title: String, items: [String]) -> String {
+    var body = ""
+    for item in items {
+        body += "<item><title>{item}</title><guid>{title}-{item}</guid></item>"
+    }
+    "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>{title}</title>{body}</channel></rss>"
+}

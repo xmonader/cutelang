@@ -1,0 +1,111 @@
+// OPML, the format that feed readers exchange subscriptions in. Nested
+// outlines without an address are folders.
+
+struct Subscription {
+    url: String
+    title: String = ""
+    folder: String = ""
+}
+
+struct Outline {
+    feeds: [Subscription] = []
+    folders: [String] = []
+}
+
+fn parseOpml(bytes: QByteArray, path: String) -> Result<Outline, String> {
+    if bytes.size() > maxFeedBytes() {
+        return Err("{path}: the file is larger than {maxFeedBytes() / 1048576} MB.")
+    }
+    let text = repairEntities(swapText(decodeDocument(bytes), "\r\n", "\n").trimmed())
+    let xml = QXmlStreamReader(text)
+    if !xml.readNextStartElement() || startTag(text, xml).local() != "opml" {
+        return Err("{path} is not an OPML file.")
+    }
+    var feeds: [Subscription] = []
+    var folders: [String] = []
+    var open: [String] = []     // one entry per open outline, "" for a feed
+    var depth = 0
+    while !xml.atEnd() {
+        xml.readNext()
+        if xml.isStartElement() {
+            let tag = startTag(text, xml)
+            if tag.local() != "outline" { continue }
+            let address = tag.attribute("xmlurl")
+            var title = tag.attribute("title")
+            if title.isEmpty() { title = tag.attribute("text") }
+            var names: [String] = []
+            for n in open {
+                if !n.isEmpty() { names.append(n) }
+            }
+            if address.isEmpty() {
+                let name = swapText(title, "/", "-").simplified()
+                open.append(name)
+                names.append(name)
+                let folder = cleanFolder(names.join("/"))
+                if !folder.isEmpty() && !folders.contains(folder) { folders.append(folder) }
+            } else {
+                open.append("")
+                feeds.append(Subscription(address, title, cleanFolder(names.join("/"))))
+            }
+        } else if xml.isEndElement() && !open.isEmpty() {
+            // </head>, </title> and the like end while no outline is open.
+            let end = xml.characterOffset()
+            let start = text.lastIndexOf("<", end - 1)
+            let closed = text.mid(start, end - start).toLower()
+            if closed.startsWith("</outline") || (closed.startsWith("<outline") && closed.endsWith("/>")) {
+                open.removeAt(open.size() - 1)
+            }
+        }
+    }
+    if xml.hasError() {
+        return Err("{path} is damaged: {xml.errorString()} (line {xml.lineNumber()}).")
+    }
+    Ok(Outline(feeds, folders))
+}
+
+fn writeOpml(lib: Library) -> String {
+    var lines = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<opml version=\"2.0\">",
+        "  <head><title>Feeds</title></head>", "  <body>"]
+    lines.append(folderLines(lib, "", "    "))
+    lines.append("  </body>")
+    lines.append("</opml>")
+    lines.join("\n") + "\n"
+}
+
+/// The outlines of one folder: its subfolders first, then its feeds.
+fn folderLines(lib: Library, folder: String, indent: String) -> [String] {
+    var lines: [String] = []
+    for child in lib.folders {
+        let slash = child.lastIndexOf("/")
+        let parent = if slash < 0 { "" } else { child.left(slash) }
+        if parent != folder { continue }
+        lines.append("{indent}<outline text=\"{escapeXml(child.mid(slash + 1))}\">")
+        lines.append(folderLines(lib, child, indent + "  "))
+        lines.append("{indent}</outline>")
+    }
+    for f in lib.feeds {
+        if f.folder != folder { continue }
+        let name = escapeXml(f.name())
+        lines.append("{indent}<outline type=\"rss\" text=\"{name}\" title=\"{name}\" xmlUrl=\"{escapeXml(f.url)}\" htmlUrl=\"{escapeXml(f.link)}\"/>")
+    }
+    lines
+}
+
+/// Adds what an OPML file lists; feeds that are already subscribed are left
+/// alone. Returns the new feeds.
+fn importOutline(lib: Library, outline: Outline) -> [Feed] {
+    for folder in outline.folders {
+        lib.addFolder(folder)
+    }
+    var added: [Feed] = []
+    for s in outline.feeds {
+        match normalizeAddress(s.url) {
+            Ok(address) => match lib.subscribe(address, s.folder, s.title) {
+                Ok(f) => added.append(f)
+                Err(_) => {}            // already subscribed
+            }
+            Err(_) => {}                // not a web address
+        }
+    }
+    added
+}

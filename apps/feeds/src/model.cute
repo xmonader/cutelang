@@ -1,0 +1,346 @@
+// The domain: articles, feeds, folders and what a user can do with them.
+// Nothing here knows about widgets, files or the network.
+
+struct Enclosure {
+    url: String
+    mime: String = ""
+    length: Int = 0
+}
+
+struct Article {
+    id: String
+    title: String = ""
+    link: String = ""
+    author: String = ""
+    content: String = ""
+    published: Int = 0          // milliseconds since 1970, 0 when unknown
+    enclosures: [Enclosure] = []
+    var read: Bool = false
+    var starred: Bool = false
+}
+
+/// What a fetched document says, before it is merged with what is known.
+struct ParsedFeed {
+    title: String = ""
+    link: String = ""
+    articles: [Article] = []
+}
+
+class Feed {
+    var id: Int = 0
+    var url: String = ""
+    var title: String = ""
+    var folder: String = ""     // "" is the top level, "News/Linux" is nested
+    var link: String = ""
+    var etag: String = ""
+    var lastModified: String = ""
+    var lastError: String = ""
+    var lastFetched: Int = 0
+    var articles: [Article] = []
+
+    fn name() -> String {
+        if title.isEmpty() { url } else { title }
+    }
+
+    fn unread() -> Int {
+        var n = 0
+        for a in articles {
+            if !a.read { n += 1 }
+        }
+        n
+    }
+}
+
+/// One row of an article list: the article and the feed it came from.
+struct Entry {
+    feedId: Int
+    feedName: String
+    article: Article
+}
+
+enum Scope {
+    Everything
+    Starred
+    Folder(path: String)
+    One(feedId: Int)
+}
+
+/// A folder path without empty parts and surrounding blanks.
+fn cleanFolder(path: String) -> String {
+    var parts: [String] = []
+    for part in path.split("/") {
+        let p = part.simplified()
+        if !p.isEmpty() { parts.append(p) }
+    }
+    parts.join("/")
+}
+
+/// True when `folder` is `root` or lies inside it.
+fn isWithin(folder: String, root: String) -> Bool {
+    folder == root || folder.startsWith(root + "/")
+}
+
+/// The address a user typed, made into a fetchable one, or what is wrong with it.
+fn normalizeAddress(text: String) -> Result<String, String> {
+    var address = text.trimmed()
+    if address.isEmpty() {
+        return Err("Enter the address of a feed.")
+    }
+    if address.startsWith("feed://") {
+        address = "http://" + address.mid(7)
+    }
+    if !address.contains("://") {
+        address = "https://" + address
+    }
+    let url = QUrl(address, QUrl.StrictMode)
+    if !url.isValid() || url.host().isEmpty() {
+        return Err("{text.trimmed()} is not a web address.")
+    }
+    if !isWebScheme(url.scheme()) {
+        return Err("{address}: only http and https addresses can be fetched.")
+    }
+    Ok(url.toString())
+}
+
+fn isWebScheme(scheme: String) -> Bool {
+    scheme == "http" || scheme == "https"
+}
+
+class Library {
+    var feeds: [Feed] = []
+    var folders: [String] = []
+    var nextId: Int = 1
+    var articleLimit: Int = 200
+
+    fn feed(id: Int) -> Feed? {
+        for f in feeds {
+            if f.id == id { return f }
+        }
+        null
+    }
+
+    fn feedByUrl(url: String) -> Feed? {
+        for f in feeds {
+            if f.url == url { return f }
+        }
+        null
+    }
+
+    fn addFolder(path: String) {
+        var built = ""
+        for part in cleanFolder(path).split("/", Qt.SkipEmptyParts) {
+            built = if built.isEmpty() { part } else { built + "/" + part }
+            if !folders.contains(built) { folders.append(built) }
+        }
+        folders.sort(|a, b| a.toLower() < b.toLower())
+    }
+
+    /// Adds a subscription. `address` has been through `normalizeAddress`.
+    fn subscribe(address: String, folder: String, title: String) -> Result<Feed, String> {
+        if let existing = feedByUrl(address) {
+            return Err("You are already subscribed to {address} as \"{existing.name()}\".")
+        }
+        let f = Feed()
+        f.id = nextId
+        nextId += 1
+        f.url = address
+        f.title = title
+        f.folder = cleanFolder(folder)
+        addFolder(f.folder)
+        feeds.append(f)
+        Ok(f)
+    }
+
+    fn unsubscribe(id: Int) -> Bool {
+        for i in 0..feeds.size() {
+            if feeds[i].id == id {
+                feeds.removeAt(i)
+                return true
+            }
+        }
+        false
+    }
+
+    /// Removes a folder, its subfolders and nothing else: their feeds move up.
+    fn removeFolder(path: String) {
+        let slash = path.lastIndexOf("/")
+        let parent = if slash < 0 { "" } else { path.left(slash) }
+        for f in feeds {
+            if isWithin(f.folder, path) { f.folder = parent }
+        }
+        folders.removeIf(|folder| isWithin(folder, path))
+    }
+
+    fn move(id: Int, folder: String) {
+        if let f = feed(id) {
+            f.folder = cleanFolder(folder)
+            addFolder(f.folder)
+        }
+    }
+
+    /// Takes over what a fetch found. Returns how many articles are new.
+    /// What the user did (read, starred) is kept, and starred articles stay
+    /// even when the feed no longer lists them.
+    fn merge(f: Feed, parsed: ParsedFeed, now: Int) -> Int {
+        if f.title.isEmpty() { f.title = parsed.title }
+        f.link = parsed.link
+        var known: [String: Int] = [:]
+        for i in 0..f.articles.size() {
+            known[f.articles[i].id] = i
+        }
+        var added = 0
+        var seen: Set<String> = []
+        // Newest first; articles without a date keep the order of the document.
+        var incoming = parsed.articles
+        incoming.sort(|a, b| a.published > b.published)
+        var fresh: [Article] = []
+        for a in incoming {
+            if seen.contains(a.id) || seen.size() >= articleLimit { continue }
+            seen.insert(a.id)
+            if let at = known[a.id] {
+                let old = f.articles[at]
+                var updated = a
+                updated.read = old.read
+                updated.starred = old.starred
+                if a.published == 0 {
+                    updated = withDate(updated, old.published)
+                }
+                f.articles[at] = updated
+            } else {
+                fresh.append(if a.published == 0 { withDate(a, now) } else { a })
+                added += 1
+            }
+        }
+        var all = fresh
+        all.append(f.articles)
+        all.sort(|a, b| a.published > b.published)
+        f.articles = trimmed(all)
+        added
+    }
+
+    /// The newest `articleLimit` articles, and every starred one beyond them.
+    fn trimmed(sorted: [Article]) -> [Article] {
+        var kept: [Article] = []
+        var plain = 0
+        for a in sorted {
+            if a.starred {
+                kept.append(a)
+            } else if plain < articleLimit {
+                kept.append(a)
+                plain += 1
+            }
+        }
+        kept
+    }
+
+    fn inScope(f: Feed, scope: Scope) -> Bool {
+        match scope {
+            Scope.Everything => true
+            Scope.Starred => true
+            Scope.Folder(path) => isWithin(f.folder, path)
+            Scope.One(id) => f.id == id
+        }
+    }
+
+    /// The articles of a scope that contain every word of `search`, newest first.
+    fn entries(scope: Scope, search: String) -> [Entry] {
+        let words = search.toLower().split(" ", Qt.SkipEmptyParts)
+        let starredOnly = match scope {
+            Scope.Starred => true
+            _ => false
+        }
+        var found: [Entry] = []
+        for f in feeds {
+            if !inScope(f, scope) { continue }
+            let name = f.name()
+            for a in f.articles {
+                if starredOnly && !a.starred { continue }
+                if matches(a, words) {
+                    found.append(Entry(f.id, name, a))
+                }
+            }
+        }
+        found.sort(|x, y| x.article.published > y.article.published)
+        found
+    }
+
+    fn unreadIn(scope: Scope) -> Int {
+        var n = 0
+        for f in feeds {
+            if !inScope(f, scope) { continue }
+            for a in f.articles {
+                let counts = match scope {
+                    Scope.Starred => a.starred && !a.read
+                    _ => !a.read
+                }
+                if counts { n += 1 }
+            }
+        }
+        n
+    }
+
+    fn indexOfArticle(f: Feed, articleId: String) -> Int {
+        for i in 0..f.articles.size() {
+            if f.articles[i].id == articleId { return i }
+        }
+        -1
+    }
+
+    /// True when something changed.
+    fn setRead(feedId: Int, articleId: String, read: Bool) -> Bool {
+        if let f = feed(feedId) {
+            let i = indexOfArticle(f, articleId)
+            if i >= 0 && f.articles[i].read != read {
+                f.articles[i].read = read
+                return true
+            }
+        }
+        false
+    }
+
+    fn toggleStar(feedId: Int, articleId: String) -> Bool {
+        if let f = feed(feedId) {
+            let i = indexOfArticle(f, articleId)
+            if i >= 0 {
+                f.articles[i].starred = !f.articles[i].starred
+                return true
+            }
+        }
+        false
+    }
+
+    /// Marks everything in a scope as read and returns the feeds that changed.
+    fn markAllRead(scope: Scope) -> [Int] {
+        var changed: [Int] = []
+        for f in feeds {
+            if !inScope(f, scope) { continue }
+            var touched = false
+            for i in 0..f.articles.size() {
+                let a = f.articles[i]
+                let starredOnly = match scope {
+                    Scope.Starred => true
+                    _ => false
+                }
+                if !a.read && (a.starred || !starredOnly) {
+                    f.articles[i].read = true
+                    touched = true
+                }
+            }
+            if touched { changed.append(f.id) }
+        }
+        changed
+    }
+}
+
+fn matches(a: Article, words: [String]) -> Bool {
+    if words.isEmpty() { return true }
+    let text = "{a.title}\n{a.author}\n{a.content}".toLower()
+    for w in words {
+        if !text.contains(w) { return false }
+    }
+    true
+}
+
+fn withDate(a: Article, published: Int) -> Article {
+    Article(a.id, a.title, a.link, a.author, a.content, published, a.enclosures, a.read, a.starred)
+}

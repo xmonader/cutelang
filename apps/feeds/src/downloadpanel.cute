@@ -1,0 +1,172 @@
+// The download list with its progress bars and buttons.
+
+import Qt.Widgets
+
+fn byteText(n: Int) -> String {
+    if n < 1024 {
+        "{n} B"
+    } else if n < 1048576 {
+        "{tenths(n, 1024)} KB"
+    } else if n < 1073741824 {
+        "{tenths(n, 1048576)} MB"
+    } else {
+        "{tenths(n, 1073741824)} GB"
+    }
+}
+
+fn tenths(n: Int, unit: Int) -> String {
+    let t = n * 10 / unit
+    "{t / 10}.{t % 10}"
+}
+
+/// What the status column says.
+fn statusText(d: Download) -> String {
+    var text = match d.state {
+        DownloadState.Queued => "Waiting"
+        DownloadState.Active => if d.speed > 0 { "{byteText(d.speed)}/s" } else { "Starting" }
+        DownloadState.Paused => "Paused"
+        DownloadState.Done => "Done"
+        DownloadState.Failed => "Failed"
+    }
+    if !d.message.isEmpty() { text += ": " + d.message }
+    text
+}
+
+fn sizeText(d: Download) -> String {
+    if d.total > 0 {
+        "{byteText(d.received)} of {byteText(d.total)}"
+    } else {
+        byteText(d.received)
+    }
+}
+
+object DownloadPanel: QWidget {
+    weak var queue: DownloadQueue? = null
+    var bars: [weak QProgressBar?] = []
+    child var table: QTableWidget
+    child var pauseButton: QPushButton
+    child var resumeButton: QPushButton
+    child var cancelButton: QPushButton
+    child var clearButton: QPushButton
+    child var folderButton: QPushButton
+    var ids: [Int] = []
+
+    init(queue: DownloadQueue, @parent parent: QWidget? = null) {
+        self.queue = queue
+        table = QTableWidget(parent: self)
+        table.setColumnCount(4)
+        table.setHorizontalHeaderLabels(["File", "Progress", "Size", "Status"])
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.verticalHeader().hide()
+        let header = table.horizontalHeader()
+        header.setStretchLastSection(true)
+        table.setColumnWidth(0, 220)
+        table.setColumnWidth(1, 160)
+        table.setColumnWidth(2, 150)
+
+        pauseButton = QPushButton("Pause", parent: self)
+        resumeButton = QPushButton("Resume", parent: self)
+        cancelButton = QPushButton("Remove", parent: self)
+        cancelButton.setToolTip("Stop the download and delete its partial file. A finished file stays.")
+        clearButton = QPushButton("Clear finished", parent: self)
+        folderButton = QPushButton("Open folder", parent: self)
+
+        let buttons = QHBoxLayout()
+        buttons.addWidget(pauseButton)
+        buttons.addWidget(resumeButton)
+        buttons.addWidget(cancelButton)
+        buttons.addStretch()
+        buttons.addWidget(clearButton)
+        buttons.addWidget(folderButton)
+        let column = QVBoxLayout(parent: self)
+        column.setContentsMargins(4, 4, 4, 4)
+        column.addWidget(table)
+        column.addLayout(buttons)
+
+        on pauseButton.clicked { if let id = selected() { queue.pause(id) } }
+        on resumeButton.clicked { if let id = selected() { queue.resume(id) } }
+        on cancelButton.clicked { if let id = selected() { queue.cancel(id) } }
+        on clearButton.clicked { queue.clearFinished() }
+        on folderButton.clicked { openFolder() }
+        on table.itemSelectionChanged { updateButtons() }
+        on queue.listChanged() { rebuild() }
+        on queue.itemChanged(id) { refreshRow(id) }
+        rebuild()
+    }
+
+    fn selected() -> Int? {
+        ids.value(table.currentRow())
+    }
+
+    fn openFolder() {
+        if let id = selected() {
+            if let d = queue!.item(id) {
+                QDesktopServices.openUrl(QUrl.fromLocalFile(QFileInfo(d.path).absolutePath()))
+            }
+        }
+    }
+
+    fn rebuild() {
+        let current = selected()
+        ids = []
+        bars = []
+        table.setRowCount(0)
+        for d in queue!.items {
+            let row = ids.size()
+            ids.append(d.id)
+            table.insertRow(row)
+            let bar = QProgressBar(parent: table)
+            bars.append(bar)
+            table.setCellWidget(row, 1, bar)
+            for column in [0, 2, 3] {
+                table.setItem(row, column, QTableWidgetItem())
+            }
+            refreshRow(d.id)
+        }
+        if let id = current {
+            let row = ids.indexOf(id)
+            if row >= 0 { table.selectRow(row) }
+        }
+        updateButtons()
+        setVisible(!ids.isEmpty())
+    }
+
+    fn refreshRow(id: Int) {
+        let row = ids.indexOf(id)
+        if row < 0 { return }
+        if let d = queue!.item(id) {
+            table.item(row, 0)!.setText(d.name())
+            table.item(row, 0)!.setToolTip("{d.url.toHtmlEscaped()}<br>{d.path.toHtmlEscaped()}")
+            table.item(row, 2)!.setText(sizeText(d))
+            table.item(row, 3)!.setText(statusText(d))
+            table.item(row, 3)!.setToolTip(statusText(d).toHtmlEscaped())
+            if let bar = bars[row] {
+                if d.state == DownloadState.Done {
+                    bar.setRange(0, 100)
+                    bar.setValue(100)
+                } else if d.total > 0 {
+                    bar.setRange(0, 100)
+                    bar.setValue(d.received * 100 / d.total)
+                } else if d.state == DownloadState.Active {
+                    bar.setRange(0, 0)     // size unknown
+                } else {
+                    bar.setRange(0, 100)
+                    bar.setValue(0)
+                }
+            }
+        }
+        updateButtons()
+    }
+
+    fn updateButtons() {
+        var state: DownloadState? = null
+        if let id = selected() {
+            if let d = queue!.item(id) { state = d.state }
+        }
+        pauseButton.setEnabled(state == DownloadState.Active || state == DownloadState.Queued)
+        resumeButton.setEnabled(state == DownloadState.Paused || state == DownloadState.Failed)
+        cancelButton.setEnabled(state != null)
+    }
+}

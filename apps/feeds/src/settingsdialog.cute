@@ -1,0 +1,51 @@
+// The few things a user can set.
+
+import Qt.Widgets
+
+object SettingsDialog: QDialog {
+    child var minutes: QSpinBox
+    child var limit: QSpinBox
+    child var parallel: QSpinBox
+    child var folder: QLineEdit
+    var start: Settings
+
+    init(start: Settings, effectiveFolder: String, @parent parent: QWidget? = null) {
+        self.start = start
+        setWindowTitle("Preferences")
+        minutes = QSpinBox(parent: self)
+        minutes.setRange(0, 1440)
+        minutes.setValue(start.refreshMinutes)
+        minutes.setSuffix(" min")
+        minutes.setSpecialValueText("never")
+        limit = QSpinBox(parent: self)
+        limit.setRange(10, 10000)
+        limit.setValue(start.articleLimit)
+        limit.setToolTip("Older articles are dropped at the next refresh. Starred ones stay.")
+        parallel = QSpinBox(parent: self)
+        parallel.setRange(1, 8)
+        parallel.setValue(start.parallelDownloads)
+        folder = QLineEdit(parent: self)
+        folder.setText(start.downloadDir)
+        folder.setPlaceholderText(effectiveFolder)
+        folder.setMinimumWidth(320)
+
+        let form = QFormLayout(parent: self)
+        form.addRow("Refresh every", minutes)
+        form.addRow("Articles kept per feed", limit)
+        form.addRow("Downloads at once", parallel)
+        form.addRow("Download folder", folder)
+        let buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+        form.addRow(buttons)
+        on buttons.accepted { accept() }
+        on buttons.rejected { reject() }
+    }
+
+    fn settings() -> Settings {
+        var s = start
+        s.refreshMinutes = minutes.value
+        s.articleLimit = limit.value
+        s.parallelDownloads = parallel.value
+        s.downloadDir = folder.text.trimmed()
+        s
+    }
+}

@@ -1,0 +1,191 @@
+import Qt.Network
+
+// Fetching a document. The refresher sees the `Http` interface. Interfaces
+// cannot have `async` methods, so `get` returns an object at once and the
+// caller awaits its `done` signal. NetworkHttp is the real client: it follows
+// redirects itself to know which ones are permanent, and limits time and size.
+
+struct Response {
+    status: Int = 0
+    body: QByteArray = QByteArray()
+    etag: String = ""
+    lastModified: String = ""
+    /// The new address when every redirect on the way was permanent.
+    movedTo: String = ""
+    /// Why there is no document; empty on success (200 or 304).
+    failure: String = ""
+    /// Worth trying again shortly.
+    temporary: Bool = false
+    retryAfter: Int = 0         // seconds, as the server asked
+}
+
+object Fetch: QObject {
+    signal done()
+    signal cancelRequested()
+    var response: Response = Response()
+    var completed: Bool = false
+    var cancelled: Bool = false
+
+    /// `done` is always emitted from the event loop, never from inside this
+    /// call, so a caller that awaits after getting the object cannot miss it.
+    fn complete(result: Response) {
+        if completed { return }
+        completed = true
+        response = result
+        QTimer.singleShot(0, self, || done())
+    }
+
+    fn cancel() {
+        if completed { return }
+        cancelled = true
+        cancelRequested()
+        complete(Response(failure: "cancelled"))
+    }
+}
+
+interface Http {
+    fn get(url: String, etag: String, lastModified: String) -> owned Fetch
+}
+
+object NetworkFetch: Fetch {
+    owned var reply: QNetworkReply? = null
+    weak var manager: QNetworkAccessManager? = null
+    var timeoutMs: Int = 30000
+    var maxRedirects: Int = 5
+    var maxBytes: Int = 0
+    var tooLarge: Bool = false
+
+    init(@parent parent: QObject? = null) {
+        on cancelRequested() { abortReply() }
+    }
+
+    fn abortReply() {
+        if let r = reply { r.abort() }
+    }
+
+    fn watchSize(got: Int) {
+        if got > maxBytes && !tooLarge {
+            tooLarge = true
+            abortReply()
+        }
+    }
+
+    async fn run(url: String, etag: String, lastModified: String) {
+        var address = url
+        var permanent = true
+        var movedTo = ""
+        for hop in 0..=maxRedirects {
+            if cancelled { return }
+            guardedGet(address, etag, lastModified)
+            let current = reply!
+            await current.finished
+            if cancelled { return }
+            let status = current.attribute(QNetworkRequest.HttpStatusCodeAttribute).toInt()
+            if tooLarge {
+                complete(Response(status, failure: "{address}: the document is larger than {maxBytes / 1048576} MB"))
+                return
+            }
+            if !isRedirect(status) {
+                complete(readResult(current, address, status, movedTo))
+                return
+            }
+            let location = String.fromUtf8(current.rawHeader("Location"))
+            let next = QUrl(address).resolved(QUrl(location))
+            if location.isEmpty() || !isWebScheme(next.scheme()) {
+                complete(Response(status, failure: "{address}: redirected to an address that cannot be fetched"))
+                return
+            }
+            permanent = permanent && (status == 301 || status == 308)
+            address = next.toString()
+            if permanent { movedTo = address }
+        }
+        complete(Response(failure: "{url}: more than {maxRedirects} redirects"))
+    }
+
+    fn guardedGet(address: String, etag: String, lastModified: String) {
+        var request = QNetworkRequest(QUrl(address))
+        request.setTransferTimeout(timeoutMs)
+        request.setRawHeader("User-Agent".toUtf8(), "CuteFeeds/1.0".toUtf8())
+        request.setRawHeader("Accept".toUtf8(), "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5".toUtf8())
+        if !etag.isEmpty() {
+            request.setRawHeader("If-None-Match".toUtf8(), etag.toUtf8())
+        }
+        if !lastModified.isEmpty() {
+            request.setRawHeader("If-Modified-Since".toUtf8(), lastModified.toUtf8())
+        }
+        if let m = manager {
+            let started = m.get(request)
+            on started.downloadProgress(got, total) in self { watchSize(got) }
+            reply = started
+        }
+    }
+
+    fn readResult(r: QNetworkReply, address: String, status: Int, movedTo: String) -> Response {
+        let error = r.error()
+        if status == 304 {
+            return Response(status, movedTo: movedTo)
+        }
+        if status >= 400 {
+            let temporary = status == 408 || status == 425 || status == 429 || status == 500 ||
+                status == 502 || status == 503 || status == 504
+            let wait = String.fromUtf8(r.rawHeader("Retry-After")).toInt() ?? 0
+            return Response(status, failure: "{address}: the server answered {status}{reason(r)}",
+                temporary: temporary, retryAfter: wait)
+        }
+        if isTimeout(error) {
+            return Response(status, failure: "{address}: no answer within {timeoutMs / 1000} seconds",
+                temporary: true)
+        }
+        if error != QNetworkReply.NoError {
+            let lasting = error == QNetworkReply.SslHandshakeFailedError ||
+                error == QNetworkReply.ProtocolUnknownError
+            return Response(status, failure: "{address}: {r.errorString()}", temporary: !lasting)
+        }
+        if status != 200 {
+            return Response(status, failure: "{address}: unexpected answer {status}{reason(r)}")
+        }
+        let body = r.readAll()
+        if body.size() > maxBytes {
+            return Response(status, failure: "{address}: the document is larger than {maxBytes / 1048576} MB")
+        }
+        Response(status, body, String.fromUtf8(r.rawHeader("ETag")),
+            String.fromUtf8(r.rawHeader("Last-Modified")), movedTo)
+    }
+}
+
+/// The transfer timeout ends a request with either of the two.
+fn isTimeout(error: QNetworkReply.NetworkError) -> Bool {
+    error == QNetworkReply.TimeoutError || error == QNetworkReply.OperationCanceledError
+}
+
+fn isRedirect(status: Int) -> Bool {
+    status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+fn reason(r: QNetworkReply) -> String {
+    let text = r.attribute(QNetworkRequest.HttpReasonPhraseAttribute).toString()
+    if text.isEmpty() { "" } else { " {text}" }
+}
+
+object NetworkHttp: QObject, Http {
+    child var manager: QNetworkAccessManager
+    var timeoutMs: Int = 30000
+    var maxRedirects: Int = 5
+    var maxBytes: Int = 0
+
+    init(@parent parent: QObject? = null) {
+        manager = QNetworkAccessManager(parent: self)
+        manager.setRedirectPolicy(QNetworkRequest.ManualRedirectPolicy)
+        maxBytes = maxFeedBytes()
+    }
+
+    fn get(url: String, etag: String, lastModified: String) -> owned Fetch {
+        let fetch = NetworkFetch()
+        fetch.manager = manager
+        fetch.timeoutMs = timeoutMs
+        fetch.maxRedirects = maxRedirects
+        fetch.maxBytes = maxBytes
+        fetch.run(url, etag, lastModified)
+        fetch
+    }
+}
