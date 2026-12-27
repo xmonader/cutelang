@@ -1,0 +1,18 @@
+// An item that Qt created goes with the widget a local of a method takes.
+import Qt.Widgets
+object V: QObject {
+    owned var box: QWidget? = null
+    fn drop() { box = null }
+    fn run() {
+        box = QWidget()
+        let w = QListWidget(parent: box!)
+        w.addItem("a")
+        let i = w.item(0)!
+        drop()
+        print(i.text())
+    }
+}
+fn main(args: [String]) {
+    let app = QApplication(args)
+    V().run()
+}

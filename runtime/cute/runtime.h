@@ -25,6 +25,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace cute {
 
@@ -143,6 +144,16 @@ template <class T> const T &id(const T &v) { return v; }
 /// Liveness of one object that is not a QObject.
 struct Life {
     std::atomic<bool> alive{true};
+    /// A `Tracked` object: its destructor marks it dead.
+    bool tracked = false;
+    /// Recorded only because a method returned the object.
+    bool lent = false;
+    /// The object goes when `owner` does, which is all that tells.
+    bool bound = false;
+    /// `owner->clear()` deletes it.
+    bool cleared = false;
+    QPointer<const QObject> owner;
+    bool gone() const { return !alive || (bound && owner.isNull()); }
 };
 using Token = std::shared_ptr<Life>;
 
@@ -157,20 +168,19 @@ public:
     }
 
     /// A new object. Whatever was recorded in this memory is gone.
-    void add(const void *object, std::size_t size) {
+    void add(const void *object, std::size_t size, bool tracked = false) {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto begin = address(object);
         auto it = entries_.lower_bound(begin);
         if (it != entries_.begin() && std::prev(it)->second.end > begin) --it;
         while (it != entries_.end() && it->first < begin + size) it = drop(it);
-        entries_.emplace(begin, Entry{begin + size, std::make_shared<Life>()});
-        count_ = entries_.size();
+        insert(begin, size)->second.life->tracked = tracked;
     }
     /// The token of the object `pointer` points into, if it is recorded.
     Token find(const void *pointer) {
         if (count_ == 0) return {};
         const std::lock_guard<std::mutex> lock(mutex_);
-        const auto it = entry(address(pointer));
+        const auto it = current(address(pointer));
         return it == entries_.end() ? Token() : it->second.life;
     }
     /// For an object that may have been recorded when it was created.
@@ -188,6 +198,66 @@ public:
         count_ = entries_.size();
     }
 
+    // Objects that Qt created are recorded when a method of their owner returns
+    // them. All references to one object share its record, so what is said
+    // about it later reaches those made before.
+
+    /// `object` lives no longer than `owner`, which `clear()` empties if `cleared`.
+    void lend(const void *object, const QObject *owner, bool cleared) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        bind(object, owner, cleared);
+    }
+    /// An item returned by an item belongs to whatever that one belongs to.
+    void inherit(const void *from, const void *object) {
+        if (count_ == 0) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = current(address(from));
+        if (it == entries_.end() || !it->second.life->bound) return;
+        const Token life = it->second.life;
+        bind(object, life->owner.data(), life->cleared);
+    }
+    /// The object has left its owner; who has it now is not known.
+    void unbind(const void *object) {
+        if (count_ == 0) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = current(address(object));
+        if (it != entries_.end()) it->second.life->bound = false;
+    }
+    /// The same for everything `owner` lent.
+    void unbind_all(const QObject *owner) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (auto &[at, entry] : entries_) {
+            if (entry.life->bound && entry.life->owner == owner) entry.life->bound = false;
+        }
+    }
+    /// Removes the records of what `owner->clear()` is about to delete. What
+    /// is lent during that call gets new ones.
+    std::vector<Token> take_cleared(const QObject *owner) {
+        std::vector<Token> taken;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            const Life &life = *it->second.life;
+            if (life.bound && life.cleared && life.owner == owner) {
+                taken.push_back(it->second.life);
+                it = entries_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        count_ = entries_.size();
+        return taken;
+    }
+    /// Forgets lent objects that nothing refers to, once there are many.
+    void sweep() {
+        if (count_ < limit_) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        std::erase_if(entries_, [](const auto &entry) {
+            return entry.second.life->lent && entry.second.life.use_count() == 1;
+        });
+        count_ = entries_.size();
+        limit_ = std::max<std::size_t>(64, 2 * entries_.size());
+    }
+
 private:
     struct Entry {
         std::uintptr_t end;
@@ -202,6 +272,33 @@ private:
         --it;
         return at < it->second.end ? it : entries_.end();
     }
+    /// `entry`, after forgetting a record whose owner is gone: an object seen
+    /// at this address now is a new one. References to the old one keep their
+    /// token and still find it gone.
+    Entries::iterator current(std::uintptr_t at) {
+        const auto it = entry(at);
+        if (it == entries_.end() || !it->second.life->bound || !it->second.life->owner.isNull()) return it;
+        entries_.erase(it);
+        count_ = entries_.size();
+        return entries_.end();
+    }
+    Entries::iterator insert(std::uintptr_t begin, std::size_t size) {
+        const auto it = entries_.emplace(begin, Entry{begin + size, std::make_shared<Life>()}).first;
+        count_ = entries_.size();
+        return it;
+    }
+    void bind(const void *object, const QObject *owner, bool cleared) {
+        auto it = current(address(object));
+        if (it == entries_.end()) {
+            it = insert(address(object), 1);
+            it->second.life->lent = true;
+        }
+        Life &life = *it->second.life;
+        if (life.tracked) return;
+        if (!life.bound || life.owner != owner) life.owner = owner;
+        life.bound = true;
+        life.cleared = cleared;
+    }
     Entries::iterator drop(Entries::iterator it) {
         it->second.life->alive = false;
         return entries_.erase(it);
@@ -211,12 +308,15 @@ private:
     Entries entries_;
     /// Lets programs without such objects skip the lock.
     std::atomic<std::size_t> count_{0};
+    std::atomic<std::size_t> limit_{64};
 };
 
 /// Records an object for as long as this member of it lives.
 class Registration {
 public:
-    Registration(const void *object, std::size_t size) : object_(object) { Registry::instance().add(object, size); }
+    Registration(const void *object, std::size_t size) : object_(object) {
+        Registry::instance().add(object, size, true);
+    }
     ~Registration() { Registry::instance().retire(object_); }
     Registration(const Registration &) = delete;
     Registration &operator=(const Registration &) = delete;
@@ -241,8 +341,8 @@ using tracked_t = typename std::conditional_t<std::has_virtual_destructor_v<T> &
                                               std::type_identity<Tracked<T>>, std::type_identity<T>>::type;
 
 /// Notices when one object is gone: a `QPointer` for a QObject, the token of
-/// the object otherwise. An object with neither, one that Qt created itself,
-/// always counts as there.
+/// the object otherwise. An object with neither, one that Qt created itself and
+/// no method lent, always counts as there.
 class Watch {
 public:
     Watch() = default;
@@ -256,7 +356,7 @@ public:
         }
     }
     explicit Watch(Token life) : life_(std::move(life)) {}
-    bool gone() const { return is_qobject_ ? object_.isNull() : life_ != nullptr && !life_->alive; }
+    bool gone() const { return is_qobject_ ? object_.isNull() : life_ != nullptr && life_->gone(); }
     /// Whether both watch one object. The answer does not change when that
     /// object dies, so a set or map may keep references to deleted objects, and
     /// a new object in the same memory is a different one.
@@ -268,7 +368,7 @@ public:
             // One of them was made before the object was recorded, or it is
             // not recorded at all.
             const Token &known = life_ != nullptr ? life_ : other.life_;
-            return known == nullptr || known->alive;
+            return known == nullptr || !known->gone();
         }
         // Two `QPointer`s to one object share their bookkeeping, also after it
         // is gone, when both read as null.
@@ -280,6 +380,74 @@ private:
     QPointer<const QObject> object_;
     Token life_;
     bool is_qobject_ = false;
+};
+
+// ----- objects borrowed from a QObject -----
+
+/// The pointer in a receiver, which may be a reference type.
+template <class T> T *pointer(T *receiver) { return receiver; }
+template <class T> auto pointer(const T &receiver) { return receiver.operator->(); }
+
+/// What `from`, the class that declares the method, returned: it is gone when
+/// `from` is, or, if `from` is an item itself, when the owner of `from` is.
+template <class From, bool Cleared, class T> void bind_result(From *from, T *object) {
+    if constexpr (!std::is_base_of_v<QObject, T>) {
+        if (object == nullptr) return;
+        if constexpr (std::is_base_of_v<QObject, From>) {
+            Registry::instance().lend(object, from, Cleared);
+        } else {
+            Registry::instance().inherit(from, object);
+        }
+    }
+}
+template <class From, bool Cleared = true, class T> T *lend(std::type_identity_t<From> *from, T *object) {
+    Registry::instance().sweep();
+    bind_result<From, Cleared>(from, object);
+    return object;
+}
+template <class From, bool Cleared = true, class T>
+QList<T *> lend(std::type_identity_t<From> *from, QList<T *> objects) {
+    Registry::instance().sweep();
+    for (T *object : std::as_const(objects)) bind_result<From, Cleared>(from, object);
+    return objects;
+}
+
+/// An item left its owner, with the items under it.
+template <class T> void unbind_tree(T *item) {
+    if (item == nullptr) return;
+    Registry::instance().unbind(item);
+    if constexpr (requires { item->childItems(); }) {
+        for (auto *child : item->childItems()) unbind_tree(child);
+    } else if constexpr (requires { item->childCount(); item->child(0); }) {
+        for (int i = 0; i < item->childCount(); ++i) unbind_tree(item->child(i));
+    } else if constexpr (requires { item->rowCount(); item->child(0, 0); }) {
+        for (int row = 0; row < item->rowCount(); ++row) {
+            for (int column = 0; column < item->columnCount(); ++column) unbind_tree(item->child(row, column));
+        }
+    }
+}
+/// For an item that a call takes away from its owner or moves elsewhere.
+template <class T> T *release(std::type_identity_t<T> *item) {
+    unbind_tree(item);
+    return item;
+}
+template <class T> QList<T *> release(const QList<T *> &items) {
+    for (T *item : items) unbind_tree(item);
+    return items;
+}
+
+/// Around a `clear()`: what the object lent is gone after it.
+class Clearing {
+public:
+    explicit Clearing(const QObject *owner) : taken_(Registry::instance().take_cleared(owner)) {}
+    ~Clearing() {
+        for (const Token &life : taken_) life->alive = false;
+    }
+    Clearing(const Clearing &) = delete;
+    Clearing &operator=(const Clearing &) = delete;
+
+private:
+    std::vector<Token> taken_;
 };
 
 // ----- object ownership -----

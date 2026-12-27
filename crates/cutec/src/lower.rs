@@ -4565,6 +4565,7 @@ impl<'a> Lowerer<'a> {
                 default: None,
                 optional: false,
                 transfer: false,
+                releases: false,
                 parent: false,
                 by_ref: false,
             })
@@ -4940,6 +4941,7 @@ impl<'a> Lowerer<'a> {
                     default: None,
                     optional: false,
                     transfer: false,
+                    releases: false,
                     parent: false,
                     by_ref: false,
                 })
@@ -5305,6 +5307,9 @@ impl<'a> Lowerer<'a> {
             // The built-in containers, whose parameters are `T`, take checked ones.
             self.pass_raw(&mut vals, &method.params);
         }
+        for (val, param) in vals.iter_mut().zip(&method.params).filter(|(_, p)| p.releases) {
+            self.release(&mut val.code, &param.ty);
+        }
         if !method.is_extern {
             self.after_call(name, at);
         }
@@ -5326,8 +5331,8 @@ impl<'a> Lowerer<'a> {
         } else {
             member_name(name, method.is_extern)
         };
-        let mut code = format!("{recv}{cpp}({})", join_codes(&vals));
         let ret = map(&method.ret);
+        let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
         if method.raw_lists && !method.ret.has_param() && !method.is_async {
             code = self.checked_from_qt(code, &ret);
         }
@@ -5367,6 +5372,59 @@ impl<'a> Lowerer<'a> {
         };
         let val = Val::new(code, ret);
         self.read(val)
+    }
+
+    /// The class of an object that is not a QObject, also as a list's element.
+    fn item_class(&self, ty: &Ty) -> Option<String> {
+        let ty = match ty {
+            Ty::List(element) => element,
+            _ => ty,
+        };
+        let class = ty.object()?;
+        (!self.sym.is_qobject(class)).then(|| class.to_string())
+    }
+
+    /// Records that the item or items in `code` leave their owner.
+    fn release(&mut self, code: &mut String, ty: &Ty) {
+        if let Some(class) = self.item_class(ty) {
+            let class = self.use_type(&class);
+            *code = format!("cute::release<{class}>({code})");
+        }
+    }
+
+    /// `recv->name(args)`, with what the bindings say about items: borrowed
+    /// from the receiver, taken from it, or deleted by it. The lambdas evaluate
+    /// the receiver once and before the arguments.
+    fn extern_call(&mut self, recv: &str, name: &str, args: &str, method: &Method, ret: &Ty) -> String {
+        let plain = format!("{recv}{name}({args})");
+        let Some(receiver) = recv.strip_suffix("->") else {
+            return plain;
+        };
+        let around = |body: String| format!("[&](auto &&cute_r) {{ {body} }}({receiver})");
+        let mut code = match method.loan {
+            Loan::Lends | Loan::LendsKept if self.item_class(ret).is_some() => {
+                let from = self.use_type(&method.owner);
+                let kept = if method.loan == Loan::LendsKept { ", false" } else { "" };
+                around(format!(
+                    "return cute::lend<{from}{kept}>(cute::pointer(cute_r), cute_r->{name}({args}));"
+                ))
+            }
+            Loan::ReleasesSelf => {
+                let class = self.use_type(&method.owner);
+                format!("cute::release<{class}>(cute::pointer({receiver}))->{name}({args})")
+            }
+            Loan::ReleasesAll => around(format!(
+                "cute::Registry::instance().unbind_all(cute::pointer(cute_r)); return cute_r->{name}({args});"
+            )),
+            Loan::Clears => around(format!(
+                "const cute::Clearing cute_clearing(cute::pointer(cute_r)); cute_r->{name}({args});"
+            )),
+            _ => plain,
+        };
+        if method.loan == Loan::Releases || method.ret_ownership != Ownership::Borrowed {
+            self.release(&mut code, ret);
+        }
+        code
     }
 
     /// Converts the arguments of a call whose C++ signature has plain pointers.
@@ -5688,6 +5746,7 @@ impl<'a> Lowerer<'a> {
                 }),
                 optional: true,
                 transfer: false,
+                releases: false,
                 parent: true,
                 by_ref: false,
             }),
@@ -5727,6 +5786,7 @@ impl<'a> Lowerer<'a> {
                         optional: default.is_some(),
                         default,
                         transfer: false,
+                        releases: false,
                         parent: false,
                         by_ref: false,
                     });

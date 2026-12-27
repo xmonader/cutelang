@@ -33,3 +33,36 @@ QStandardItemModel.appendRow.items @transfer
 QStandardItemModel.appendColumn.items @transfer
 QStandardItemModel.insertRow.items @transfer
 QStandardItemModel.insertColumn.items @transfer
+
+# ----- items borrowed from their owner, see QtWidgets.txt -----
+QStandardItemModel.item @lends
+QStandardItemModel.itemFromIndex @lends
+QStandardItemModel.invisibleRootItem @lends
+QStandardItemModel.horizontalHeaderItem @lends
+QStandardItemModel.verticalHeaderItem @lends
+QStandardItemModel.findItems @lends
+QStandardItem.parent @lends
+QStandardItem.child @lends
+QStandardItemModel.clear @clears
+QStandardItem.takeRow @releases
+QStandardItem.takeColumn @releases
+QStandardItemModel.takeRow @releases
+QStandardItemModel.takeColumn @releases
+QStandardItem.setChild.item @releases
+QStandardItem.appendRow.item @releases
+QStandardItem.insertRow.item @releases
+QStandardItem.appendRow.items @releases
+QStandardItem.appendRows.items @releases
+QStandardItem.appendColumn.items @releases
+QStandardItem.insertRow.items @releases
+QStandardItem.insertRows.items @releases
+QStandardItem.insertColumn.items @releases
+QStandardItemModel.appendRow.item @releases
+QStandardItemModel.insertRow.item @releases
+QStandardItemModel.setItem.item @releases
+QStandardItemModel.setHorizontalHeaderItem.item @releases
+QStandardItemModel.setVerticalHeaderItem.item @releases
+QStandardItemModel.appendRow.items @releases
+QStandardItemModel.appendColumn.items @releases
+QStandardItemModel.insertRow.items @releases
+QStandardItemModel.insertColumn.items @releases

@@ -1,0 +1,11 @@
+// Taken and dropped: Cute deletes the item.
+import Qt.Widgets
+fn drop(w: QListWidget) { w.takeItem(0) }
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = QListWidget()
+    w.addItem("a")
+    let i = w.item(0)!
+    drop(w)
+    print(i.text())
+}

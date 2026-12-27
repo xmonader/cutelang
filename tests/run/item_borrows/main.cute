@@ -1,0 +1,143 @@
+// Items that Qt created are watched against the object that returned them: once
+// it is deleted, or `clear()` has emptied it, a nullable reference reads null.
+import Qt.Widgets
+
+class Cell<T> {
+    var item: T? = null
+    var list: [T] = []
+    var table: [String: T] = [:]
+    fn put(x: T) { item = x
+        list.append(x)
+        table["a"] = x }
+    fn show() -> String { "{item == null} {table["a"] == null}" }
+}
+
+object Owner: QObject {
+    owned var list: QListWidget? = null
+    owned var tree: QTreeWidget? = null
+    owned var grid: QTableWidget? = null
+    owned var model: QStandardItemModel? = null
+
+    fn fill() {
+        let w = QListWidget()
+        w.addItem("a")
+        list = w
+        let t = QTreeWidget()
+        let top = QTreeWidgetItem(t, ["top"])
+        top.addChild(QTreeWidgetItem(["leaf"]))
+        tree = t
+        let g = QTableWidget(1, 1)
+        g.setItem(0, 0, QTableWidgetItem("cell"))
+        g.setHorizontalHeaderItem(0, QTableWidgetItem("head"))
+        grid = g
+        let m = QStandardItemModel()
+        m.appendRow(QStandardItem("row"))
+        model = m
+    }
+    fn drop() {
+        list = null
+        tree = null
+        grid = null
+        model = null
+    }
+    // A function returns what a local of its caller owns.
+    fn first() -> QListWidgetItem? { list!.item(0) }
+}
+
+fn gone(x: QListWidgetItem?) -> Bool { x == null }
+
+// Graphics and layout items. The owners are deleted by the event loop, which
+// the compiler does not follow: where it sees an owner of such an item being
+// replaced, it refuses the program.
+fn drawn() {
+    let scene = QGraphicsScene()
+    scene.addRect(0.0, 0.0, 1.0, 1.0)
+    let box = QWidget()
+    QVBoxLayout(box).addStretch()
+    var rect: QGraphicsItem? = scene.items()[0]
+    var added: QGraphicsRectItem? = scene.addRect(2.0, 2.0, 1.0, 1.0)
+    var spacer: QLayoutItem? = box.layout()!.itemAt(0)
+    let child: QGraphicsItem? = rect
+    scene.clear()
+    print("{rect == null} {added == null} {child == null}")
+    rect = scene.addRect(0.0, 0.0, 1.0, 1.0)
+    added = scene.addRect(2.0, 2.0, 1.0, 1.0)
+    print("{rect == null} {added == null} {spacer == null}")
+    scene.deleteLater()
+    box.deleteLater()
+    QCoreApplication.sendPostedEvents(null, 52)
+    print("{rect == null} {added == null} {spacer == null}")
+}
+
+// Records nothing refers to are dropped once there are many. One that is held
+// stays.
+fn many(o: Owner) {
+    o.fill()
+    for i in 0..500 { o.list!.addItem("{i}") }
+    var held: QListWidgetItem? = o.list!.item(3)
+    var total = 0
+    for i in 0..500 { total += o.list!.item(i)!.text().size() }
+    var again: QListWidgetItem? = o.list!.item(3)
+    print("{held!.text()} {again == held} {total}")
+    o.drop()
+    print("{held == null} {again == null}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let o = Owner()
+    o.fill()
+
+    var a: QListWidgetItem? = o.list!.item(0)
+    var w: QListWidgetItem? = o.list!.item(0)
+    var returned: QListWidgetItem? = o.first()
+    let strong = o.list!.item(0)!
+    var converted: QListWidgetItem? = strong
+    var found: [QListWidgetItem?] = [o.list!.item(0), o.list!.item(7)]
+    let found2 = o.list!.findItems("a", Qt.MatchExactly)
+    var listed: [QListWidgetItem?] = [found2[0]]
+    var map: [String: QListWidgetItem?] = [:]
+    map["a"] = o.list!.item(0)
+    let cell = Cell<QListWidgetItem?>()
+    cell.put(o.list!.item(0))
+
+    var top: QTreeWidgetItem? = o.tree!.topLevelItem(0)
+    var leaf: QTreeWidgetItem? = o.tree!.topLevelItem(0)!.child(0)
+    var up: QTreeWidgetItem? = o.tree!.topLevelItem(0)!.child(0)!.parent()
+    var header: QTreeWidgetItem? = o.tree!.headerItem()
+    var root: QTreeWidgetItem? = o.tree!.invisibleRootItem()
+    var table: QTableWidgetItem? = o.grid!.item(0, 0)
+    var head: QTableWidgetItem? = o.grid!.horizontalHeaderItem(0)
+    var row: QStandardItem? = o.model!.item(0)
+
+    print("{a!.text()} {w!.text()} {returned!.text()} {converted!.text()} {found[0]!.text()} {found[1] == null}")
+    print("{top!.text(0)} {leaf!.text(0)} {up!.text(0)} {table!.text()} {head!.text()} {row!.text()}")
+    print("{cell.show()}")
+
+    o.drop()
+    print("{a == null} {w == null} {returned == null} {converted == null} {found[0] == null} {listed[0] == null}")
+    print("{map["a"] == null} {cell.show()} {gone(a)}")
+    print("{top == null} {leaf == null} {up == null} {header == null} {root == null}")
+    print("{table == null} {head == null} {row == null}")
+
+    // `clear()` while the owner stays.
+    o.fill()
+    a = o.list!.item(0)
+    top = o.tree!.topLevelItem(0)
+    leaf = o.tree!.topLevelItem(0)!.child(0)
+    header = o.tree!.headerItem()
+    root = o.tree!.invisibleRootItem()
+    table = o.grid!.item(0, 0)
+    head = o.grid!.horizontalHeaderItem(0)
+    row = o.model!.item(0)
+    var base: QStandardItem? = o.model!.invisibleRootItem()
+    o.list!.clear()
+    o.tree!.clear()
+    o.grid!.clear()
+    o.model!.clear()
+    print("{a == null} {top == null} {leaf == null} {table == null} {head == null} {row == null} {base == null}")
+    // The header and the root of a tree stay.
+    print("{header!.text(0)} {root!.childCount()}")
+    drawn()
+    many(o)
+}

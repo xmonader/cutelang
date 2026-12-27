@@ -244,6 +244,8 @@ impl Printer {
             Some(Tok::Punct(t)) => *t,
             _ => "",
         };
+        // After `.` a keyword is the name of a member: `item.child(0)`.
+        let member = i >= 2 && matches!(pieces[i - 2].tok, Some(Tok::Punct("." | "?.")));
         // Prefix operators sit on their operand.
         let prefix = matches!(left, "-" | "!") && !left_is_infix;
         if prefix {
@@ -271,8 +273,8 @@ impl Printer {
             (_, "<") if self.opens_generics(pieces, i) => false,
             (_, ">") if self.generics > 0 => false,
             (">", "(") => had_space,
-            (_, "(") => !is_operand(b),
-            (_, "[") => !is_operand(b) || left == "}",
+            (_, "(") => !is_operand(b) && !member,
+            (_, "[") => !is_operand(b) && !member || left == "}",
             _ => true,
         }
     }
@@ -308,6 +310,7 @@ mod tests {
         );
         check("if !a&&b!=null{x!.y( )}", "if !a && b != null { x!.y() }\n");
         check("for i in 0 .. 4{ }\nlet r=g()?", "for i in 0..4 {}\nlet r = g()?\n");
+        check("a.child ( 0 )\nb?.object [1]", "a.child(0)\nb?.object[1]\n");
     }
 
     #[test]

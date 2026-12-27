@@ -204,7 +204,7 @@ Other objects, such as `QListWidgetItem`, carry a liveness token. Cute creates
 them as `cute::Tracked<T>`, a subclass whose destructor marks the token dead,
 also when Qt is what deletes the object; `cute::Owned<T>` marks it before it
 deletes. A registry finds the token from a plain pointer. Qt may delete objects
-while a coroutine waits, and the next paragraph lists the ones without a token,
+while a coroutine waits, and not every item is watched (see the holes below),
 so a reference to an object that is not a QObject cannot be used after `await`.
 
 A reference into an object of a `class` instance that a function or method
@@ -212,6 +212,31 @@ handed out may be returned or stored in an outer scope. It is checked at run
 time: whether somebody else keeps the instance is not known to the compiler.
 This does not apply in closures, `async fn`, slots, invokable methods and
 overrides of Qt methods, which return plain pointers.
+
+An item that Qt created has no destructor of ours, so it is watched against
+the object that returned it. The bindings say which results belong to their
+receiver (`@lends`, set in `bindings/qt6/overrides`): items of `QListWidget`,
+`QTreeWidget`, `QTableWidget`, `QStandardItemModel` and `QGraphicsScene`, and
+`itemAt` of a layout. Once that object is deleted, using the item stops the
+program and a nullable reference reads null. An item returned by an item
+(`child`, `parent`, `childItems`) goes with whatever its receiver goes with.
+The registry records this by the item's address, so plain pointers passed
+through C++ keep the check, and all references to one item share the record:
+
+- A call that takes the item out (`@owned` results such as `takeItem`,
+  `takeRow`, `removeItem`) or that it is passed to (`addItem`, `addChild`,
+  `setItem`) drops the tie, for the item and everything under it. The item is
+  then checked only if Cute deletes it, until a method lends it again, which
+  ties it to the new owner, also for references made before. Qt ignores an item
+  that is already in a widget without saying so, which is why adding one does
+  not tie it to the receiver.
+- A tie only says what the bindings know. A result that the receiver does not
+  own (`QGraphicsView.itemAt`: the scene owns it) has no rule.
+- `clear()` of the four item classes marks what they lent as deleted, after the
+  call. What is lent during the call, by a handler, is new. `headerItem` and
+  `invisibleRootItem` of a tree stay (`@lends_kept`), and so does, as far as the
+  check knows, an item reached through one of them.
+- `QFormLayout.takeRow` returns a struct, so it drops all ties of that layout.
 
 Lists, sets, maps and generic classes are checked the same way. The element
 type of `[T]` is `cute::Checked<T>`, that of `[T?]` and `[weak T?]` is
@@ -231,11 +256,26 @@ Qt, QML and overrides of Qt methods fix their signatures with plain pointers
 
 Known holes, where a deleted object can be used without a message:
 
-- An object that is not a QObject and that Qt created has no token. After
-  `list.addItem("a")`, the reference `list.item(0)` is not checked. Items made
-  with `QListWidgetItem("a")` and then added are.
+- An item that Qt created is deleted while its owner lives by a call other than
+  `clear()`: `removeRow`, `setRowCount`, `clearContents`, `setItem` over another
+  item, `removeWidget` of a layout, or `delete` in C++. Which items those delete
+  depends on rows and positions that the runtime does not follow. So is one
+  deleted by `clear()` when the call is made through a connection or closure.
+- Such a deleted item leaves its record behind. If Qt puts a new item at that
+  address and it reaches Cute other than from a lending method (a signal, say),
+  it shares the record, and deleting or clearing the old owner while that
+  reference is held stops the program although the item is alive.
+- An item that Cute got from a signal, an override or a method without `@lends`
+  is not checked unless a lending method returned it before.
+- An item that C++ code of the program moves without a binding Cute knows about
+  stays tied to the old owner.
+- An item that was taken out or passed to another object is not checked until it
+  is lent again, also when Qt refused it.
 - An object from a factory such as `clone()` has a token, which only Cute's own
-  deletion marks dead. Qt deleting it after a transfer is not noticed.
+  deletion marks dead. Qt deleting it after a transfer is noticed only if a
+  lending method returned it and its owner goes.
+- With more than 64 records, those that no reference holds are dropped. A plain
+  pointer to such an item is then unchecked until it is lent again.
 - A QObject held as a base class that is not a QObject (`QLayoutItem`,
   `QGraphicsItem`, `QPaintDevice`) is not checked. For these types the compiler
   predicts replaced owners from the names of the functions called, also for the

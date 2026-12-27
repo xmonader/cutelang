@@ -1,0 +1,27 @@
+// A reference follows its item: taken out of one widget and returned by another,
+// it goes with the second.
+import Qt.Widgets
+
+object Owner: QObject {
+    owned var a: QListWidget? = null
+    owned var b: QListWidget? = null
+    fn drop_a() { a = null }
+    fn drop_b() { b = null }
+    fn run() {
+        a = QListWidget()
+        b = QListWidget()
+        a!.addItem("x")
+        let i = a!.item(0)!
+        b!.addItem(a!.takeItem(0)!)
+        print(b!.item(0)!.text())
+        drop_a()
+        print(i.text())
+        drop_b()
+        print(i.text())
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    Owner().run()
+}
