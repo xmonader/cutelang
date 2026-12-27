@@ -109,11 +109,12 @@ impl Lowerer<'_> {
             let view = ty.view_of_owned().unwrap_or(Ty::Error);
             out = self.plain_for_qt(out, &view);
         }
-        if self.ctx.gives_ret {
+        if self.ctx.gives_ret && self.ctx.raw_ret {
             self.uses_qml_runtime = true;
             out = format!("cute::give_all({out})");
         }
-        self.emit(format!("return {out};"));
+        let word = if self.ctx.is_async { "co_return" } else { "return" };
+        self.emit(format!("{word} {out};"));
     }
 
     /// Puts an owned list that nothing names into a variable. What is read

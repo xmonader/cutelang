@@ -1972,9 +1972,11 @@ impl<'a> Emitter<'a> {
                     .map(|(p, name)| {
                         // As `signal_params` declares it: QML is in the program.
                         let ty = self.lw.cpp_raw(&p.ty);
-                        match p.ty {
-                            Ty::Object(_) => format!("{ty} {name}"),
-                            _ => ty,
+                        // Only the checked ones are named.
+                        if matches!(p.ty, Ty::Object(_)) || lists_objects(&p.ty) {
+                            format!("{ty} {name}")
+                        } else {
+                            ty
                         }
                     })
                     .collect();

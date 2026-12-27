@@ -2208,7 +2208,8 @@ impl<'a> Lowerer<'a> {
                     return true;
                 }
                 if self.ctx.keeps_ret && !self.ctx.in_closure {
-                    if matches!(&ty, Ty::List(t) | Ty::Map(_, t) if t.object().is_some()) {
+                    // Only plain lists reach QML; a checked one is Cute's own.
+                    if self.ctx.raw_ret && matches!(&ty, Ty::List(t) | Ty::Map(_, t) if t.object().is_some()) {
                         self.uses_qml_runtime = true;
                         self.emit(format!("return cute::keep_all({});", val.code));
                         return true;
