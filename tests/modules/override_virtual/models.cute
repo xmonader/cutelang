@@ -1,0 +1,8 @@
+object Shape: QObject {
+    fn name() -> String { "shape" }
+    @virtual fn sides() -> Int { 0 }
+}
+
+object Widget: QObject {
+    fn title() -> String { "widget" }
+}

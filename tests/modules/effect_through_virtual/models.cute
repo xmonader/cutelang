@@ -9,7 +9,7 @@ class Box {
 
 fn renew(b: Box) { b.reset() }
 
-class Task {
+object Task: QObject {
     @virtual fn step() {}
 }
 

@@ -3,6 +3,8 @@ object Node: QObject {
     signal changed(value: Int)
 
     fn poke(v: Int) { changed(v) }
+    @virtual fn tag() -> String { "node" }
+    fn report() -> String { "<{tag()}>" }
     deinit { print("free {name}") }
 }
 

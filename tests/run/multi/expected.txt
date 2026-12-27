@@ -10,6 +10,7 @@ x 41 items
 s
 9
 42 2
+<special>
 a b / 11
 kept ran
 free spare
@@ -17,3 +18,5 @@ free a
 free b
 free special
 2
+pear of 2
+hello hello X 3

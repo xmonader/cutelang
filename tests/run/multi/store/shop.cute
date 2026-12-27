@@ -24,6 +24,7 @@ struct Point: Named {
 
 object Special: Node {
     var seen: Int = 0
+    override fn tag() -> String { "special" }
 }
 
 fn entry(name: String) -> Entry { Entry(Item(name, 2)) }

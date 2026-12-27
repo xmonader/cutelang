@@ -1,0 +1,7 @@
+import Models
+
+object Mine: Widget {
+    override fn title() -> String { "mine" } // error: `title` of module `Models` is not `@virtual`
+}
+
+fn main() {}

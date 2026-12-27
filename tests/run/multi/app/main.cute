@@ -49,6 +49,7 @@ async fn main() {
         l.watch(s)
         s.poke(5)
         s.poke(6)
+        print(s.report())
         print("{hub.names()} / {l.total}")
         var runs = 0
         hub.keep(|| print("kept ran"))
@@ -57,4 +58,10 @@ async fn main() {
         hub.spare!.name = "spare"
     }
     print("{await later(1)}")
+
+    let c = Counted("pear")
+    c.add()
+    c.add()
+    print(c.show())
+    print(welcome() + " " + Note().text + " " + loud("x"))
 }

@@ -1868,6 +1868,8 @@ impl Symbols {
                 }
             }
         }
+        // Overrides that would need the C++ of another module to change.
+        let mut fixed: Vec<(Span, String)> = Vec::new();
         loop {
             let mut found = HashSet::new();
             for (name, t) in self
@@ -1884,8 +1886,19 @@ impl Symbols {
                             if b.raw_return && !m.raw_return || b.raw_lists && !m.raw_lists {
                                 found.insert((name.clone(), m.name.clone(), b.raw_lists));
                             }
-                            // Another module's C++ does not change: see `check_overrides`.
+                            // Another module's C++ does not change.
                             if !base.is_extern && !own.contains(&base.def.file) {
+                                if m.raw_return && !b.raw_return || m.raw_lists && !b.raw_lists {
+                                    fixed.push((
+                                        m.def,
+                                        format!(
+                                            "`{}` of module `{}` returns a checked reference, and this \
+                                         override returns a borrowed one",
+                                            m.name,
+                                            base.name.split('.').next().unwrap_or_default()
+                                        ),
+                                    ));
+                                }
                                 continue;
                             }
                             if m.raw_return && !b.raw_return || m.raw_lists && !b.raw_lists && !base.is_extern {
@@ -1896,8 +1909,9 @@ impl Symbols {
                 }
             }
             if found.is_empty() {
-                return;
+                break;
             }
+            fixed.clear();
             for (owner, method, lists) in found {
                 let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
                     continue;
@@ -1909,6 +1923,10 @@ impl Symbols {
                 }
             }
         }
+        fixed.sort_by_key(|(at, _)| (at.file, at.start));
+        fixed.dedup();
+        let errors = fixed.into_iter().map(|(at, message)| Diagnostic::new(message, at));
+        self.errors.extend(errors);
     }
 
     /// Qt returns an owned object as a plain pointer, and so must an override
@@ -1923,21 +1941,20 @@ impl Symbols {
             for m in t.methods.values().flatten() {
                 let from_qt = |a: &&TypeInfo| {
                     let base = a.methods.get(&m.name).into_iter().flatten();
-                    let imported = !a.is_extern && !self.is_own(a.def);
-                    // A method of another module was adapted there.
-                    base.into_iter().any(|b| {
-                        (a.is_extern && b.is_virtual || imported)
-                            && b.ret_ownership != Ownership::Borrowed
-                            && !b.ret.is_owner()
-                    })
+                    a.is_extern
+                        && base
+                            .into_iter()
+                            .any(|b| b.is_virtual && b.ret_ownership != Ownership::Borrowed)
                 };
                 let for_qml = self.uses_qml && t.kind == TypeKind::Object && !m.is_async;
-                let overrides = self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a));
-                let imported_owns = self.ancestors(name).iter().skip(1).any(|a| {
-                    let base = a.methods.get(&m.name).into_iter().flatten();
-                    !a.is_extern && !self.is_own(a.def) && base.into_iter().any(|b| b.ret.is_owner())
+                let overrides_qt = || self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a));
+                // A method of another module was adapted there, and what
+                // overrides it has the same signature.
+                let imported = self.ancestors(name).into_iter().skip(1).find_map(|a| {
+                    let base = a.methods.get(&m.name)?.first()?;
+                    (!a.is_extern && !self.is_own(a.def)).then(|| !base.ret.is_owner())
                 });
-                if m.ret.is_owner() && !imported_owns && (for_qml || overrides) {
+                if m.ret.is_owner() && imported.unwrap_or_else(|| for_qml || overrides_qt()) {
                     found.push((name.clone(), m.name.clone()));
                 }
             }

@@ -1347,7 +1347,7 @@ impl<'a> Emitter<'a> {
             return String::new();
         }
         let sig = self.signature(&info);
-        let is_virtual = self.virtuals.contains(&(t.name.text.clone(), info.name.clone()));
+        let is_virtual = info.is_virtual || self.virtuals.contains(&(t.name.text.clone(), info.name.clone()));
         // An adapted method has another name, which no interface has.
         let mark = if adapted { "" } else { self.override_mark(t, m) };
         format!(
@@ -1438,6 +1438,21 @@ impl<'a> Emitter<'a> {
 
     /// The method an `override fn` replaces and its exact C++ parameters.
     /// `None` when there is none, or when the types differ; both are reported.
+    /// The module of the method that `ty` would override, when that does not
+    /// allow it.
+    fn closed_method(&self, ty: &str, method: &str) -> Option<String> {
+        let ancestors = self.sym.ancestors(ty);
+        let mut found = ancestors.iter().skip(1).filter(|a| a.methods.contains_key(method));
+        let nearest = found.find(|a| !a.is_extern)?;
+        let module = self.sym.module_of(&nearest.name)?;
+        let open = ancestors.iter().skip(1).any(|a| {
+            let declared = a.methods.get(method).into_iter().flatten();
+            let interfaces = a.interfaces.iter().filter_map(|i| self.sym.types.get(i));
+            declared.into_iter().any(|b| b.is_virtual) || interfaces.into_iter().any(|i| i.methods.contains_key(method))
+        });
+        (!open).then(|| module.to_string())
+    }
+
     fn override_target(&mut self, t: &TypeDecl, m: &FnDecl, info: &Method) -> Option<(Method, Vec<String>)> {
         let bases: Vec<Method> = self
             .sym
@@ -1448,6 +1463,16 @@ impl<'a> Emitter<'a> {
             .map(|m| (*m).clone())
             .filter(|b| b.is_virtual || !b.is_extern)
             .collect();
+        // What another module has does not become virtual for an override
+        // that it cannot know about.
+        if let Some(module) = self.closed_method(&t.name.text, &m.name.text) {
+            let message = format!(
+                "`{}` of module `{module}` is not `@virtual`, so it cannot be overridden here",
+                m.name.text
+            );
+            self.lw.error(message, m.name.span);
+            return None;
+        }
         if bases.is_empty() {
             let message = format!("`{}` does not override anything in the base types", m.name.text);
             self.lw.error(message, m.name.span);

@@ -1243,7 +1243,11 @@ impl<'a> Lowerer<'a> {
             return self.sym.module_of(name).map(str::to_string);
         }
         let has = |own: bool| {
-            let types = self.sym.types.values().filter(move |t| !t.is_extern && self.sym.is_own(t.def) == own);
+            let types = self
+                .sym
+                .types
+                .values()
+                .filter(move |t| !t.is_extern && self.sym.is_own(t.def) == own);
             types.filter(|t| t.methods.contains_key(name)).map(|t| t.def).next()
         };
         match has(true) {
