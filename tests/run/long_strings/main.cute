@@ -1,0 +1,29 @@
+// Strings over several lines, and raw strings.
+let help: String = """
+    usage:
+      tool {1 + 1} "files"
+
+    \{done\}
+    """
+
+fn pattern() -> String { r"^(\d+)\s*\{x\}$" }
+
+fn main() {
+    print(help)
+    print(pattern())
+    let json = r"""
+        {"name": "a\tb", "list": [1]}
+          indented
+        """
+    print(json)
+    print(r"""{"one": 1}""")
+    print("""say "{help.size() > 0}" """ + r"""a "quote"""")
+    let n = 3
+    print("""
+        {n} items, {r"\n"} and {"""in"""}
+        tail\t.
+        """)
+    print("[{""""""}][{r""}]")
+    let re = QRegularExpression(r"(\d+)-(\d+)")
+    print(re.match("10-20").captured(2))
+}

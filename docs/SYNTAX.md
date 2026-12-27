@@ -19,6 +19,21 @@ rules they follow so the parser and checker have one place to look.
   contain string literals: `"{m["a"] ?? 1}"`. There are no character literals:
   a one-letter string does where Qt takes a string, and `QChar(97, 0)` (the low
   byte, then the high byte) makes a `QChar`.
+- `"""..."""` may contain quotes. When the opening quotes end their line, the
+  string goes over several lines: it starts on the next one and ends before the
+  line break in front of the closing quotes, which stand on their own line. The
+  indentation of that last line is removed from every line, and a line indented
+  less is an error (blank lines are fine). Escapes and `{expr}` work as in
+  `"..."`.
+- `r"..."` and `r"""..."""` are raw: no escapes and no interpolation, for
+  regular expressions, JSON and paths. `r"..."` ends at the next quote.
+
+  ```cute
+  let digits: String = r"(\d+)-(\d+)"
+  let sample: String = r"""
+      {"name": "a", "tags": []}
+      """
+  ```
 - Reserved words: `fn let var if else for in while break continue return match
   struct enum class object import extern async await true false null self
   super`. The words that introduce members (`prop signal on tree init deinit

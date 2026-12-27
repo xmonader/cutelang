@@ -339,6 +339,14 @@ mod tests {
     }
 
     #[test]
+    fn long_and_raw_strings_keep_their_text() {
+        check(
+            "fn f() {\nlet a=\"\"\"\n   x  {1+1}\n     y\n   \"\"\"\n  let b=r\"\\d  +\"\n}\n",
+            "fn f() {\n    let a = \"\"\"\n   x  {1+1}\n     y\n   \"\"\"\n    let b = r\"\\d  +\"\n}\n",
+        );
+    }
+
+    #[test]
     fn spacing() {
         check(
             "fn f( a:Int,b :[String]=[] )->Int{\nlet x=-a*2+ b [0] .length( )\n  return  x\n}",

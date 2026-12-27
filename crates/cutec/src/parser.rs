@@ -1551,10 +1551,78 @@ impl<'a> Parser<'a> {
 
     /// Decodes the literal whose token covers `span`, quotes included.
     fn string_parts(&self, span: Span) -> PResult<Vec<StringPart>> {
-        let end = span.end - 1;
-        let mut pos = span.start + 1;
+        let text = &self.src[span.start..span.end];
+        let raw = text.starts_with('r');
+        let body = &text[usize::from(raw)..];
+        let long = body.len() >= 6 && body.starts_with("\"\"\"");
+        let quotes = if long { 3 } else { 1 };
+        let (from, to) = (span.start + usize::from(raw) + quotes, span.end - quotes);
+        let inside = &self.src[from..to];
+        let lines = if long && (inside.starts_with('\n') || inside.starts_with("\r\n")) {
+            self.indented_lines(from, to)?
+        } else {
+            vec![(from, to)]
+        };
         let mut parts = Vec::new();
         let mut lit = String::new();
+        for (i, (from, to)) in lines.into_iter().enumerate() {
+            if i > 0 {
+                lit.push('\n');
+            }
+            if raw {
+                lit.push_str(&self.src[from..to]);
+            } else {
+                self.escaped(from, to, &mut parts, &mut lit)?;
+            }
+        }
+        if !lit.is_empty() {
+            parts.push(StringPart::Lit(lit));
+        }
+        Ok(parts)
+    }
+
+    /// The text of each line of a string between `"""` that are on lines of
+    /// their own, without the indentation of the closing one.
+    fn indented_lines(&self, from: usize, to: usize) -> PResult<Vec<(usize, usize)>> {
+        let blank = |c: char| c == ' ' || c == '\t';
+        let inside = &self.src[from..to];
+        let last = inside.rfind('\n').unwrap_or(0) + 1;
+        let indent = &inside[last..];
+        let at = |start: usize, len: usize| Span {
+            file: self.file,
+            start,
+            end: start + len,
+        };
+        if !indent.chars().all(blank) {
+            let message = "the closing `\"\"\"` of a string over several lines starts its own line";
+            return Err(Diagnostic::new(message, at(to, 3)));
+        }
+        let mut lines = Vec::new();
+        let mut start = from;
+        // The first piece is the rest of the opening line, the last the indentation.
+        for (i, line) in inside[..last - 1].split('\n').enumerate() {
+            let next = start + line.len() + 1;
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if i > 0 {
+                match line.strip_prefix(indent) {
+                    Some(rest) => {
+                        let begin = start + line.len() - rest.len();
+                        lines.push((begin, begin + rest.len()));
+                    }
+                    None if line.chars().all(blank) => lines.push((start, start)),
+                    None => {
+                        let message = "this line is indented less than the closing `\"\"\"`";
+                        return Err(Diagnostic::new(message, at(start, line.len())));
+                    }
+                }
+            }
+            start = next;
+        }
+        Ok(lines)
+    }
+
+    /// Escapes and interpolations of the text from `pos` to `end`.
+    fn escaped(&self, mut pos: usize, end: usize, parts: &mut Vec<StringPart>, lit: &mut String) -> PResult<()> {
         while pos < end {
             let c = self.src[pos..].chars().next().unwrap_or('\0');
             let at = |len: usize| Span {
@@ -1564,7 +1632,7 @@ impl<'a> Parser<'a> {
             };
             if c == '{' {
                 if !lit.is_empty() {
-                    parts.push(StringPart::Lit(std::mem::take(&mut lit)));
+                    parts.push(StringPart::Lit(std::mem::take(lit)));
                 }
                 let (expr, next) = self.interpolation(pos, end)?;
                 parts.push(StringPart::Expr(expr));
@@ -1602,10 +1670,7 @@ impl<'a> Parser<'a> {
             });
             pos += 2;
         }
-        if !lit.is_empty() {
-            parts.push(StringPart::Lit(lit));
-        }
-        Ok(parts)
+        Ok(())
     }
 
     /// Parses `{expr}` starting at `open`; returns the offset after `}`.

@@ -1,0 +1,3 @@
+fn main() {
+    print(r"say \"x")   // error: unterminated string literal
+}

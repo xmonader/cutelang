@@ -1,0 +1,5 @@
+fn main() {
+    print("""first   // error: a string over several lines starts a new line
+        second
+        """)
+}

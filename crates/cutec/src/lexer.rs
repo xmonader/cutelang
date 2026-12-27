@@ -142,12 +142,15 @@ impl<'a> Lexer<'a> {
                 }
                 continue;
             }
-            let tok = if c.is_ascii_alphabetic() || c == '_' {
+            let tok = if self.rest().starts_with("r\"") {
+                self.pos += 1;
+                self.quoted(start, true)?
+            } else if c.is_ascii_alphabetic() || c == '_' {
                 Tok::Ident(self.take_while(|c| c.is_ascii_alphanumeric() || c == '_').to_string())
             } else if c.is_ascii_digit() {
                 self.number(start)?
             } else if c == '"' {
-                self.string(start)?
+                self.quoted(start, false)?
             } else if let Some(p) = PUNCTS.iter().find(|p| self.rest().starts_with(**p)) {
                 self.pos += p.len();
                 match *p {
@@ -282,6 +285,75 @@ impl<'a> Lexer<'a> {
     }
 
     /// Finds the closing quote, skipping string literals nested in `{...}`.
+    /// A string from its first quote; `start` is that of the `r` of a raw one.
+    fn quoted(&mut self, start: usize, raw: bool) -> PResult<Tok> {
+        if self.rest().starts_with("\"\"\"") {
+            self.long_string(start, raw)
+        } else if raw {
+            self.pos += 1;
+            let text = self.take_while(|c| c != '"' && c != '\n');
+            let text = text.to_string();
+            if self.peek() != Some('"') {
+                return Err(Diagnostic::new("unterminated string literal", self.span(start)));
+            }
+            self.pos += 1;
+            Ok(Tok::Str(text))
+        } else {
+            self.string(start)
+        }
+    }
+
+    /// `"""..."""`: may contain quotes, and lines when the opening quotes end
+    /// theirs. A raw one has no escapes and no interpolation.
+    fn long_string(&mut self, start: usize, raw: bool) -> PResult<Tok> {
+        self.pos += 3;
+        let from = self.pos;
+        let lines = self.rest().starts_with('\n') || self.rest().starts_with("\r\n");
+        let mut depth = 0usize;
+        loop {
+            // In `""""` the first quote is text.
+            if depth == 0 && self.rest().starts_with("\"\"\"") && !self.rest().starts_with("\"\"\"\"") {
+                let text = self.src[from..self.pos].to_string();
+                self.pos += 3;
+                return Ok(Tok::Str(text));
+            }
+            let Some(c) = self.peek().filter(|c| lines || *c != '\n') else {
+                let message = match (lines, self.peek()) {
+                    (false, Some(_)) => "a string over several lines starts a new line after its opening `\"\"\"`",
+                    _ if depth > 0 => OPEN_BRACE,
+                    _ => "unterminated string literal",
+                };
+                return Err(Diagnostic::new(message, self.span(start)));
+            };
+            match c {
+                '\\' if !raw => {
+                    self.pos += 1;
+                    if self.rest().starts_with("u{") {
+                        self.take_while(|c| c != '}' && c != '"' && c != '\n');
+                    }
+                }
+                '{' if !raw => depth += 1,
+                '}' if !raw => depth = depth.saturating_sub(1),
+                '"' if depth > 0 => {
+                    self.inner_string()?;
+                    continue;
+                }
+                _ => {}
+            }
+            self.pos += self.peek().map_or(0, char::len_utf8);
+        }
+    }
+
+    /// A string inside `{...}` of another, which starts at the quote here.
+    fn inner_string(&mut self) -> PResult<()> {
+        let quote = self.pos;
+        let before = &self.src[..quote];
+        let raw = before
+            .strip_suffix('r')
+            .is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+        self.quoted(quote - usize::from(raw), raw).map(|_| ())
+    }
+
     fn string(&mut self, start: usize) -> PResult<Tok> {
         self.pos += 1;
         let mut depth = 0usize;
@@ -301,8 +373,7 @@ impl<'a> Lexer<'a> {
                     return Ok(Tok::Str(raw));
                 }
                 '"' => {
-                    let inner = self.pos;
-                    if self.string(inner).is_err() {
+                    if self.inner_string().is_err() {
                         return Err(Diagnostic::new(OPEN_BRACE, self.span(start)));
                     }
                     continue;
