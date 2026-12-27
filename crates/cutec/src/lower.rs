@@ -14,6 +14,7 @@ use crate::symbols::*;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
 mod closures;
+mod owned;
 mod testing;
 
 use closures::{Expected, Stored, Want};
@@ -43,6 +44,8 @@ pub struct Val {
     root: String,
     /// For an `owned` field: the object it belongs to.
     base: String,
+    /// A `child` list: `for` over it skips elements that are gone.
+    skips_dead: bool,
 }
 
 impl Val {
@@ -59,6 +62,7 @@ impl Val {
             strong: Vec::new(),
             root: String::new(),
             base: String::new(),
+            skips_dead: false,
         }
     }
 
@@ -250,8 +254,22 @@ type TypeMap = Box<dyn Fn(&Ty) -> Ty>;
 
 /// Where an assignment goes.
 enum Target {
-    Place { code: String, ty: Ty, after: Vec<String> },
-    Prop { recv: String, field: Rc<Field> },
+    Place {
+        code: String,
+        ty: Ty,
+        after: Vec<String>,
+    },
+    Prop {
+        recv: String,
+        field: Rc<Field>,
+    },
+    /// A slot of an owned list or map: assigning deletes what was there.
+    Element {
+        list: String,
+        index: String,
+        class: String,
+        is_map: bool,
+    },
 }
 
 pub struct Lowerer<'a> {
@@ -589,9 +607,18 @@ impl<'a> Lowerer<'a> {
             Ty::Float32 => "float".into(),
             Ty::Bool => "bool".into(),
             Ty::String => "QString".into(),
-            Ty::List(t) => format!("QList<{}>", self.cpp_element(t)),
+            Ty::List(t) => match ty.owned_class() {
+                Some(class) => format!("cute::OwnedList<{}>", self.use_type(class)),
+                None => format!("QList<{}>", self.cpp_element(t)),
+            },
             Ty::Set(t) => format!("QSet<{}>", self.cpp_element(t)),
-            Ty::Map(k, v) => format!("QHash<{}, {}>", self.cpp_element(k), self.cpp_element(v)),
+            Ty::Map(k, v) => match ty.owned_class() {
+                Some(class) => {
+                    let class = self.use_type(class);
+                    format!("cute::OwnedMap<{}, {class}>", self.cpp_element(k))
+                }
+                None => format!("QHash<{}, {}>", self.cpp_element(k), self.cpp_element(v)),
+            },
             Ty::Range => "cute::IntRange".into(),
             Ty::Optional(t) if t.is_pointer() => self.cpp(t),
             Ty::Optional(t) if matches!(**t, Ty::Param(_)) => format!("cute::nullable<{}>", self.cpp(t)),
@@ -763,7 +790,7 @@ impl<'a> Lowerer<'a> {
     fn unchecked(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Object(n) => self.sym.hides_qobjects(n),
-            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.unchecked(t),
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => self.unchecked(t),
             Ty::Map(k, v) | Ty::Result(k, v) => self.unchecked(k) || self.unchecked(v),
             Ty::Class(_, args) => args.iter().any(|t| self.unchecked(t)),
             Ty::LocalFn(_) | Ty::Task(_) => true,
@@ -1191,7 +1218,7 @@ impl<'a> Lowerer<'a> {
     /// Says what the variable declared last depends on.
     fn declared_from(&mut self, borrow: &Borrow) {
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
-            if var.ty.borrows() && !matches!(var.ty, Ty::Owned(_)) {
+            if var.ty.borrows() && !var.ty.is_owner() {
                 var.state.borrow = borrow.clone();
             }
         }
@@ -1325,19 +1352,22 @@ impl<'a> Lowerer<'a> {
                 span,
             );
         } else if let Some(owner) = &var.state.stale {
-            self.error(
-                format!("`{name}` refers to an object of `{owner}`, which has been replaced or moved"),
-                span,
-            );
+            let message = match owned::removal(owner) {
+                Some((list, method)) => {
+                    format!("`{name}` refers to an element of `{list}`, which `{method}` may have removed")
+                }
+                None => format!("`{name}` refers to an object of `{owner}`, which has been replaced or moved"),
+            };
+            self.error(message, span);
         }
-        if matches!(var.ty, Ty::Owned(_)) && !var.state.kept {
+        if var.ty.is_owner() && !var.state.kept {
             self.borrow.add(&Borrow::of(&var.cname, format!("`{name}`"), depth + 1));
         } else if var.ty.borrows() {
             self.borrow.add(&var.state.borrow);
         }
         let mut ty = var.ty.clone();
         let mut weak = var.weak;
-        let depends = if matches!(var.ty, Ty::Owned(_)) && !var.state.kept {
+        let depends = if var.ty.is_owner() && !var.state.kept {
             Borrow::of(&var.cname, format!("`{name}`"), depth + 1)
         } else if var.ty.borrows() {
             var.state.borrow.clone()
@@ -1535,6 +1565,10 @@ impl<'a> Lowerer<'a> {
             (Ty::QtEnum(_), Ty::Int) => Some(3),
             (Ty::QtEnum(_), Ty::IntN(_)) => Some(3),
             (Ty::Object(a), Ty::Object(b)) => self.sym.upcast_distance(a, b),
+            (from, Ty::List(_) | Ty::Map(..)) if from.owns_elements() && !to.owns_elements() => {
+                let view = from.view_of_owned()?;
+                self.cost(&view, to, false).map(|c| c + 1)
+            }
             (Ty::Owned(a), Ty::Owned(b)) => self.cost(a, b, false),
             (Ty::Owned(a), Ty::Object(_) | Ty::Optional(_) | Ty::Weak(_)) => self.cost(a, to, false).map(|c| c + 1),
             (Ty::Object(_), Ty::Weak(b)) => self.cost(from, &Ty::Object(b.clone()), false).map(|c| c + 1),
@@ -1577,6 +1611,9 @@ impl<'a> Lowerer<'a> {
         let child_of_self = val.child_of_self;
         let borrow = val.borrow.clone();
         let cpp_to = self.cpp(to);
+        if val.ty.owns_elements() && !to.owns_elements() {
+            return self.borrowed_view(val, to);
+        }
         let mut out = match (&val.ty, to) {
             (Ty::Null, t) if t.non_null().is_some_and(|t| !t.is_pointer()) && matches!(t, Ty::Optional(_)) => {
                 Val::new(format!("{cpp_to}()"), t.clone())
@@ -1653,6 +1690,9 @@ impl<'a> Lowerer<'a> {
     }
 
     fn move_out(&mut self, val: Val, ty: Ty, span: Span) -> Val {
+        if self.cannot_move(&val, &ty, span) {
+            return Val::error();
+        }
         let closure = self.scopes.iter().rposition(|s| s.closure.is_some()).unwrap_or(0);
         let place = if val.root.is_empty() { &val.code } else { &val.root };
         let at = |s: &Scope| s.vars.iter().rposition(|v| v.cname == *place);
@@ -1838,6 +1878,7 @@ impl<'a> Lowerer<'a> {
                     }
                     // Naming an owned variable again only borrows it.
                     Ty::Owned(t) if val.lvalue => (**t).clone(),
+                    t if val.lvalue && t.owns_elements() => t.view_of_owned().unwrap_or(Ty::Error),
                     t => t.widened(),
                 };
                 (self.coerce(val, &ty, init.span), ty)
@@ -1851,7 +1892,7 @@ impl<'a> Lowerer<'a> {
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
             var.captures_nothing = val.captures_nothing;
         }
-        if !matches!(ty, Ty::Owned(_)) && ty.borrows() {
+        if !ty.is_owner() && ty.borrows() {
             // A closure or call may use temporaries; its result is checked.
             let limit = if ty.signature().is_some() {
                 TEMPORARY
@@ -1913,7 +1954,11 @@ impl<'a> Lowerer<'a> {
 
     fn for_stmt(&mut self, var: &Name, iter: &Expr, body: &Block) {
         let source = self.expr(iter, None);
+        // `for` over an owned or child list skips what was deleted elsewhere;
+        // over a borrowed one it stops there.
+        let skips = source.skips_dead || source.ty.owns_elements();
         let elem = match &source.ty {
+            Ty::List(t) if source.ty.owns_elements() => t.object().map_or(Ty::Error, |n| Ty::Object(n.into())),
             Ty::Range => Ty::Int,
             Ty::List(t) | Ty::Set(t) => as_read(t),
             Ty::Error => Ty::Error,
@@ -1929,7 +1974,22 @@ impl<'a> Lowerer<'a> {
         };
         // A copy keeps the loop valid when the body changes the container.
         let range = self.fresh();
-        self.emit(format!("const auto {range} = {};", source.code));
+        let temporary = source.borrow.depth() == TEMPORARY;
+        if source.ty.owns_elements() {
+            if source.lvalue {
+                self.emit(format!("const auto {range} = {}.view();", source.op()));
+            } else {
+                // The new list lives as long as the loop.
+                self.emit("{");
+                self.emit(format!("auto {range}_owner = {};", source.code));
+                self.emit(format!("const auto {range} = {range}_owner.view();"));
+            }
+        } else {
+            if temporary && source.ty.holds_object() {
+                self.check_outlives(&source.borrow, self.scopes.len(), "the loop", iter.span);
+            }
+            self.emit(format!("const auto {range} = {};", source.code));
+        }
         self.push_scope();
         let ty = elem;
         let cname = self.declare(var, ty.clone(), false);
@@ -1950,7 +2010,12 @@ impl<'a> Lowerer<'a> {
         self.scopes.pop();
         // A loop over objects stops at a deleted one, used or not.
         let checks = matches!(ty, Ty::Object(_) | Ty::Param(_)) && !matches!(source.ty, Ty::Range);
-        let unused = if used || checks { "" } else { "[[maybe_unused]] " };
+        let skips = skips && matches!(ty, Ty::Object(_));
+        let unused = if used || checks || skips {
+            ""
+        } else {
+            "[[maybe_unused]] "
+        };
         let decl = match &ty {
             Ty::Object(_) => format!("const {} &{cname}", self.cpp_local(&ty)),
             _ if self.is_weak(&ty) => format!("const {} &{cname}", self.cpp_local(&ty)),
@@ -1958,11 +2023,16 @@ impl<'a> Lowerer<'a> {
             _ => format!("const auto &{cname}"),
         };
         self.emit(format!("for ({unused}{decl} : {range}) {{"));
-        if checks {
+        if skips {
+            self.emit(format!("if (!{cname}.alive()) continue;"));
+        } else if checks {
             self.emit(format!("cute::check({cname});"));
         }
         self.buf.extend(lines);
         self.emit("}");
+        if source.ty.owns_elements() && !source.lvalue {
+            self.emit("}");
+        }
     }
 
     fn while_stmt(&mut self, cond: &Expr, body: &Block) -> bool {
@@ -2098,7 +2168,7 @@ impl<'a> Lowerer<'a> {
                         e.span,
                     );
                 }
-                if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
+                if ty.borrows() && !ty.is_owner() {
                     let checked = self.ctx.checked_ret
                         && !self.ctx.in_closure
                         && (self.is_guarded(&ty) || self.holds_checked(&ty));
@@ -2184,7 +2254,7 @@ impl<'a> Lowerer<'a> {
             self.error("a closure cannot be the value of a block", span);
         }
         let checks_itself = ty.signature().is_some() && !ty.is_local_fn();
-        if ty.borrows() && !matches!(ty, Ty::Owned(_)) && !checks_itself {
+        if ty.borrows() && !ty.is_owner() && !checks_itself {
             let checked = self.is_guarded(ty) || self.holds_checked(ty);
             let borrow = self.settled(borrow, self.slots[i].depth, checked);
             self.check_outlives(&borrow, self.slots[i].depth, "the value", span);
@@ -2201,6 +2271,9 @@ impl<'a> Lowerer<'a> {
             }
             // A variable of the block itself is moved out of it.
             Ty::Owned(t) if val.lvalue && !(is_word(&val.code) && val.borrow.depth() > depth) => (**t).clone(),
+            t if val.lvalue && t.owns_elements() && !(is_word(&val.code) && val.borrow.depth() > depth) => {
+                t.view_of_owned().unwrap_or(Ty::Error)
+            }
             t => t.widened(),
         }
     }
@@ -2261,7 +2334,7 @@ impl<'a> Lowerer<'a> {
                     Val::new(format!("{name}.{read}()"), ty)
                 } else {
                     self.buf[decl] = format!("{cpp} {name}{{}};");
-                    if matches!(ty, Ty::Owned(_)) {
+                    if ty.is_owner() {
                         Val::new(format!("std::move({name})"), ty)
                     } else {
                         Val::new(name, ty)
@@ -2885,6 +2958,21 @@ impl<'a> Lowerer<'a> {
             ExprKind::Index(obj, index) => {
                 let ty = self.probe(obj);
                 match ty {
+                    t if t.owns_elements() => {
+                        let (list, _, _) = self.place(obj)?;
+                        let key = match &t {
+                            Ty::Map(k, _) => (**k).clone(),
+                            _ => Ty::Int,
+                        };
+                        let index = self.target_index(index, &key);
+                        let class = t.owned_class().unwrap_or_default().to_string();
+                        Some(Target::Element {
+                            list,
+                            index: index.code,
+                            class,
+                            is_map: matches!(t, Ty::Map(..)),
+                        })
+                    }
                     Ty::List(t) => {
                         let (code, _, after) = self.place(obj)?;
                         let i = self.target_index(index, &Ty::Int);
@@ -3018,6 +3106,13 @@ impl<'a> Lowerer<'a> {
         }
         match self.target(e)? {
             Target::Place { code, ty, after } => Some((code, ty, after)),
+            Target::Element { .. } => {
+                self.error(
+                    "an element of an owned list or map is an object, not a value to change",
+                    e.span,
+                );
+                None
+            }
             Target::Prop { recv, field } => {
                 let tmp = self.fresh();
                 let mut get = format!("{recv}{}()", field.getter);
@@ -3045,9 +3140,27 @@ impl<'a> Lowerer<'a> {
             self.expr(value, None);
             return false;
         };
+        let place = match place {
+            Target::Element {
+                list,
+                index,
+                class,
+                is_map,
+            } => {
+                self.assign_element(target, op, value, (&list, &index, &class, is_map));
+                return false;
+            }
+            place => place,
+        };
+        if let Some(done) = self.assign_children(target, op, value) {
+            if !done {
+                return false;
+            }
+        }
         let ty = match &place {
             Target::Place { ty, .. } => ty.clone(),
             Target::Prop { field, .. } => field.ty.clone(),
+            Target::Element { .. } => Ty::Error,
         };
         let effects = self.effects;
         let (setup, mut val) = self.capture(|s| s.expr(value, Some(&ty)));
@@ -3068,6 +3181,7 @@ impl<'a> Lowerer<'a> {
                     }
                     Val::new(code, ty.clone())
                 }
+                Target::Element { .. } => Val::error(),
             };
             let mut current = self.read(current);
             if runs_code {
@@ -3099,7 +3213,7 @@ impl<'a> Lowerer<'a> {
         let is_part = |v: &Var, code: &str| v.part_of.as_deref() == Some(code);
         if let Some(key) = self.storage_key(target) {
             let has_parts = self.scopes.iter().flat_map(|s| &s.vars).any(|v| is_part(v, &key));
-            if matches!(ty, Ty::Owned(_)) || self.sym.owns(&ty) || has_parts {
+            if ty.is_owner() || self.sym.owns(&ty) || has_parts {
                 let base = match &target.kind {
                     ExprKind::Ident(..) => Some(String::new()),
                     ExprKind::Member { obj, .. } => Some(base_text(obj)),
@@ -3115,7 +3229,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let checks_itself = ty.signature().is_some() && !ty.is_local_fn();
-        if ty.borrows() && !matches!(ty, Ty::Owned(_)) && !checks_itself {
+        if ty.borrows() && !ty.is_owner() && !checks_itself {
             if let (true, ExprKind::Ident(name, _)) = (ty.holds_generic(), &target.kind) {
                 self.share_group(name, value);
             }
@@ -3145,6 +3259,7 @@ impl<'a> Lowerer<'a> {
                 let code = self.field_to_qt(plain_literal(&val.code).to_string(), &field);
                 self.emit(format!("{recv}{setter}({code});"));
             }
+            Target::Element { .. } => {}
         }
         false
     }
@@ -3284,7 +3399,7 @@ impl<'a> Lowerer<'a> {
         }
         // An object is checked, and an owner read, once all operands had their
         // effect.
-        let refers = |ty: &Ty| self.is_guarded(ty) || matches!(ty, Ty::Owned(_));
+        let refers = |ty: &Ty| self.is_guarded(ty) || ty.is_owner();
         if pending && (hold || out.iter().any(|v| refers(&v.ty))) {
             for val in &mut out {
                 self.spill(val);
@@ -3301,7 +3416,7 @@ impl<'a> Lowerer<'a> {
 
     /// Refers to an object that nothing checks at run time.
     fn borrows_raw(&self, ty: &Ty) -> bool {
-        ty.borrows() && !matches!(ty, Ty::Owned(_)) && self.unchecked(ty)
+        ty.borrows() && !ty.is_owner() && self.unchecked(ty)
     }
 
     /// Reports an operand whose owner a later operand may have replaced.
@@ -3383,8 +3498,8 @@ impl<'a> Lowerer<'a> {
         let paintable = |n: &String| self.sym.ancestors(n).iter().any(|t| t.kind == TypeKind::Object);
         let by_name = val.lvalue
             && match &val.ty {
-                Ty::Owned(_) => true,
                 Ty::Struct(n) => paintable(n),
+                t if t.is_owner() => true,
                 _ => false,
             };
         // An object may be deleted before it is used.
@@ -3395,7 +3510,7 @@ impl<'a> Lowerer<'a> {
             _ => "auto ".into(),
         };
         self.emit(format!("{kind}{tmp} = {};", val.code));
-        val.code = if matches!(val.ty, Ty::Owned(_) | Ty::Task(_)) && !val.lvalue {
+        val.code = if (val.ty.is_owner() || matches!(val.ty, Ty::Task(_))) && !val.lvalue {
             format!("std::move({tmp})")
         } else if weak {
             format!("{tmp}.data()")
@@ -3417,7 +3532,7 @@ impl<'a> Lowerer<'a> {
             // Includes its header: a member call needs the complete class.
             self.cpp(&val.ty);
         }
-        if matches!(val.ty, Ty::Owned(_)) && !val.lvalue {
+        if val.ty.is_owner() && !val.lvalue {
             val.borrow = Borrow::temporary();
         } else if val.ty.borrows() {
             val.borrow = depends;
@@ -3664,11 +3779,13 @@ impl<'a> Lowerer<'a> {
             code = self.element(code, &ty);
         }
         let val = Val::place(code, ty);
-        if field.ref_kind == RefKind::Owned {
+        let owner = field.ref_kind == RefKind::Owned || field.ty.owns_elements();
+        if owner {
             self.borrow.add(&Borrow::field(&field.name, &base));
         }
         let mut val = self.read(val);
-        if field.ref_kind == RefKind::Owned {
+        val.skips_dead = field.child_elements;
+        if owner {
             val.field = Some(field.clone());
             val.base = base;
         }
@@ -3811,7 +3928,7 @@ impl<'a> Lowerer<'a> {
             if let Some(field) = self.sym.field_of(class, &name.text) {
                 let ty = map(&field.ty);
                 let sender = self.stable_sender(obj).then(|| recv.code.clone());
-                if field.ref_kind == RefKind::Owned && self.sym.owns(&recv.ty) {
+                if (field.ref_kind == RefKind::Owned || field.ty.owns_elements()) && self.sym.owns(&recv.ty) {
                     let anchor = self.anchor(obj);
                     self.borrow.add(&anchor);
                 }
@@ -3860,6 +3977,10 @@ impl<'a> Lowerer<'a> {
             Ty::Owned(t) if val.lvalue => {
                 let t = (**t).clone();
                 self.coerce(val, &t, obj.span)
+            }
+            t if val.lvalue && t.owns_elements() => {
+                let view = t.view_of_owned().unwrap_or(Ty::Error);
+                self.coerce(val, &view, obj.span)
             }
             _ => self.widen(val),
         };
@@ -3910,6 +4031,7 @@ impl<'a> Lowerer<'a> {
     fn index(&mut self, obj: &Expr, index: &Expr) -> Val {
         let mut types = None;
         let mut is_map = false;
+        let mut is_owned = false;
         let vals = self.sequence(&[obj, index], obj.span, |s, i, e| {
             if i == 1 {
                 let key = types.as_ref().map_or(Ty::Error, |(key, _): &(Ty, Ty)| key.clone());
@@ -3917,7 +4039,9 @@ impl<'a> Lowerer<'a> {
             }
             let recv = s.expr(e, None);
             let recv = s.require_non_null(recv, e);
-            types = match &recv.ty {
+            let owned = recv.ty.owns_elements();
+            let view = recv.ty.view_of_owned();
+            types = match view.as_ref().unwrap_or(&recv.ty) {
                 Ty::List(t) => Some((Ty::Int, (**t).clone())),
                 Ty::String => Some((Ty::Int, Ty::String)),
                 Ty::Map(k, v) => Some(((**k).clone(), v.clone().optional())),
@@ -3929,11 +4053,16 @@ impl<'a> Lowerer<'a> {
                 }
             };
             is_map = matches!(recv.ty, Ty::Map(..));
+            is_owned = owned;
             recv
         });
         let Some((_, ty)) = types else { return Val::error() };
         let func = if is_map { "lookup" } else { "at" };
-        let code = format!("cute::{func}({}, {})", vals[0].code, vals[1].code);
+        let code = if is_owned {
+            format!("{}.{func}({})", vals[0].op(), vals[1].code)
+        } else {
+            format!("cute::{func}({}, {})", vals[0].code, vals[1].code)
+        };
         let val = Val::new(self.element(code, &ty), ty);
         self.read(val)
     }
@@ -4065,6 +4194,10 @@ impl<'a> Lowerer<'a> {
             }
         }
         let borrow = |s: &mut Self, v: Val| match &v.ty {
+            t if t.owns_elements() => {
+                let view = t.view_of_owned().unwrap_or(Ty::Error);
+                s.borrowed_view(v, &view)
+            }
             Ty::Owned(t) => {
                 let t = (**t).clone();
                 s.coerce(v, &t, span)
@@ -4217,6 +4350,9 @@ impl<'a> Lowerer<'a> {
             Ty::Optional(t) => (**t).clone(),
             t => t.clone(),
         });
+        if let Some(list) = expected.as_ref().filter(|t| t.owns_elements() && !items.is_empty()) {
+            return self.owned_literal(items, list, span);
+        }
         let (mut elem, is_set) = match &expected {
             Some(Ty::List(t)) => (Some((**t).clone()), false),
             Some(Ty::Set(t)) => (Some((**t).clone()), true),
@@ -4259,7 +4395,7 @@ impl<'a> Lowerer<'a> {
                 return Val::error();
             }
             if matches!(ty, Ty::Owned(_)) {
-                s.error("a list cannot own objects; give them a parent", item.span);
+                s.error(owned::UNTYPED_LIST, item.span);
                 return Val::error();
             }
             s.coerce(val, &ty, item.span)
@@ -4281,6 +4417,9 @@ impl<'a> Lowerer<'a> {
     fn map(&mut self, entries: &[(Expr, Expr)], expected: Option<&Ty>) -> Val {
         if entries.is_empty() {
             return Val::new("{}", Ty::EmptyMap);
+        }
+        if let Some(map) = expected.filter(|t| t.owns_elements()) {
+            return self.owned_map_literal(entries, map);
         }
         let mut types: [Option<Ty>; 2] = match expected {
             Some(Ty::Map(k, v)) => [Some((**k).clone()), Some((**v).clone())],
@@ -5121,6 +5260,9 @@ impl<'a> Lowerer<'a> {
 
     /// `obj.name(args)` where `obj` is a value.
     fn value_call(&mut self, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
+        if let Some(val) = self.collection_change(obj, name, args, span) {
+            return val;
+        }
         let before = self.checkpoint();
         let effects = self.effects;
         self.member_of_self = matches!(obj.kind, ExprKind::SelfExpr);
@@ -5209,6 +5351,15 @@ impl<'a> Lowerer<'a> {
     fn method_call(&mut self, recv: Val, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
         if recv.ty == Ty::Error {
             return recv;
+        }
+        // Reading an owned list or map is reading a borrowed look at it.
+        if recv.ty.owns_elements() {
+            if !owned::reads(&name.text) {
+                return self.fail(owned::unknown_change(&recv.ty, &name.text), name.span);
+            }
+            let view = recv.ty.view_of_owned().unwrap_or(Ty::Error);
+            let recv = self.borrowed_view(recv, &view);
+            return self.method_call(recv, obj, name, args, span);
         }
         if matches!(name.text.as_str(), "map" | "filter" | "sorted") {
             self.elements = self.source_of(obj, &recv.ty);
@@ -5391,7 +5542,7 @@ impl<'a> Lowerer<'a> {
         let val = match name.text.as_str() {
             "map" => match closure(self, &[read], "map") {
                 Some((_, Ty::Unit, at)) => self.fail("the closure for `map` returns nothing", at),
-                Some((_, Ty::Owned(_), at)) => self.fail("a list cannot own objects; give them a parent", at),
+                Some((code, Ty::Owned(t), at)) => self.map_owned(recv, code, *t, at),
                 Some((_, Ty::LocalFn(_), at)) => self.fail("a list cannot hold closures", at),
                 Some((code, ret, _)) => {
                     let element = self.cpp_element(&ret);
@@ -6058,6 +6209,7 @@ impl<'a> Lowerer<'a> {
                     let found = match self.probe(&arg.value).widened() {
                         // A generic object refers to objects, it never owns them.
                         Ty::Owned(t) => *t,
+                        t if t.owns_elements() => t.view_of_owned().unwrap_or(Ty::Error),
                         t => t,
                     };
                     unify(&init.params[slot].ty, &found, &mut known);
@@ -6072,7 +6224,7 @@ impl<'a> Lowerer<'a> {
         }
         for (i, p) in params.iter().enumerate() {
             let arg = known[p].clone();
-            if matches!(arg, Ty::Owned(_)) {
+            if arg.is_owner() {
                 return self.fail("a type argument cannot own objects", at);
             }
             if arg == Ty::Unit {
@@ -6179,6 +6331,7 @@ impl<'a> Lowerer<'a> {
                         self.emit(format!("{recv}{setter}({code});"));
                     }
                     Target::Place { code, .. } => self.emit(format!("{code} = {};", value.code)),
+                    Target::Element { .. } => {}
                 }
             }
             val.code = if has_parent { tmp } else { format!("std::move({tmp})") };

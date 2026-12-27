@@ -211,10 +211,56 @@ impl Ty {
         self.holds_object() || self.signature().is_some() || matches!(self, Ty::Task(_))
     }
 
+    /// The class of the objects that an `[owned T]` list or a `[K: owned T]`
+    /// map owns.
+    pub fn owned_class(&self) -> Option<&str> {
+        match self {
+            Ty::List(t) | Ty::Map(_, t) => match &**t {
+                Ty::Owned(o) => o.object(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn owns_elements(&self) -> bool {
+        self.owned_class().is_some()
+    }
+
+    /// An owned object, list or map: deleting it deletes objects.
+    pub fn is_owner(&self) -> bool {
+        matches!(self, Ty::Owned(_)) || self.owns_elements()
+    }
+
+    /// The type of a borrowed look at an owned list or map: `[T]`, `[K: T]`.
+    pub fn view_of_owned(&self) -> Option<Ty> {
+        match self {
+            Ty::List(t) => match &**t {
+                Ty::Owned(o) => Some(Ty::List(o.clone())),
+                _ => None,
+            },
+            Ty::Map(k, v) => match &**v {
+                Ty::Owned(o) => Some(Ty::Map(k.clone(), o.clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// What `-> owned` of a binding makes of the result type: a list owns its
+    /// elements.
+    pub fn owned_result(self) -> Ty {
+        match self {
+            Ty::List(t) => Ty::List(Box::new(Ty::Owned(t))),
+            other => Ty::Owned(Box::new(other)),
+        }
+    }
+
     /// Cannot be copied in C++, only moved.
     pub fn is_unique(&self) -> bool {
         match self {
             Ty::Owned(_) | Ty::Task(_) => true,
+            Ty::List(t) | Ty::Map(_, t) => matches!(**t, Ty::Owned(_)),
             Ty::Optional(t) => t.is_unique(),
             Ty::Result(t, e) => t.is_unique() || e.is_unique(),
             _ => false,

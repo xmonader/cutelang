@@ -546,6 +546,15 @@ fn braces(line: &str) -> (usize, usize, usize) {
     (opens, closes, leading)
 }
 
+/// The member names of the lists and maps that own objects.
+fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
+    fields
+        .iter()
+        .filter(|f| f.ty.owns_elements())
+        .map(|f| f.getter.clone())
+        .collect()
+}
+
 fn template_head(params: &[Name]) -> String {
     let params: Vec<String> = params.iter().map(|p| format!("class {}", p.text)).collect();
     format!("template <{}>", params.join(", "))
@@ -1309,7 +1318,7 @@ impl<'a> Emitter<'a> {
             None => {}
         }
         for (p, info) in params.iter().zip(infos) {
-            let is_owned = matches!(&info.ty, Ty::Owned(_));
+            let is_owned = info.ty.is_owner();
             match info.ty.object() {
                 _ if is_owned => {}
                 Some(object) if self.sym.is_qobject(object) => watched.push(self.lw.use_var(&p.name.text)),
@@ -1582,7 +1591,7 @@ impl<'a> Emitter<'a> {
         self.decls.push("public:".into());
         let params = self.init_params(t).join(", ");
         self.decls.push(format!("explicit {name}({params});"));
-        if t.deinit.is_some() {
+        if t.deinit.is_some() || !owning_fields(&info.fields).is_empty() {
             self.decls.push(format!("~{name}();"));
         }
         for f in &info.fields {
@@ -1637,14 +1646,41 @@ impl<'a> Emitter<'a> {
         self.methods(t);
     }
 
+    /// The destructor: `deinit`, then the lists and maps that own objects, last
+    /// declared first. They are emptied while every field is still there, for
+    /// the `deinit` of an element that reaches back.
     fn deinit(&mut self, t: &TypeDecl) {
+        let owning = self
+            .sym
+            .types
+            .get(&t.name.text)
+            .map(|info| owning_fields(&info.fields))
+            .unwrap_or_default();
+        let mut lines = Vec::new();
         if let Some(block) = &t.deinit {
             self.lw.ctx.in_deinit = true;
-            let (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
+            (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
-            let name = cpp_name(&t.name.text);
-            self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
+        } else if owning.is_empty() {
+            return;
         }
+        if !owning.is_empty() {
+            if !lines.is_empty() {
+                // A `return` in `deinit` must not skip what follows.
+                lines.insert(0, "[&] {".into());
+                lines.push(LINE_RESET.into());
+                lines.push("}();".into());
+            }
+            if t.kind == TypeKind::Object {
+                lines.push("this->cute_links.clear();".into());
+            }
+            let empty: Vec<String> = owning.iter().map(|name| format!("this->{name}.isEmpty()")).collect();
+            lines.push("do {".into());
+            lines.extend(owning.iter().rev().map(|name| format!("this->{name}.clear();")));
+            lines.push(format!("}} while (!({}));", empty.join(" && ")));
+        }
+        let name = cpp_name(&t.name.text);
+        self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
     }
 
     fn object_decl(&mut self, t: &TypeDecl) {
@@ -1700,7 +1736,7 @@ impl<'a> Emitter<'a> {
         if matches!(creation, Creation::WithDefaults(_)) {
             lines.push(format!("{name}();"));
         }
-        if t.deinit.is_some() {
+        if t.deinit.is_some() || !owning_fields(&info.fields).is_empty() {
             lines.push(format!("~{name}() override;"));
         }
         let mut private = Vec::new();

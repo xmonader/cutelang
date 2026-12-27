@@ -79,6 +79,8 @@ pub struct State {
     pub awaited: bool,
     /// An owned object that a new parent keeps alive; `borrow` names it.
     pub kept: bool,
+    /// The owned object was put into this list or map, on some path.
+    pub given: Option<String>,
     pub borrow: Borrow,
     /// A class instance that something else also keeps alive: that place.
     pub source: Option<Borrow>,
@@ -90,6 +92,9 @@ impl State {
         self.kept &= other.kept;
         self.unset |= other.unset;
         self.awaited |= other.awaited;
+        if self.given.is_none() {
+            self.given.clone_from(&other.given);
+        }
         if self.stale.is_none() {
             self.stale.clone_from(&other.stale);
         }

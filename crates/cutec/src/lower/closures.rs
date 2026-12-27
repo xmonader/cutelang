@@ -71,7 +71,7 @@ fn as_stored(ty: &Ty) -> Ty {
 fn result_of(m: &Method) -> Ty {
     match m.ret_ownership {
         Ownership::Borrowed => m.ret.clone(),
-        _ => Ty::Owned(Box::new(m.ret.clone())),
+        _ => m.ret.clone().owned_result(),
     }
 }
 
@@ -354,7 +354,7 @@ impl Lowerer<'_> {
         }
         for ((name, _), ty) in params.iter().zip(types) {
             match ty.object() {
-                _ if matches!(ty, Ty::Owned(_)) => {}
+                _ if ty.is_owner() => {}
                 Some(object) if self.sym.is_qobject(object) => watched.push(self.use_var(&name.text)),
                 None if !ty.holds_object() => {}
                 _ => {
@@ -491,6 +491,7 @@ impl Lowerer<'_> {
         let cname = var.cname.clone();
         let (inner, source) = match ty {
             Ty::Owned(inner) => ((**inner).clone(), format!("{cname}.get()")),
+            t if t.owns_elements() => (t.view_of_owned().unwrap_or(Ty::Error), format!("{cname}.view()")),
             t => (t.clone(), cname.clone()),
         };
         let (object, nullable) = match &inner {
@@ -612,7 +613,7 @@ impl Lowerer<'_> {
                 e.span,
             ));
         }
-        if params.iter().any(|t| matches!(t, Ty::Owned(_))) {
+        if params.iter().any(Ty::is_owner) {
             let message = format!("`{name}` cannot be used as a value: it takes an `owned` parameter");
             return Some(self.fail(message, e.span));
         }

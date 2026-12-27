@@ -1,0 +1,31 @@
+a b c / c true
+a
+b
+c
+hub goes
+free c
+free b
+free a
+end
+--
+front x mid y / 4 mid front false
+front x mid y late front late x
+free late x
+free late front
+free y
+free mid
+free x
+free front
+--
+visit t1
+visit t2
+free t2
+free t1
+after the loop
+--
+early
+free early
+--
+q goes, 0 left
+p goes, 0 left
+done

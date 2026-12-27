@@ -1,0 +1,10 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+
+fn main() {
+    var a: [owned N] = [N("a")]
+    var b: [owned N] = []
+    b.append(a[0]) // error: `b` owns its elements; use `a.takeAt(..)` to move this one out of `a`
+}

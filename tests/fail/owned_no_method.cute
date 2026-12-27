@@ -1,0 +1,9 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+
+fn main() {
+    var xs: [owned N] = [N("a")]
+    xs.removeAll(xs[0]) // error: an owned list holds an object once; use `removeOne`
+}

@@ -1,0 +1,11 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+
+fn main() {
+    var xs: [owned N] = []
+    let n = N("a")
+    xs.append(n)
+    xs.append(n) // error: `n` was already given to `xs`
+}
