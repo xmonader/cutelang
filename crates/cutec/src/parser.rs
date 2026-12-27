@@ -288,8 +288,8 @@ impl<'a> Parser<'a> {
         match kind.as_str() {
             "test" | "setup" | "cleanup" => self.test_item(&kind, m),
             "fn" => {
-                if m.is_override || m.is_slot || m.is_private {
-                    return self.fail("a declaration without `override`, `slot` or `private`");
+                if m.is_override || m.is_slot {
+                    return self.fail("a declaration without `override` or `slot`");
                 }
                 self.bump();
                 Ok(Item::Fn(self.function(m)?))
@@ -583,6 +583,7 @@ impl<'a> Parser<'a> {
             name,
             attrs: m.attrs,
             is_extern: m.is_extern,
+            is_private: m.is_private,
             cases,
         })
     }
@@ -633,6 +634,7 @@ impl<'a> Parser<'a> {
             name,
             attrs: m.attrs,
             is_extern: m.is_extern,
+            is_private: m.is_private,
             type_params,
             base,
             more,
@@ -1155,10 +1157,29 @@ impl<'a> Parser<'a> {
             let kind = if self.at(".") || self.at("?.") {
                 let optional = self.at("?.");
                 self.bump();
-                ExprKind::Member {
-                    obj: Box::new(expr),
-                    name: self.member_name()?,
-                    optional,
+                let name = self.member_name()?;
+                // `Models.Box<Int>()`: a generic class named with its module.
+                let module = match &expr.kind {
+                    ExprKind::Ident(m, targs)
+                        if targs.is_empty() && m.starts_with(|c: char| c.is_ascii_uppercase()) =>
+                    {
+                        Some(m.clone())
+                    }
+                    _ => None,
+                };
+                let type_args = module
+                    .as_ref()
+                    .filter(|_| !optional)
+                    .map(|_| self.call_type_args(&name.text));
+                match (module, type_args) {
+                    (Some(module), Some(args)) if !args.is_empty() => {
+                        ExprKind::Ident(format!("{module}.{}", name.text), args)
+                    }
+                    _ => ExprKind::Member {
+                        obj: Box::new(expr),
+                        name,
+                        optional,
+                    },
                 }
             } else if self.eat("(") {
                 let args = self.list(")", |p| {

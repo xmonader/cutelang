@@ -7,6 +7,7 @@ use crate::ast::*;
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
+use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
 use crate::symbols::*;
 use crate::types::Ty;
@@ -20,6 +21,7 @@ pub struct Output {
     pub source: String,
 }
 
+#[derive(Default)]
 pub struct Checked {
     pub outputs: Vec<Output>,
     pub errors: Vec<Diagnostic>,
@@ -45,18 +47,20 @@ struct Emitter<'a> {
     defs: Vec<String>,
 }
 
-/// Checks and emits the module. `programs[i]` was parsed from `sym.files[i]`.
-pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checked {
+/// Checks and emits the module. `programs[i]` was parsed from the `i`th of its
+/// own files.
+pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Checked, Facts) {
     let mut out = Checked {
         outputs: Vec::new(),
         errors: sym.errors.clone(),
         refs: Vec::new(),
     };
     let virtuals = find_virtuals(sym, programs);
+    let base = sym.ctx.own.start;
     let stems: Vec<String> = programs
         .iter()
         .enumerate()
-        .map(|(i, _)| stem(&sym.files[i].path))
+        .map(|(i, _)| stem(&sym.files[base + i].path))
         .collect();
     for (i, s) in stems.iter().enumerate() {
         if stems[..i].contains(s) {
@@ -64,7 +68,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             out.errors.push(Diagnostic::new(
                 message,
                 Span {
-                    file: i,
+                    file: base + i,
                     start: 0,
                     end: 0,
                 },
@@ -80,6 +84,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     let mut needs = Vec::new();
     let mut uses = Vec::new();
     let mut applications = HashSet::new();
+    let testing = sym.files[sym.ctx.own.clone()].iter().any(|f| f.is_test);
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -90,14 +95,14 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             sym,
             qml: &interface,
             virtuals: virtuals.clone(),
-            testing: sym.files.iter().any(|f| f.is_test),
+            testing,
             decls: Vec::new(),
             interfaces: Vec::new(),
             templates: Vec::new(),
             defs: Vec::new(),
         };
         let (mut decl_headers, has_qml) = em.program(program);
-        let is_test = sym.files[i].is_test;
+        let is_test = sym.files[base + i].is_test;
         em.check_test_file(program, is_test);
         if is_test {
             em.test_class(program, programs);
@@ -126,7 +131,19 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             has_qml,
         ));
     }
-    set_application(&mut out.outputs, &applications);
+    let deps = &sym.ctx.deps;
+    let constructed: HashSet<String> = deps
+        .iter()
+        .flat_map(|d| d.facts.applications.iter())
+        .chain(&applications)
+        .cloned()
+        .collect();
+    set_application(&mut out.outputs, &constructed);
+    let own_needs = needs.len();
+    let own_uses = uses.len();
+    key_uses.extend(deps.iter().flat_map(|d| d.facts.key_uses.iter().cloned()));
+    needs.extend(modules::needs(deps).cloned());
+    uses.extend(modules::uses(deps).cloned());
     // A class may be created in one file and use its keys in another.
     for (class, args, at) in instances {
         let params = &sym.types[&class].type_params;
@@ -137,11 +154,12 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         }
     }
     // A generic class that hashes a parameter does so for every instance.
+    let mut generated = Vec::new();
     for (class, info) in &sym.types {
         let keys = sym.key_params(class);
         let used = |(i, p): &(usize, &String)| keys.contains(i) || key_uses.contains(&(class.clone(), (*p).clone()));
         for (_, param) in info.type_params.iter().enumerate().filter(used) {
-            needs.push(Need {
+            generated.push(Need {
                 owner: Body::member(class, "init"),
                 param: param.clone(),
                 kind: Kind::Hashable,
@@ -151,11 +169,23 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             });
         }
     }
+    needs.extend(generated);
     out.errors.extend(generics::check(sym, &needs, &uses, &out.errors));
+    // What the modules used contributed stays with them.
+    needs.truncate(own_needs);
+    uses.truncate(own_uses);
     // One mistake can be reported by the symbol table and by a body.
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
     out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
-    out
+    let facts = Facts {
+        needs,
+        uses,
+        key_uses,
+        applications,
+        virtuals,
+        interface,
+    };
+    (out, facts)
 }
 
 /// Stands for the class of the application that `run_async` creates, known

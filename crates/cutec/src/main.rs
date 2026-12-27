@@ -10,8 +10,10 @@ mod golden;
 mod lexer;
 mod lower;
 mod lsp;
+mod modules;
 mod parser;
 mod qml;
+mod resolve;
 mod symbols;
 mod types;
 
@@ -19,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::diag::SourceFile;
-use crate::emit::{emit_module, Checked};
-use crate::symbols::Symbols;
+use crate::emit::Checked;
+use crate::modules::Context;
 
 const USAGE: &str = "\
 usage: cutec compile <file.cute>... [--test FILE] --out-dir DIR [--bindings DIR] [--checked]
@@ -82,48 +84,14 @@ fn default_bindings() -> PathBuf {
         .unwrap_or_else(|| "bindings/qt6".into())
 }
 
-/// Parses and checks one module. Syntax errors are returned like others.
+/// Parses and checks a program of one unnamed module.
 pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result<(Vec<SourceFile>, Checked), Failure> {
-    let mut programs = Vec::new();
-    let mut errors = Vec::new();
-    // The app's files first: a `fn assert` of theirs decides how the test
-    // files are read.
-    let mut mode = parser::Mode::Test;
-    let mut order: Vec<usize> = (0..files.len()).collect();
-    order.sort_by_key(|i| files[*i].is_test);
-    for i in order {
-        let file = &files[i];
-        let file_mode = if file.is_test { mode } else { parser::Mode::Program };
-        match parser::parse_in(&file.text, i, file_mode) {
-            Ok(p) => {
-                let is_assert = |item: &ast::Item| matches!(item, ast::Item::Fn(f) if f.name.text == "assert");
-                if p.items.iter().any(is_assert) {
-                    mode = parser::Mode::Program;
-                }
-                programs.push((i, p));
-            }
-            Err(d) => errors.push(d),
-        }
-    }
-    programs.sort_by_key(|(i, _)| *i);
-    let programs: Vec<ast::Program> = programs.into_iter().map(|(_, p)| p).collect();
-    if !errors.is_empty() {
-        let checked = Checked {
-            outputs: Vec::new(),
-            errors,
-            refs: Vec::new(),
-        };
-        return Ok((files, checked));
-    }
-    let mut sym = Symbols::build(files, &programs, bindings)?;
-    sym.find_qml(&programs);
-    sym.mark_const_methods(&programs);
-    sym.adapt_owned_returns();
-    sym.adapt_owned_params();
-    sym.adapt_raw_returns();
-    sym.check_conforming_signatures();
-    let checked = emit_module(&sym, &programs, checked);
-    Ok((sym.files, checked))
+    let ctx = Context {
+        own: 0..files.len(),
+        ..Context::default()
+    };
+    let (files, checked, _) = modules::check(&files, ctx, bindings, checked)?;
+    Ok((files, checked))
 }
 
 /// Rewriting an unchanged file would make the C++ build recompile it.
