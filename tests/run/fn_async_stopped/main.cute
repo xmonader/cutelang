@@ -1,0 +1,50 @@
+object Item: QObject { prop title: String = "item" }
+
+object Worker: QObject {
+    var job: (async fn(Int))? = null
+    var tag: String = "worker tag long enough to be on the heap"
+    var log: [String] = []
+
+    fn start(label: String) {
+        job = |n| {
+            job = null
+            await sleep(n)
+            log.append("{tag} {label}")
+            print(log[0])
+        }
+    }
+
+    var later: (async fn())? = null
+
+    fn watch(it: Item) {
+        later = || {
+            await sleep(5)
+            print(it.title)
+        }
+    }
+
+    async fn step(x: Int) -> Int {
+        await sleep(1)
+        x + 1
+    }
+}
+
+async fn twice(@stored f: async fn(Int) -> Int, x: Int) -> Int { await f(await f(x)) }
+
+async fn main() {
+    let w = Worker()
+    w.start("the label captured by value, long enough for the heap")
+    let t = w.job!(2)
+    await t
+
+    let step: async fn(Int) -> Int = w.step
+    print("{await twice(step, 1)}")
+
+    var item: owned Item? = Item()
+    let w2 = Worker()
+    w2.watch(item!)
+    let pending = w2.later!()
+    item = null
+    await sleep(30)
+    print("the coroutine stopped quietly")
+}

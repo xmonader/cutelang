@@ -1,0 +1,15 @@
+true false
+1118
+2
+2 3
+twice 42
+neg -21
+1
+2
+true
+2
+ok 20
+bad empty
+bad long
+2 9 2
+300 -1

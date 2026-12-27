@@ -1,0 +1,13 @@
+class Job {
+    var name: String = "job"
+
+    fn namer() -> fn() -> String { || name }
+}
+
+fn main() {
+    var j: Job? = Job()
+    let name = j!.namer()
+    print(name())
+    j = null
+    print(name())
+}

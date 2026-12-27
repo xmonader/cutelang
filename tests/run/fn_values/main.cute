@@ -1,0 +1,116 @@
+struct Op {
+    name: String
+    run: fn(Int) -> Int
+}
+
+enum E { Bad(msg: String) }
+
+class Stack<T> {
+    var items: [T] = []
+    fn push(x: T) { items.append(x) }
+}
+
+class Repo {
+    var saved: [String] = []
+    fn save(name: String) { saved.append(name) }
+    fn count() -> Int { saved.size() }
+}
+
+object View: QObject {
+    var hits: Int = 0
+    var onPick: fn(Int) = |n| print("unset {n}")
+    var all: [fn()] = []
+    var named: [String: fn()] = [:]
+    var check: (fn(Int) -> Bool)? = null
+
+    fn refresh() { hits += 1 }
+    fn wire() {
+        let f: fn() = self.refresh
+        let g: fn() = refresh
+        let h: fn() = || hits += 10
+        let i: fn() = || self.refresh()
+        f()
+        g()
+        h()
+        i()
+        all.append(refresh)
+        named["r"] = refresh
+        named["r"]!()
+        self.named["r"]!()
+        for x in all { x() }
+        all[0]()
+        self.all[0]()
+        onPick = |n| hits += n
+        self.onPick(100)
+        onPick(1000)
+        if let c = check { print("{c(1)}") }
+        check = |n| n > hits
+        print("{self.check!(5000)} {check!(1)}")
+    }
+}
+
+fn add(a: Int, b: Int = 2) -> Int { a + b }
+
+fn parse(s: String) -> Result<Int, E> {
+    if s == "" { return Err(E.Bad("empty")) }
+    Ok(s.size())
+}
+
+fn main() {
+    let v = View()
+    v.wire()
+    print("{v.hits}")
+
+    let repo = Repo()
+    let save: fn(String) = repo.save
+    let count: fn() -> Int = repo.count
+    save("a")
+    save("b")
+    print("{count()}")
+    ["c", "d"].map(|s| s.size())
+    let names = ["x", "yy"].map(|s| repo.saved.size() + s.size())
+    print("{names.size()} {names[0]}")
+
+    let ops = [Op("twice", |n| n * 2), Op(name: "neg", run: |n| -n)]
+    for op in ops { print("{op.name} {op.run(21)}") }
+
+    let s = Stack<fn() -> Int>()
+    s.push(|| 1)
+    s.push(|| 2)
+    for f in s.items { print("{f()}") }
+
+    let maybe: (fn() -> Int)? = null
+    print("{maybe == null}")
+
+    let r: Result<fn(Int) -> Int, E> = Ok(|x| x + 1)
+    match r {
+        Ok(f) => print("{f(1)}")
+        Err(e) => print("err")
+    }
+
+    let p: fn(String) -> Result<Int, E> = |s| {
+        let n = parse(s)?
+        if n > 3 { return Err(E.Bad("long")) }
+        Ok(n * 10)
+    }
+    for text in ["ab", "", "abcdef"] {
+        match p(text) {
+            Ok(n) => print("ok {n}")
+            Err(E.Bad(m)) => print("bad {m}")
+        }
+    }
+    let q: fn(String) -> Result<Int, E> = parse
+    let two: fn(Int, Int) -> Int = add
+    print("{two(1, 1)} {[1, 2, 3].map(square)[2]} {[1, 2, 3].filter(odd).size()}")
+
+    let early: fn(Int) -> Int = |n| {
+        for i in 0..10 {
+            if i == n { return i * 100 }
+        }
+        -1
+    }
+    print("{early(3)} {early(30)}")
+}
+
+fn square(x: Int) -> Int { x * x }
+fn odd(x: Int) -> Bool { x % 2 == 1 }

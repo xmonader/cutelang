@@ -1,0 +1,6 @@
+captured word that is long enough to live on the heap owner
+true
+51 first closure, still alive after it replaced itself
+second
+item item
+gone gone too

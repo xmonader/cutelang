@@ -1,0 +1,3 @@
+worker tag long enough to be on the heap the label captured by value, long enough for the heap
+3
+the coroutine stopped quietly
