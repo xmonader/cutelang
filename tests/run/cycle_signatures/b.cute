@@ -1,0 +1,27 @@
+enum Mode {
+    Fast
+    Slow
+}
+enum Shape {
+    Dot
+    Square(side: X)
+}
+struct Y {
+    x: X
+    mode: Mode
+    shape: Shape
+}
+async fn main() {
+    let x = X(1, describe)
+    let y = make(7)
+    print(x.shout!(x.grow(y)))
+    let k = Keeper()
+    match k.take([y], y) {
+        Ok(v) => print(describe(v))
+        Err(e) => print("err")
+    }
+    let w = Watcher()
+    print(match w.look(y, Mode.Fast) { Dot => "dot"
+        Square(s) => "square {s.n}" })
+    print("{(await later(Mode.Fast)).x.n}")
+}

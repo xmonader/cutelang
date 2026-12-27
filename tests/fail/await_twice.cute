@@ -1,0 +1,6 @@
+async fn name() -> String { "n" }
+async fn main() {
+    let t = name()
+    print(await t)
+    print(await t) // error: `t` was already awaited
+}

@@ -1,0 +1,12 @@
+import Qt.Widgets
+object W: QWidget {
+    child var form: QFormLayout
+    init() {
+        form = QFormLayout() // error: `QFormLayout(parent: self)` also installs the layout, without `setLayout`
+        self.setLayout(form)
+    }
+}
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = W()
+}

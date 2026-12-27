@@ -1,0 +1,13 @@
+// `async fn main` with QML: the application is the one `main` made, and both an
+// `await` and `exec` after it work.
+import Qt.Quick
+
+async fn main(args: [String]) -> Int {
+    let app = QGuiApplication(args)
+    let engine = QQmlApplicationEngine()
+    await sleep(1)
+    engine.loadFromModule("Demo", "Main")
+    let code = app.exec()
+    print("exec {code}")
+    3
+}

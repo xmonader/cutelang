@@ -1,0 +1,16 @@
+// `each` only passes `f` on, but the class replaces `visit` with one that keeps it.
+interface Visits {
+    fn visit(@stored f: fn(Int)) { f(1) }
+    fn each(@stored f: fn(Int)) { visit(f) }
+}
+
+class Keeper: Visits {
+    var kept: (fn(Int))? = null
+    var n: Int = 0
+    fn visit(@stored f: fn(Int)) { kept = f }
+}
+
+fn main() {
+    let k = Keeper()
+    k.each(|x| print("{x + k.n}"))  // error: would keep `k` alive forever
+}

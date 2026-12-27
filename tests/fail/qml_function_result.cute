@@ -1,0 +1,7 @@
+import Qt.Qml
+
+@qml object O: QObject {
+    var f: (fn())? = null
+    @invokable fn callback() -> (fn())? { f } // error: it cannot hold a function, so declare a signal
+}
+fn main() {}

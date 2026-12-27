@@ -133,7 +133,10 @@ fn instead(ty: &Ty, place: Place) -> &'static str {
         Ty::Owned(_) => "QML keeps what it passes, so take a borrowed `T`",
         Ty::Weak(_) => "use `T?`",
         Ty::Result(..) => "return `T?`, or report the error through a signal",
-        Ty::Optional(_) | Ty::Map(..) if matches!(place, Place::In | Place::Out) => {
+        _ if ty.signature().is_some() => "it cannot hold a function, so declare a signal for it to handle",
+        // A type that QML could be given through another one, in a method
+        // whose signature is Qt's.
+        _ if view(ty).is_some() && matches!(place, Place::In | Place::Out) => {
             "this method replaces one of Qt, so its types cannot change: give it another name"
         }
         _ => "use numbers, `String`, Qt value types, structs, QObjects, or lists of these",

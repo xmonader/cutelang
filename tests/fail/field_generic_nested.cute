@@ -1,0 +1,11 @@
+object Item: QObject {}
+class Bag<T> {
+    var items: [T] = []
+}
+class Outer<W> {
+    var inner: Bag<W>? = null
+}
+object M: QObject {
+    var r: Outer<Item>? = null // error: a field cannot keep borrowed or owned objects
+}
+fn main() {}

@@ -1,0 +1,14 @@
+class Registry<V> {
+    var hooks: [fn(V)] = []
+    var last: (fn() -> V)? = null
+    fn add(@stored f: fn(V)) { hooks.append(f) }
+    fn fire(v: V) {
+        for h in hooks { h(v) }
+    }
+}
+class Outer<W> {
+    var inner: Registry<W> = Registry<W>()
+}
+class Node<T> {
+    var next: Node<T>? = null
+}

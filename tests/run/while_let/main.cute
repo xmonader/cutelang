@@ -1,0 +1,34 @@
+// `while let` binds the value and goes on until it is `null`.
+class Queue<T> {
+    var xs: [T] = []
+    fn push(x: T) { xs.append(x) }
+    fn pop() -> T? {
+        if xs.isEmpty() { return null }
+        xs.takeAt(0)
+    }
+}
+
+object Item: QObject { var name: String = "n" }
+
+fn drain(q: Queue<Int>) -> Int {
+    var sum = 0
+    while let x = q.pop() {
+        if x == 2 { continue }
+        if x == 4 { break }
+        sum += x
+    }
+    sum
+}
+
+fn main() {
+    let q = Queue<Int>()
+    for i in [1, 2, 3, 4, 5] { q.push(i) }
+    print("{drain(q)} {q.xs.size()}")
+    let last = Item(name: "last")
+    var node: Item? = last
+    while let n = node {
+        print(n.name)
+        node = null
+    }
+    while let n = node { print(n.name) }
+}

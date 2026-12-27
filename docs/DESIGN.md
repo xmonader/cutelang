@@ -170,7 +170,8 @@ Rules the checker enforces:
    since the new parent keeps the object alive. This differs from a Rust move on
    purpose: it matches how Qt code is written.
 4. A `child` field may only be assigned from `X(parent: self)`, from a `tree`,
-   or from a value transferred to `self`.
+   or from a local after `x.setParent(self)`. A layout of a widget is made with
+   `QFormLayout(parent: self)`, which installs it; `setLayout` is not needed.
 5. A borrowed reference cannot outlive its owner. The compiler follows each
    reference to the variable, field or temporary object that owns it, through
    lists, generic classes, `if`, `match` and function results, and refuses to
@@ -399,11 +400,25 @@ A generic function lowers to a C++ template in the generated header, after the
 declarations of all files, where the member functions of generic classes are.
 Every call writes the template arguments, so C++ deduces nothing. They are the
 types that lists and generic classes hold: `cute::Checked<X>` for an object,
-`cute::Weak<X>` for a nullable one. Parameters and locals of type `T` are
+`cute::Weak<X>` for a nullable one, also in the signature of a function type
+that mentions the parameter, where a call passes it as `X?`. Parameters and locals of type `T` are
 therefore checked references without further code in the body, and a result of
 type `T` is read back as a plain pointer and checked at the call. An `async`
 function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
 bare `T` parameter into its `cute::Guard` through `cute::watched`.
+
+`async fn main` runs on the application that `cute::run_async` creates, and a
+construction of an application class lowers to `cute::application<T>()`, which
+does not own it. The body starts before the event loop, so an `exec` before the
+first `await` is the application's own. Later ones run a `QEventLoop` inside it
+(`cute::exec`). `QCoreApplication::exit` ends both loops, so `run_async` enters
+the outer one again when the body still waits.
+
+QCoro's `return_value` moves what `co_return` names, also out of an lvalue. So
+generated code writes `co_return cute::returned(x)`, which hands a copyable
+lvalue over as `const &`. Only a variable that ends with the function or closure
+and an explicit `std::move` are written bare. Awaiting a task moves the result
+out of it, so `cutec` counts an `await` of a variable as a move.
 
 `cutec` checks a generic body once, with `T` unknown, and records what it needs
 of each parameter (`generics.rs`). A function must name these as constraints.

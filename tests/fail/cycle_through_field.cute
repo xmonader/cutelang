@@ -1,0 +1,13 @@
+// What a field of `b` keeps, `b` keeps.
+class G<T> {
+    var xs: [T] = []
+    fn push(x: T) { xs.append(x) }
+}
+class B {
+    var gen: G<fn() -> Int> = G<fn() -> Int>()
+    fn n() -> Int { 1 }
+}
+fn main() {
+    let b = B()
+    b.gen.push(|| b.n()) // error: `push(...)` would keep `b` alive forever
+}

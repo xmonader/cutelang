@@ -1065,14 +1065,19 @@ template <class T> QList<T> reversed(QList<T> list) {
     return list;
 }
 
+// The functions that call user code take the collection and the closure by
+// value: the call may change or clear what was passed, and they go on with what
+// they were given. A copy of a Qt container shares its data until one side
+// changes it.
+
 /// `T` is the element type of the result, which the closure may not return as it
 /// is: it returns a plain pointer for a list of references.
-template <class T, class R, class F> QList<T> map(const R &source, F &&f) {
+template <class T, class R, class F> QList<T> map(const R source, F f) {
     QList<T> out;
     for (const auto &x : source) out.append(f(x));
     return out;
 }
-template <class R, class F> auto filter(const R &source, F &&f) {
+template <class R, class F> auto filter(const R source, F f) {
     QList<std::decay_t<decltype(*source.begin())>> out;
     for (const auto &x : source) {
         if (f(x)) out.append(x);
@@ -1083,7 +1088,7 @@ template <class T> QList<T> sorted(QList<T> list) {
     std::stable_sort(list.begin(), list.end());
     return list;
 }
-template <class T, class F> QList<T> sorted(QList<T> list, F &&less) {
+template <class T, class F> QList<T> sorted(QList<T> list, F less) {
     std::stable_sort(list.begin(), list.end(), less);
     return list;
 }

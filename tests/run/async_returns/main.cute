@@ -1,0 +1,76 @@
+object Item: QObject { var name: String = "alice" }
+class Box<T> {
+    var v: [T] = []
+    async fn all() -> [T] { v }
+    async fn head() -> T { v[0] }
+}
+class C {
+    var r: Result<String, String> = Ok("kept")
+    var e: Result<String, String> = Err("bad")
+    var o: String? = "opt"
+    var owner: owned Item? = null
+    owned var it: Item = Item()
+    async fn res() -> Result<String, String> { r }
+    async fn err() -> Result<String, String> { e }
+    async fn viaTry() -> Result<String, String> {
+        let x = e?
+        Ok(x)
+    }
+    async fn opt() -> String? { o }
+    async fn plain() -> String { o! }
+    async fn pick() -> String {
+        match r {
+            Ok(v) => v
+            Err(m) => m
+        }
+    }
+    async fn bound() -> Result<String, String> {
+        let local: Result<String, String> = Ok("inner")
+        match local {
+            Ok(v) => {
+                let again = v
+                print(again)
+                if o != null { return Ok(v) }
+                local
+            }
+            Err(m) => Err(m)
+        }
+    }
+    async fn name() -> String { it.name }
+    async fn item() -> Item { it }
+    async fn make() -> owned Item { Item() }
+    async fn made() -> owned Item {
+        let x = Item()
+        x
+    }
+}
+async fn main() {
+    let c = C()
+    for i in 0..2 {
+        print("{await c.res() == Ok("kept")} {await c.err() == Err("bad")} {await c.viaTry() == Err("bad")}")
+        print((await c.opt()) ?? "none")
+        print(await c.plain())
+        print(await c.pick())
+        print("{await c.bound() == Ok("inner")}")
+        print(await c.name())
+        let x = await c.item()
+        print(x.name)
+        let m = await c.make()
+        let n = await c.made()
+        print(m.name + n.name)
+    }
+    let b = Box<String>()
+    b.v.append("g")
+    print((await b.head()) + (await b.head()))
+    let l = await b.all()
+    let l2 = await b.all()
+    print(l.join(",") + l2.join(","))
+    var count = "captured"
+    let s = count
+    let f: async fn() -> [String] = || [s]
+    let g: async fn(String) -> String = |p| {
+        if p == "x" { s } else { p }
+    }
+    print((await f()).join(",") + (await f()).join(","))
+    print((await g("x")) + (await g("x")) + (await g("y")))
+}

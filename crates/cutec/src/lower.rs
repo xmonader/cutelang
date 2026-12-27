@@ -276,6 +276,9 @@ pub struct Lowerer<'a> {
     pub ctx: Ctx,
     pub headers: BTreeSet<String>,
     pub uses_async: bool,
+    /// The application classes constructed in a program with `async fn main`,
+    /// whose `main` creates the object.
+    pub applications: HashSet<String>,
     /// Generated code calls the QML part of the runtime.
     pub uses_qml_runtime: bool,
     /// The methods and signals that have another name for Cute code.
@@ -471,6 +474,7 @@ impl<'a> Lowerer<'a> {
             ctx: Ctx::default(),
             headers: BTreeSet::new(),
             uses_async: false,
+            applications: HashSet::new(),
             uses_qml_runtime: false,
             qml: None,
             checked,
@@ -1397,7 +1401,12 @@ impl<'a> Lowerer<'a> {
         var.used = true;
         let var = var.clone();
         self.refs.push((span, var.def));
-        if var.state.moved {
+        if var.state.moved && matches!(var.ty, Ty::Task(_)) {
+            self.error(
+                format!("`{name}` was already awaited; its result can be taken once"),
+                span,
+            );
+        } else if var.state.moved {
             self.error(format!("`{name}` was moved and can no longer be used"), span);
         } else if var.state.awaited {
             self.error(
@@ -1803,6 +1812,13 @@ impl<'a> Lowerer<'a> {
             out.borrow = borrow;
         }
         out
+    }
+
+    /// Whether `code` names a variable that ends with the function or closure
+    /// whose first scope is `frame`. Returning such a variable may empty it.
+    fn ends_here(&self, code: &str, frame: usize) -> bool {
+        let mut vars = self.scopes.iter().skip(frame).flat_map(|s| &s.vars);
+        vars.any(|v| v.cname == code && v.part_of.is_none())
     }
 
     fn is_param_value(&self, code: &str) -> bool {
@@ -2331,7 +2347,11 @@ impl<'a> Lowerer<'a> {
                     .any(|v| v.part_of.is_some() && Some(&*v.cname) == moved);
                 let is_name = |c: &&str| !is_reference && is_word(c);
                 let code = moved.filter(is_name).unwrap_or(plain_literal(&val.code));
-                self.emit(format!("{word} {code};"));
+                if self.ctx.is_async && !val.code.starts_with("std::move(") && !self.ends_here(code, limit) {
+                    self.emit(format!("{word} cute::returned({code});"));
+                } else {
+                    self.emit(format!("{word} {code};"));
+                }
                 true
             }
             Sink::Slot(i) => {
@@ -2482,7 +2502,7 @@ impl<'a> Lowerer<'a> {
                     Some(t) => t,
                     None if val.ty == Ty::Error => Ty::Error,
                     None => {
-                        let message = format!("`if let` needs a nullable value, found `{}`", val.ty);
+                        let message = format!("`if let` and `while let` need a nullable value, found `{}`", val.ty);
                         self.error(message, e.span);
                         Ty::Error
                     }
@@ -3217,6 +3237,19 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// What to write instead, when a `child` field of type `ty` is given an
+    /// object that `self` may not own.
+    fn not_a_child(&self, ty: &Ty) -> String {
+        let message = "a `child` field can only hold an object created with `parent: self`";
+        let derives = |class: &str, base: &str| self.sym.upcast_distance(class, base).is_some();
+        match (ty.object(), self.ctx.self_ty.as_deref()) {
+            (Some(layout), Some(owner)) if derives(layout, "QLayout") && derives(owner, "QWidget") => {
+                format!("{message}; `{layout}(parent: self)` also installs the layout, without `setLayout`")
+            }
+            _ => message.to_string(),
+        }
+    }
+
     fn assign(&mut self, target: &Expr, op: &str, value: &Expr) -> bool {
         // Tells `m_x = X(parent: self)` apart from storing a stranger.
         let child_field = self
@@ -3273,11 +3306,10 @@ impl<'a> Lowerer<'a> {
         if let Some(field) = self.own_field(target).filter(|_| op == "=") {
             self.field_is_set(&field.name);
         }
-        if op == "=" && child_field.is_some() && !val.child_of_self && !matches!(val.ty, Ty::Null | Ty::Error) {
-            self.error(
-                "a `child` field can only hold an object created with `parent: self`",
-                value.span,
-            );
+        let is_child = op == "=" && !val.child_of_self && !matches!(val.ty, Ty::Null | Ty::Error);
+        if let Some(field) = child_field.filter(|_| is_child) {
+            let message = self.not_a_child(&field.ty);
+            self.error(message, value.span);
         }
         let mut val = self.coerce(val, &ty, value.span);
         let is_part = |v: &Var, code: &str| v.part_of.as_deref() == Some(code);
@@ -3341,6 +3373,28 @@ impl<'a> Lowerer<'a> {
             ExprKind::Member { obj, .. } => self.local_of(obj),
             ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.keeper_of(obj),
             _ => None,
+        }
+    }
+
+    /// The local that `e` is, or holds through fields and elements that keep
+    /// what is in them alive: what `b.gen` keeps, `b` keeps.
+    fn held_by(&mut self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            ExprKind::Force(obj) | ExprKind::Index(obj, _) => self.held_by(obj),
+            ExprKind::Member {
+                obj,
+                name,
+                optional: false,
+            } => {
+                let ty = self.probe(obj);
+                let (class, _) = self.member_owner(&ty.non_null().unwrap_or(ty));
+                let field = self.sym.field_of(&class?, &name.text)?;
+                if matches!(field.ty, Ty::Weak(_) | Ty::WeakClass(_)) {
+                    return None;
+                }
+                self.held_by(obj)
+            }
+            _ => self.local_of(e),
         }
     }
 
@@ -3986,6 +4040,19 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The receiver of a member. `a?.b.c` is reported once: `?.` covers the one
+    /// member or call after it.
+    fn receiver_non_null(&mut self, val: Val, e: &Expr) -> Val {
+        if val.ty.non_null().is_none() || !ends_optionally(e) {
+            return self.require_non_null(val, e);
+        }
+        let message = format!(
+            "`{}` may be null: `?.` covers one step, so write `?.` again after it",
+            expr_text(e)
+        );
+        self.fail(message, e.span)
+    }
+
     /// `Qt`, `QIODevice`, `Shape`: a dotted path that names a type, not a value.
     fn scope_path(&self, e: &Expr) -> Option<String> {
         let path = match &e.kind {
@@ -4016,7 +4083,10 @@ impl<'a> Lowerer<'a> {
         if optional {
             return self.optional_chain(recv, obj, |s, inner| s.member_of(inner, obj, name, span));
         }
-        let recv = self.require_non_null(recv, obj);
+        let recv = self.receiver_non_null(recv, obj);
+        if recv.ty == Ty::Error {
+            return recv;
+        }
         self.member_of(recv, obj, name, span)
     }
 
@@ -4233,7 +4303,10 @@ impl<'a> Lowerer<'a> {
     /// literal whose type would be taken from one.
     fn takes_type(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Array(items) => items.first().is_some_and(|i| self.takes_type(i)),
+            ExprKind::Array(items) => {
+                items.iter().any(|i| matches!(i.kind, ExprKind::Null))
+                    || items.first().is_some_and(|i| self.takes_type(i))
+            }
             ExprKind::Map(entries) => entries.first().is_some_and(|(_, v)| self.takes_type(v)),
             _ => self.result_ctor(e).is_some(),
         }
@@ -4465,6 +4538,17 @@ impl<'a> Lowerer<'a> {
             return Val::new("{}", Ty::EmptyList);
         }
         let gives = std::mem::take(&mut self.gives_elements);
+        let is_null = |e: &&Expr| matches!(e.kind, ExprKind::Null);
+        if elem.is_none() && items.iter().any(|i| is_null(&i)) {
+            // `[1, null]` is a list of `Int?`.
+            if let Some(value) = items.iter().find(|i| !is_null(i)) {
+                elem = match self.probe(value).widened() {
+                    Ty::Error | Ty::LocalFn(_) => None,
+                    Ty::Owned(t) => Some(t.optional()),
+                    t => Some(t.optional()),
+                };
+            }
+        }
         let vals = self.sequence(items, span, |s, _, item| {
             let mut val = s.expr(item, elem.as_ref());
             if let Ty::Owned(t) = val.ty.clone().widened() {
@@ -4651,7 +4735,11 @@ impl<'a> Lowerer<'a> {
             // can infer from it.
             let val = self.expr(inner, expected);
             match val.ty.clone() {
-                Ty::Task(t) if val.lvalue => (format!("std::move({})", val.code), *t),
+                // The result is moved out of the task, so it can be awaited once.
+                Ty::Task(t) if val.lvalue => {
+                    let ty = val.ty.clone();
+                    (self.move_out(val, ty, inner.span).code, *t)
+                }
                 Ty::Task(t) => (val.code, *t),
                 Ty::Error => return val,
                 t => {
@@ -4672,7 +4760,11 @@ impl<'a> Lowerer<'a> {
         self.emit(format!("auto {tmp} = co_await {code};"));
         self.check_guard();
         self.after_await();
-        if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
+        if let Ty::Weak(class) = &ty {
+            // A `weak T?` type argument: read it as `T?`.
+            let class = self.use_type(class);
+            Val::new(format!("static_cast<{class} *>({tmp})"), ty.optional())
+        } else if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
             Val::new(format!("std::move({tmp})"), ty)
         } else if raw {
             let code = self.checked_from_qt(tmp, &ty);
@@ -5379,6 +5471,7 @@ impl<'a> Lowerer<'a> {
                     releases: false,
                     parent: false,
                     by_ref: false,
+                    only_called: false,
                 })
                 .collect();
             let plain = info.is_plain();
@@ -5429,7 +5522,7 @@ impl<'a> Lowerer<'a> {
         let before = self.checkpoint();
         let effects = self.effects;
         self.member_of_self = matches!(obj.kind, ExprKind::SelfExpr);
-        let (setup, recv) = self.capture(|s| s.expr(obj, None));
+        let (setup, mut recv) = self.capture(|s| s.expr(obj, None));
         let ty = recv.ty.clone();
         let is_value = matches!(ty, Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_));
         if is_value && !matches!(obj.kind, ExprKind::SelfExpr) {
@@ -5466,6 +5559,9 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.buf.extend(setup);
+        if recv.ty != Ty::Error && ends_optionally(obj) && recv.ty.non_null().is_some() {
+            recv = self.receiver_non_null(recv, obj);
+        }
         if recv.ty == Ty::Error {
             for a in args {
                 if !matches!(a.value.kind, ExprKind::Closure(..)) {
@@ -5540,9 +5636,9 @@ impl<'a> Lowerer<'a> {
         // `x.keep(f)`, or `x.ops.append(f)` for a list, set or map in `x`.
         self.keeper = match &obj.kind {
             ExprKind::Member { obj: owner, .. } if matches!(recv.ty, Ty::List(_) | Ty::Set(_) | Ty::Map(..)) => {
-                self.local_of(owner)
+                self.held_by(owner)
             }
-            _ => self.local_of(obj),
+            _ => self.held_by(obj),
         };
         let collection = self.collection_call(&recv, name, args, span);
         self.elements = None;
@@ -5841,6 +5937,15 @@ impl<'a> Lowerer<'a> {
         };
         let ret = map(&method.ret);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
+        // `main` may already be running the loop, where `exec` returns at once.
+        let application = ["QCoreApplication", "QGuiApplication", "QApplication"];
+        if name == "exec" && method.is_extern && application.contains(&&*method.owner) && self.async_main() {
+            self.uses_async = true;
+            code = match recv.strip_suffix("->") {
+                Some(object) => format!("(static_cast<void>({object}), cute::exec())"),
+                None => "cute::exec()".into(),
+            };
+        }
         if method.raw_lists && !method.ret.has_param() && !method.is_async {
             code = self.checked_from_qt(code, &ret);
         }
@@ -6180,7 +6285,9 @@ impl<'a> Lowerer<'a> {
         let mut given_raw = Borrow::default();
         if let Some(keeper) = self.keeper.take() {
             for (val, slot) in vals.iter().zip(slots) {
-                if !params[*slot].ty.is_local_fn() {
+                // An `async fn` has to mark what it only calls as `@stored`.
+                let param = &params[*slot];
+                if !param.ty.is_local_fn() && !param.only_called {
                     let place = format!("{what}(...)");
                     self.check_cycle(Some(&keeper), &val.strong, &place, span);
                 }
@@ -6306,6 +6413,7 @@ impl<'a> Lowerer<'a> {
                 releases: false,
                 parent: true,
                 by_ref: false,
+                only_called: false,
             }),
             _ => None,
         };
@@ -6350,6 +6458,7 @@ impl<'a> Lowerer<'a> {
                         releases: false,
                         parent: false,
                         by_ref: false,
+                        only_called: false,
                     });
                 }
                 let Some(mut vals) = self.arguments(&params, args, name, false, at) else {
@@ -6470,6 +6579,12 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    /// Whether the generated `main` runs an `async fn main` on an application
+    /// it creates itself. A test program has its own.
+    fn async_main(&self) -> bool {
+        self.sym.functions.get("main").is_some_and(|m| m.is_async) && !self.sym.files.iter().any(|f| f.is_test)
+    }
+
     fn construct_object(&mut self, name: &str, args: &[Arg], at: Span, span: Span) -> Val {
         if self.deps.is_some() {
             return self.fail("a binding cannot create objects", span);
@@ -6495,6 +6610,13 @@ impl<'a> Lowerer<'a> {
         let Some((index, mut vals)) = self.choose(&candidates, &for_init, name, is_extern, at) else {
             return Val::error();
         };
+        if !is_extern && self.async_main() && self.sym.ancestors(name).iter().any(|a| a.name == "QCoreApplication") {
+            let message = format!(
+                "`{name}` would be a second application object: a program with `async fn main` \
+                 has one; construct `QApplication` or make `main` a plain `fn`"
+            );
+            return self.fail(message, at);
+        }
         if is_extern {
             self.pass_raw(&mut vals, &candidates[index]);
         }
@@ -6518,7 +6640,11 @@ impl<'a> Lowerer<'a> {
         };
         let object = Ty::Object(name.to_string());
         let new = new_object(self.sym, name, &class, &argv);
-        let (code, ty) = if has_parent {
+        let (code, ty) = if inits[index].argv && self.async_main() {
+            self.uses_async = true;
+            self.applications.insert(name.to_string());
+            (format!("cute::application<{class}>()"), Ty::Owned(Box::new(object)))
+        } else if has_parent {
             (new, object)
         } else {
             (format!("cute::own({new})"), Ty::Owned(Box::new(object)))
@@ -6667,6 +6793,15 @@ fn unify(pattern: &Ty, found: &Ty, known: &mut HashMap<String, Ty>) {
             }
         }
         _ => {}
+    }
+}
+
+/// `a?.b` or `a?.b()`, whose value is null when `a` is.
+fn ends_optionally(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Member { optional, .. } => *optional,
+        ExprKind::Call(callee, _) => ends_optionally(callee),
+        _ => false,
     }
 }
 

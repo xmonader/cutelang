@@ -1,0 +1,11 @@
+import Qt.Widgets
+
+object App: QApplication {
+    init(args: [String]) {
+        super.init(args)
+    }
+}
+
+async fn main(args: [String]) {
+    let app = App(args) // error: `App` would be a second application object
+}

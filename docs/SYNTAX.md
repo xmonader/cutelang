@@ -32,6 +32,10 @@ module and see each other's declarations in any order, without `import`.
 modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
 `Qt.Quick`; each brings the modules it builds on.
 
+Two files may name each other's types. They may not each store a value
+(a `struct` or `enum`) of the other: in a field, a list in a field, an enum
+payload, a default value, or a signature of a signal, slot or invokable.
+
 ## Types
 
 | Cute | C++ |
@@ -72,8 +76,10 @@ elements and map keys and values follow the same rules. `first()`, `last()`
 and `takeFirst()` give null for a deleted element. `size`, `contains`,
 `indexOf`, `==` and the removing methods never stop, and `removeAll(null)`
 drops the deleted elements of a weak list. A list that borrows objects cannot
-be a field; one of `weak T?` can. A list cannot own objects: give them a
-parent. A list can hold function values, not local closures.
+be a field; one of `weak T?` can, and `[T?]` written for a field is one. A generic class with an object as type
+argument can be a field where no field of the class, at any depth, has a value
+of that parameter's type: `[fn(V)]` only names `V`. A list cannot own objects:
+give them a parent. A list can hold function values, not local closures.
 
 ### Items that are not QObjects
 
@@ -447,6 +453,8 @@ object that a value takes over and that holds that value again.
 - `if c { } else if c { } else { }`, `if let x = optional { }`.
 - `for x in iterable { }`, `for i in a..b` (exclusive), `a..=b` (inclusive),
   `while c { }`. A map is iterated through `.keys()` or `.values()`. `break`, `continue`, `return e`.
+- `while let x = optional { }` evaluates `optional` before every round, binds the
+  value to `x` and ends when it is `null`.
 - Blocks are expressions: the last expression without a trailing statement is
   the value. `if` and `match` are expressions.
 - `match e { ... }` with one `Pattern => expr` per line. Patterns: literals, enum cases
@@ -456,7 +464,8 @@ object that a value takes over and that holds that value again.
   `init`; other named arguments must name writable properties and are set
   after construction (`Node(name: "a", parent: root)`).
 - Optional access: `a?.b`, `a ?? b`, force unwrap `a!` (aborts with a message
-  when null).
+  when null). `?.` covers the one member or call after it, so a longer chain
+  writes it at every step: `a?.name?.size()`.
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
@@ -478,6 +487,17 @@ object that a value takes over and that holds that value again.
 - `a[i]` outside a list, `a!` on null and an integer division by zero end the
   program with a message that names the `.cute` line.
 - `await e` inside `async fn`; `await obj.signal` waits for one emission.
+  An `async` call kept in a variable (`let t = load()`) can be awaited once.
+- In a program with `async fn main`, the generated `main` creates the
+  application before the body runs: a `QApplication` if the program constructs
+  one anywhere, else a `QGuiApplication` or a `QCoreApplication`.
+  `QApplication(args)` in such a program is that object, not a second one, and
+  `app.exec()` works before and after an `await`. The program ends when `main`
+  ends or when the application quits while `main` waits. A class derived from an
+  application class cannot be constructed there.
+- What an `async fn` returns is a copy of what it names, as in a plain `fn`: a
+  field, a list element or a captured variable keeps its value. A local that
+  ends with the function may be moved, and an `owned` value is moved.
 - Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.`),
   unary (`-` `!`), `* / %`, `+ -`, `..` `..=`, `< <= > >=`, `== !=`, `&&`,
   `||`, `??`, `|` (flags), assignment.
@@ -545,7 +565,10 @@ class instance alive on purpose, name it first: `let me = self`, then use `me`.
 for locals, parameters and fields, not inside lists or other containers. A
 stored closure that keeps `x` and is then put into a field of `x`, or given to a
 `@stored` parameter of a method of `x`, would keep it alive forever, which is an
-error. Longer cycles (A holds a closure over B, and B one over A, or one made
+error. A method is let off when it only calls the parameter (an `async fn` has
+to mark such a parameter `@stored` too): it calls it, compares it with `null`,
+binds it with `if let`, or passes it on to a function or a method of `self` that
+does no more. Any other use counts as keeping it. Longer cycles (A holds a closure over B, and B one over A, or one made
 through `let me = self`) are not detected and leak.
 
 A closure takes the types of its parameters, its result, and whether it is
@@ -558,6 +581,8 @@ and after `let f = name` when there is one version of it: `square`,
 `repo.save`, `self.refresh`. `repo.save` holds `repo` as `|x| repo.save(x)`
 would. Default arguments are not part of the value. For an overloaded Qt method
 the expected type picks the version. A `test fn` cannot be used as a value.
+A generic function is a value where the expected function type says what all
+its type arguments are: `let f: fn(Int) -> [Int] = twice`, `xs.map(id)`.
 
 A value in a field, list or map is called like a function: `self.onPick(3)`,
 `onPick(3)`, `ops["sq"]!(7)`. `x.name(...)` looks for a method first. A
@@ -787,7 +812,11 @@ method (the item leaves), `@releases_self` (the receiver moves),
 
 `print(String)` writes a line to stdout. `abs`, `min`, `max`. On `[T]` and ranges:
 `map`, `filter`, `sorted`, `contains`, and every `QList` method. `[String]`
-also has every `QStringList` method (`join`). A list of `T?` or `weak T?` of
+also has every `QStringList` method (`join`). `map`, `filter` and `sorted` work
+on the collection as it was when they were called, whatever the closure does to
+it. A list of `T?` or `weak T?` of
 objects also has `live()`, which gives a `[T]`. `sleep(ms)` inside `async fn`.
-An empty set is written `[]` where a `Set<T>` is expected. The methods of the
+A list literal with
+`null` in it, such as `[1, null]`, is a list of `T?`. An empty set is written
+`[]` where a `Set<T>` is expected. The methods of the
 built-in types are declared in `bindings/qt6/Cute.qapi`.

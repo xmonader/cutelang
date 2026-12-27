@@ -42,6 +42,8 @@ pub struct ParamInfo {
     pub parent: bool,
     /// Passed as `const T &` in C++; overrides must repeat it.
     pub by_ref: bool,
+    /// A `@stored` parameter that the function only calls.
+    pub only_called: bool,
 }
 
 /// What an extern method does to the items, objects that are not QObjects,
@@ -257,6 +259,10 @@ pub struct Symbols {
     complete: bool,
     /// Key types met before that.
     keys: std::cell::RefCell<Vec<(Ty, Span)>>,
+    /// Stored types with a generic class whose argument is an object. Whether
+    /// they hold one is known once every class has its fields.
+    stored: Vec<(Ty, Diagnostic)>,
+    only_called: HashSet<Span>,
     pub errors: Vec<Diagnostic>,
 }
 
@@ -273,6 +279,22 @@ fn attr_value(attrs: &[Attr], name: &str, label: &str) -> Option<String> {
 fn attr_values(attrs: &[Attr], name: &str) -> Vec<String> {
     let named = attrs.iter().filter(|a| a.name == name);
     named.filter_map(|a| a.args.first()).map(|(_, v)| v.clone()).collect()
+}
+
+/// Whether a value of type `ty` holds one that `is` accepts. `stored` lists the
+/// type parameters, by class and position, that a generic class keeps.
+fn keeps(ty: &Ty, stored: &HashSet<(String, usize)>, is: &dyn Fn(&Ty) -> bool) -> bool {
+    let holds = |t: &Ty| keeps(t, stored, is);
+    is(ty)
+        || match ty {
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => holds(t),
+            Ty::Map(k, v) | Ty::Result(k, v) => holds(k) || holds(v),
+            Ty::Class(n, args) => args
+                .iter()
+                .enumerate()
+                .any(|(i, a)| stored.contains(&(n.clone(), i)) && holds(a)),
+            _ => false,
+        }
 }
 
 pub fn capitalize(s: &str) -> String {
@@ -442,6 +464,7 @@ impl Symbols {
         for program in programs.iter().chain(&externs) {
             sym.declare_names(program);
         }
+        sym.only_called = crate::callbacks::only_called(programs);
         for program in programs.iter().chain(&externs) {
             sym.declare_members(program);
         }
@@ -452,6 +475,7 @@ impl Symbols {
             }
         }
         sym.split_bases(programs);
+        sym.check_stored();
         sym.check_hierarchy();
         sym.conform();
         sym.find_hidden(programs);
@@ -1145,12 +1169,15 @@ impl Symbols {
             self.resolve_reported(&plain, params)
         };
         let is_object = ty.object().is_some() && !matches!(ty, Ty::Owned(_));
-        let mut ty = ty;
         let interface = t.kind == TypeKind::Interface;
+        let mut ty = if t.is_extern || interface {
+            ty
+        } else {
+            self.weak_elements(&ty)
+        };
         if !t.is_extern && !interface && !is_object && ty.holds_object() {
             let message = "a field cannot keep borrowed or owned objects in a container; use `weak` elements";
-            self.errors.push(Diagnostic::new(message, f.ty.span));
-            ty = Ty::Error;
+            self.stored.push((ty.clone(), Diagnostic::new(message, f.ty.span)));
         }
         if !t.is_extern && !interface {
             let mut fail = |message: &str| self.errors.push(Diagnostic::new(message, f.name.span));
@@ -1300,6 +1327,7 @@ impl Symbols {
                 releases: attr(&p.attrs, "releases").is_some(),
                 parent: attr(&p.attrs, "parent").is_some(),
                 by_ref: attr(&p.attrs, "ref").is_some(),
+                only_called: self.only_called.contains(&p.name.span),
             });
         }
         Some(out)
@@ -1727,11 +1755,7 @@ impl Symbols {
                     Some(t) => self.resolve(t, type_params)?,
                     None => Ty::Unit,
                 };
-                Ty::Fn(FnSig {
-                    is_async: *is_async,
-                    params: types,
-                    ret: Box::new(ret),
-                })
+                Ty::Fn(FnSig::new(*is_async, types, ret))
             }
             TypeBase::Named(name, args) => match (name.as_str(), args.len()) {
                 ("Set", 1) => {
@@ -1989,13 +2013,56 @@ impl Symbols {
     fn resolve_storage(&mut self, tr: &TypeRef, type_params: &[String], place: &str) -> Ty {
         let ty = self.resolve_reported(tr, type_params);
         if ty.holds_object() {
-            self.errors.push(Diagnostic::new(
-                format!("{place} cannot hold a borrowed or owned object; use `weak`"),
-                tr.span,
-            ));
-            return Ty::Error;
+            let message = format!("{place} cannot hold a borrowed or owned object; use `weak`");
+            self.stored.push((ty.clone(), Diagnostic::new(message, tr.span)));
         }
         ty
+    }
+
+    /// In a field, `[T?]` of QObjects is `[weak T?]`, and set elements and
+    /// map keys and values are read the same way.
+    fn weak_elements(&self, ty: &Ty) -> Ty {
+        let element = |t: &Ty| match t {
+            Ty::Optional(o) => match &**o {
+                Ty::Object(n) if self.is_qobject(n) => Ty::Weak(n.clone()),
+                _ => t.clone(),
+            },
+            _ => self.weak_elements(t),
+        };
+        match ty {
+            Ty::List(t) => Ty::List(Box::new(element(t))),
+            Ty::Set(t) => Ty::Set(Box::new(element(t))),
+            Ty::Map(k, v) => Ty::Map(Box::new(element(k)), Box::new(element(v))),
+            Ty::Optional(t) => Ty::Optional(Box::new(self.weak_elements(t))),
+            _ => ty.clone(),
+        }
+    }
+
+    /// Reports the stored types that keep an object. A generic class keeps what
+    /// its type arguments are only where a field of it, at any depth, has a
+    /// value of that parameter's type: a function type only names it.
+    fn check_stored(&mut self) {
+        let mut stored: HashSet<(String, usize)> = HashSet::new();
+        loop {
+            let found = stored.len();
+            for (name, info) in &self.types {
+                for (i, param) in info.type_params.iter().enumerate() {
+                    let is_param = |t: &Ty| matches!(t, Ty::Param(p) if p == param);
+                    if info.fields.iter().any(|f| keeps(&f.ty, &stored, &is_param)) {
+                        stored.insert((name.clone(), i));
+                    }
+                }
+            }
+            if stored.len() == found {
+                break;
+            }
+        }
+        let is_object = |t: &Ty| matches!(t, Ty::Object(_) | Ty::Owned(_));
+        for (ty, error) in std::mem::take(&mut self.stored) {
+            if keeps(&ty, &stored, &is_object) {
+                self.errors.push(error);
+            }
+        }
     }
 
     // ----- queries -----

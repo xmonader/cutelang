@@ -71,7 +71,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             ));
         }
     }
-    let includes = header_order(sym, programs, &mut out.errors);
+    let (includes, ahead) = header_order(sym, programs, &mut out.errors);
     let referenced: Vec<BTreeSet<usize>> = programs.iter().map(|p| referenced_files(sym, p)).collect();
     let interface = qml::interface(sym, programs);
     out.errors.extend(interface.errors.iter().cloned());
@@ -79,6 +79,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     let mut instances = Vec::new();
     let mut needs = Vec::new();
     let mut uses = Vec::new();
+    let mut applications = HashSet::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -108,6 +109,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         out.errors.append(&mut em.lw.errors);
         out.refs.append(&mut em.lw.refs);
         key_uses.extend(em.lw.key_uses.drain());
+        applications.extend(em.lw.applications.drain());
         instances.append(&mut em.lw.instances);
         needs.append(&mut em.lw.needs);
         uses.append(&mut em.lw.uses);
@@ -117,12 +119,14 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             i,
             &stems,
             &includes[i],
+            &ahead[i],
             &module_includes(i, &includes, &referenced),
             em,
             decl_headers,
             has_qml,
         ));
     }
+    set_application(&mut out.outputs, &applications);
     // A class may be created in one file and use its keys in another.
     for (class, args, at) in instances {
         let params = &sym.types[&class].type_params;
@@ -152,6 +156,25 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
     out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
     out
+}
+
+/// Stands for the class of the application that `run_async` creates, known
+/// once every file is lowered.
+const APPLICATION: &str = "CUTE_APPLICATION";
+
+/// The application is the most capable one the program constructs, so that
+/// widgets and windows work whichever of the classes a construction names.
+fn set_application(outputs: &mut [Output], constructed: &HashSet<String>) {
+    let ranked = [("QApplication", "QtWidgets"), ("QGuiApplication", "QtGui")];
+    let found = ranked.iter().find(|(class, _)| constructed.contains(*class));
+    let (class, module) = found.copied().unwrap_or(("QCoreApplication", "QtCore"));
+    let run = format!("cute::run_async<{APPLICATION}>");
+    for output in outputs.iter_mut().filter(|o| o.source.contains(&run)) {
+        output.source = output.source.replace(&run, &format!("cute::run_async<{class}>"));
+        let include = format!("#include <{module}/{class}>\n");
+        let at = output.source.find('\n').map_or(0, |i| i + 1);
+        output.source.insert_str(at, &include);
+    }
 }
 
 fn stem(path: &str) -> String {
@@ -303,9 +326,17 @@ fn stored_types(sym: &Symbols, name: &str) -> Vec<Ty> {
     cases.into_iter().flat_map(|c| c.fields).map(|(_, t)| t).collect()
 }
 
-/// Files each header must include, and an error for value-type cycles.
-fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic>) -> Vec<BTreeSet<usize>> {
+/// Files each header must include, and an error for value-type cycles. Only
+/// what a header stores, or passes where C++ or moc needs the whole type, has to
+/// come first. What a signature only names is included too, unless that would
+/// be a cycle: then it is declared ahead, as the second list says.
+fn header_order(
+    sym: &Symbols,
+    programs: &[Program],
+    errors: &mut Vec<Diagnostic>,
+) -> (Vec<BTreeSet<usize>>, Vec<BTreeSet<String>>) {
     let mut includes: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); programs.len()];
+    let mut named: Vec<Vec<(usize, String)>> = vec![Vec::new(); programs.len()];
     let def_of = |name: &str| {
         let def = sym
             .types
@@ -317,12 +348,18 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
     for (i, program) in programs.iter().enumerate() {
         for item in &program.items {
             let mut needed = Vec::new();
+            // Stored types, and those a signature names.
             let mut types: Vec<Ty> = Vec::new();
+            let mut passed: Vec<Ty> = Vec::new();
             match item {
                 Item::Fn(f) => {
                     if let Some(m) = sym.functions.get(&f.name.text) {
-                        types.extend(m.params.iter().map(|p| p.ty.clone()));
-                        types.push(m.ret.clone());
+                        for p in &m.params {
+                            // A default value is written in the declaration.
+                            let list = if p.optional { &mut types } else { &mut passed };
+                            list.push(p.ty.clone());
+                        }
+                        passed.push(m.ret.clone());
                     }
                 }
                 Item::Test(_) => {}
@@ -334,22 +371,35 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
                     }
                     if let Some(info) = sym.types.get(&t.name.text) {
                         needed.extend(info.base.clone());
-                        for m in info.methods.values().flatten() {
-                            types.extend(m.params.iter().map(|p| p.ty.clone()));
-                            types.push(m.ret.clone());
-                        }
-                        for s in info.signals.values().flatten() {
-                            types.extend(s.params.iter().map(|p| p.ty.clone()));
-                        }
-                        for init in &info.inits {
-                            types.extend(init.params.iter().map(|p| p.ty.clone()));
+                        let inits = info.inits.iter().map(|init| (&init.params, false, None));
+                        let methods = info.methods.values().flatten().map(|m| {
+                            // moc needs the types of slots and invokables.
+                            let moc = t.kind == TypeKind::Object && (m.is_slot || m.is_invokable);
+                            (&m.params, moc, Some(&m.ret))
+                        });
+                        let signals = info.signals.values().flatten().map(|s| (&s.params, true, None));
+                        for (params, moc, ret) in inits.chain(methods).chain(signals) {
+                            for p in params {
+                                let list = if moc || p.optional { &mut types } else { &mut passed };
+                                list.push(p.ty.clone());
+                            }
+                            let list = if moc { &mut types } else { &mut passed };
+                            list.extend(ret.cloned());
                         }
                     }
                 }
             }
+            // The names in a function type are only passed.
+            let without_fns = |t: &Ty| t.map(&|t| matches!(t, Ty::Fn(_) | Ty::LocalFn(_)).then_some(Ty::Unit));
             for ty in &types {
-                inline_types(ty, &mut needed);
-                element_types(ty, &mut needed);
+                let stored = without_fns(ty);
+                inline_types(&stored, &mut needed);
+                element_types(&stored, &mut needed);
+            }
+            let mut mentioned = Vec::new();
+            for ty in passed.iter().chain(&types) {
+                inline_types(ty, &mut mentioned);
+                element_types(ty, &mut mentioned);
             }
             includes[i].extend(
                 needed
@@ -357,6 +407,12 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
                     .filter_map(|n| def_of(n))
                     .map(|d| d.file)
                     .filter(|f| *f != i),
+            );
+            named[i].extend(
+                mentioned
+                    .into_iter()
+                    .filter_map(|n| def_of(&n).map(|d| (d.file, n)))
+                    .filter(|(f, _)| *f != i),
             );
         }
     }
@@ -396,7 +452,32 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
             }
         }
     }
-    includes
+    let mut ahead = vec![BTreeSet::new(); programs.len()];
+    for (i, names) in named.into_iter().enumerate() {
+        for (file, name) in names {
+            if reaches(&includes, file, i) {
+                ahead[i].insert(name);
+            } else {
+                includes[i].insert(file);
+            }
+        }
+    }
+    (includes, ahead)
+}
+
+/// Whether the header of file `from` includes that of `to`, at any depth.
+fn reaches(includes: &[BTreeSet<usize>], from: usize, to: usize) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![from];
+    while let Some(f) = stack.pop() {
+        if f == to {
+            return true;
+        }
+        if seen.insert(f) {
+            stack.extend(&includes[f]);
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -406,6 +487,7 @@ fn render_file(
     index: usize,
     stems: &[String],
     includes: &BTreeSet<usize>,
+    ahead: &BTreeSet<String>,
     module: &BTreeSet<usize>,
     em: Emitter,
     decl_headers: BTreeSet<String>,
@@ -482,6 +564,17 @@ fn render_file(
         h.push(String::new());
         h.extend(em.interfaces);
         h.extend(own_includes);
+        h.push(String::new());
+    }
+    for name in ahead {
+        let plain = sym.enums.get(name).is_some_and(|e| e.is_plain());
+        if sym.enums.contains_key(name) && plain {
+            h.push(format!("enum class {};", cpp_name(name)));
+        } else if sym.enums.contains_key(name) || sym.types[name].kind == TypeKind::Struct {
+            h.push(format!("struct {};", cpp_name(name)));
+        }
+    }
+    if !ahead.is_empty() {
         h.push(String::new());
     }
     h.extend(em.decls);
@@ -1598,9 +1691,9 @@ impl<'a> Emitter<'a> {
         self.defs.push("cute::init_args(argc, argv);".into());
         let call = format!("cute_main({})", if takes_args { "cute::args()" } else { "" });
         match (info.is_async, &info.ret) {
-            (true, _) => self
-                .defs
-                .push(format!("return cute::run_async(+[] {{ return {call}; }});")),
+            (true, _) => self.defs.push(format!(
+                "return cute::run_async<{APPLICATION}>(+[] {{ return {call}; }});"
+            )),
             (false, Ty::Int) => self.defs.push(format!("return static_cast<int>({call});")),
             _ => {
                 self.defs.push(format!("{call};"));

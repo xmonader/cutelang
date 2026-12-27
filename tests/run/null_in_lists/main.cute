@@ -1,0 +1,17 @@
+// A list literal with `null` in it is a list of `T?`.
+object Item: QObject { var name: String = "n" }
+fn main() {
+    let a: [Int?] = [1]
+    print("{a == [1, null]}")
+    print("{a == [null]}")
+    print("{[1, null] == a}")
+    let l = [null, 1]
+    print("{l.size()} {l[0] == null} {l[1]!}")
+    let i = Item()
+    let objects = [null, i]
+    print("{objects[0] == null} {objects[1]?.name ?? "-"}")
+    let words = ["x", null]
+    print(words[0] ?? "-")
+    let nested = [[null, 1.5], []]
+    print("{nested.size()}")
+}

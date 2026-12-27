@@ -1,0 +1,20 @@
+// `[T?]` as a field is `[weak T?]`.
+object Item: QObject { var name: String = "n" }
+struct P { xs: [Item?] }
+object M: QObject {
+    var xs: [Item?] = []
+    var m: [String: Item?] = [:]
+    var nested: [[Item?]] = []
+}
+fn main() {
+    let m = M()
+    let a = Item()
+    m.xs.append(a)
+    m.xs.append(null)
+    m.m["a"] = a
+    m.nested.append(m.xs)
+    let local: [Item?] = m.xs
+    print("{local.size()} {m.xs[0]?.name ?? "-"} {m.nested[0].size()} {m.m.size()}")
+    let p = P(m.xs)
+    print("{p.xs.size()}")
+}
