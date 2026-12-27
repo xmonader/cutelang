@@ -56,7 +56,7 @@ fn advanceFocus(f: Focus, now: Int, breakMs: Int) -> Advance {
         let breakEnd = f.endsAtMs + breakMs
         let breakOver = now >= breakEnd
         let next = Focus(phase: if breakOver { Phase.Done } else { Phase.Break },
-                         running: !breakOver, endsAtMs: breakEnd, leftMs: 0, habitId: f.habitId)
+            running: !breakOver, endsAtMs: breakEnd, leftMs: 0, habitId: f.habitId)
         return Advance(focus: next, sessions: 1)
     }
     Advance(focus: Focus(phase: Phase.Done, running: false, endsAtMs: 0, leftMs: 0, habitId: f.habitId), sessions: 0)

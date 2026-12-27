@@ -135,7 +135,7 @@ fn decodeHabit(o: QJsonObject) -> Result<Habit, String> {
     let sessions = intField(o, "focusSessions")?
     let ticks = decodeTicks(o)?
     Ok(Habit(id: id, name: name, colour: colour, schedule: schedule, createdOn: created,
-             ticks: ticks, archived: archived, focusSessions: sessions))
+        ticks: ticks, archived: archived, focusSessions: sessions))
 }
 
 fn encodeHabits(habits: [Habit]) -> QByteArray {
