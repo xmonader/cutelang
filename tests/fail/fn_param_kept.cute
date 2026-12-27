@@ -1,0 +1,7 @@
+object Button: QObject {
+    var onClick: (fn())? = null
+
+    fn setClick(done: fn()) {
+        onClick = done   // error: `done` is only valid during this call; mark the parameter `@stored` to keep it
+    }
+}

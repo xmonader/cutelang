@@ -1,0 +1,9 @@
+class Node {
+    var name: String = "a"
+    var describe: (fn() -> String)? = null
+}
+
+fn main() {
+    let a = Node()
+    a.describe = || a.name   // error: `a.describe` would keep `a` alive forever; capture a `weak` reference
+}

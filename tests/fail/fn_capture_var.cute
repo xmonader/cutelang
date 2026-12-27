@@ -1,0 +1,6 @@
+fn main() {
+    var n = 1
+    let get: fn() -> Int = || n   // error: closure captures `n`, which is a `var`; copy it into a `let` first
+    n = 2
+    print("{get()}")
+}

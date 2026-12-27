@@ -1,0 +1,8 @@
+test fn check() {
+    assert true
+}
+
+fn main() {
+    let f: fn() = check   // error: `check` is a test helper; it cannot be used as a value
+    f()
+}

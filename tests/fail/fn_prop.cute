@@ -1,0 +1,3 @@
+object Button: QObject {
+    prop onClick: (fn())? = null   // error: a `prop` cannot hold a function value
+}

@@ -118,7 +118,9 @@ impl Lowerer<'_> {
             .or(types.map(<[Ty]>::to_vec));
         if let Some(e) = &expected {
             if e.sig.params.len() != params.len() {
-                let message = format!("`{}` needs a closure with {} parameters", e.sig, e.sig.params.len());
+                let n = e.sig.params.len();
+                let noun = if n == 1 { "parameter" } else { "parameters" };
+                let message = format!("`{}` needs a closure with {n} {noun}, not {}", e.sig, params.len());
                 return self.fail(message, body.span);
             }
         }

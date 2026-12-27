@@ -1,0 +1,8 @@
+object N: QObject { prop v: Int = 0 }
+
+fn show(text: String) { print(text) }
+
+fn main() {
+    let n = N()
+    n.vChanged.connect(show)   // error: `show` is a `fn(String)`, not a `fn()`
+}

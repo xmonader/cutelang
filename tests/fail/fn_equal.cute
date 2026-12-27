@@ -1,0 +1,4 @@
+fn main() {
+    let f: fn() = || print("a")
+    print("{f == f}")   // error: values of `fn()` cannot be compared
+}

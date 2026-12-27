@@ -1,0 +1,2 @@
+fn run(@stored n: Int) {   // error: `@stored` is only for a parameter of function type
+}

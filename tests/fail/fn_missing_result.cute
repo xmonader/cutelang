@@ -1,0 +1,6 @@
+fn main() {
+    let f: fn(Int) -> Int = |n| {   // error: not every path returns a `Int`
+        if n > 0 { return n }
+    }
+    print("{f(1)}")
+}

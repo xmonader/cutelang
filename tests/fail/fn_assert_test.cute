@@ -1,0 +1,4 @@
+test "stored" {
+    let f: fn() = || assert true   // error: `assert` cannot be in a stored closure
+    f()
+}

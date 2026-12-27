@@ -1,0 +1,4 @@
+async fn main() {
+    let f: fn() = || await sleep(1)   // error: `await` is only allowed directly inside an `async fn`
+    f()
+}

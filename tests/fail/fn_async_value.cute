@@ -1,0 +1,9 @@
+async fn load() -> Int {
+    await sleep(1)
+    1
+}
+
+fn main() {
+    let f: fn() -> Int = load   // error: `load` is a `async fn() -> Int`, not a `fn() -> Int`
+    print("{f()}")
+}
