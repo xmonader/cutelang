@@ -7,13 +7,13 @@ qt_standard_project_setup(REQUIRES 6.5)
 file(GLOB _dirs CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/*")
 foreach(_dir IN LISTS _dirs)
   file(GLOB _files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/*.cute")
-  if(_files)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/CMakeLists.txt")
+    # Several modules.
+    add_subdirectory(${_dir})
+  elseif(_files)
     qt_add_executable(run_${_dir})
     cute_target_sources(run_${_dir} ${_files})
     target_link_libraries(run_${_dir} PRIVATE Qt6::Core Qt6::Widgets Qt6::Network Qt6::Qml QCoro::Core)
-  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/CMakeLists.txt")
-    # Several modules.
-    add_subdirectory(${_dir})
   elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/main.cpp")
     # The runtime header used from C++.
     add_executable(run_${_dir} ${_dir}/main.cpp)
