@@ -432,6 +432,26 @@ connection is looking at. The QML signal therefore has a last argument,
 `cute::Origin`, which names the object when its Cute code emits. It has a
 default, so QML emits without it.
 
+### What subclassing a Qt class that is not a QObject would need
+
+A program cannot derive from `QUndoCommand`, `QRunnable`, `QListWidgetItem`,
+`QStandardItem`, `QTreeWidgetItem` or `QGraphicsItem`: an `object` is a QObject,
+and a `class` has no base class. The bindings already mark their virtual
+methods. Supporting it means:
+
+- a `class` with an extern base, emitted as a C++ class that derives from the Qt
+  class, with `init` forwarding to a base constructor;
+- `override` checked against the exact C++ signature (`const`, references), with
+  the generator recording pure virtuals it cannot spell (`@unmapped_pure`
+  already does) so that such a base is refused;
+- such an instance being an item: owned by the container that takes it
+  (`QUndoStack.push`, `QListWidget.addItem`, `QThreadPool.start` with
+  `autoDelete`), not reference counted like other `class` instances, and tracked
+  so that a reference dies with it;
+- a checked downcast from what `item(i)` returns to the program's class.
+
+The third point changes the ownership rules, so it is not a small change.
+
 ## Generics
 
 A generic function lowers to a C++ template in the generated header, after the
@@ -655,6 +675,17 @@ hand-written C++.
 
 Baseline: Qt 6.5 or newer, C++20, CMake 3.21 or newer. Tested here against
 Qt 6.10.2, GCC 15.2, Clang 21.1, CMake 4.2.
+
+### What a build costs
+
+Most of the time of a C++ compile of generated code is spent in headers. For
+`apps/ledger`, clang's `-ftime-trace` on the largest generated file showed 11.0 s,
+of which 6.3 s were `cute/runtime.h` and the Qt Core headers it includes. So a
+target of four or more `.cute` files precompiles that header
+(`CUTE_PRECOMPILE_HEADERS`, on by default, turns it off). The Qt Widgets headers
+are left out: they saved little more and took three times as long to precompile.
+The test programs of a target share one compiled copy of the application
+(`cmake/CuteTest.cmake`).
 
 ## Repository layout
 
