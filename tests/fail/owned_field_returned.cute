@@ -1,0 +1,9 @@
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+}
+
+class Shelf {
+    var books: [owned N] = []
+    fn all() -> [owned N] { books } // error: `books` owns its objects and cannot be copied; move them with `takeAll()`
+}

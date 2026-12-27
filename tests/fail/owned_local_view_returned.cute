@@ -1,0 +1,9 @@
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+}
+
+fn all() -> [N] {
+    var xs: [owned N] = [N("a")]
+    xs // error: `xs`
+}

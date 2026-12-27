@@ -1,0 +1,25 @@
+// A comparator that changes the list it sorts stops the program.
+object N: QObject {
+    let name: String
+    init(name: String) { self.name = name }
+}
+
+class Shelf {
+    var books: [owned N] = []
+    fn tidy() {
+        books.sort(|a, b| less(a, b))
+    }
+    fn less(a: N, b: N) -> Bool {
+        books.append(N("more"))
+        a.name < b.name
+    }
+}
+
+fn main() {
+    let s = Shelf()
+    s.books.append(N("b"))
+    s.books.append(N("a"))
+    print("sorting")
+    s.tidy()
+    print("not reached")
+}
