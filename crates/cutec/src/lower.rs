@@ -287,6 +287,10 @@ pub struct Lowerer<'a> {
     /// The types of the arguments of generic calls, by where they are. Without
     /// this, every level of nested calls lowers its arguments twice.
     probed: HashMap<(usize, usize, usize), Ty>,
+    /// The same for closures, by what their parameters were taken to be.
+    probed_closures: HashMap<(usize, usize, Vec<Ty>), Ty>,
+    /// The closure being probed is the body of an `async fn(...)`.
+    probe_async: bool,
     /// The generic functions and members of generic classes that are used.
     pub uses: Vec<crate::generics::Use>,
     /// `cpp` spells containers with plain pointers.
@@ -471,6 +475,8 @@ impl<'a> Lowerer<'a> {
             needs: Vec::new(),
             uses: Vec::new(),
             probed: HashMap::new(),
+            probed_closures: HashMap::new(),
+            probe_async: false,
             raw_types: false,
             raw_handler: false,
             hold_index: false,
@@ -3544,7 +3550,7 @@ impl<'a> Lowerer<'a> {
                     ..Val::new(format!("cute::unwrap({}, {what})", val.code), ty)
                 }
             }
-            ExprKind::Await(inner) => self.await_expr(inner, e.span),
+            ExprKind::Await(inner) => self.await_expr(inner, expected, e.span),
             ExprKind::Else(inner, fallback) => self.else_expr(inner, fallback),
         }
     }
@@ -4440,7 +4446,7 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    fn await_expr(&mut self, inner: &Expr, span: Span) -> Val {
+    fn await_expr(&mut self, inner: &Expr, expected: Option<&Ty>, span: Span) -> Val {
         if self.ctx.in_stops {
             return self.fail("`assert stops` cannot `await`", span);
         }
@@ -4461,7 +4467,9 @@ impl<'a> Lowerer<'a> {
             raw = self.raw_signal(&signal);
             (format!("cute::wait({sender}, {reference})"), ty)
         } else {
-            let val = self.expr(inner, None);
+            // The awaited call gives what is expected here, so a generic one
+            // can infer from it.
+            let val = self.expr(inner, expected);
             match val.ty.clone() {
                 Ty::Task(t) if val.lvalue => (format!("std::move({})", val.code), *t),
                 Ty::Task(t) => (val.code, *t),

@@ -277,15 +277,18 @@ method, `main`, an `extern` function, a struct and an `object` cannot. The name
 of a type parameter starts with a capital letter and is not the name of a type.
 A parameter of the function cannot have the same name.
 
-**Type arguments.** The compiler takes them from the arguments, then from the
-type that the result must have. An owned object counts as borrowed, `Int32`
-and the other sized numbers as `Int`, `Float32` as `Float`, and `[]` and
-`null` say nothing. Two arguments that disagree are an error, unless one type
-converts to the other without changing the value: `T` to `T?`, or a class to
-its base. Before the name of a function, `<` must sit on the name and the
-matching `>` must be followed by `(`, so `f(a < b, c > (d))` stays two
-comparisons. `await` does not pass the type of its result on: write
-`await empty<String>()`.
+**Type arguments.** The compiler takes them from the arguments that are not
+closures, then from the result of each closure whose parameter types are known
+by then (one closure may supply what the next one takes), then from the type
+that the result must have, after which the closures are tried again. So
+`convert([1, 2], |x| "{x}")` finds that the result is a `String`. An owned
+object counts as borrowed, `Int32` and the other sized numbers as `Int`,
+`Float32` as `Float`, and `[]` and `null` say nothing. Two arguments that
+disagree are an error, unless one type converts to the other without changing
+the value: `T` to `T?`, or a class to its base. Before the name of a function,
+`<` must sit on the name and the matching `>` must be followed by `(`, so `f(a
+< b, c > (d))` stays two comparisons. `await` passes the expected type on, so
+`let names: [String] = await load()` works like the call without `await`.
 
 **Constraints.** Without one, a `T` can only be passed on, returned and kept in
 variables, lists, map values, `Result` and generic classes.

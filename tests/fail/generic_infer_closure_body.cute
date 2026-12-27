@@ -1,0 +1,5 @@
+fn convert<T, U>(x: T, f: fn(T) -> U) -> [U] { [f(x)] }
+
+fn main() {
+    let y = convert(1, |n| n.nothing) // error: `Int` has no member `nothing`
+}

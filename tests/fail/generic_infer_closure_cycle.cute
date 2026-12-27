@@ -1,0 +1,5 @@
+fn made<T>(f: fn(T) -> T) -> Int { 1 }
+
+fn main() {
+    let n = made(|x| x) // error: cannot infer `T`; write `made<...>()` with the type
+}

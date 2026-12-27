@@ -112,7 +112,7 @@ impl Lowerer<'_> {
         let connection = allowed.is_some();
         // A coroutine can outlive its caller, so it always holds its own.
         let is_stored = expected.as_ref().is_some_and(|e| !e.local || e.sig.is_async);
-        let is_async = expected.as_ref().is_some_and(|e| e.sig.is_async);
+        let is_async = expected.as_ref().is_some_and(|e| e.sig.is_async) || std::mem::take(&mut self.probe_async);
         let types = expected
             .as_ref()
             .map(|e| e.sig.params.clone())
