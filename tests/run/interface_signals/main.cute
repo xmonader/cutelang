@@ -28,7 +28,7 @@ fn main() {
     if true {
         let own: Feed = Ticker()
         on own.updated(n) { print("own {n}") }
-        on own.updated { print("again") }
+        on own.updated { print("again {own == f}") }
         own.poke()
     }
     print("--")
