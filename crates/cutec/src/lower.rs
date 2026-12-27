@@ -1660,7 +1660,7 @@ impl<'a> Lowerer<'a> {
             _ => Val { ty: to.clone(), ..val },
         };
         out.child_of_self = child_of_self;
-        if !matches!(to, Ty::Owned(_)) {
+        if !to.is_owner() {
             out.borrow = borrow;
         }
         out
@@ -4008,7 +4008,7 @@ impl<'a> Lowerer<'a> {
         self.buf.extend(lines);
         self.emit(format!("{out} = {};", val.code));
         self.emit("}");
-        if matches!(ty, Ty::Owned(_)) {
+        if ty.is_owner() {
             Val::new(format!("std::move({out})"), ty)
         } else {
             Val::new(out, ty)
@@ -4579,7 +4579,7 @@ impl<'a> Lowerer<'a> {
         self.emit(format!("auto {tmp} = co_await {code};"));
         self.check_guard();
         self.after_await();
-        if matches!(ty, Ty::Owned(_) | Ty::Result(..)) {
+        if ty.is_owner() || matches!(ty, Ty::Result(..)) {
             Val::new(format!("std::move({tmp})"), ty)
         } else if raw {
             let code = self.checked_from_qt(tmp, &ty);
