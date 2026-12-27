@@ -7,7 +7,10 @@ rules they follow so the parser and checker have one place to look.
 
 - Comments: `// line` and `/* block */` (block comments nest).
 - Statements end at a newline. A line continues when it ends with a binary
-  operator, `,`, `(`, `[` or `{`, or when the next line starts with `.`.
+  operator, `,`, `(`, `[` or `{`, or when the next line starts with `.`, `?.`,
+  `&&` or `??`. A next line that starts with `||` continues only when it is
+  indented further than the line the expression began on, because `|| x` is also
+  a closure without parameters.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. `_` alone is the discard pattern.
 - Integer literals: `42`, `0x2A`, `1_000`. Float literals need a digit on both
   sides of the point: `1.0`, `2.5e3`.
@@ -196,6 +199,7 @@ object Name: QBase {
     slot fn s2() { ... }
     on s(a) { ... }                     // handler for own signal
     on child.sig(x) { ... }
+    on list.selectionModel()!.currentRowChanged(now, before) { ... }
     tree { ... }
 }
 ```

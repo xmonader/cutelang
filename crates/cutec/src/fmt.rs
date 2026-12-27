@@ -109,7 +109,9 @@ struct Printer {
 fn is_assert(text: &str, pieces: &[Piece], i: usize) -> bool {
     let p = &pieces[i];
     let word = matches!(&p.tok, Some(Tok::Ident(n)) if n == "assert");
-    let first = p.starts_statement || i == 0 || is(&pieces[i - 1], "{") || is(&pieces[i - 1], ";");
+    // `_ => assert !done` starts a statement too.
+    let opener = |b: &Piece| is(b, "{") || is(b, ";") || is(b, "=>");
+    let first = p.starts_statement || i == 0 || opener(&pieces[i - 1]);
     let Some(next) = pieces.get(i + 1) else { return false };
     let apart = p.span.end < next.span.start && p.line == next.line;
     let operand = match &next.tok {
@@ -205,7 +207,8 @@ impl Printer {
             0 => self.open.last().map_or(0, |level| level + 1),
             n => self.open.get(self.open.len().saturating_sub(n)).copied().unwrap_or(0),
         };
-        let continues = is(&pieces[i], ".") || is(&pieces[i], "?.") || {
+        let leads = |op| is(&pieces[i], op) && follows_operand(pieces, i);
+        let continues = is(&pieces[i], ".") || is(&pieces[i], "?.") || leads("&&") || leads("||") || leads("??") || {
             let last = pieces[..i].iter().rev().find(|p| p.tok.is_some());
             last.is_some_and(|p| {
                 matches!(p.tok, Some(Tok::Punct(t)) if matches!(
@@ -325,6 +328,14 @@ mod tests {
         let got = format(input).unwrap_or_else(|d| panic!("{}", d.message));
         assert_eq!(got, want);
         assert_eq!(format(&got).unwrap_or_default(), got, "not stable");
+    }
+
+    #[test]
+    fn assertion_in_a_match_arm_keeps_its_space() {
+        check(
+            "test \"arm\" {\n    match x {\n        _ => assert !(x == null)\n    }\n}\n",
+            "test \"arm\" {\n    match x {\n        _ => assert !(x == null)\n    }\n}\n",
+        );
     }
 
     #[test]

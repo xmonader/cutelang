@@ -839,6 +839,25 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Whether `.` or `!` follows the parenthesis that closes the one here.
+    fn group_is_followed_by_member(&self) -> bool {
+        let mut depth = 0;
+        for (n, token) in self.tokens[self.pos..].iter().enumerate() {
+            match token.tok {
+                Tok::Punct("(") => depth += 1,
+                Tok::Punct(")") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(self.peek(n + 1), Tok::Punct("." | "!"));
+                    }
+                }
+                Tok::Eof => break,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn handler(&mut self) -> PResult<Handler> {
         let start = self.bump().span;
         let mut sender: Option<Expr> = None;
@@ -850,13 +869,13 @@ impl<'a> Parser<'a> {
             self.member_name()?
         };
         loop {
-            let forced = self.eat("!");
-            if forced {
-                self.expect(".")?;
-            } else if !self.eat(".") {
+            // `on view.selectionModel()!.currentRowChanged(a, b)`: parentheses
+            // that a `.` or `!` follows are a call, not the parameters.
+            let call = self.at("(") && self.group_is_followed_by_member();
+            if !call && !self.at("!") && !self.at(".") {
                 break;
             }
-            let span = sender.as_ref().map_or(part.span, |s| s.span.to(part.span));
+            let mut span = sender.as_ref().map_or(part.span, |s| s.span.to(part.span));
             let kind = match sender.take() {
                 None => ExprKind::Ident(part.text.clone(), Vec::new()),
                 Some(obj) => ExprKind::Member {
@@ -866,6 +885,17 @@ impl<'a> Parser<'a> {
                 },
             };
             let mut object = Expr { kind, span };
+            if call {
+                self.expect("(")?;
+                let args = self.list(")", Self::argument)?;
+                span = span.to(self.prev_span());
+                object = Expr {
+                    kind: ExprKind::Call(Box::new(object), args),
+                    span,
+                };
+            }
+            let forced = self.eat("!");
+            self.expect(".")?;
             if forced {
                 object = Expr {
                     kind: ExprKind::Force(Box::new(object)),
@@ -1147,6 +1177,21 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// One argument of a call: `value` or `name: value`.
+    fn argument(&mut self) -> PResult<Arg> {
+        let name = if matches!(self.tok(), Tok::Ident(_)) && matches!(self.peek(1), Tok::Punct(":")) {
+            let name = self.member_name()?;
+            self.bump();
+            Some(name)
+        } else {
+            None
+        };
+        Ok(Arg {
+            name,
+            value: self.expr()?,
+        })
+    }
+
     fn postfix(&mut self) -> PResult<Expr> {
         let mut expr = self.primary()?;
         for length in 0.. {
@@ -1161,16 +1206,7 @@ impl<'a> Parser<'a> {
                     optional,
                 }
             } else if self.eat("(") {
-                let args = self.list(")", |p| {
-                    let name = if matches!(p.tok(), Tok::Ident(_)) && matches!(p.peek(1), Tok::Punct(":")) {
-                        let name = p.member_name()?;
-                        p.bump();
-                        Some(name)
-                    } else {
-                        None
-                    };
-                    Ok(Arg { name, value: p.expr()? })
-                })?;
+                let args = self.list(")", Self::argument)?;
                 ExprKind::Call(Box::new(expr), args)
             } else if self.eat("[") {
                 let index = self.expr()?;

@@ -183,7 +183,25 @@ impl<'a> Lexer<'a> {
             }
             rest = rest.find('\n').map_or("", |i| &rest[i..]);
         }
-        !(rest.starts_with("?.") || rest.starts_with('.') && !rest.starts_with(".."))
+        let continues = rest.starts_with("?.")
+            || rest.starts_with('.') && !rest.starts_with("..")
+            || rest.starts_with("&&")
+            || rest.starts_with("??")
+            || rest.starts_with("||") && last.is_some_and(|t| self.indented_past(rest, t.span.end));
+        !continues
+    }
+
+    /// `||` also starts a closure without parameters, which can be the value of
+    /// a block. It continues the line before only when it is indented further
+    /// than the line that the expression began on.
+    fn indented_past(&self, rest: &str, before: usize) -> bool {
+        let indent = |line: &str| line.len() - line.trim_start().len();
+        let here = self.end - rest.len();
+        let own = &self.src[self.src[..here].rfind('\n').map_or(0, |i| i + 1)..];
+        let mut lines = self.src[..before].rsplit('\n');
+        // Lines that continue it themselves are not where it began.
+        let began = lines.find(|l| !(l.trim_start().starts_with("||") || l.trim_start().starts_with("&&")));
+        began.is_some_and(|began| indent(own) > indent(began))
     }
 
     fn block_comment(&mut self, start: usize) -> PResult<()> {

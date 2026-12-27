@@ -1,0 +1,26 @@
+// A line that starts with `&&`, `||` or `??` continues the one before.
+fn both(a: Bool, b: Bool, c: Bool) -> Bool {
+    let x = a
+        && b
+        || c
+        || a
+        && c
+    x
+}
+
+fn pick(a: Int?, b: Int?) -> Int {
+    a
+        ?? b
+        ?? 7
+}
+
+// At the indentation of the line before, `||` is a closure.
+fn later(n: Int) -> fn() -> Int {
+    let m = n + 1
+    || m
+}
+
+fn main() {
+    print("{both(true, true, false)} {both(false, true, true)} {both(true, false, false)}")
+    print("{pick(null, null)} {pick(null, 3)} {later(1)()}")
+}
