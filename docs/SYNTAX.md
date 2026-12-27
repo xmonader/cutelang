@@ -257,6 +257,7 @@ let names: [String] = empty()   // taken from the type the result must have
 A function of the program, also a `test fn`, can have type parameters. A
 method, `main`, an `extern` function, a struct and an `object` cannot. The name
 of a type parameter starts with a capital letter and is not the name of a type.
+A parameter of the function cannot have the same name.
 
 **Type arguments.** The compiler takes them from the arguments, then from the
 type that the result must have. An owned object counts as borrowed, `Int32`
