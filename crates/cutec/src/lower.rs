@@ -6687,7 +6687,12 @@ impl<'a> Lowerer<'a> {
                 };
                 self.pass_raw(&mut vals, &candidates[index]);
                 let cpp = self.use_type(name);
-                Val::new(format!("{cpp}({})", join_codes(&vals)), Ty::Struct(name.to_string()))
+                // `String` is built in, although Qt's binding declares its constructors.
+                let ty = match name {
+                    "String" => Ty::String,
+                    _ => Ty::Struct(name.to_string()),
+                };
+                Val::new(format!("{cpp}({})", join_codes(&vals)), ty)
             }
             TypeKind::Class => self.construct_class(name, type_args, args, expected, at),
             TypeKind::Object => self.construct_object(name, args, at, span),
