@@ -40,6 +40,8 @@ pub struct ParamInfo {
     pub parent: bool,
     /// Passed as `const T &` in C++; overrides must repeat it.
     pub by_ref: bool,
+    /// A `@stored` parameter that the function only calls.
+    pub only_called: bool,
 }
 
 /// What an extern method does to the items, objects that are not QObjects,
@@ -254,6 +256,7 @@ pub struct Symbols {
     /// Stored types with a generic class whose argument is an object. Whether
     /// they hold one is known once every class has its fields.
     stored: Vec<(Ty, Diagnostic)>,
+    only_called: HashSet<Span>,
     pub errors: Vec<Diagnostic>,
 }
 
@@ -455,6 +458,7 @@ impl Symbols {
         for program in programs.iter().chain(&externs) {
             sym.declare_names(program);
         }
+        sym.only_called = crate::callbacks::only_called(programs);
         for program in programs.iter().chain(&externs) {
             sym.declare_members(program);
         }
@@ -1294,6 +1298,7 @@ impl Symbols {
                 releases: attr(&p.attrs, "releases").is_some(),
                 parent: attr(&p.attrs, "parent").is_some(),
                 by_ref: attr(&p.attrs, "ref").is_some(),
+                only_called: self.only_called.contains(&p.name.span),
             });
         }
         Some(out)

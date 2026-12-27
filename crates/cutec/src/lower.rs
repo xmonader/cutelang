@@ -5246,6 +5246,7 @@ impl<'a> Lowerer<'a> {
                     releases: false,
                     parent: false,
                     by_ref: false,
+                    only_called: false,
                 })
                 .collect();
             let plain = info.is_plain();
@@ -6040,7 +6041,9 @@ impl<'a> Lowerer<'a> {
         let mut given_raw = Borrow::default();
         if let Some(keeper) = self.keeper.take() {
             for (val, slot) in vals.iter().zip(slots) {
-                if !params[*slot].ty.is_local_fn() {
+                // An `async fn` has to mark what it only calls as `@stored`.
+                let param = &params[*slot];
+                if !param.ty.is_local_fn() && !param.only_called {
                     let place = format!("{what}(...)");
                     self.check_cycle(Some(&keeper), &val.strong, &place, span);
                 }
@@ -6165,6 +6168,7 @@ impl<'a> Lowerer<'a> {
                 releases: false,
                 parent: true,
                 by_ref: false,
+                only_called: false,
             }),
             _ => None,
         };
@@ -6205,6 +6209,7 @@ impl<'a> Lowerer<'a> {
                         releases: false,
                         parent: false,
                         by_ref: false,
+                        only_called: false,
                     });
                 }
                 let Some(mut vals) = self.arguments(&params, args, name, false, at) else {

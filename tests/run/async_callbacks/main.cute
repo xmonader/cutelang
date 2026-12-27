@@ -1,0 +1,23 @@
+// An `async` method that only calls its callback keeps no cycle.
+class Q {
+    var n: Int = 1
+    var hooks: [fn(Int)] = []
+    async fn visit(@stored f: fn(Int)) { f(n) }
+    async fn maybe(@stored f: (fn(Int))?) {
+        if let g = f {
+            g(n)
+        } else if f == null {
+            print("none")
+        }
+    }
+    async fn through(@stored f: fn(Int)) { await visit(f) }
+    async fn all(@stored f: fn(Int) -> Int) -> [Int] { [1, 2].map(|x| f(x)) }
+}
+async fn main() {
+    let q = Q()
+    await q.visit(|x| print("{x + q.n}"))
+    await q.maybe(|x| print("{x + q.n}"))
+    await q.maybe(null)
+    await q.through(|x| print("{x + q.n}"))
+    print("{(await q.all(|x| x + q.n)).size()}")
+}

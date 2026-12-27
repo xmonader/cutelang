@@ -839,6 +839,7 @@ impl Lowerer<'_> {
                 releases: false,
                 parent: false,
                 by_ref: false,
+                only_called: false,
             })
             .collect();
         let what = expr_text(callee);

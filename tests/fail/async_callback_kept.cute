@@ -1,0 +1,11 @@
+// What an `async fn` passes on to something that keeps it, it keeps.
+class Q {
+    var hooks: [fn()] = []
+    var n: Int = 1
+    async fn keep(@stored f: fn()) { add(f) }
+    fn add(@stored f: fn()) { hooks.append(f) }
+}
+async fn main() {
+    let q = Q()
+    await q.keep(|| print("{q.n}")) // error: `keep(...)` would keep `q` alive forever
+}
