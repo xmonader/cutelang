@@ -1,0 +1,16 @@
+class Counter {
+    var n: Int = 0
+    var bump: (fn())? = null
+
+    fn arm() { bump = || n += 1 }
+}
+
+fn main() {
+    let c = Counter()
+    c.arm()
+    c.bump!()
+    c.bump!()
+    let w: weak Counter? = c
+    let read: fn() -> Int = || w?.n ?? -1
+    print("{read()}")
+}

@@ -1,0 +1,40 @@
+fn adder(n: Int) -> fn(Int) -> Int { |x| x + n }
+
+fn square(x: Int) -> Int { x * x }
+
+fn main() {
+    let steps: [fn(Int) -> Int] = [adder(1), adder(10)]
+    var v = 0
+    for s in steps { v = s(v) }
+    var n = 1
+    let k = n
+    let get: fn() -> Int = || k
+    n = 2
+    print("{v} {get()} {n}")
+
+    let ops: [String: fn(Int) -> Int] = ["sq": square, "add2": adder(2)]
+    print("{ops["sq"]!(7)} {ops["add2"]!(7)}")
+    if let op = ops["sq"] {
+        print("{op(9)}")
+    }
+    let none = ops["cube"]
+    print("{none == null}")
+
+    // Snapshots: a later change of the original is not seen.
+    var words = ["a"]
+    let taken = words
+    let count: fn() -> Int = || taken.size()
+    words.append("b")
+    print("{count()} {words.size()}")
+
+    let make: fn(Int) -> fn(Int) -> Int = |a| |b| a * 10 + b
+    print("{make(4)(2)}")
+
+    var f: fn() -> String = || "first"
+    let kept = f
+    f = || "second"
+    print("{kept()} {f()}")
+
+    let fallback: fn(Int) -> Int = ops["cube"] ?? adder(100)
+    print("{fallback(1)}")
+}

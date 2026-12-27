@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -282,6 +283,47 @@ private:
     bool is_qobject_ = false;
 };
 
+// ----- function values -----
+
+/// A function value: a closure or a function that may be kept. It is empty for
+/// a null `(fn())?`.
+template <class Sig> class Fn;
+template <class R, class... A> class Fn<R(A...)> {
+public:
+    Fn() = default;
+    Fn(std::nullptr_t) {}
+    template <class F>
+        requires(!std::is_same_v<std::decay_t<F>, Fn> && std::is_invocable_r_v<R, std::decay_t<F> &, A...>)
+    Fn(F &&f) : f_(std::make_shared<std::function<R(A...)>>(std::forward<F>(f))) {}
+    R operator()(A... args) const {
+        // The call may clear or replace the field that holds this value.
+        const auto keep = f_;
+        if (!keep) fail("called a function value that was never set");
+        return (*keep)(std::forward<A>(args)...);
+    }
+    explicit operator bool() const { return f_ != nullptr; }
+    friend bool operator==(const Fn &f, std::nullptr_t) { return f.f_ == nullptr; }
+
+private:
+    std::shared_ptr<std::function<R(A...)>> f_;
+};
+
+/// `self` of a `class` in a stored closure, which does not keep it alive.
+template <class T> std::shared_ptr<T> alive(const std::weak_ptr<T> &object) {
+    auto shared = object.lock();
+    if (shared == nullptr) fail("used a borrowed object that was already deleted");
+    return shared;
+}
+
+/// An object that is not a QObject, on its way into a stored closure: later
+/// calls can only check it if it has a token.
+template <class T> T *kept(T *object) {
+    if (object != nullptr && !Registry::instance().find(object)) {
+        fail("a stored closure cannot keep this object: nothing would notice that it is deleted");
+    }
+    return object;
+}
+
 // ----- object ownership -----
 
 /// Sole owner of an object. After `release()` it keeps pointing at the object
@@ -440,6 +482,7 @@ public:
         requires std::is_convertible_v<U *, T *>
     Checked(const Weak<U> &other) : object_(other.object_), watch_(other.watch_) {}
     bool alive() const { return object_ != nullptr && !watch_.gone(); }
+    T *get() const { return *this; }
     operator T *() const {
         if (!alive()) fail("used a borrowed object that was already deleted");
         return object_;
@@ -528,6 +571,10 @@ template <class T> T unwrap(std::optional<T> &&v, const char *what) {
 template <class T> const T &unwrap(const std::optional<T> &v, const char *what) {
     if (!v.has_value()) fail(what);
     return *v;
+}
+template <class S> Fn<S> unwrap(Fn<S> v, const char *what) {
+    if (!v) fail(what);
+    return v;
 }
 /// `T?` of a generic class whose `T` is an object.
 template <class T> Checked<T> unwrap(const Weak<T> &v, const char *what) {
@@ -660,6 +707,9 @@ template <class T> struct Nullable<std::shared_ptr<T>> {
 template <class T> struct Nullable<std::optional<T>> {
     using type = std::optional<T>;
 };
+template <class S> struct Nullable<Fn<S>> {
+    using type = Fn<S>;
+};
 template <class T> using nullable = typename Nullable<T>::type;
 
 /// The value inside a non-null `T?`, for code generic in `T`.
@@ -667,6 +717,7 @@ template <class T> T *held(T *v) { return v; }
 template <class T> const std::shared_ptr<T> &held(const std::shared_ptr<T> &v) { return v; }
 template <class T> const T &held(const std::optional<T> &v) { return *v; }
 template <class T> Checked<T> held(const Weak<T> &v) { return Checked<T>(v); }
+template <class S> const Fn<S> &held(const Fn<S> &v) { return v; }
 
 template <class K, class V> nullable<V> lookup(const QHash<K, V> &map, const std::type_identity_t<K> &key) {
     const auto it = map.constFind(key);

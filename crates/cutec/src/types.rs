@@ -38,6 +38,8 @@ pub enum Ty {
     /// Holds `Object` or `Optional(Object)`.
     Owned(Box<Ty>),
     Weak(String),
+    /// `weak C?` of a class: a `std::weak_ptr`, read as `C?`.
+    WeakClass(Box<Ty>),
     Param(String),
     /// A function value that may be kept: `cute::Fn` in C++.
     Fn(FnSig),
@@ -94,6 +96,7 @@ impl Ty {
         match self {
             Ty::Optional(_) | Ty::Error => self,
             Ty::Weak(n) => Ty::Optional(Box::new(Ty::Object(n))),
+            Ty::WeakClass(t) => Ty::Optional(t),
             other => Ty::Optional(Box::new(other)),
         }
     }
@@ -125,6 +128,7 @@ impl Ty {
         match self {
             Ty::Optional(t) => Some((**t).clone()),
             Ty::Weak(n) => Some(Ty::Object(n.clone())),
+            Ty::WeakClass(t) => Some((**t).clone()),
             Ty::Owned(t) => t.non_null().map(|t| Ty::Owned(Box::new(t))),
             _ => None,
         }
@@ -147,6 +151,26 @@ impl Ty {
             Ty::Fn(sig) | Ty::LocalFn(sig) => Some(sig),
             Ty::Optional(t) => t.signature(),
             _ => None,
+        }
+    }
+
+    /// A function type that nobody may keep, nullable or not.
+    pub fn is_local_fn(&self) -> bool {
+        match self {
+            Ty::LocalFn(_) => true,
+            Ty::Optional(t) => t.is_local_fn(),
+            _ => false,
+        }
+    }
+
+    /// Is or contains a function value or a local closure.
+    pub fn holds_fn(&self) -> bool {
+        match self {
+            Ty::Fn(_) | Ty::LocalFn(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => t.holds_fn(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.holds_fn() || v.holds_fn(),
+            Ty::Class(_, args) => args.iter().any(Ty::holds_fn),
+            _ => false,
         }
     }
 
@@ -222,6 +246,7 @@ impl Ty {
             Ty::Fn(sig) => Ty::Fn(sig.map(f)),
             Ty::LocalFn(sig) => Ty::LocalFn(sig.map(f)),
             Ty::Task(t) => Ty::Task(go(t)),
+            Ty::WeakClass(t) => Ty::WeakClass(go(t)),
             other => other.clone(),
         }
     }
@@ -259,6 +284,7 @@ impl fmt::Display for Ty {
             Ty::Flags(n) => write!(f, "flags of {n}"),
             Ty::Owned(t) => write!(f, "owned {t}"),
             Ty::Weak(n) => write!(f, "weak {n}?"),
+            Ty::WeakClass(t) => write!(f, "weak {t}?"),
             Ty::Fn(sig) | Ty::LocalFn(sig) => write!(f, "{sig}"),
             Ty::Task(t) => write!(f, "un-awaited {t}"),
         }

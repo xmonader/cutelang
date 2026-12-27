@@ -20,6 +20,9 @@ const MODULES: &[(&str, &str, &[&str])] = &[
     ("Qt.Quick", "QtQuick", &["Qt.Qml", "Qt.Gui"]),
 ];
 
+/// Stands for "calls a function value" among the functions a body calls.
+const VALUE_CALL: &str = "()";
+
 /// Built-in containers, conversions and helpers, written in binding syntax.
 const PRELUDE: &str = "Cute";
 
@@ -203,6 +206,12 @@ pub struct Symbols {
     pub replaces: HashMap<String, HashSet<String>>,
     /// Owned fields that the result of a function may come from.
     pub returns: HashMap<String, HashSet<String>>,
+    /// Fields that calling a function value may replace: what any closure or
+    /// function used as a value in the module replaces.
+    pub value_effects: Vec<String>,
+    /// Classes of which Qt hands out objects that it created itself, and
+    /// their base classes.
+    qt_made: HashSet<String>,
     /// Functions with an `owned` parameter.
     takers: HashSet<String>,
     /// All members are declared, so `is_hashable` can look at them.
@@ -406,6 +415,7 @@ impl Symbols {
         sym.find_hidden(programs);
         sym.find_owning();
         sym.find_qobject_bases();
+        sym.find_qt_made();
         sym.find_replaced(programs);
         Ok(sym)
     }
@@ -570,6 +580,50 @@ impl Symbols {
             .map(|t| t.name.clone())
             .collect();
         self.qobject_bases = found;
+    }
+
+    /// An object that Qt made has no token unless Cute made or owns it, so a
+    /// reference of such a type may go unnoticed when it is deleted.
+    pub fn qt_creates(&self, name: &str) -> bool {
+        self.qt_made.contains(name)
+    }
+
+    /// Looks at everything a binding hands to Cute: results, properties, signal
+    /// arguments and the parameters of methods that Cute can override.
+    fn find_qt_made(&mut self) {
+        fn objects<'t>(ty: &'t Ty, out: &mut Vec<&'t str>) {
+            match ty {
+                Ty::Object(n) => out.push(n),
+                Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) => objects(t, out),
+                Ty::Map(k, v) | Ty::Result(k, v) => {
+                    objects(k, out);
+                    objects(v, out);
+                }
+                _ => {}
+            }
+        }
+        let mut handed = Vec::new();
+        for t in self.types.values().filter(|t| t.is_extern) {
+            for m in t.methods.values().flatten() {
+                objects(&m.ret, &mut handed);
+                if m.is_virtual {
+                    m.params.iter().for_each(|p| objects(&p.ty, &mut handed));
+                }
+            }
+            t.fields.iter().for_each(|f| objects(&f.ty, &mut handed));
+            for s in t.signals.values().flatten() {
+                s.params.iter().for_each(|p| objects(&p.ty, &mut handed));
+            }
+        }
+        for f in self.functions.values().filter(|f| f.is_extern) {
+            objects(&f.ret, &mut handed);
+        }
+        let made = handed
+            .iter()
+            .flat_map(|n| self.ancestors(n))
+            .map(|t| t.name.clone())
+            .collect();
+        self.qt_made = made;
     }
 
     fn find_owning(&mut self) {
@@ -745,8 +799,100 @@ impl Symbols {
                 self.returns.entry(name.to_string()).or_default().extend(owned);
             }
         }
+        self.find_value_effects(programs, &mut calls);
         spread(&mut self.replaces, &calls);
         spread(&mut self.returns, &calls);
+        let mut effects = self.value_effects.clone();
+        effects.extend(self.replaces.get(VALUE_CALL).into_iter().flatten().cloned());
+        effects.sort();
+        effects.dedup();
+        self.value_effects = effects;
+    }
+
+    /// What closures and functions used as values replace, and which bodies
+    /// call a value: those are recorded as calling `VALUE_CALL`.
+    fn find_value_effects(&mut self, programs: &[Program], calls: &mut Vec<(String, String)>) {
+        let mut bodies: Vec<(&str, &Block)> = Vec::new();
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Fn(f) => bodies.extend(f.body.iter().map(|b| (f.name.text.as_str(), b))),
+                Item::Type(t) => {
+                    for m in &t.methods {
+                        bodies.extend(m.body.iter().map(|b| (m.name.text.as_str(), b)));
+                    }
+                    for i in &t.inits {
+                        bodies.extend(i.body.iter().map(|b| (t.name.text.as_str(), b)));
+                    }
+                    let blocks = t.deinit.iter().chain(t.handlers.iter().map(|h| &h.body));
+                    bodies.extend(blocks.map(|b| ("", b)));
+                }
+                Item::Test(t) => bodies.push(("", &t.body)),
+                Item::Enum(_) => {}
+            }
+        }
+        // A name that is not one of a function, method or type calls a value.
+        let known: HashSet<&str> = self
+            .functions
+            .keys()
+            .chain(self.types.keys())
+            .chain(
+                self.types
+                    .values()
+                    .flat_map(|t| t.methods.keys().chain(t.signals.keys())),
+            )
+            .map(String::as_str)
+            .chain([
+                "print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float", "str",
+            ])
+            .collect();
+        let fn_fields: HashSet<&str> = self
+            .types
+            .values()
+            .filter(|t| !t.is_extern)
+            .flat_map(|t| &t.fields)
+            .filter(|f| f.ty.holds_fn())
+            .map(|f| f.name.as_str())
+            .collect();
+        let mut value_calls: Vec<(String, String)> = Vec::new();
+        let mut used: HashSet<String> = HashSet::new();
+        let mut effects: HashSet<String> = HashSet::new();
+        for (name, body) in bodies {
+            let mut callees: HashSet<Span> = HashSet::new();
+            walk_block(body, &mut |node| {
+                let Node::Expr(e) = node else { return };
+                match &e.kind {
+                    ExprKind::Call(callee, args) => {
+                        callees.insert(callee.span);
+                        let called = match &callee.kind {
+                            ExprKind::Ident(n, _) => Some(n.as_str()),
+                            ExprKind::Member { name, .. } => Some(name.text.as_str()),
+                            _ => None,
+                        };
+                        let value = called.is_none_or(|n| !known.contains(n) || fn_fields.contains(n));
+                        // `map(f)` and its like call what they are given.
+                        let passes_on = matches!(called, Some("map" | "filter" | "sorted"))
+                            && args.iter().any(|a| !matches!(a.value.kind, ExprKind::Closure(..)));
+                        if value || passes_on {
+                            value_calls.push((name.to_string(), VALUE_CALL.to_string()));
+                        }
+                    }
+                    ExprKind::Closure(_, inner) => effects.extend(self.replaced_by(inner)),
+                    ExprKind::Ident(n, _)
+                    | ExprKind::Member {
+                        name: Name { text: n, .. },
+                        ..
+                    } if !callees.contains(&e.span) => {
+                        used.insert(n.clone());
+                    }
+                    _ => {}
+                }
+            });
+        }
+        for name in used {
+            effects.extend(self.replaces.get(&name).into_iter().flatten().cloned());
+        }
+        self.value_effects = effects.into_iter().collect();
+        calls.extend(value_calls);
     }
 
     /// C++ name of a type or enum of the module that works inside any class.
@@ -857,6 +1003,10 @@ impl Symbols {
         for s in &t.signals {
             self.unique(&mut seen, &s.name, t.is_extern);
             if let Some(params) = self.params(&s.params, &params, t.is_extern) {
+                if !t.is_extern && params.iter().any(|p| p.ty.holds_fn()) {
+                    let message = "a signal cannot carry a function value: Qt cannot pass one on";
+                    self.errors.push(Diagnostic::new(message, s.name.span));
+                }
                 signals.entry(s.name.text.clone()).or_default().push(Rc::new(Signal {
                     name: s.name.text.clone(),
                     owner: owner.clone(),
@@ -959,6 +1109,14 @@ impl Symbols {
                     ty = Ty::Error;
                 }
                 RefKind::Plain => {}
+                RefKind::Weak if matches!(&ty, Ty::Optional(t) if matches!(**t, Ty::Class(..))) => {
+                    if f.kind == FieldKind::Prop {
+                        fail("a `prop` cannot be a `weak` reference to a class; use `var`");
+                    }
+                    if let Ty::Optional(class) = ty {
+                        ty = Ty::WeakClass(class);
+                    }
+                }
                 _ if !is_object && ty != Ty::Error => {
                     fail("only object types can be `owned`, `child` or `weak`");
                     ty = Ty::Error;
@@ -987,6 +1145,11 @@ impl Symbols {
             }
         }
         let is_prop = f.kind == FieldKind::Prop;
+        if is_prop && !t.is_extern && ty.holds_fn() {
+            let message = "a `prop` cannot hold a function value: Qt cannot read one; use `var`";
+            self.errors.push(Diagnostic::new(message, f.name.span));
+            ty = Ty::Error;
+        }
         let getter = attr_value(&f.attrs, "getter", "").unwrap_or_else(|| cpp_name(&name));
         let setter = if !is_prop || attr(&f.attrs, "readonly").is_some() {
             None
@@ -1037,13 +1200,35 @@ impl Symbols {
         }
     }
 
+    /// A parameter of function type may only be called, unless it is
+    /// `@stored`; then it is a value like any other.
+    fn param_kind(&mut self, p: &Param, ty: Ty) -> Ty {
+        let stored = attr(&p.attrs, "stored").is_some();
+        if ty.signature().is_none() {
+            if stored {
+                let message = "`@stored` is only for a parameter of function type";
+                self.errors.push(Diagnostic::new(message, p.name.span));
+            }
+            return ty;
+        }
+        match ty {
+            Ty::Fn(sig) if !stored => Ty::LocalFn(sig),
+            Ty::Optional(t) if !stored => match *t {
+                Ty::Fn(sig) => Ty::Optional(Box::new(Ty::LocalFn(sig))),
+                t => Ty::Optional(Box::new(t)),
+            },
+            ty => ty,
+        }
+    }
+
     fn params(&mut self, params: &[Param], type_params: &[String], is_extern: bool) -> Option<Vec<ParamInfo>> {
         let mut out: Vec<ParamInfo> = Vec::new();
         for p in params {
             let ty = if is_extern {
                 self.resolve(&p.ty, type_params).ok()?
             } else {
-                self.resolve_param(&p.ty, type_params)
+                let ty = self.resolve_param(&p.ty, type_params);
+                self.param_kind(p, ty)
             };
             if !is_extern {
                 if out.iter().any(|q| q.name == p.name.text) {
@@ -1067,6 +1252,19 @@ impl Symbols {
         Some(out)
     }
 
+    /// An `async fn` can run after its caller has moved on.
+    fn async_params(&mut self, f: &FnDecl, params: &[ParamInfo]) {
+        if !f.is_async {
+            return;
+        }
+        for (p, info) in f.params.iter().zip(params) {
+            if info.ty.is_local_fn() {
+                let message = "a function parameter of an `async fn` must be `@stored`";
+                self.errors.push(Diagnostic::new(message, p.name.span));
+            }
+        }
+    }
+
     fn method(&mut self, f: &FnDecl, owner: &str, type_params: &[String], is_extern: bool) -> Option<Method> {
         let params = self.params(&f.params, type_params, is_extern)?;
         let ret = match &f.ret {
@@ -1082,6 +1280,7 @@ impl Symbols {
             );
             self.errors.push(Diagnostic::new(message, f.name.span));
         }
+        self.async_params(f, &params);
         let ret_ownership = match attr(&f.attrs, "owned") {
             None => Ownership::Borrowed,
             Some(a) if a.args.iter().any(|(_, v)| v == "deleteLater") => Ownership::OwnedDeleteLater,
@@ -1347,6 +1546,9 @@ impl Symbols {
         let base = match &tr.base {
             TypeBase::List(t) => {
                 let elem = inner(t)?;
+                if matches!(*elem, Ty::WeakClass(_)) {
+                    return fail("`weak` for a class works only for a variable, parameter or field".into());
+                }
                 if *elem == Ty::Unit {
                     return fail("a list of `Unit` holds nothing".into());
                 }
@@ -1359,6 +1561,9 @@ impl Symbols {
                 let key = inner(k)?;
                 self.check_key(&key, k.span)?;
                 let value = inner(v)?;
+                if matches!(*value, Ty::WeakClass(_)) || matches!(*key, Ty::WeakClass(_)) {
+                    return fail("`weak` for a class works only for a variable, parameter or field".into());
+                }
                 if matches!(*value, Ty::Owned(_)) {
                     return fail("a map cannot own objects; give them a parent".into());
                 }
@@ -1415,9 +1620,12 @@ impl Symbols {
                 Ty::Optional(t) => match &**t {
                     Ty::Object(n) if self.is_qobject(n) => Ok(Ty::Weak(n.clone())),
                     Ty::Object(n) => fail(format!("`{n}` is not a QObject, so it cannot be `weak`")),
-                    _ => fail("only object types can be `owned`, `child` or `weak`".into()),
+                    Ty::Class(..) => Ok(Ty::WeakClass(t.clone())),
+                    _ => fail("only object and class types can be `weak`".into()),
                 },
-                Ty::Object(_) => fail("a `weak` reference can become null, so its type needs `?`".into()),
+                Ty::Object(_) | Ty::Class(..) => {
+                    fail("a `weak` reference can become null, so its type needs `?`".into())
+                }
                 _ => fail("only object types can be `owned`, `child` or `weak`".into()),
             },
             RefKind::Child => fail("`child` is only allowed on fields of an `object`".into()),
@@ -1495,6 +1703,7 @@ impl Symbols {
     fn comparable_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
             Ty::Fn(_) | Ty::LocalFn(_) | Ty::Task(_) | Ty::Result(..) | Ty::Range | Ty::Unit | Ty::Never => false,
+            Ty::WeakClass(_) => false,
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.comparable_in(t, seen),
             Ty::Map(k, v) => self.comparable_in(k, seen) && self.comparable_in(v, seen),
             Ty::Struct(n) | Ty::Enum(n) => {

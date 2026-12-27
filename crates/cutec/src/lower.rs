@@ -13,7 +13,10 @@ use crate::diag::Diagnostic;
 use crate::symbols::*;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
+mod closures;
 mod testing;
+
+use closures::{Expected, Stored, Want};
 
 /// Prefix of buffer lines that carry a source offset instead of C++.
 pub const LINE_MARK: char = '\u{1}';
@@ -34,6 +37,8 @@ pub struct Val {
     captures_nothing: bool,
     /// For an `owned` field, or one unwrapped with `!`.
     field: Option<Rc<Field>>,
+    /// For a stored closure: the class instances it keeps alive.
+    strong: Vec<String>,
     /// The owner that `code` unwraps with `!`; empty when `code` is the owner.
     root: String,
     /// For an `owned` field: the object it belongs to.
@@ -51,6 +56,7 @@ impl Val {
             borrow: Borrow::default(),
             captures_nothing: false,
             field: None,
+            strong: Vec::new(),
             root: String::new(),
             base: String::new(),
         }
@@ -131,7 +137,12 @@ struct Frame {
     /// `Some` for closures that outlive the statement; lists the C++ names of
     /// objects they may capture.
     allowed: Option<Vec<String>>,
+    /// `Some` for a closure that holds what it captured.
+    stored: Option<Stored>,
+    /// C++ name and initialiser of each capture.
     captures: Vec<(String, String)>,
+    /// Captured QObjects that a coroutine must not outlive.
+    watched: Vec<String>,
     uses_this: bool,
     /// The body names a variable declared outside the closure.
     uses_outer: bool,
@@ -181,6 +192,12 @@ pub struct Dep {
 pub struct Ctx {
     pub self_ty: Option<String>,
     pub type_params: Vec<String>,
+    /// The closure's type was written, so it may use `?` and return early.
+    pub typed_closure: bool,
+    /// Inside a closure that may run at any later time.
+    pub in_stored: bool,
+    /// `init` or `deinit`, where a stored closure cannot use `self` of a class.
+    pub self_forbidden: Option<&'static str>,
     /// `None` while the return type of a closure is still being inferred.
     pub ret: Option<Ty>,
     /// The C++ function returns the owned object as a plain pointer.
@@ -211,6 +228,9 @@ pub struct Ctx {
     /// One entry per enclosing loop: whether it contains a `break`.
     loops: Vec<bool>,
 }
+
+/// What follows every `await` of a coroutine with a `cute_guard`.
+const GUARD_CHECK: &str = "co_await cute_guard.alive();";
 
 /// C++ namespace of the module's functions: `clock` or `tr` as a global name
 /// would clash with the C library or with members of QObject.
@@ -274,6 +294,8 @@ pub struct Lowerer<'a> {
     given_raw: Borrow,
     /// Owners replaced so far, in order.
     replaced: Vec<String>,
+    /// The local variable whose object the next stored arguments go to.
+    keeper: Option<String>,
     /// Fields that closures of this function may replace.
     closure_effects: Vec<String>,
     /// Spill the arguments too when one of them has effects.
@@ -301,6 +323,8 @@ pub struct Lowerer<'a> {
 fn has_zero(ty: &Ty) -> bool {
     match ty {
         Ty::Object(_) | Ty::Class(..) | Ty::Enum(_) | Ty::Struct(_) | Ty::Param(_) | Ty::Result(..) => false,
+        // Calling one that was never set stops the program.
+        Ty::Fn(_) => false,
         Ty::Owned(t) => matches!(**t, Ty::Optional(_)),
         _ => true,
     }
@@ -343,6 +367,11 @@ pub fn plain_literal(code: &str) -> &str {
 }
 
 /// `T?` in a generic class: null or `std::optional`, depending on `T`.
+/// The receiver of a member of `self`.
+fn is_self(recv: &str) -> bool {
+    recv == "this->" || recv == "cute_self.get()->"
+}
+
 /// The type an element of a weak list, `weak T?`, has when it is read.
 fn as_read(ty: &Ty) -> Ty {
     match ty {
@@ -433,6 +462,7 @@ impl<'a> Lowerer<'a> {
             given: Borrow::default(),
             given_raw: Borrow::default(),
             replaced: Vec::new(),
+            keeper: None,
             closure_effects: Vec::new(),
             hold_args: false,
             elements: None,
@@ -579,9 +609,12 @@ impl<'a> Lowerer<'a> {
                 format!("cute::Owned<{}>", self.use_type(&name))
             }
             Ty::Weak(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::WeakClass(t) => match &**t {
+                Ty::Class(n, args) => format!("std::weak_ptr<{}>", self.cpp_class(n, args)),
+                _ => "int".into(),
+            },
             Ty::Param(n) => n.clone(),
-            Ty::Fn(sig) => self.cpp_fn(sig),
-            Ty::LocalFn(_) => "auto".into(),
+            Ty::Fn(sig) | Ty::LocalFn(sig) => self.cpp_fn(sig),
             Ty::Task(t) => format!("QCoro::Task<{}>", self.cpp(t)),
         }
     }
@@ -594,6 +627,7 @@ impl<'a> Lowerer<'a> {
         let ret = self.cpp_local(&sig.ret);
         self.raw_types = raw;
         let ret = if sig.is_async {
+            self.uses_async = true;
             format!("QCoro::Task<{ret}>")
         } else {
             ret
@@ -697,6 +731,8 @@ impl<'a> Lowerer<'a> {
                 let class = t.object().unwrap_or_default().to_string();
                 format!("cute::Weak<{}>", self.use_type(&class))
             }
+            // A local closure has a type that cannot be named.
+            _ if ty.is_local_fn() => "auto".into(),
             _ => self.cpp(ty),
         }
     }
@@ -727,7 +763,7 @@ impl<'a> Lowerer<'a> {
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.unchecked(t),
             Ty::Map(k, v) | Ty::Result(k, v) => self.unchecked(k) || self.unchecked(v),
             Ty::Class(_, args) => args.iter().any(|t| self.unchecked(t)),
-            Ty::Fn(_) | Ty::LocalFn(_) | Ty::Task(_) => true,
+            Ty::LocalFn(_) | Ty::Task(_) => true,
             _ => false,
         }
     }
@@ -1128,6 +1164,10 @@ impl<'a> Lowerer<'a> {
                 let guarded = self.is_guarded(&self.scopes[depth].vars[index].ty);
                 let container = self.holds_checked(&self.scopes[depth].vars[index].ty);
                 let var = &mut self.scopes[depth].vars[index];
+                // A stored closure checks what it refers to when it runs.
+                if var.ty.signature().is_some() && !var.ty.is_local_fn() {
+                    continue;
+                }
                 let hit = |o: &Owner| {
                     let local = !code.starts_with("field:");
                     let certain = local || base == Some(o.base.as_str()) && !container;
@@ -1247,6 +1287,9 @@ impl<'a> Lowerer<'a> {
         vars.iter()
             .map(|v| {
                 let unused = if v.used { "" } else { "[[maybe_unused]] " };
+                if v.is_param && v.ty.is_local_fn() {
+                    return format!("{unused}const {} &{}", self.cpp(&v.ty), v.cname);
+                }
                 let ty = if self.is_weak(&v.ty) && !v.weak {
                     self.cpp(&v.ty)
                 } else {
@@ -1288,6 +1331,14 @@ impl<'a> Lowerer<'a> {
             self.borrow.add(&var.state.borrow);
         }
         let mut ty = var.ty.clone();
+        let mut weak = var.weak;
+        let depends = if matches!(var.ty, Ty::Owned(_)) && !var.state.kept {
+            Borrow::of(&var.cname, format!("`{name}`"), depth + 1)
+        } else if var.ty.borrows() {
+            var.state.borrow.clone()
+        } else {
+            Borrow::default()
+        };
         for d in depth + 1..self.scopes.len() {
             let Some(frame) = &mut self.scopes[d].closure else {
                 continue;
@@ -1298,6 +1349,30 @@ impl<'a> Lowerer<'a> {
                 frame.uses_closure = true;
             } else {
                 frame.uses_outer = true;
+            }
+            if let Some(is_async) = frame.stored.as_ref().map(|s| s.is_async) {
+                let Some((init, inner, now_weak)) = self.capture_stored(&var, &ty, weak, is_async, span) else {
+                    return Some(Val::error());
+                };
+                ty = inner;
+                weak = now_weak;
+                let watched = ty.object().is_some() && !matches!(ty, Ty::Optional(_));
+                let Some(frame) = &mut self.scopes[d].closure else {
+                    continue;
+                };
+                frame.returned.add(&depends);
+                if !frame.captures.iter().any(|(n, _)| *n == var.cname) {
+                    frame.captures.push((var.cname.clone(), init));
+                    if watched {
+                        frame.watched.push(var.cname.clone());
+                    }
+                }
+                let strong =
+                    matches!(ty, Ty::Class(..)) || matches!(&ty, Ty::Optional(t) if matches!(**t, Ty::Class(..)));
+                if let Some(stored) = frame.stored.as_mut().filter(|_| strong) {
+                    stored.strong.push(var.cname.clone());
+                }
+                continue;
             }
             let Some(allowed) = &frame.allowed else { continue };
             // The connection gets a copy of the closure, not of what it refers to.
@@ -1341,7 +1416,7 @@ impl<'a> Lowerer<'a> {
         let mut val = Val::place(var.cname.clone(), ty);
         val.child_of_self = var.child_of_self;
         val.captures_nothing = var.captures_nothing;
-        if var.weak {
+        if weak {
             val.code.push_str(".data()");
             val.lvalue = false;
         }
@@ -1362,6 +1437,12 @@ impl<'a> Lowerer<'a> {
     /// Weak references read as nullable borrows.
     fn read(&mut self, val: Val) -> Val {
         match &val.ty {
+            Ty::WeakClass(class) => Val {
+                ty: Ty::Optional(class.clone()),
+                code: format!("{}.lock()", val.op()),
+                lvalue: false,
+                ..val
+            },
             Ty::Weak(n) => {
                 // Its owner is somewhere else.
                 self.borrow = Borrow::default();
@@ -1378,12 +1459,35 @@ impl<'a> Lowerer<'a> {
 
     pub fn this(&mut self) -> &'static str {
         self.this_uses += 1;
+        let mut stored = None;
         for scope in &mut self.scopes {
             if let Some(frame) = &mut scope.closure {
                 frame.uses_this = true;
+                stored = frame.stored.as_ref().map(|s| s.at).or(stored);
             }
         }
-        "this"
+        let Some(at) = stored else { return "this" };
+        let kind = self
+            .ctx
+            .self_ty
+            .as_ref()
+            .and_then(|t| self.sym.types.get(t))
+            .map(|t| t.kind);
+        match (kind, self.ctx.self_forbidden) {
+            (Some(TypeKind::Struct), _) => self.error(
+                "a stored closure cannot use `self` of a `struct`; copy what it needs into a `let` first",
+                at,
+            ),
+            (Some(TypeKind::Class), Some(place)) => {
+                self.error(
+                    format!("a stored closure cannot use `self` of a class in `{place}`"),
+                    at,
+                );
+            }
+            _ => {}
+        }
+        // Checked at each use, as every reference is.
+        "cute_self.get()"
     }
 
     // ----- conversions -----
@@ -1438,6 +1542,11 @@ impl<'a> Lowerer<'a> {
             // A picture is a value, but painting on it needs its address.
             (Ty::Struct(a), Ty::Object(b)) if implicit => self.sym.upcast_distance(a, b).map(|c| c + 2),
             (_, Ty::Struct(n)) if implicit => self.implicit_init(from, n).map(|(c, _)| c + 6),
+            (Ty::Null, Ty::WeakClass(_)) => Some(1),
+            (t, Ty::WeakClass(class)) if *t == **class => Some(1),
+            (Ty::Optional(t), Ty::WeakClass(class)) if t == class => Some(1),
+            // A function value may be passed on to where it is only called.
+            (Ty::Fn(a) | Ty::LocalFn(a), Ty::LocalFn(b)) => (a == b).then_some(0),
             _ => None,
         }
     }
@@ -1452,6 +1561,9 @@ impl<'a> Lowerer<'a> {
         }
         if self.cost(&val.ty, to, true).is_none() {
             let found = val.ty.clone();
+            if found.is_local_fn() && to.signature() == found.signature() {
+                return self.fail(self.cannot_keep(&val.code, &found), span);
+            }
             return self.fail(format!("expected `{to}`, found `{found}`"), span);
         }
         if matches!(val.ty, Ty::Error | Ty::Never) || *to == Ty::Error {
@@ -1464,7 +1576,9 @@ impl<'a> Lowerer<'a> {
             (Ty::Null, t) if t.non_null().is_some_and(|t| !t.is_pointer()) && matches!(t, Ty::Optional(_)) => {
                 Val::new(format!("{cpp_to}()"), t.clone())
             }
+            (Ty::Null, Ty::WeakClass(_)) => Val::new(format!("{cpp_to}()"), to.clone()),
             (Ty::Null, t) => Val::new("nullptr", t.clone()),
+            (_, Ty::WeakClass(_)) => Val::new(format!("{cpp_to}({})", val.code), to.clone()),
             (Ty::EmptyList | Ty::EmptyMap, t) => Val::new(format!("{cpp_to}()"), t.clone()),
             (a, b) if (a.is_int() || a.is_float()) && (b.is_int() || b.is_float()) => {
                 let narrows = matches!(b, Ty::IntN(_));
@@ -1508,6 +1622,22 @@ impl<'a> Lowerer<'a> {
             out.borrow = borrow;
         }
         out
+    }
+
+    /// Why a local closure or a parameter cannot go where values are kept.
+    fn cannot_keep(&self, code: &str, ty: &Ty) -> String {
+        let var = self.scopes.iter().rev().flat_map(|s| &s.vars).find(|v| v.cname == code);
+        match var {
+            Some(v) if v.is_param => format!(
+                "`{}` is only valid during this call; mark the parameter `@stored` to keep it",
+                v.name
+            ),
+            Some(v) => format!(
+                "`{0}` refers to the variables around it, so it cannot be kept; give it a type: `let {0}: {ty} = ...`",
+                v.name
+            ),
+            None => "this closure refers to the variables around it, so it cannot be kept".into(),
+        }
     }
 
     fn move_out(&mut self, val: Val, ty: Ty, span: Span) -> Val {
@@ -1669,7 +1799,14 @@ impl<'a> Lowerer<'a> {
                 Ty::Error
             }
         });
-        let val = self.expr(init, declared.as_ref());
+        let value = match &declared {
+            None => self.function_value(init, Want::Infer),
+            Some(_) => None,
+        };
+        let val = match value {
+            Some(val) => val,
+            None => self.expr(init, declared.as_ref()),
+        };
         if val.ty == Ty::Never {
             self.declare(name, Ty::Error, mutable);
             return true;
@@ -1943,6 +2080,12 @@ impl<'a> Lowerer<'a> {
                     return false;
                 }
                 let limit = self.scopes.iter().rposition(|s| s.closure.is_some()).unwrap_or(0);
+                if ty.is_local_fn() && self.ctx.in_closure && !val.captures_nothing {
+                    self.error(
+                        "a closure cannot return a local closure; write the type, as in `fn(Int) -> fn(Int)`",
+                        e.span,
+                    );
+                }
                 if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
                     let checked = self.ctx.checked_ret
                         && !self.ctx.in_closure
@@ -2028,7 +2171,8 @@ impl<'a> Lowerer<'a> {
         if matches!(ty, Ty::LocalFn(_)) {
             self.error("a closure cannot be the value of a block", span);
         }
-        if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
+        let checks_itself = ty.signature().is_some() && !ty.is_local_fn();
+        if ty.borrows() && !matches!(ty, Ty::Owned(_)) && !checks_itself {
             let checked = self.is_guarded(ty) || self.holds_checked(ty);
             let borrow = self.settled(borrow, self.slots[i].depth, checked);
             self.check_outlives(&borrow, self.slots[i].depth, "the value", span);
@@ -2924,6 +3068,10 @@ impl<'a> Lowerer<'a> {
         if matches!(ty, Ty::LocalFn(_)) {
             self.error("a closure variable cannot be assigned again", target.span);
         }
+        if !matches!(target.kind, ExprKind::Ident(..)) {
+            let keeper = self.keeper_of(target);
+            self.check_cycle(keeper.as_deref(), &val, &expr_text(target), value.span);
+        }
         if let Some(field) = self.own_field(target).filter(|_| op == "=") {
             self.field_is_set(&field.name);
         }
@@ -2952,7 +3100,8 @@ impl<'a> Lowerer<'a> {
                 var.state = State::default();
             }
         }
-        if ty.borrows() && !matches!(ty, Ty::Owned(_)) {
+        let checks_itself = ty.signature().is_some() && !ty.is_local_fn();
+        if ty.borrows() && !matches!(ty, Ty::Owned(_)) && !checks_itself {
             if let (true, ExprKind::Ident(name, _)) = (ty.holds_generic(), &target.kind) {
                 self.share_group(name, value);
             }
@@ -2984,6 +3133,28 @@ impl<'a> Lowerer<'a> {
             }
         }
         false
+    }
+
+    /// The local variable whose object `e` is or is part of.
+    fn keeper_of(&mut self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            ExprKind::Ident(name, _) => self.var_mut(name).map(|v| v.cname.clone()),
+            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.keeper_of(obj),
+            _ => None,
+        }
+    }
+
+    /// An object that holds a closure which keeps it alive is never deleted.
+    fn check_cycle(&mut self, keeper: Option<&str>, val: &Val, place: &str, at: Span) {
+        let Some(keeper) = keeper.filter(|k| val.strong.iter().any(|s| s == k)) else {
+            return;
+        };
+        let name = self.scopes.iter().flat_map(|s| &s.vars).find(|v| v.cname == keeper);
+        let name = name.map_or_else(|| keeper.to_string(), |v| v.name.clone());
+        self.error(
+            format!("`{place}` would keep `{name}` alive forever; capture a `weak` reference"),
+            at,
+        );
     }
 
     fn own_field(&self, e: &Expr) -> Option<Rc<Field>> {
@@ -3132,7 +3303,7 @@ impl<'a> Lowerer<'a> {
             || is_word(&val.code) && val.code.starts_with("cute_t")
             || matches!(
                 val.code.as_str(),
-                "true" | "false" | "nullptr" | "this" | "QString()" | "{}"
+                "true" | "false" | "nullptr" | "this" | "cute_self.get()" | "QString()" | "{}"
             )
             || self.scopes.iter().flat_map(|s| &s.vars).any(immutable)
     }
@@ -3186,6 +3357,11 @@ impl<'a> Lowerer<'a> {
         } else if val.ty.borrows() {
             val.borrow = depends;
         }
+        // What a call returns holds its own; only a closure written here or a
+        // variable that holds one says what it refers to.
+        if matches!(e.kind, ExprKind::Call(..)) && matches!(val.ty, Ty::Fn(_)) {
+            val.borrow = Borrow::default();
+        }
         outer.add(&val.borrow);
         self.borrow = outer;
         val
@@ -3202,10 +3378,16 @@ impl<'a> Lowerer<'a> {
             ExprKind::Bool(b) => Val::new(b.to_string(), Ty::Bool),
             ExprKind::Null => Val::new("nullptr", Ty::Null),
             ExprKind::Str(parts) => self.string(parts, e.span),
-            ExprKind::Ident(name, _) => self.ident(name, e.span),
+            ExprKind::Ident(name, _) => match self.typed_function(e, expected) {
+                Some(val) => val,
+                None => self.ident(name, e.span),
+            },
             ExprKind::SelfExpr => self.self_value(e.span),
             ExprKind::Super => self.fail("`super` can only be used to call a method", e.span),
-            ExprKind::Member { obj, name, optional } => self.member(obj, name, *optional, e.span),
+            ExprKind::Member { obj, name, optional } => match self.typed_function(e, expected) {
+                Some(val) => val,
+                None => self.member(obj, name, *optional, e.span),
+            },
             ExprKind::Index(obj, index) => self.index(obj, index),
             ExprKind::Call(callee, args) => self.call(callee, args, expected, e.span),
             ExprKind::Neg(inner) if matches!(inner.kind, ExprKind::Int(i64::MIN)) => {
@@ -3235,7 +3417,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::If { .. } | ExprKind::Match(..) | ExprKind::Block(_) => {
                 self.slot(expected.cloned(), |s, sink| s.into(e, sink))
             }
-            ExprKind::Closure(params, body) => self.closure(params, body, None, None),
+            ExprKind::Closure(params, body) => self.closure_value(params, body, expected),
             ExprKind::Array(items) => self.array(items, expected, e.span),
             ExprKind::Map(entries) => self.map(entries, expected),
             ExprKind::Try(inner) => self.try_expr(inner, e.span),
@@ -3260,6 +3442,12 @@ impl<'a> Lowerer<'a> {
             ExprKind::Await(inner) => self.await_expr(inner, e.span),
             ExprKind::Else(inner, fallback) => self.else_expr(inner, fallback),
         }
+    }
+
+    /// A function or method name where a function is expected.
+    fn typed_function(&mut self, e: &Expr, expected: Option<&Ty>) -> Option<Val> {
+        let expected = expected.and_then(Expected::of)?;
+        self.function_value(e, Want::Typed(expected))
     }
 
     fn string(&mut self, parts: &[StringPart], span: Span) -> Val {
@@ -3367,7 +3555,7 @@ impl<'a> Lowerer<'a> {
     ) -> Val {
         self.refs.push((span, field.def));
         self.check_private(field.is_private, &field.owner, &field.name, span);
-        if recv == "this->"
+        if is_self(&recv)
             && self
                 .var_mut(&format!("self.{}", field.name))
                 .is_some_and(|v| v.state.unset)
@@ -3977,6 +4165,9 @@ impl<'a> Lowerer<'a> {
                     t
                 }
             };
+            if ty.is_local_fn() {
+                return s.fail("a map cannot hold closures; write its type: `[K: fn(...)]`", item.span);
+            }
             s.coerce(val, &ty, item.span)
         });
         let [key, value] = types.map(|t| Box::new(t.unwrap_or(Ty::Error)));
@@ -4022,7 +4213,7 @@ impl<'a> Lowerer<'a> {
         if self.ctx.in_handler {
             return self.fail("`?` cannot propagate out of a handler", span);
         }
-        if self.ctx.in_closure {
+        if self.ctx.in_closure && !self.ctx.typed_closure {
             return self.fail("`?` cannot propagate out of a closure", span);
         }
         let Some((tmp, ok, err)) = self.result_operand(inner, "`?`") else {
@@ -4064,7 +4255,8 @@ impl<'a> Lowerer<'a> {
         if self.ctx.in_stops {
             return self.fail("`assert stops` cannot `await`", span);
         }
-        if self.ctx.in_handler || self.ctx.in_closure || !self.ctx.is_async {
+        // A closure is `async` only when its type says so.
+        if self.ctx.in_handler || !self.ctx.is_async {
             return self.fail("`await` is only allowed directly inside an `async fn`", span);
         }
         self.uses_async = true;
@@ -4116,7 +4308,7 @@ impl<'a> Lowerer<'a> {
     fn check_guard(&mut self) {
         self.effects += 1;
         if self.ctx.guarded {
-            self.emit("co_await cute_guard.alive();");
+            self.emit(GUARD_CHECK);
         }
     }
 
@@ -4291,7 +4483,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let mut links = None;
-        let own_destroyed = signal.name == "destroyed" && sender == "this";
+        let own_destroyed = signal.name == "destroyed" && (sender == "this" || sender == "cute_self.get()");
         if own_destroyed && self.is_object_method() {
             self.error("`destroyed` is emitted after the fields are gone; use `deinit`", span);
         }
@@ -4324,7 +4516,7 @@ impl<'a> Lowerer<'a> {
         };
         let types: Vec<Ty> = signal.params.iter().map(|p| p.ty.clone()).collect();
         self.raw_handler = self.raw_signal(signal);
-        let lambda = self.closure(params, body, Some(&types), Some(allowed));
+        let lambda = self.closure(params, body, Some(&types), Some(allowed), None);
         let class = self.use_type(&signal.owner);
         let reference = self.signal_ref(&signal.owner, &signal.name, &class);
         let connect = format!("QObject::connect({sender}, {reference}, {receiver}, {})", lambda.code);
@@ -4340,142 +4532,6 @@ impl<'a> Lowerer<'a> {
             .as_ref()
             .and_then(|t| self.sym.types.get(t))
             .is_some_and(|t| t.kind == TypeKind::Object)
-    }
-
-    /// `allowed` is given for closures stored in a connection.
-    fn closure(
-        &mut self,
-        params: &[(Name, Option<TypeRef>)],
-        body: &Expr,
-        types: Option<&[Ty]>,
-        allowed: Option<Vec<String>>,
-    ) -> Val {
-        let connection = allowed.is_some();
-        let raw = std::mem::take(&mut self.raw_handler);
-        let elements = self.elements.take();
-        let outer = self.ctx.clone();
-        let mut borrow = std::mem::take(&mut self.borrow);
-        let before = self.flow();
-        if connection {
-            // A handler runs after `init`.
-            for var in self.scopes.iter_mut().flat_map(|s| &mut s.vars) {
-                var.state.unset = false;
-            }
-        }
-        let loops = std::mem::take(&mut self.loop_flows);
-        self.ctx.in_closure = true;
-        self.ctx.in_handler |= connection;
-        self.ctx.may_assert &= !connection;
-        self.ctx.is_async = false;
-        self.ctx.in_init = false;
-        self.ctx.loops.clear();
-        self.ctx.ret = if connection { Some(Ty::Unit) } else { None };
-        self.scopes.push(Scope {
-            vars: Vec::new(),
-            closure: Some(Frame {
-                allowed,
-                captures: Vec::new(),
-                uses_this: false,
-                uses_outer: false,
-                uses_closure: false,
-                returned: Borrow::default(),
-            }),
-        });
-        let mut param_types = Vec::new();
-        for (i, (name, declared)) in params.iter().enumerate() {
-            let ty = match (declared, types.and_then(|t| t.get(i))) {
-                (Some(t), _) => self.sym.resolve(t, &outer.type_params).unwrap_or_else(|d| {
-                    self.errors.push(d);
-                    Ty::Error
-                }),
-                (None, Some(t)) => t.clone(),
-                (None, None) => {
-                    self.error(format!("write the type of `{}`", name.text), name.span);
-                    Ty::Error
-                }
-            };
-            self.declare(name, ty.clone(), false);
-            if self.sym.owns(&ty) {
-                self.set_source(&name.text, elements.clone());
-            }
-            param_types.push(ty);
-        }
-        let sink = if connection { Sink::Discard } else { Sink::Return };
-        let (mut lines, _) = self.capture(|s| match &body.kind {
-            ExprKind::Block(b) => s.block(b, sink),
-            _ => s.into(body, sink),
-        });
-        let ret = self.ctx.ret.clone().unwrap_or(Ty::Unit);
-        self.ctx = outer;
-        self.loop_flows = loops;
-        let frame = self.scopes.last_mut().and_then(|s| s.closure.take());
-        let mut params = self.finish_params();
-        if raw {
-            let converted = self.convert_params(&mut params, &param_types);
-            lines.splice(0..0, converted);
-        }
-        self.set_flow(Some(before));
-        if let Some(f) = &frame {
-            borrow.add(&f.returned);
-            let kind = self
-                .ctx
-                .self_ty
-                .as_ref()
-                .and_then(|t| self.sym.types.get(t))
-                .map(|t| t.kind);
-            if connection && f.uses_this && kind != Some(TypeKind::Object) {
-                // Nothing disconnects it when `self` goes away.
-                self.error(
-                    "closure captures `self`, which is not an `object`; copy what it needs into a `let` first",
-                    body.span,
-                );
-            }
-        }
-        self.borrow = borrow;
-        if !connection {
-            let fields = self.sym.replaced_by(body);
-            for field in &fields {
-                // It may run as soon as it is passed on.
-                self.invalidate(&format!("field:{field}"), field, None);
-            }
-            self.closure_effects.extend(fields);
-        }
-        let captures_nothing = !connection && frame.as_ref().is_some_and(|f| !f.uses_outer && !f.uses_this);
-        let captures = match frame {
-            Some(f) if connection => {
-                let mut list: Vec<String> = Vec::new();
-                if f.uses_this {
-                    list.push("this".into());
-                }
-                list.extend(f.captures.into_iter().map(|(_, init)| init));
-                list.join(", ")
-            }
-            // It may outlive the closures around it that it uses, so it takes
-            // copies of them.
-            Some(f) if captures_nothing && f.uses_closure => "=".into(),
-            _ => "&".into(),
-        };
-        let arrow = if connection || ret == Ty::Unit {
-            String::new()
-        } else {
-            format!(" -> {}", self.cpp(&ret))
-        };
-        let code = format!(
-            "[{captures}]({}){arrow} {{\n{}\n}}",
-            params.join(", "),
-            lines.join("\n")
-        );
-        Val {
-            captures_nothing,
-            ..Val::new(
-                code,
-                Ty::LocalFn(FnSig {
-                    is_async: false,
-                    params: param_types,
-                    ret: Box::new(ret),
-                }),
-            )
-        }
     }
 
     // ----- calls -----
@@ -4508,37 +4564,6 @@ impl<'a> Lowerer<'a> {
                 let val = self.expr(callee, None);
                 self.call_value(val, args, callee)
             }
-        }
-    }
-
-    fn call_value(&mut self, val: Val, args: &[Arg], callee: &Expr) -> Val {
-        let (Ty::Fn(sig) | Ty::LocalFn(sig)) = val.ty.clone() else {
-            if val.ty == Ty::Error {
-                return val;
-            }
-            return self.fail(format!("`{}` is not a function", expr_text(callee)), callee.span);
-        };
-        let FnSig { params, ret, .. } = sig;
-        let infos: Vec<ParamInfo> = params
-            .into_iter()
-            .map(|ty| ParamInfo {
-                name: String::new(),
-                ty,
-                default: None,
-                optional: false,
-                transfer: false,
-                parent: false,
-                by_ref: false,
-            })
-            .collect();
-        let what = expr_text(callee);
-        self.effects += 1;
-        match self.arguments(&infos, args, &what, false, callee.span) {
-            Some(vals) => {
-                self.after_closures(callee.span);
-                Val::new(format!("{}({})", val.op(), join_codes(&vals)), *ret)
-            }
-            None => Val::error(),
         }
     }
 
@@ -4584,6 +4609,18 @@ impl<'a> Lowerer<'a> {
             if !signals.is_empty() {
                 let this = self.this();
                 return self.emit_signal(format!("{this}->"), &signals, args, at);
+            }
+            if self
+                .sym
+                .field_of(&owner, name)
+                .is_some_and(|f| f.ty.signature().is_some())
+            {
+                let callee = Expr {
+                    kind: ExprKind::Ident(name.to_string(), Vec::new()),
+                    span: at,
+                };
+                let val = self.expr(&callee, None);
+                return self.call_value(val, args, &callee);
             }
         }
         if let Some(f) = self.sym.functions.get(name).cloned() {
@@ -4785,7 +4822,7 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         };
         let ExprKind::Closure(params, body) = &arg.kind else {
-            return self.fail("`connect` takes a closure", arg.span);
+            return self.connect_value(sender, signal, arg, span);
         };
         let sender_expr = match &obj.kind {
             ExprKind::Member { obj, .. } => Some(&**obj),
@@ -5019,6 +5056,7 @@ impl<'a> Lowerer<'a> {
         let awaits = self.awaits;
         let unwaitable = self.unwaitable(&recv.ty);
         let val = self.method_call(recv, obj, name, args, span);
+        self.keeper = None;
         self.hold_args = false;
         if unwaitable && awaits != self.awaits {
             self.held_over_await(obj.span);
@@ -5042,6 +5080,7 @@ impl<'a> Lowerer<'a> {
         if matches!(name.text.as_str(), "map" | "filter" | "sorted") {
             self.elements = self.source_of(obj, &recv.ty);
         }
+        self.keeper = self.keeper_of(obj);
         let collection = self.collection_call(&recv, name, args, span);
         self.elements = None;
         if let Some(val) = collection {
@@ -5049,6 +5088,16 @@ impl<'a> Lowerer<'a> {
         }
         let (class, map) = self.member_owner(&recv.ty);
         let class = class.unwrap_or_default();
+        let compares = matches!(
+            name.text.as_str(),
+            "contains" | "indexOf" | "lastIndexOf" | "removeAll" | "removeOne" | "count" | "startsWith" | "endsWith"
+        );
+        if let Ty::List(elem) = &recv.ty {
+            if compares && !args.is_empty() && elem.holds_fn() {
+                let message = format!("values of `{elem}` cannot be compared");
+                return self.fail(message, name.span);
+            }
+        }
         let is_reference = recv.ty.object().is_some() || matches!(recv.ty, Ty::Class(..));
         let grows = matches!(name.text.as_str(), "append" | "prepend" | "reserve");
         let methods = self.sym.methods_of(&class, &name.text);
@@ -5056,6 +5105,22 @@ impl<'a> Lowerer<'a> {
             let signals = self.sym.signals_of(&class, &name.text);
             if !signals.is_empty() {
                 return self.emit_signal(recv.dot(), &signals, args, name.span);
+            }
+            if self
+                .sym
+                .field_of(&class, &name.text)
+                .is_some_and(|f| map(&f.ty).signature().is_some())
+            {
+                let callee = Expr {
+                    kind: ExprKind::Member {
+                        obj: Box::new(obj.clone()),
+                        name: name.clone(),
+                        optional: false,
+                    },
+                    span: obj.span.to(name.span),
+                };
+                let val = self.member_of(recv, obj, name, callee.span);
+                return self.call_value(val, args, &callee);
             }
             let message = if self.sym.field_of(&class, &name.text).is_some() {
                 format!("`{}` is a property, not a method", name.text)
@@ -5161,7 +5226,7 @@ impl<'a> Lowerer<'a> {
             let arg = s.single_arg(what, args, span)?;
             let val = match &arg.kind {
                 ExprKind::Closure(params, body) if params.len() == types.len() => {
-                    s.closure(params, body, Some(types), None)
+                    s.closure(params, body, Some(types), None, None)
                 }
                 ExprKind::Closure(..) => {
                     s.error(
@@ -5170,7 +5235,10 @@ impl<'a> Lowerer<'a> {
                     );
                     return None;
                 }
-                _ => s.expr(arg, None),
+                _ => match s.function_value(arg, Want::Elements(types)) {
+                    Some(val) => val,
+                    None => s.expr(arg, None),
+                },
             };
             match val.ty.clone() {
                 Ty::Fn(sig) | Ty::LocalFn(sig) => Some((val.code, *sig.ret, arg.span)),
@@ -5275,7 +5343,7 @@ impl<'a> Lowerer<'a> {
         }
         self.refs.push((at, method.def));
         self.check_private(method.is_private, &method.owner, name, at);
-        if recv == "this->" && !method.is_extern && self.ctx.in_init {
+        if is_self(&recv) && !method.is_extern && self.ctx.in_init {
             let vars = self.scopes.iter().flat_map(|s| &s.vars);
             if let Some(field) = vars.into_iter().find(|v| v.state.unset).map(|v| v.name.clone()) {
                 let field = field.trim_start_matches("self.");
@@ -5317,7 +5385,13 @@ impl<'a> Lowerer<'a> {
             return Val::new(format!("{cpp}({code}{deferred})"), ty);
         }
         if !method.is_extern {
-            self.returned_from(name, &ret, recv.trim_end_matches("->").trim_start_matches("this"));
+            self.returned_from(
+                name,
+                &ret,
+                recv.trim_end_matches("->")
+                    .trim_start_matches("this")
+                    .trim_start_matches("cute_self.get()"),
+            );
         }
         let code = if method.ret.has_param() {
             // A generic method returns what `T` is.
@@ -5431,6 +5505,7 @@ impl<'a> Lowerer<'a> {
             }
             _ => {
                 let receiver = std::mem::take(&mut self.borrow);
+                let keeper = self.keeper.take();
                 let vals = self.sequence(args, span, |s, i, a| {
                     let is_array = matches!(a.value.kind, ExprKind::Array(_));
                     let taken = fitting.iter().map(|(c, slots)| &candidates[*c][slots[i]]);
@@ -5438,8 +5513,19 @@ impl<'a> Lowerer<'a> {
                         .filter(|p| is_array && p.transfer)
                         .find(|p| matches!(p.ty, Ty::List(_)));
                     s.gives_elements = list.is_some();
-                    s.expr(&a.value, list.map(|p| &p.ty))
+                    // A closure or function name needs a type to become one.
+                    let names = matches!(
+                        a.value.kind,
+                        ExprKind::Closure(..) | ExprKind::Ident(..) | ExprKind::Member { .. }
+                    );
+                    let taken = fitting.iter().map(|(c, slots)| &candidates[*c][slots[i]]);
+                    let function = taken
+                        .filter(|p| names && p.ty.signature().is_some())
+                        .map(|p| &p.ty)
+                        .next();
+                    s.expr(&a.value, list.map(|p| &p.ty).or(function))
                 });
+                self.keeper = keeper;
                 self.borrow = receiver;
                 if vals.iter().any(|v| v.ty == Ty::Error) {
                     return None;
@@ -5485,11 +5571,14 @@ impl<'a> Lowerer<'a> {
             }
         };
         let receiver = std::mem::take(&mut self.borrow);
+        // Calls inside the arguments have receivers of their own.
+        let keeper = self.keeper.take();
         let vals = self.sequence(args, span, |s, i, a| {
             let param = &params[slots[i]];
             s.gives_elements = param.transfer && matches!(a.value.kind, ExprKind::Array(_));
             s.expr(&a.value, Some(&param.ty))
         });
+        self.keeper = keeper;
         self.borrow = receiver;
         self.place_args(params, args, vals, &slots, what, is_extern, span)
     }
@@ -5534,6 +5623,14 @@ impl<'a> Lowerer<'a> {
         let receiver = self.borrow.clone();
         let mut given = Borrow::default();
         let mut given_raw = Borrow::default();
+        if let Some(keeper) = self.keeper.take() {
+            for (val, slot) in vals.iter().zip(slots) {
+                if !params[*slot].ty.is_local_fn() {
+                    let place = format!("{what}(...)");
+                    self.check_cycle(Some(&keeper), val, &place, span);
+                }
+            }
+        }
         let mut anchors = Borrow::default();
         for ((arg, val), slot) in args.iter().zip(vals).zip(slots) {
             let param = &params[*slot];
@@ -5975,7 +6072,18 @@ fn map_param(p: &ParamInfo, map: &dyn Fn(&Ty) -> Ty) -> ParamInfo {
 fn unify(pattern: &Ty, found: &Ty, known: &mut HashMap<String, Ty>) {
     match (pattern, found) {
         (Ty::Param(p), t) if !matches!(t, Ty::Error | Ty::Null | Ty::EmptyList | Ty::EmptyMap) => {
-            known.entry(p.clone()).or_insert_with(|| t.clone());
+            // A class may keep what it is given.
+            let t = t.map(&|t| match t {
+                Ty::LocalFn(sig) => Some(Ty::Fn(sig.clone())),
+                _ => None,
+            });
+            known.entry(p.clone()).or_insert(t);
+        }
+        (Ty::Fn(a) | Ty::LocalFn(a), Ty::Fn(b) | Ty::LocalFn(b)) => {
+            for (x, y) in a.params.iter().zip(&b.params) {
+                unify(x, y, known);
+            }
+            unify(&a.ret, &b.ret, known);
         }
         (Ty::List(a), Ty::List(b)) | (Ty::Set(a), Ty::Set(b)) | (Ty::Optional(a), Ty::Optional(b)) => {
             unify(a, b, known);

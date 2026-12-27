@@ -1,0 +1,34 @@
+object N: QObject {
+    prop v: Int = 0
+    signal named(name: String, size: Int)
+    var seen: Int = 0
+
+    fn count() { seen += 1 }
+
+    fn watch() { vChanged.connect(count) }
+}
+
+fn changed() { print("changed") }
+
+fn show(name: String) { print("named {name}") }
+
+fn main() {
+    let n = N()
+    let f: fn() = || print("changed")
+    let link = n.vChanged.connect(f)
+    n.v = 1
+    link.disconnect()
+    n.v = 2
+
+    let other = n.vChanged.connect(changed)
+    n.named.connect(show)
+    n.named.connect(|name, size| { print("{name} {size}") })
+    n.v = 3
+    other.disconnect()
+    n.named("ada", 3)
+
+    n.watch()
+    n.v = 4
+    n.v = 5
+    print("{n.seen}")
+}

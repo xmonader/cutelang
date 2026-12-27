@@ -1,0 +1,27 @@
+object Win: QObject { prop title: String = "main" }
+
+object Button: QObject {
+    var onClick: (fn())? = null
+
+    fn setClick(@stored f: fn()) { onClick = f }
+
+    fn click() {
+        if let f = onClick {
+            onClick = null
+            f()
+        }
+    }
+}
+
+fn wire(b: Button, w: Win) { b.setClick(|| print(w.title)) }
+
+fn main() {
+    let b = Button()
+    var w: owned Win? = Win()
+    wire(b, w!)
+    b.click()
+    b.click()
+    wire(b, w!)
+    w = null
+    b.click()
+}
