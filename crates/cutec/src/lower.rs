@@ -6360,6 +6360,9 @@ impl<'a> Lowerer<'a> {
             Loan::ReleasesAll => around(format!(
                 "cute::Registry::instance().unbind_all(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
+            Loan::Drops => around(format!(
+                "const cute::Dropping cute_dropping(cute::pointer(cute_r)); return cute_r->{name}({args});"
+            )),
             Loan::Clears => around(format!(
                 "const cute::Clearing cute_clearing(cute::pointer(cute_r)); cute_r->{name}({args});"
             )),

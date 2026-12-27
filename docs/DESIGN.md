@@ -258,6 +258,13 @@ through C++ keep the check, and all references to one item share the record:
   `invisibleRootItem` of a tree stay (`@lends_kept`), and so does, as far as the
   check knows, an item reached through one of them.
 - `QFormLayout.takeRow` returns a struct, so it drops all ties of that layout.
+- A call that deletes some of the items (`@drops`: `removeRow`, `removeColumn`,
+  `setRowCount`, `setColumnCount`, `setItem` over an item, `clearContents`, the
+  header setters, `removeWidget`) is wrapped in a `cute::Dropping`. It lists the
+  items the receiver holds before the call and after it, and marks those that
+  are no longer there as deleted. The other items are not affected. This reads
+  every cell, so it costs time in proportion to the size of the table, model or
+  layout, and only in a program that has an item recorded.
 
 Lists, sets, maps and generic classes are checked the same way. The element
 type of `[T]` is `cute::Checked<T>`, that of `[T?]` and `[weak T?]` is
@@ -277,11 +284,11 @@ Qt, QML and overrides of Qt methods fix their signatures with plain pointers
 
 Known holes, where a deleted object can be used without a message:
 
-- An item that Qt created is deleted while its owner lives by a call other than
-  `clear()`: `removeRow`, `setRowCount`, `clearContents`, `setItem` over another
-  item, `removeWidget` of a layout, or `delete` in C++. Which items those delete
-  depends on rows and positions that the runtime does not follow. So is one
-  deleted by `clear()` when the call is made through a connection or closure.
+- An item that Qt created is deleted while its owner lives by something other
+  than a `clear()` or `@drops` call written in Cute: the layout item of a widget
+  that is destroyed, a row removed through the model of a `QTableWidget` or by
+  Qt itself, `delete` in C++. So is one deleted by such a call when it is made
+  through a connection or closure.
 - Such a deleted item leaves its record behind. If Qt puts a new item at that
   address and it reaches Cute other than from a lending method (a signal, say),
   it shares the record, and deleting or clearing the old owner while that

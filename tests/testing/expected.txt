@@ -163,8 +163,17 @@ shop.argument_deletes_test.a_nullable_list_that_an_argument_takes_away Passed
 shop.argument_deletes_test.a_list_of_an_object_that_an_argument_deletes Passed
 shop.argument_deletes_test.arguments_that_delete_nothing_change_nothing Passed
 shop.argument_deletes_test.one_owner_for_two_owned_parameters Passed
+shop.dropped_items_test.a_column_takes_its_header_along Passed
+shop.dropped_items_test.what_stays_in_a_table_can_still_be_used Passed
+shop.dropped_items_test.a_row_of_a_model Passed
+shop.dropped_items_test.an_item_of_a_model_that_another_is_written_over Passed
+shop.dropped_items_test.fewer_columns_in_a_model Passed
+shop.dropped_items_test.rows_under_an_item Passed
+shop.dropped_items_test.what_stays_in_a_model_can_still_be_used Passed
+shop.dropped_items_test.a_widget_leaves_a_layout Passed
+shop.dropped_items_test.a_row_of_a_form Passed
 
-55% tests passed, 23 tests failed out of 51
+62% tests passed, 23 tests failed out of 60
 
 
 The following tests FAILED:

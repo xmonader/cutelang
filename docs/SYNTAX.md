@@ -171,9 +171,11 @@ parameter, a type argument, a set and a list inside a list cannot own objects.
 `layout.itemAt(i)` and their like return an object that its receiver owns.
 Using it after the receiver is deleted, or after `clear()`, stops the program,
 and a nullable reference reads null. An item that is taken out or added
-elsewhere is no longer tied to the old receiver. `removeRow`, `setItem` over
-another item and `delete` in C++ are not noticed; `DESIGN.md` lists the other
-limits.
+elsewhere is no longer tied to the old receiver. `removeRow`, `removeColumn`,
+`setRowCount`, `setColumnCount`, `setItem` over an item, `clearContents` and
+`removeWidget` delete items: using one of those stops the program, and the ones
+that stay work as before. `delete` in C++ and what Qt deletes on its own are
+not noticed; `DESIGN.md` lists the other limits.
 
 ```
 var first: QListWidgetItem? = w.item(0)
@@ -896,8 +898,9 @@ For items (objects that are not QObjects), bindings say what a method does to
 those its receiver owns: `@lends` (the result goes with the receiver),
 `@lends_kept` (the same, but `clear()` leaves it), `@releases` on a parameter or
 method (the item leaves), `@releases_self` (the receiver moves),
-`@releases_all` (items leave in a way the result type does not show) and
-`@clears` (deletes what was lent).
+`@releases_all` (items leave in a way the result type does not show),
+`@clears` (deletes what was lent) and `@drops` (deletes some of what the
+receiver holds).
 
 ## Built-ins
 

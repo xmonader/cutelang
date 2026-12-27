@@ -8,6 +8,9 @@
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
 #include <QtCore/QString>
+#ifdef QT_GUI_LIB
+#include <QtGui/QStandardItemModel>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +27,7 @@
 #include <mutex>
 #include <optional>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -320,6 +324,8 @@ public:
         add(object, size);
         return find(object);
     }
+    /// Whether no object is recorded.
+    bool empty() const { return count_ == 0; }
     /// The object that starts at `object` is being deleted.
     void retire(const void *object) {
         if (count_ == 0) return;
@@ -584,6 +590,84 @@ template <class T> QList<T *> release(const QList<T *> &items) {
     for (T *item : items) unbind_tree(item);
     return items;
 }
+
+/// The items under `item`, which go when it does.
+template <class T> void held_under(T *item, std::unordered_set<const void *> &out) {
+    for (int row = 0; row < item->rowCount(); ++row) {
+        for (int column = 0; column < item->columnCount(); ++column) {
+            if (auto *child = item->child(row, column)) {
+                out.insert(child);
+                held_under(child, out);
+            }
+        }
+    }
+}
+
+/// The items of a layout and of the layouts in it.
+template <class T> void held_in_layout(T *layout, std::unordered_set<const void *> &out) {
+    for (int i = 0; i < layout->count(); ++i) {
+        if (auto *item = layout->itemAt(i)) {
+            out.insert(item);
+            if (auto *inner = item->layout()) held_in_layout(inner, out);
+        }
+    }
+}
+
+/// The items that `owner` holds: the cells and headers of a table or of a
+/// `QStandardItemModel`, the children of a `QStandardItem`, what is in a layout,
+/// the header of a tree.
+template <class T> void held_items(T *owner, std::unordered_set<const void *> &out) {
+    if constexpr (requires { owner->invisibleRootItem()->child(0, 0); }) {
+        held_under(owner->invisibleRootItem(), out);
+        for (int i = 0; i < owner->columnCount(); ++i) out.insert(owner->horizontalHeaderItem(i));
+        for (int i = 0; i < owner->rowCount(); ++i) out.insert(owner->verticalHeaderItem(i));
+    } else if constexpr (requires { owner->horizontalHeaderItem(0); }) {
+        for (int row = 0; row < owner->rowCount(); ++row) {
+            out.insert(owner->verticalHeaderItem(row));
+            for (int column = 0; column < owner->columnCount(); ++column) out.insert(owner->item(row, column));
+        }
+        for (int i = 0; i < owner->columnCount(); ++i) out.insert(owner->horizontalHeaderItem(i));
+    } else if constexpr (requires { owner->child(0, 0); }) {
+        held_under(owner, out);
+    } else if constexpr (requires { owner->itemAt(0)->layout(); }) {
+        held_in_layout(owner, out);
+    } else if constexpr (requires { owner->headerItem(); }) {
+        out.insert(owner->headerItem());
+    } else {
+#ifdef QT_GUI_LIB
+        // A model reached as a `QAbstractItemModel`.
+        if constexpr (std::is_base_of_v<QAbstractItemModel, T>) {
+            if (auto *model = qobject_cast<QStandardItemModel *>(static_cast<QAbstractItemModel *>(owner))) {
+                held_items(model, out);
+            }
+        }
+#endif
+    }
+}
+
+/// Around a call that deletes some of what `owner` holds: the items that were
+/// there and are not afterwards are gone. Nothing is looked at while no item is
+/// recorded.
+template <class T> class Dropping {
+public:
+    explicit Dropping(T *owner) : owner_(owner) {
+        if (!Registry::instance().empty()) held_items(owner_, before_);
+    }
+    ~Dropping() {
+        if (before_.empty()) return;
+        std::unordered_set<const void *> after;
+        held_items(owner_, after);
+        for (const void *item : before_) {
+            if (item != nullptr && !after.contains(item)) Registry::instance().retire(item);
+        }
+    }
+    Dropping(const Dropping &) = delete;
+    Dropping &operator=(const Dropping &) = delete;
+
+private:
+    T *owner_;
+    std::unordered_set<const void *> before_;
+};
 
 /// Around a `clear()`: what the object lent is gone after it.
 class Clearing {

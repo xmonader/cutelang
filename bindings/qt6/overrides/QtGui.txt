@@ -70,3 +70,20 @@ QStandardItemModel.appendRow.items @releases
 QStandardItemModel.appendColumn.items @releases
 QStandardItemModel.insertRow.items @releases
 QStandardItemModel.insertColumn.items @releases
+
+# Calls that delete some of the items the receiver holds, which `@clears` does
+# not fit: the rest stay.
+QStandardItemModel.setItem @drops
+QStandardItemModel.setRowCount @drops
+QStandardItemModel.setColumnCount @drops
+QStandardItemModel.setHorizontalHeaderItem @drops
+QStandardItemModel.setVerticalHeaderItem @drops
+QStandardItemModel.removeRows @drops
+QStandardItemModel.removeColumns @drops
+QStandardItem.removeRow @drops
+QStandardItem.removeColumn @drops
+QStandardItem.removeRows @drops
+QStandardItem.removeColumns @drops
+QStandardItem.setRowCount @drops
+QStandardItem.setColumnCount @drops
+QStandardItem.setChild @drops
