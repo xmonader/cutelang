@@ -1,0 +1,136 @@
+// An item that leaves the object it was borrowed from, or moves to another, is
+// not reported dead because the old owner is.
+import Qt.Widgets
+
+object Owner: QObject {
+    owned var a: QListWidget? = null
+    owned var b: QListWidget? = null
+    owned var t: QTreeWidget? = null
+    owned var u: QTreeWidget? = null
+    owned var g: QTableWidget? = null
+    owned var h: QTableWidget? = null
+    owned var r: QGraphicsScene? = null
+    owned var m: QStandardItemModel? = null
+    owned var n: QStandardItemModel? = null
+    owned var y: QWidget? = null
+
+    fn fill() {
+        a = QListWidget()
+        b = QListWidget()
+        t = QTreeWidget()
+        u = QTreeWidget()
+        g = QTableWidget(1, 2)
+        h = QTableWidget(1, 1)
+        r = QGraphicsScene()
+        m = QStandardItemModel()
+        n = QStandardItemModel()
+        let right = QWidget()
+        QVBoxLayout(right)
+        y = right
+    }
+    fn drop_b() { b = null }
+    fn drop_old() {
+        a = null
+        t = null
+        g = null
+        m = null
+    }
+}
+
+// Graphics and layout items. The old owners are deleted by the event loop,
+// which the compiler does not follow: where it sees an owner of such an item
+// being replaced, it refuses the program.
+fn drawn(o: Owner) {
+    // Removed, moved without removing, and reparented.
+    let s = QGraphicsScene()
+    s.addRect(0.0, 0.0, 1.0, 1.0)
+    let removed = s.items()[0]
+    s.removeItem(removed)
+    o.r!.addItem(removed)
+    let direct = s.addRect(0.0, 0.0, 2.0, 2.0)
+    o.r!.addItem(direct)
+    // Qt crashes when the two are in different scenes, so the new parent is in
+    // none until afterwards.
+    let target = QGraphicsRectItem(0.0, 0.0, 3.0, 3.0)
+    let reparented = s.addRect(0.0, 0.0, 4.0, 4.0)
+    reparented.setParentItem(target)
+    o.r!.addItem(target)
+
+    // Layouts.
+    let x = QWidget()
+    QVBoxLayout(x)
+    let xl = x.layout()!
+    xl.addItem(QSpacerItem(3, 4))
+    let space = xl.itemAt(0)!
+    let out_space = xl.takeAt(0)!
+    o.y!.layout()!.addItem(out_space)
+
+    s.deleteLater()
+    x.deleteLater()
+    QCoreApplication.sendPostedEvents(null, 52)
+    print("{removed.boundingRect().width() > 0.0} {direct.rect().width()} {reparented.rect().width()}")
+    print("{space.sizeHint().height()}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let o = Owner()
+    o.fill()
+
+    // List: taken and put into another one, or only taken.
+    o.a!.addItems(["moved", "kept"])
+    let moved = o.a!.item(0)!
+    let kept = o.a!.item(1)!
+    o.b!.addItem(o.a!.takeItem(0)!)
+    let held = o.a!.takeItem(0)!
+
+    // Tree: an item moves with those under it.
+    let top = QTreeWidgetItem(o.t!, ["top"])
+    top.addChild(QTreeWidgetItem(["under"]))
+    QTreeWidgetItem(o.t!, ["second"]).addChild(QTreeWidgetItem(["out"]))
+    QTreeWidgetItem(o.t!, ["third"]).addChild(QTreeWidgetItem(["all"]))
+    QTreeWidgetItem(o.t!, ["fourth"]).addChild(QTreeWidgetItem(["cut"]))
+    let branch = o.t!.topLevelItem(0)!
+    let under = o.t!.topLevelItem(0)!.child(0)!
+    let out = o.t!.topLevelItem(1)!.child(0)!
+    let all = o.t!.topLevelItem(2)!.child(0)!
+    let cut = o.t!.topLevelItem(3)!.child(0)!
+    o.u!.addTopLevelItem(o.t!.takeTopLevelItem(0)!)
+    let out_owned = o.t!.topLevelItem(0)!.takeChild(0)!
+    let several = o.t!.topLevelItem(1)!.takeChildren()
+    o.u!.topLevelItem(0)!.addChildren(several)
+    let cut_from = o.t!.topLevelItem(2)!
+    cut_from.removeChild(cut)
+    o.u!.addTopLevelItem(cut)
+
+    // Table.
+    o.g!.setItem(0, 0, QTableWidgetItem("x"))
+    o.g!.setItem(0, 1, QTableWidgetItem("y"))
+    let cell = o.g!.item(0, 0)!
+    o.h!.setItem(0, 0, o.g!.takeItem(0, 0)!)
+
+    // Model.
+    o.m!.appendRow([QStandardItem("r0"), QStandardItem("r1")])
+    o.m!.appendRow(QStandardItem("single"))
+    let first = o.m!.item(0, 0)!
+    let single = o.m!.item(1)!
+    let taken = o.m!.takeItem(1)!
+    o.n!.appendRow(o.m!.takeRow(0))
+
+    o.drop_old()
+    print("{cell.text()}")
+    drawn(o)
+    print("{moved.text()} {kept.text()} {held.text()}")
+    print("{branch.text(0)} {under.text(0)} {out.text(0)} {out_owned.text(0)} {all.text(0)} {cut.text(0)}")
+    print("{first.text()} {single.text()} {taken.text()}")
+
+    // Qt ignores an item that is already in a widget, and does not say so. The
+    // reference must not go with the widget that refused it.
+    let other = Owner()
+    other.fill()
+    other.a!.addItem("refused")
+    let refused = other.a!.item(0)!
+    other.b!.addItem(refused)
+    other.drop_b()
+    print(refused.text())
+}

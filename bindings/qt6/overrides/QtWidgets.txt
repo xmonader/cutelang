@@ -182,7 +182,6 @@ QTableView.verticalHeader.return @nonnull
 
 # ----- graphics view -----
 QGraphicsScene.addItem.item @transfer
-QGraphicsScene.removeItem.item @nonnull
 QGraphicsScene.addEllipse.return @nonnull
 QGraphicsScene.addLine.return @nonnull
 QGraphicsScene.addPath.return @nonnull
@@ -219,3 +218,103 @@ QTreeWidget.insertTopLevelItems.items @transfer
 QTreeWidgetItem.addChildren.children @transfer
 QTreeWidgetItem.insertChildren.children @transfer
 QGraphicsItemGroup.addToGroup.item @transfer
+
+# ----- items borrowed from their owner -----
+# `lends`: the result is deleted with the receiver. On an item it means "owned
+# by whatever owns the receiver". Only what the receiver really owns belongs here: a view
+# returns items of its scene, so `QGraphicsView.itemAt` has no rule.
+QListWidget.item @lends
+QListWidget.currentItem @lends
+QListWidget.itemAt @lends
+QListWidget.selectedItems @lends
+QListWidget.findItems @lends
+QListWidget.itemFromIndex @lends
+QTreeWidget.topLevelItem @lends
+QTreeWidget.currentItem @lends
+QTreeWidget.itemAt @lends
+QTreeWidget.selectedItems @lends
+QTreeWidget.findItems @lends
+QTreeWidget.itemAbove @lends
+QTreeWidget.itemBelow @lends
+QTreeWidget.itemFromIndex @lends
+QTableWidget.item @lends
+QTableWidget.currentItem @lends
+QTableWidget.itemAt @lends
+QTableWidget.selectedItems @lends
+QTableWidget.findItems @lends
+QTableWidget.itemFromIndex @lends
+QTableWidget.horizontalHeaderItem @lends
+QTableWidget.verticalHeaderItem @lends
+QGraphicsScene.items @lends
+QGraphicsScene.collidingItems @lends
+QGraphicsScene.itemAt @lends
+QGraphicsScene.selectedItems @lends
+QGraphicsScene.addEllipse @lends
+QGraphicsScene.addLine @lends
+QGraphicsScene.addPath @lends
+QGraphicsScene.addPixmap @lends
+QGraphicsScene.addPolygon @lends
+QGraphicsScene.addRect @lends
+QGraphicsScene.addSimpleText @lends
+QGraphicsScene.createItemGroup @lends
+QGraphicsScene.focusItem @lends
+QGraphicsScene.mouseGrabberItem @lends
+QGraphicsScene.activePanel @lends
+QTreeWidgetItem.parent @lends
+QTreeWidgetItem.child @lends
+QGraphicsItem.parentItem @lends
+QGraphicsItem.topLevelItem @lends
+QGraphicsItem.panel @lends
+QGraphicsItem.childItems @lends
+QGraphicsItem.group @lends
+QGraphicsItem.focusItem @lends
+QGraphicsItem.focusScopeItem @lends
+QGraphicsItem.commonAncestorItem @lends
+QGraphicsItem.collidingItems @lends
+QLayout.itemAt @lends
+QBoxLayout.itemAt @lends
+QFormLayout.itemAt @lends
+QStackedLayout.itemAt @lends
+QGridLayout.itemAt @lends
+QGridLayout.itemAtPosition @lends
+QTreeWidget.headerItem @lends
+QTreeWidget.invisibleRootItem @lends
+
+# Items that leave their owner or move elsewhere. `@owned` results do already.
+QBoxLayout.takeAt @releases
+QFormLayout.takeAt @releases
+QGridLayout.takeAt @releases
+QStackedLayout.takeAt @releases
+QTreeWidgetItem.takeChildren @releases
+QFormLayout.takeRow @releases_all
+QGraphicsItem.setParentItem @releases_self
+QGraphicsItem.setGroup @releases_self
+QListWidget.addItem.item @releases
+QListWidget.insertItem.item @releases
+QTreeWidget.addTopLevelItem.item @releases
+QTreeWidget.insertTopLevelItem.item @releases
+QTreeWidget.addTopLevelItems.items @releases
+QTreeWidget.insertTopLevelItems.items @releases
+QTreeWidget.setHeaderItem.item @releases
+QTreeWidgetItem.addChild.child @releases
+QTreeWidgetItem.insertChild.child @releases
+QTreeWidgetItem.addChildren.children @releases
+QTreeWidgetItem.insertChildren.children @releases
+QTreeWidgetItem.removeChild.child @releases
+QTableWidget.setItem.item @releases
+QTableWidget.setHorizontalHeaderItem.item @releases
+QTableWidget.setVerticalHeaderItem.item @releases
+QGraphicsScene.addItem.item @releases
+QGraphicsItemGroup.addToGroup.item @releases
+QLayout.addItem.arg1 @releases
+QBoxLayout.addItem.arg1 @releases
+QBoxLayout.insertItem.arg2 @releases
+QBoxLayout.addSpacerItem.spacerItem @releases
+QBoxLayout.insertSpacerItem.spacerItem @releases
+QGridLayout.addItem.item @releases
+QGridLayout.addItem.arg1 @releases
+QFormLayout.addItem.item @releases
+QFormLayout.setItem.item @releases
+QStackedLayout.addItem.item @releases
+QLayout.removeItem.arg1 @releases
+QGraphicsScene.removeItem.item @nonnull @releases

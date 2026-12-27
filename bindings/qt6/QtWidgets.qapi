@@ -2666,17 +2666,17 @@ extern object QBoxLayout: QLayout {
     fn setDirection(arg1: QBoxLayout.Direction)
     fn addSpacing(size: Int32)
     fn addStretch(stretch: Int32 = 0)
-    fn addSpacerItem(@transfer spacerItem: QSpacerItem?)
+    fn addSpacerItem(@transfer @releases spacerItem: QSpacerItem?)
     @tree_child fn addWidget(@transfer arg1: QWidget?, stretch: Int32 = 0, @optional alignment: Qt.Alignment)
     @tree_child fn addLayout(@transfer layout: QLayout?, stretch: Int32 = 0)
     fn addStrut(arg1: Int32)
-    @virtual fn addItem(@transfer arg1: QLayoutItem?)
+    @virtual fn addItem(@transfer @releases arg1: QLayoutItem?)
     fn insertSpacing(index: Int32, size: Int32)
     fn insertStretch(index: Int32, stretch: Int32 = 0)
-    fn insertSpacerItem(index: Int32, @transfer spacerItem: QSpacerItem?)
+    fn insertSpacerItem(index: Int32, @transfer @releases spacerItem: QSpacerItem?)
     fn insertWidget(index: Int32, @transfer widget: QWidget?, stretch: Int32 = 0, @optional alignment: Qt.Alignment)
     fn insertLayout(index: Int32, @transfer layout: QLayout?, stretch: Int32 = 0)
-    fn insertItem(index: Int32, @transfer arg2: QLayoutItem?)
+    fn insertItem(index: Int32, @transfer @releases arg2: QLayoutItem?)
     @const @virtual fn spacing() -> Int32
     @virtual fn setSpacing(spacing: Int32)
     fn setStretchFactor(w: QWidget?, stretch: Int32) -> Bool
@@ -2691,8 +2691,8 @@ extern object QBoxLayout: QLayout {
     @const @virtual fn minimumHeightForWidth(arg1: Int32) -> Int32
     @const @virtual fn expandingDirections() -> Qt.Orientations
     @virtual fn invalidate()
-    @const @virtual fn itemAt(arg1: Int32) -> QLayoutItem?
-    @virtual fn takeAt(arg1: Int32) -> QLayoutItem?
+    @const @virtual @lends fn itemAt(arg1: Int32) -> QLayoutItem?
+    @virtual @releases fn takeAt(arg1: Int32) -> QLayoutItem?
     @const @virtual fn count() -> Int32
     @virtual fn setGeometry(@ref arg1: QRect)
 }
@@ -3470,10 +3470,10 @@ extern object QFormLayout: QLayout {
     fn removeRow(row: Int32)
     fn removeRow(widget: QWidget?)
     fn removeRow(layout: QLayout?)
-    fn takeRow(row: Int32) -> QFormLayout.TakeRowResult
-    fn takeRow(widget: QWidget?) -> QFormLayout.TakeRowResult
-    fn takeRow(layout: QLayout?) -> QFormLayout.TakeRowResult
-    fn setItem(row: Int32, role: QFormLayout.ItemRole, @transfer item: QLayoutItem?)
+    @releases_all fn takeRow(row: Int32) -> QFormLayout.TakeRowResult
+    @releases_all fn takeRow(widget: QWidget?) -> QFormLayout.TakeRowResult
+    @releases_all fn takeRow(layout: QLayout?) -> QFormLayout.TakeRowResult
+    fn setItem(row: Int32, role: QFormLayout.ItemRole, @transfer @releases item: QLayoutItem?)
     fn setWidget(row: Int32, role: QFormLayout.ItemRole, @transfer widget: QWidget?)
     fn setLayout(row: Int32, role: QFormLayout.ItemRole, @transfer layout: QLayout?)
     fn setRowVisible(row: Int32, on: Bool)
@@ -3482,12 +3482,12 @@ extern object QFormLayout: QLayout {
     @const fn isRowVisible(row: Int32) -> Bool
     @const fn isRowVisible(widget: QWidget?) -> Bool
     @const fn isRowVisible(layout: QLayout?) -> Bool
-    @const fn itemAt(row: Int32, role: QFormLayout.ItemRole) -> QLayoutItem?
+    @const @lends fn itemAt(row: Int32, role: QFormLayout.ItemRole) -> QLayoutItem?
     @const fn labelForField(field: QWidget?) -> QWidget?
     @const fn labelForField(field: QLayout?) -> QWidget?
-    @virtual fn addItem(@transfer item: QLayoutItem?)
-    @const @virtual fn itemAt(index: Int32) -> QLayoutItem?
-    @virtual fn takeAt(index: Int32) -> QLayoutItem?
+    @virtual fn addItem(@transfer @releases item: QLayoutItem?)
+    @const @virtual @lends fn itemAt(index: Int32) -> QLayoutItem?
+    @virtual @releases fn takeAt(index: Int32) -> QLayoutItem?
     @virtual fn setGeometry(@ref rect: QRect)
     @const @virtual fn minimumSize() -> QSize
     @const @virtual fn sizeHint() -> QSize
@@ -3746,21 +3746,21 @@ extern object QGraphicsGridLayout: QGraphicsLayout {
 extern object QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
     @const fn scene() -> QGraphicsScene?
-    @const fn parentItem() -> QGraphicsItem?
-    @const fn topLevelItem() -> QGraphicsItem?
+    @const @lends fn parentItem() -> QGraphicsItem?
+    @const @lends fn topLevelItem() -> QGraphicsItem?
     @const fn parentObject() -> QGraphicsObject?
     @const fn parentWidget() -> QGraphicsWidget?
     @const fn topLevelWidget() -> QGraphicsWidget?
     @const fn window() -> QGraphicsWidget?
-    @const fn panel() -> QGraphicsItem?
-    @transfer_self fn setParentItem(parent: QGraphicsItem?)
-    @const fn childItems() -> [QGraphicsItem]
+    @const @lends fn panel() -> QGraphicsItem?
+    @transfer_self @releases_self fn setParentItem(parent: QGraphicsItem?)
+    @const @lends fn childItems() -> [QGraphicsItem]
     @const fn isWidget() -> Bool
     @const fn isWindow() -> Bool
     @const fn isPanel() -> Bool
     fn toGraphicsObject() -> QGraphicsObject?
-    @const fn group() -> QGraphicsItemGroup?
-    fn setGroup(group: QGraphicsItemGroup?)
+    @const @lends fn group() -> QGraphicsItemGroup?
+    @releases_self fn setGroup(group: QGraphicsItemGroup?)
     @const fn flags() -> QGraphicsItem.GraphicsItemFlags
     fn setFlag(flag: QGraphicsItem.GraphicsItemFlag, enabled: Bool = true)
     fn setFlags(flags: QGraphicsItem.GraphicsItemFlags)
@@ -3808,8 +3808,8 @@ extern object QGraphicsItem {
     fn clearFocus()
     @const fn focusProxy() -> QGraphicsItem?
     fn setFocusProxy(item: QGraphicsItem?)
-    @const fn focusItem() -> QGraphicsItem?
-    @const fn focusScopeItem() -> QGraphicsItem?
+    @const @lends fn focusItem() -> QGraphicsItem?
+    @const @lends fn focusScopeItem() -> QGraphicsItem?
     fn grabMouse()
     fn ungrabMouse()
     fn grabKeyboard()
@@ -3853,7 +3853,7 @@ extern object QGraphicsItem {
     @const @virtual fn contains(@ref point: QPointF) -> Bool
     @const fn collidesWithItem(other: QGraphicsItem?, @optional mode: Qt.ItemSelectionMode) -> Bool
     @const @virtual fn collidesWithPath(@ref path: QPainterPath, @optional mode: Qt.ItemSelectionMode) -> Bool
-    @const fn collidingItems(@optional mode: Qt.ItemSelectionMode) -> [QGraphicsItem]
+    @const @lends fn collidingItems(@optional mode: Qt.ItemSelectionMode) -> [QGraphicsItem]
     @const fn isObscured(@optional @ref rect: QRectF) -> Bool
     @const fn isObscured(x: Float, y: Float, w: Float, h: Float) -> Bool
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
@@ -3913,7 +3913,7 @@ extern object QGraphicsItem {
     @const fn mapRectFromParent(x: Float, y: Float, w: Float, h: Float) -> QRectF
     @const fn mapRectFromScene(x: Float, y: Float, w: Float, h: Float) -> QRectF
     @const fn isAncestorOf(child: QGraphicsItem?) -> Bool
-    @const fn commonAncestorItem(other: QGraphicsItem?) -> QGraphicsItem?
+    @const @lends fn commonAncestorItem(other: QGraphicsItem?) -> QGraphicsItem?
     @const fn isUnderMouse() -> Bool
     @const fn data(key: Int32) -> QVariant
     fn setData(key: Int32, @ref value: QVariant)
@@ -3981,7 +3981,7 @@ extern object QGraphicsItemAnimation: QObject {
 @cpp(header: "QtWidgets/QGraphicsItemGroup")
 extern object QGraphicsItemGroup: QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
-    fn addToGroup(@transfer item: QGraphicsItem?)
+    fn addToGroup(@transfer @releases item: QGraphicsItem?)
     fn removeFromGroup(item: QGraphicsItem?)
     @const @virtual fn boundingRect() -> QRectF
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
@@ -4314,42 +4314,42 @@ extern object QGraphicsScene: QObject {
     fn setItemIndexMethod(method: QGraphicsScene.ItemIndexMethod)
     fn setBspTreeDepth(depth: Int32)
     @const fn itemsBoundingRect() -> QRectF
-    @const fn items(@optional order: Qt.SortOrder) -> [QGraphicsItem]
-    @const fn items(@ref pos: QPointF, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
-    @const fn items(@ref rect: QRectF, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
-    @const fn items(@ref polygon: QPolygonF, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
-    @const fn items(@ref path: QPainterPath, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
-    @const fn items(x: Float, y: Float, w: Float, h: Float, mode: Qt.ItemSelectionMode, order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
-    @const fn collidingItems(item: QGraphicsItem?, @optional mode: Qt.ItemSelectionMode) -> [QGraphicsItem]
-    @const fn itemAt(@ref pos: QPointF, @ref deviceTransform: QTransform) -> QGraphicsItem?
-    @const fn itemAt(x: Float, y: Float, @ref deviceTransform: QTransform) -> QGraphicsItem?
-    @const fn selectedItems() -> [QGraphicsItem]
+    @const @lends fn items(@optional order: Qt.SortOrder) -> [QGraphicsItem]
+    @const @lends fn items(@ref pos: QPointF, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
+    @const @lends fn items(@ref rect: QRectF, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
+    @const @lends fn items(@ref polygon: QPolygonF, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
+    @const @lends fn items(@ref path: QPainterPath, @optional mode: Qt.ItemSelectionMode, @optional order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
+    @const @lends fn items(x: Float, y: Float, w: Float, h: Float, mode: Qt.ItemSelectionMode, order: Qt.SortOrder, @optional @ref deviceTransform: QTransform) -> [QGraphicsItem]
+    @const @lends fn collidingItems(item: QGraphicsItem?, @optional mode: Qt.ItemSelectionMode) -> [QGraphicsItem]
+    @const @lends fn itemAt(@ref pos: QPointF, @ref deviceTransform: QTransform) -> QGraphicsItem?
+    @const @lends fn itemAt(x: Float, y: Float, @ref deviceTransform: QTransform) -> QGraphicsItem?
+    @const @lends fn selectedItems() -> [QGraphicsItem]
     @const fn selectionArea() -> QPainterPath
     fn setSelectionArea(@ref path: QPainterPath, @ref deviceTransform: QTransform)
     fn setSelectionArea(@ref path: QPainterPath, @optional selectionOperation: Qt.ItemSelectionOperation, @optional mode: Qt.ItemSelectionMode, @optional @ref deviceTransform: QTransform)
-    fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
+    @lends fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
     fn destroyItemGroup(group: QGraphicsItemGroup?)
-    fn addItem(@transfer item: QGraphicsItem?)
-    fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
-    fn addLine(@ref line: QLineF, @optional @ref pen: QPen) -> QGraphicsLineItem
-    fn addPath(@ref path: QPainterPath, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPathItem
-    fn addPixmap(@ref pixmap: QPixmap) -> QGraphicsPixmapItem
-    fn addPolygon(@ref polygon: QPolygonF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPolygonItem
-    fn addRect(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
+    fn addItem(@transfer @releases item: QGraphicsItem?)
+    @lends fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
+    @lends fn addLine(@ref line: QLineF, @optional @ref pen: QPen) -> QGraphicsLineItem
+    @lends fn addPath(@ref path: QPainterPath, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPathItem
+    @lends fn addPixmap(@ref pixmap: QPixmap) -> QGraphicsPixmapItem
+    @lends fn addPolygon(@ref polygon: QPolygonF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsPolygonItem
+    @lends fn addRect(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
     fn addText(@ref text: String, @optional @ref font: QFont) -> QGraphicsTextItem
-    fn addSimpleText(@ref text: String, @optional @ref font: QFont) -> QGraphicsSimpleTextItem
+    @lends fn addSimpleText(@ref text: String, @optional @ref font: QFont) -> QGraphicsSimpleTextItem
     fn addWidget(@transfer widget: QWidget?, @optional wFlags: Qt.WindowFlags) -> QGraphicsProxyWidget?
-    fn addEllipse(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
-    fn addLine(x1: Float, y1: Float, x2: Float, y2: Float, @optional @ref pen: QPen) -> QGraphicsLineItem
-    fn addRect(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
-    fn removeItem(item: QGraphicsItem)
-    @const fn focusItem() -> QGraphicsItem?
+    @lends fn addEllipse(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
+    @lends fn addLine(x1: Float, y1: Float, x2: Float, y2: Float, @optional @ref pen: QPen) -> QGraphicsLineItem
+    @lends fn addRect(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
+    fn removeItem(@releases item: QGraphicsItem)
+    @const @lends fn focusItem() -> QGraphicsItem?
     fn setFocusItem(item: QGraphicsItem?, @optional focusReason: Qt.FocusReason)
     @const fn hasFocus() -> Bool
     fn setFocus(@optional focusReason: Qt.FocusReason)
     fn clearFocus()
     fn setStickyFocus(enabled: Bool)
-    @const fn mouseGrabberItem() -> QGraphicsItem?
+    @const @lends fn mouseGrabberItem() -> QGraphicsItem?
     fn setBackgroundBrush(@ref brush: QBrush)
     fn setForegroundBrush(@ref brush: QBrush)
     @const @virtual fn inputMethodQuery(query: Qt.InputMethodQuery) -> QVariant
@@ -4361,7 +4361,7 @@ extern object QGraphicsScene: QObject {
     fn setFont(@ref font: QFont)
     fn setPalette(@ref palette: QPalette)
     @const fn isActive() -> Bool
-    @const fn activePanel() -> QGraphicsItem?
+    @const @lends fn activePanel() -> QGraphicsItem?
     fn setActivePanel(item: QGraphicsItem?)
     @const fn activeWindow() -> QGraphicsWidget?
     fn setActiveWindow(widget: QGraphicsWidget?)
@@ -4863,14 +4863,14 @@ extern object QGridLayout: QLayout {
     fn addLayout(@transfer arg1: QLayout?, row: Int32, column: Int32, rowSpan: Int32, columnSpan: Int32, @optional arg6: Qt.Alignment)
     fn setOriginCorner(arg1: Qt.Corner)
     @const fn originCorner() -> Qt.Corner
-    @const @virtual fn itemAt(index: Int32) -> QLayoutItem?
-    @const fn itemAtPosition(row: Int32, column: Int32) -> QLayoutItem?
-    @virtual fn takeAt(index: Int32) -> QLayoutItem?
+    @const @virtual @lends fn itemAt(index: Int32) -> QLayoutItem?
+    @const @lends fn itemAtPosition(row: Int32, column: Int32) -> QLayoutItem?
+    @virtual @releases fn takeAt(index: Int32) -> QLayoutItem?
     @const @virtual fn count() -> Int32
     @virtual fn setGeometry(@ref arg1: QRect)
-    fn addItem(@transfer item: QLayoutItem?, row: Int32, column: Int32, rowSpan: Int32 = 1, columnSpan: Int32 = 1, @optional arg6: Qt.Alignment)
+    fn addItem(@transfer @releases item: QLayoutItem?, row: Int32, column: Int32, rowSpan: Int32 = 1, columnSpan: Int32 = 1, @optional arg6: Qt.Alignment)
     fn setDefaultPositioning(n: Int32, orient: Qt.Orientation)
-    @virtual @protected fn addItem(@transfer arg1: QLayoutItem?)
+    @virtual @protected fn addItem(@transfer @releases arg1: QLayoutItem?)
 }
 
 @cpp(header: "QtWidgets/QGroupBox")
@@ -5273,14 +5273,14 @@ extern object QLayout: QObject {
     fn activate() -> Bool
     fn update()
     fn addWidget(@transfer w: QWidget?)
-    @virtual @pure fn addItem(@transfer arg1: QLayoutItem?)
+    @virtual @pure fn addItem(@transfer @releases arg1: QLayoutItem?)
     fn removeWidget(w: QWidget?)
-    fn removeItem(arg1: QLayoutItem?)
+    fn removeItem(@releases arg1: QLayoutItem?)
     @const @virtual fn expandingDirections() -> Qt.Orientations
     @const @virtual fn minimumSize() -> QSize
     @const @virtual fn maximumSize() -> QSize
     @virtual fn setGeometry(@ref arg1: QRect)
-    @const @virtual @pure fn itemAt(index: Int32) -> QLayoutItem?
+    @const @virtual @pure @lends fn itemAt(index: Int32) -> QLayoutItem?
     @virtual @pure @owned fn takeAt(index: Int32) -> QLayoutItem?
     @const fn indexOf(arg1: QWidget?) -> Int32
     @const fn indexOf(arg1: QLayoutItem?) -> Int32
@@ -5529,22 +5529,22 @@ extern object QListWidget: QListView {
     signal currentRowChanged(currentRow: Int32)
     signal itemSelectionChanged()
     @virtual fn setSelectionModel(selectionModel: QItemSelectionModel?)
-    @const fn item(row: Int32) -> QListWidgetItem?
+    @const @lends fn item(row: Int32) -> QListWidgetItem?
     @const fn row(item: QListWidgetItem) -> Int32
-    fn insertItem(row: Int32, @transfer item: QListWidgetItem?)
+    fn insertItem(row: Int32, @transfer @releases item: QListWidgetItem?)
     fn insertItem(row: Int32, @ref label: String)
     fn insertItems(row: Int32, @ref labels: [String])
     fn addItem(@ref label: String)
-    fn addItem(@transfer item: QListWidgetItem?)
+    fn addItem(@transfer @releases item: QListWidgetItem?)
     fn addItems(@ref labels: [String])
     @owned fn takeItem(row: Int32) -> QListWidgetItem?
-    @const fn currentItem() -> QListWidgetItem?
+    @const @lends fn currentItem() -> QListWidgetItem?
     fn setCurrentItem(item: QListWidgetItem?)
     fn setCurrentItem(item: QListWidgetItem?, command: QItemSelectionModel.SelectionFlags)
     fn setCurrentRow(row: Int32)
     fn setCurrentRow(row: Int32, command: QItemSelectionModel.SelectionFlags)
-    @const fn itemAt(@ref p: QPoint) -> QListWidgetItem?
-    @const fn itemAt(x: Int32, y: Int32) -> QListWidgetItem?
+    @const @lends fn itemAt(@ref p: QPoint) -> QListWidgetItem?
+    @const @lends fn itemAt(x: Int32, y: Int32) -> QListWidgetItem?
     @const fn visualItemRect(item: QListWidgetItem?) -> QRect
     fn sortItems(@optional order: Qt.SortOrder)
     fn setSortingEnabled(enable: Bool)
@@ -5557,11 +5557,11 @@ extern object QListWidget: QListView {
     @const fn itemWidget(item: QListWidgetItem?) -> QWidget?
     fn setItemWidget(item: QListWidgetItem?, @transfer widget: QWidget?)
     fn removeItemWidget(item: QListWidgetItem?)
-    @const fn selectedItems() -> [QListWidgetItem]
-    @const fn findItems(@ref text: String, flags: Qt.MatchFlags) -> [QListWidgetItem]
+    @const @lends fn selectedItems() -> [QListWidgetItem]
+    @const @lends fn findItems(@ref text: String, flags: Qt.MatchFlags) -> [QListWidgetItem]
     @const fn items(data: QMimeData?) -> [QListWidgetItem]
     @const fn indexFromItem(item: QListWidgetItem?) -> QModelIndex
-    @const fn itemFromIndex(@ref index: QModelIndex) -> QListWidgetItem?
+    @const @lends fn itemFromIndex(@ref index: QModelIndex) -> QListWidgetItem?
     fn setSupportedDragActions(actions: Qt.DropActions)
     @virtual @protected fn dropEvent(event: QDropEvent)
     fn scrollToItem(item: QListWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
@@ -6574,11 +6574,11 @@ extern object QStackedLayout: QLayout {
     @const fn widget(arg1: Int32) -> QWidget?
     @const @virtual fn count() -> Int32
     fn setStackingMode(stackingMode: QStackedLayout.StackingMode)
-    @virtual fn addItem(@transfer item: QLayoutItem?)
+    @virtual fn addItem(@transfer @releases item: QLayoutItem?)
     @const @virtual fn sizeHint() -> QSize
     @const @virtual fn minimumSize() -> QSize
-    @const @virtual fn itemAt(arg1: Int32) -> QLayoutItem?
-    @virtual fn takeAt(arg1: Int32) -> QLayoutItem?
+    @const @virtual @lends fn itemAt(arg1: Int32) -> QLayoutItem?
+    @virtual @releases fn takeAt(arg1: Int32) -> QLayoutItem?
     @virtual fn setGeometry(@ref rect: QRect)
     @const @virtual fn hasHeightForWidth() -> Bool
     @const @virtual fn heightForWidth(width: Int32) -> Int32
@@ -7306,23 +7306,23 @@ extern object QTableWidget: QTableView {
     fn setColumnCount(columns: Int32)
     @const fn row(item: QTableWidgetItem?) -> Int32
     @const fn column(item: QTableWidgetItem?) -> Int32
-    @const fn item(row: Int32, column: Int32) -> QTableWidgetItem?
-    fn setItem(row: Int32, column: Int32, @transfer item: QTableWidgetItem?)
+    @const @lends fn item(row: Int32, column: Int32) -> QTableWidgetItem?
+    fn setItem(row: Int32, column: Int32, @transfer @releases item: QTableWidgetItem?)
     @owned fn takeItem(row: Int32, column: Int32) -> QTableWidgetItem?
     @const fn items(data: QMimeData?) -> [QTableWidgetItem]
     @const fn indexFromItem(item: QTableWidgetItem?) -> QModelIndex
-    @const fn itemFromIndex(@ref index: QModelIndex) -> QTableWidgetItem?
-    @const fn verticalHeaderItem(row: Int32) -> QTableWidgetItem?
-    fn setVerticalHeaderItem(row: Int32, @transfer item: QTableWidgetItem?)
+    @const @lends fn itemFromIndex(@ref index: QModelIndex) -> QTableWidgetItem?
+    @const @lends fn verticalHeaderItem(row: Int32) -> QTableWidgetItem?
+    fn setVerticalHeaderItem(row: Int32, @transfer @releases item: QTableWidgetItem?)
     @owned fn takeVerticalHeaderItem(row: Int32) -> QTableWidgetItem?
-    @const fn horizontalHeaderItem(column: Int32) -> QTableWidgetItem?
-    fn setHorizontalHeaderItem(column: Int32, @transfer item: QTableWidgetItem?)
+    @const @lends fn horizontalHeaderItem(column: Int32) -> QTableWidgetItem?
+    fn setHorizontalHeaderItem(column: Int32, @transfer @releases item: QTableWidgetItem?)
     @owned fn takeHorizontalHeaderItem(column: Int32) -> QTableWidgetItem?
     fn setVerticalHeaderLabels(@ref labels: [String])
     fn setHorizontalHeaderLabels(@ref labels: [String])
     @const fn currentRow() -> Int32
     @const fn currentColumn() -> Int32
-    @const fn currentItem() -> QTableWidgetItem?
+    @const @lends fn currentItem() -> QTableWidgetItem?
     fn setCurrentItem(item: QTableWidgetItem?)
     fn setCurrentItem(item: QTableWidgetItem?, command: QItemSelectionModel.SelectionFlags)
     fn setCurrentCell(row: Int32, column: Int32)
@@ -7340,12 +7340,12 @@ extern object QTableWidget: QTableView {
     fn removeCellWidget(row: Int32, column: Int32)
     fn setRangeSelected(@ref range: QTableWidgetSelectionRange, select: Bool)
     @const fn selectedRanges() -> [QTableWidgetSelectionRange]
-    @const fn selectedItems() -> [QTableWidgetItem]
-    @const fn findItems(@ref text: String, flags: Qt.MatchFlags) -> [QTableWidgetItem]
+    @const @lends fn selectedItems() -> [QTableWidgetItem]
+    @const @lends fn findItems(@ref text: String, flags: Qt.MatchFlags) -> [QTableWidgetItem]
     @const fn visualRow(logicalRow: Int32) -> Int32
     @const fn visualColumn(logicalColumn: Int32) -> Int32
-    @const fn itemAt(@ref p: QPoint) -> QTableWidgetItem?
-    @const fn itemAt(x: Int32, y: Int32) -> QTableWidgetItem?
+    @const @lends fn itemAt(@ref p: QPoint) -> QTableWidgetItem?
+    @const @lends fn itemAt(x: Int32, y: Int32) -> QTableWidgetItem?
     @const fn visualItemRect(item: QTableWidgetItem?) -> QRect
     fn setItemPrototype(@transfer item: QTableWidgetItem?)
     fn setSupportedDragActions(actions: Qt.DropActions)
@@ -7883,25 +7883,25 @@ extern object QTreeWidget: QTreeView {
     signal currentItemChanged(current: QTreeWidgetItem?, previous: QTreeWidgetItem?)
     signal itemSelectionChanged()
     fn setColumnCount(columns: Int32)
-    @const fn invisibleRootItem() -> QTreeWidgetItem
-    @const fn topLevelItem(index: Int32) -> QTreeWidgetItem?
-    fn insertTopLevelItem(index: Int32, @transfer item: QTreeWidgetItem?)
-    fn addTopLevelItem(@transfer item: QTreeWidgetItem?)
+    @const @lends fn invisibleRootItem() -> QTreeWidgetItem
+    @const @lends fn topLevelItem(index: Int32) -> QTreeWidgetItem?
+    fn insertTopLevelItem(index: Int32, @transfer @releases item: QTreeWidgetItem?)
+    fn addTopLevelItem(@transfer @releases item: QTreeWidgetItem?)
     @owned fn takeTopLevelItem(index: Int32) -> QTreeWidgetItem?
     @const fn indexOfTopLevelItem(item: QTreeWidgetItem?) -> Int32
-    fn insertTopLevelItems(index: Int32, @ref @transfer items: [QTreeWidgetItem])
-    fn addTopLevelItems(@ref @transfer items: [QTreeWidgetItem])
-    @const fn headerItem() -> QTreeWidgetItem?
-    fn setHeaderItem(@transfer item: QTreeWidgetItem?)
+    fn insertTopLevelItems(index: Int32, @ref @transfer @releases items: [QTreeWidgetItem])
+    fn addTopLevelItems(@ref @transfer @releases items: [QTreeWidgetItem])
+    @const @lends fn headerItem() -> QTreeWidgetItem?
+    fn setHeaderItem(@transfer @releases item: QTreeWidgetItem?)
     fn setHeaderLabels(@ref labels: [String])
     fn setHeaderLabel(@ref label: String)
-    @const fn currentItem() -> QTreeWidgetItem?
+    @const @lends fn currentItem() -> QTreeWidgetItem?
     @const fn currentColumn() -> Int32
     fn setCurrentItem(item: QTreeWidgetItem?)
     fn setCurrentItem(item: QTreeWidgetItem?, column: Int32)
     fn setCurrentItem(item: QTreeWidgetItem?, column: Int32, command: QItemSelectionModel.SelectionFlags)
-    @const fn itemAt(@ref p: QPoint) -> QTreeWidgetItem?
-    @const fn itemAt(x: Int32, y: Int32) -> QTreeWidgetItem?
+    @const @lends fn itemAt(@ref p: QPoint) -> QTreeWidgetItem?
+    @const @lends fn itemAt(x: Int32, y: Int32) -> QTreeWidgetItem?
     @const fn visualItemRect(item: QTreeWidgetItem?) -> QRect
     @const fn sortColumn() -> Int32
     fn sortItems(column: Int32, order: Qt.SortOrder)
@@ -7913,12 +7913,12 @@ extern object QTreeWidget: QTreeView {
     @const fn itemWidget(item: QTreeWidgetItem?, column: Int32) -> QWidget?
     fn setItemWidget(item: QTreeWidgetItem?, column: Int32, @transfer widget: QWidget?)
     fn removeItemWidget(item: QTreeWidgetItem?, column: Int32)
-    @const fn selectedItems() -> [QTreeWidgetItem]
-    @const fn findItems(@ref text: String, flags: Qt.MatchFlags, column: Int32 = 0) -> [QTreeWidgetItem]
-    @const fn itemAbove(item: QTreeWidgetItem?) -> QTreeWidgetItem?
-    @const fn itemBelow(item: QTreeWidgetItem?) -> QTreeWidgetItem?
+    @const @lends fn selectedItems() -> [QTreeWidgetItem]
+    @const @lends fn findItems(@ref text: String, flags: Qt.MatchFlags, column: Int32 = 0) -> [QTreeWidgetItem]
+    @const @lends fn itemAbove(item: QTreeWidgetItem?) -> QTreeWidgetItem?
+    @const @lends fn itemBelow(item: QTreeWidgetItem?) -> QTreeWidgetItem?
     @const fn indexFromItem(item: QTreeWidgetItem?, column: Int32 = 0) -> QModelIndex
-    @const fn itemFromIndex(@ref index: QModelIndex) -> QTreeWidgetItem?
+    @const @lends fn itemFromIndex(@ref index: QModelIndex) -> QTreeWidgetItem?
     @virtual fn setSelectionModel(selectionModel: QItemSelectionModel?)
     fn setSupportedDragActions(actions: Qt.DropActions)
     fn scrollToItem(item: QTreeWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
@@ -7984,18 +7984,18 @@ extern object QTreeWidgetItem {
     fn setSizeHint(column: Int32, @ref size: QSize)
     @const @virtual fn data(column: Int32, role: Int32) -> QVariant
     @virtual fn setData(column: Int32, role: Int32, @ref value: QVariant)
-    @const fn parent() -> QTreeWidgetItem?
-    @const fn child(index: Int32) -> QTreeWidgetItem?
+    @const @lends fn parent() -> QTreeWidgetItem?
+    @const @lends fn child(index: Int32) -> QTreeWidgetItem?
     @const fn childCount() -> Int32
     @const fn columnCount() -> Int32
     @const fn indexOfChild(child: QTreeWidgetItem?) -> Int32
-    fn addChild(@transfer child: QTreeWidgetItem?)
-    fn insertChild(index: Int32, @transfer child: QTreeWidgetItem?)
-    fn removeChild(child: QTreeWidgetItem?)
+    fn addChild(@transfer @releases child: QTreeWidgetItem?)
+    fn insertChild(index: Int32, @transfer @releases child: QTreeWidgetItem?)
+    fn removeChild(@releases child: QTreeWidgetItem?)
     @owned fn takeChild(index: Int32) -> QTreeWidgetItem?
-    fn addChildren(@ref @transfer children: [QTreeWidgetItem])
-    fn insertChildren(index: Int32, @ref @transfer children: [QTreeWidgetItem])
-    fn takeChildren() -> [QTreeWidgetItem]
+    fn addChildren(@ref @transfer @releases children: [QTreeWidgetItem])
+    fn insertChildren(index: Int32, @ref @transfer @releases children: [QTreeWidgetItem])
+    @releases fn takeChildren() -> [QTreeWidgetItem]
     @const fn type() -> Int32
     fn sortChildren(column: Int32, order: Qt.SortOrder)
     @protected fn emitDataChanged()

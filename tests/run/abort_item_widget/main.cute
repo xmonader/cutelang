@@ -1,0 +1,17 @@
+// The widget that owns the item is replaced.
+import Qt.Widgets
+object V: QWidget {
+    owned var list: QListWidget? = null
+    fn reset() { list = QListWidget() }
+    fn run() {
+        reset()
+        list!.addItem("a")
+        let i = list!.item(0)!
+        reset()
+        print(i.text())
+    }
+}
+fn main(args: [String]) {
+    let app = QApplication(args)
+    V().run()
+}

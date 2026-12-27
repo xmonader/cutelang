@@ -31,9 +31,26 @@ pub struct ParamInfo {
     /// May be left out, even when the default has no Cute spelling.
     pub optional: bool,
     pub transfer: bool,
+    /// An item passed here leaves whatever it was borrowed from.
+    pub releases: bool,
     pub parent: bool,
     /// Passed as `const T &` in C++; overrides must repeat it.
     pub by_ref: bool,
+}
+
+/// What an extern method does to the items, objects that are not QObjects,
+/// that belong to its receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loan {
+    None,
+    /// `@lends`: the result goes when the receiver does.
+    Lends,
+    /// `@releases`: the result no longer belongs to the receiver.
+    Releases,
+    /// `@releases_self`: the receiver moves.
+    ReleasesSelf,
+    /// `@releases_all`: items leave in a way the result type does not show.
+    ReleasesAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +90,7 @@ pub struct Method {
     pub is_private: bool,
     pub transfer_self: bool,
     pub tree_child: bool,
+    pub loan: Loan,
     /// C++ function called with the receiver as first argument.
     pub call: Option<String>,
     pub def: Span,
@@ -1060,6 +1078,7 @@ impl Symbols {
                 optional: p.default.is_some() || attr(&p.attrs, "optional").is_some(),
                 default: p.default.clone(),
                 transfer: attr(&p.attrs, "transfer").is_some(),
+                releases: attr(&p.attrs, "releases").is_some(),
                 parent: attr(&p.attrs, "parent").is_some(),
                 by_ref: attr(&p.attrs, "ref").is_some(),
             });
@@ -1087,6 +1106,16 @@ impl Symbols {
             Some(a) if a.args.iter().any(|(_, v)| v == "deleteLater") => Ownership::OwnedDeleteLater,
             Some(_) => Ownership::Owned,
         };
+        let loans = [
+            ("lends", Loan::Lends),
+            ("releases", Loan::Releases),
+            ("releases_self", Loan::ReleasesSelf),
+            ("releases_all", Loan::ReleasesAll),
+        ];
+        let loan = loans
+            .into_iter()
+            .find(|(name, _)| has(name))
+            .map_or(Loan::None, |(_, l)| l);
         Some(Method {
             name: f.name.text.clone(),
             owner: owner.to_string(),
@@ -1110,6 +1139,7 @@ impl Symbols {
             is_private: f.is_private,
             transfer_self: has("transfer_self"),
             tree_child: has("tree_child"),
+            loan,
             call: attr_value(&f.attrs, "call", ""),
             def: f.name.span,
         })
