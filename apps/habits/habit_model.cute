@@ -1,10 +1,5 @@
 // The list of habits that the QML window shows.
 
-struct Habit {
-    name: String
-    colour: String
-}
-
 @qml
 object HabitModel: QAbstractListModel {
     var habits: [Habit] = []
@@ -31,7 +26,7 @@ object HabitModel: QAbstractListModel {
     @invokable fn add(name: String, colour: String) {
         let row = habits.size()
         beginInsertRows(QModelIndex(), row, row)
-        habits.append(Habit(name: name, colour: colour))
+        habits.append(Habit(id: row + 1, name: name, colour: colour, schedule: Schedule.EveryDay, createdOn: isoKey(QDate.currentDate())))
         endInsertRows()
     }
 }
