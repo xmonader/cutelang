@@ -1,0 +1,285 @@
+// The controller, through the calls QML makes. The clock is set by hand and the
+// store is kept in memory.
+
+class ManualClock: Clock {
+    var ms: Int = 1767225600000
+    var day: QDate = QDate(2026, 12, 27)
+
+    fn setDay(d: QDate) {
+        day = d
+        ms = d.startOfDay().toMSecsSinceEpoch()
+    }
+
+    fn advanceBy(minutes: Int) {
+        ms = ms + minutes * 60000
+    }
+
+    fn now() -> Int {
+        ms
+    }
+
+    fn today() -> QDate {
+        day
+    }
+}
+
+class MemoryStore: HabitStore {
+    var saved: [Habit] = []
+    var stored: [Habit] = []
+    var loadError: String = ""   // when set, load fails with it
+    var saveError: String = ""   // when set, save fails with it
+
+    fn load() -> Result<[Habit], StoreProblem> {
+        if loadError.isEmpty() {
+            return Ok(stored)
+        }
+        Err(StoreProblem.Unreadable("memory", loadError))
+    }
+
+    fn save(habits: [Habit]) -> Result<Unit, StoreProblem> {
+        if !saveError.isEmpty() {
+            return Err(StoreProblem.Unreadable("memory", saveError))
+        }
+        saved = habits
+        Ok()
+    }
+}
+
+// The focus sessions the list shows for the habit in `row`.
+test fn sessionsOf(c: HabitController, row: Int) -> Int {
+    c.data(c.index(row, 0), Qt.UserRole + 7).toInt()
+}
+
+test "adding a habit saves it and returns no message" {
+    let store = MemoryStore()
+    let c = HabitController(store, ManualClock())
+    assert c.addHabit("  Read  ", "#3366cc", 0, 0) == ""
+    assert c.rowCount() == 1
+    assert store.saved.size() == 1
+    assert store.saved[0].name == "Read", "the name is trimmed"
+    assert store.saved[0].createdOn == "2026-12-27"
+}
+
+test "a form with a problem adds nothing and says what is wrong" {
+    let store = MemoryStore()
+    let c = HabitController(store, ManualClock())
+    assert c.addHabit("   ", "#3366cc", 0, 0) == "the habit needs a name"
+    assert c.addHabit("Gym", "blue", 0, 0) == "the colour is not #rrggbb"
+    assert c.addHabit("Gym", "#3366cc", 1, 0) == "choose at least one weekday"
+    assert c.addHabit("Gym", "#3366cc", 2, 9) == "a habit can be done 1 to 7 times a week"
+    assert c.rowCount() == 0
+    assert store.saved.isEmpty()
+}
+
+test "undo brings back a deleted habit" {
+    let store = MemoryStore()
+    let c = HabitController(store, ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.deleteHabit(0)
+    assert c.rowCount() == 0
+    assert c.undoLabel == "Undo deleting Read"
+    c.undo()
+    assert c.rowCount() == 1
+    assert store.saved[0].name == "Read"
+    assert c.undoLabel == "Undo adding Read"
+    c.undo()
+    assert c.rowCount() == 0
+    assert c.undoLabel == ""
+}
+
+test "undo with nothing to undo changes nothing" {
+    let c = HabitController(MemoryStore(), ManualClock())
+    c.undo()
+    assert c.rowCount() == 0
+}
+
+test "the undo history keeps only the last 30 changes" {
+    let c = HabitController(MemoryStore(), ManualClock())
+    for i in 0..35 {
+        c.addHabit("habit {i}", "#3366cc", 0, 0)
+    }
+    assert c.rowCount() == 35
+    for _ in 0..40 {
+        c.undo()
+    }
+    assert c.rowCount() == 5, "the oldest five could not be undone"
+}
+
+test "ticking today and unticking it again" {
+    let store = MemoryStore()
+    let clock = ManualClock()
+    let c = HabitController(store, clock)
+    c.addHabit("Read", "#3366cc", 0, 0)
+    assert c.toggleDay(0, c.todayIso()) == ""
+    assert c.isDoneOn(0, "2026-12-27")
+    assert store.saved[0].ticks.contains("2026-12-27")
+    assert c.toggleDay(0, "2026-12-27") == ""
+    assert !c.isDoneOn(0, "2026-12-27")
+}
+
+test "a past day can be ticked from the calendar, a later day cannot" {
+    let c = HabitController(MemoryStore(), ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    assert c.toggleDay(0, "2026-12-01") == ""
+    assert c.isDoneOn(0, "2026-12-01")
+    assert c.toggleDay(0, "2026-12-28") == "a day that has not come yet cannot be ticked"
+    assert !c.isDoneOn(0, "2026-12-28")
+    assert c.toggleDay(0, "2026-02-30") == "\"2026-02-30\" is not a date"
+}
+
+test "the list gives the schedule as the form takes it" {
+    let c = HabitController(MemoryStore(), ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.addHabit("Gym", "#3366cc", 1, 31)
+    c.addHabit("Run", "#3366cc", 2, 4)
+    assert c.data(c.index(0, 0), Qt.UserRole + 9).toInt() == 0
+    assert c.data(c.index(1, 0), Qt.UserRole + 9).toInt() == 1
+    assert c.data(c.index(1, 0), Qt.UserRole + 10).toInt() == 31
+    assert c.data(c.index(2, 0), Qt.UserRole + 9).toInt() == 2
+    assert c.data(c.index(2, 0), Qt.UserRole + 10).toInt() == 4
+    assert c.data(c.index(2, 0), Qt.UserRole + 3).toString() == "4 times a week"
+}
+
+test "the streak in the list follows the ticks" {
+    let c = HabitController(MemoryStore(), ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.toggleDay(0, "2026-12-25")
+    c.toggleDay(0, "2026-12-26")
+    c.toggleDay(0, "2026-12-27")
+    let idx = c.index(0, 0)
+    assert c.data(idx, Qt.UserRole + 4).toInt() == 3
+    assert c.data(idx, Qt.UserRole + 5).toInt() == 3
+    assert c.data(idx, Qt.UserRole + 3).toString() == "Every day"
+}
+
+test "editing keeps the ticks and the creation day" {
+    let store = MemoryStore()
+    let c = HabitController(store, ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.toggleDay(0, "2026-12-20")
+    assert c.editHabit(0, "Read more", "#cc3333", 2, 3) == ""
+    let h = store.saved[0]
+    assert h.name == "Read more"
+    assert h.colour == "#cc3333"
+    assert h.schedule == Schedule.TimesPerWeek(3)
+    assert h.ticks.contains("2026-12-20")
+    assert h.createdOn == "2026-12-27"
+}
+
+test "archiving keeps the history and undo restores the habit" {
+    let store = MemoryStore()
+    let c = HabitController(store, ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.toggleDay(0, "2026-12-27")
+    c.setArchived(0, true)
+    assert store.saved[0].archived
+    assert store.saved[0].ticks.contains("2026-12-27")
+    c.undo()
+    assert !store.saved[0].archived
+}
+
+test "a failed save is shown and cleared by the next good save" {
+    let store = MemoryStore()
+    let c = HabitController(store, ManualClock())
+    store.saveError = "disk full"
+    c.addHabit("Read", "#3366cc", 0, 0)
+    assert c.lastError == "could not use memory: disk full"
+    assert c.unsaved, "the change is only in memory"
+    store.saveError = ""
+    c.toggleDay(0, "2026-12-27")
+    assert c.lastError == ""
+    assert !c.unsaved
+}
+
+test "a list that cannot be loaded is reported and starts empty" {
+    let store = MemoryStore()
+    store.loadError = "permission denied"
+    let c = HabitController(store, ManualClock())
+    assert c.lastError == "could not use memory: permission denied"
+    assert !c.unsaved, "nothing was lost by a failed load"
+    assert c.rowCount() == 0
+}
+
+test "the weekly completion follows the ticks" {
+    let clock = ManualClock()
+    let c = HabitController(MemoryStore(), clock)
+    c.addHabit("Read", "#3366cc", 2, 2)
+    assert c.weeklyCompletion(2) == [-1, 0], "a goal of two, nothing done yet"
+    c.toggleDay(0, "2026-12-21")
+    assert c.weeklyCompletion(2) == [-1, 50]
+}
+
+test "a finished work phase adds one session to the habit" {
+    let store = MemoryStore()
+    let clock = ManualClock()
+    let c = HabitController(store, clock)
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.addHabit("Run", "#cc3333", 0, 0)
+    assert c.startTimer(1, 25, 5) == ""
+    assert c.focusRunning
+    assert c.focusPhase == "Focus"
+    assert c.focusLeft == "25:00"
+    clock.advanceBy(10)
+    c.tickTimer()
+    assert c.focusLeft == "15:00"
+    clock.advanceBy(15)
+    c.tickTimer()
+    assert c.focusPhase == "Break"
+    assert sessionsOf(c, 1) == 1
+    assert sessionsOf(c, 0) == 0
+    assert store.saved[1].focusSessions == 1
+}
+
+test "a late tick counts the session once, after a sleep" {
+    let clock = ManualClock()
+    let c = HabitController(MemoryStore(), clock)
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.startTimer(0, 25, 5)
+    clock.advanceBy(60 * 4)
+    c.tickTimer()
+    c.tickTimer()
+    assert sessionsOf(c, 0) == 1
+    assert c.focusPhase == "Done"
+    assert !c.focusRunning
+}
+
+test "a paused session does not run down, and reset drops it without a session" {
+    let clock = ManualClock()
+    let c = HabitController(MemoryStore(), clock)
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.startTimer(0, 25, 5)
+    clock.advanceBy(10)
+    c.pauseTimer()
+    assert !c.focusRunning
+    clock.advanceBy(60)
+    c.tickTimer()
+    assert c.focusLeft == "15:00"
+    c.resetTimer()
+    assert c.focusPhase == "Ready"
+    clock.advanceBy(100)
+    c.tickTimer()
+    assert sessionsOf(c, 0) == 0
+}
+
+test "a session needs a habit that is not archived, and sane lengths" {
+    let c = HabitController(MemoryStore(), ManualClock())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    assert c.startTimer(3, 25, 5) == "choose the habit that the session is for"
+    assert c.startTimer(0, 0, 5) == "the work length is 1 to 180 minutes"
+    assert c.startTimer(0, 25, 61) == "the break length is 1 to 60 minutes"
+    c.setArchived(0, true)
+    assert c.startTimer(0, 25, 5) == "an archived habit cannot take sessions"
+    assert !c.focusRunning
+}
+
+test "a session whose habit was deleted counts for nobody" {
+    let clock = ManualClock()
+    let c = HabitController(MemoryStore(), clock)
+    c.addHabit("Read", "#3366cc", 0, 0)
+    c.startTimer(0, 25, 5)
+    c.deleteHabit(0)
+    clock.advanceBy(26)
+    c.tickTimer()
+    assert c.rowCount() == 0
+    assert c.focusPhase == "Break"
+}

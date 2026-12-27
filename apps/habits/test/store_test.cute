@@ -1,0 +1,160 @@
+// The JSON file: round trips, damaged files moved aside, files that cannot be read.
+// Every test works in its own directory from Test.tempDir(). The clock only
+// names moved-aside files, so the real one is used.
+
+fn sample() -> [Habit] {
+    var ticks: Set<String> = []
+    ticks.insert("2026-12-20")
+    ticks.insert("2026-12-27")
+    [
+        Habit(id: 1, name: "Read", colour: "#3366cc", schedule: Schedule.EveryDay, createdOn: "2026-12-01", ticks: ticks, focusSessions: 4),
+        Habit(id: 2, name: "Run", colour: "#cc3333", schedule: Schedule.Weekdays(21), createdOn: "2026-12-02", archived: true),
+        Habit(id: 3, name: "Gym", colour: "#33aa55", schedule: Schedule.TimesPerWeek(3), createdOn: "2026-12-03"),
+    ]
+}
+
+test fn writeText(path: String, text: String) {
+    var f = QFile(path)
+    assert f.open(QIODeviceBase.WriteOnly), "the test can write its own file"
+    f.write(text.toUtf8())
+    f.close()
+}
+
+test fn readText(path: String) -> String {
+    var f = QFile(path)
+    assert f.open(QIODeviceBase.ReadOnly), "the test can read the file"
+    let text = f.readAll()
+    f.close()
+    String.fromUtf8(text)
+}
+
+test "a missing file is an empty list and can be saved" {
+    let dir = Test.tempDir()
+    let store = JsonFileStore("{dir}/habits.json", SystemClock())
+    assert store.load() == Ok([])
+    assert store.save(sample()) == Ok()
+    assert QFile.exists("{dir}/habits.json")
+}
+
+test "a store that was never loaded does not write" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    match JsonFileStore(path, SystemClock()).save(sample()) {
+        Err(Unreadable(_, reason)) => assert reason == "the file was not read, so it is not written"
+        _ => assert false, "saving before the load is refused"
+    }
+    assert !QFile.exists(path)
+}
+
+test "every field survives a save and a load" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    let writer = JsonFileStore(path, SystemClock())
+    assert writer.load() == Ok([])
+    assert writer.save(sample()) == Ok()
+    assert JsonFileStore(path, SystemClock()).load() == Ok(sample())
+}
+
+test "a damaged file is kept under another name and the list starts empty" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "\{\"format\": 1, \"habits\": [")
+    let store = JsonFileStore(path, SystemClock())
+    match store.load() {
+        Err(Damaged(p, kept, reason)) => {
+            assert p == path
+            assert kept.startsWith("{path}.damaged-"), "the kept name is next to the original"
+            assert readText(kept) == "\{\"format\": 1, \"habits\": ["
+            assert !QFile.exists(path), "the damaged file was moved, not copied"
+            assert reason == "the file is not valid JSON"
+        }
+        _ => assert false, "a truncated file is reported as damaged"
+    }
+    assert store.save(sample()) == Ok(), "after the move, saving works again"
+    assert JsonFileStore(path, SystemClock()).load() == Ok(sample())
+}
+
+test "a second damaged file gets a new name, the first is not replaced" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "first")
+    var kept1 = ""
+    match JsonFileStore(path, SystemClock()).load() {
+        Err(Damaged(_, kept, _)) => kept1 = kept
+        _ => assert false, "the first load reports damage"
+    }
+    writeText(path, "second")
+    match JsonFileStore(path, SystemClock()).load() {
+        Err(Damaged(_, kept2, _)) => {
+            assert kept1 != kept2
+            assert readText(kept1) == "first"
+            assert readText(kept2) == "second"
+        }
+        _ => assert false, "the second load reports damage"
+    }
+}
+
+test "an unknown schedule makes the file damaged" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "\{\"format\": 1, \"habits\": [\{\"id\": 1, \"name\": \"x\", \"colour\": \"#000000\", \"schedule\": \{\"kind\": \"monthly\"\}, \"created\": \"2026-12-01\", \"archived\": false, \"focusSessions\": 0, \"ticks\": []\}]\}")
+    match JsonFileStore(path, SystemClock()).load() {
+        Err(Damaged(_, _, reason)) => assert reason == "unknown schedule \"monthly\""
+        _ => assert false, "an unknown schedule is damage"
+    }
+}
+
+test "a tick that is not a date makes the file damaged" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "\{\"format\": 1, \"habits\": [\{\"id\": 1, \"name\": \"x\", \"colour\": \"#000000\", \"schedule\": \{\"kind\": \"every\"\}, \"created\": \"2026-12-01\", \"archived\": false, \"focusSessions\": 0, \"ticks\": [\"2026-02-30\"]\}]\}")
+    match JsonFileStore(path, SystemClock()).load() {
+        Err(Damaged(_, _, reason)) => assert reason == "a tick is not a date"
+        _ => assert false, "an impossible date is damage"
+    }
+}
+
+test "a file that is JSON but not an object is damaged" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "[1, 2]")
+    match JsonFileStore(path, SystemClock()).load() {
+        Err(Damaged(_, _, reason)) => assert reason == "the file is not a JSON object"
+        _ => assert false, "a list at the top is damage"
+    }
+}
+
+test "a file from another format version is damaged" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "\{\"format\": 9, \"habits\": []\}")
+    match JsonFileStore(path, SystemClock()).load() {
+        Err(Damaged(_, _, reason)) => assert reason == "unknown format version"
+        _ => assert false, "a newer format is not guessed at"
+    }
+}
+
+test "a path that cannot be read is never overwritten" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    assert QDir().mkpath(path), "the test makes a folder where the file would be"
+    let store = JsonFileStore(path, SystemClock())
+    match store.load() {
+        Err(Unreadable(p, _)) => assert p == path
+        _ => assert false, "a folder is not a readable file"
+    }
+    match store.save(sample()) {
+        Err(Unreadable(_, reason)) => assert reason == "the file was not read, so it is not written"
+        _ => assert false, "saving is refused after a failed read"
+    }
+    assert QDir(path).exists(), "the folder is still there"
+}
+
+test "saving creates the folder that is missing" {
+    let dir = Test.tempDir()
+    let path = "{dir}/nested/deeper/habits.json"
+    let store = JsonFileStore(path, SystemClock())
+    assert store.load() == Ok([])
+    assert store.save(sample()) == Ok()
+    assert QFile.exists(path)
+}

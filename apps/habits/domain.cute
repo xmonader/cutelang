@@ -1,0 +1,266 @@
+// Habit rules that do not depend on widgets, storage or the clock.
+// Every date is a calendar day (QDate), never a time, so a daylight saving
+// change cannot shorten or lengthen a day in a streak.
+
+enum Schedule {
+    EveryDay
+    Weekdays(mask: Int)        // bit k set means ISO weekday k + 1; bit 0 is Monday
+    TimesPerWeek(times: Int)   // 1 to 7 ticks in a Monday-to-Sunday week
+}
+
+struct Habit {
+    id: Int
+    name: String
+    colour: String
+    schedule: Schedule
+    createdOn: String          // ISO date of creation, "2026-12-27"
+    ticks: Set<String> = []    // ISO dates the habit was done
+    archived: Bool = false
+    focusSessions: Int = 0
+}
+
+struct Streak {
+    current: Int
+    longest: Int
+}
+
+fn isoKey(d: QDate) -> String {
+    d.toString(Qt.ISODate)
+}
+
+fn parseDay(s: String) -> QDate {
+    QDate.fromString(s, Qt.ISODate)
+}
+
+fn powerOfTwo(n: Int) -> Int {
+    var p = 1
+    for _ in 0..n {
+        p = p * 2
+    }
+    p
+}
+
+fn bitSet(mask: Int, bit: Int) -> Bool {
+    (mask / powerOfTwo(bit)) % 2 == 1
+}
+
+// Monday of the week that holds `d`.
+fn weekStart(d: QDate) -> QDate {
+    d.addDays(1 - Int(d.dayOfWeek()))
+}
+
+fn bitCount(mask: Int) -> Int {
+    var n = 0
+    for bit in 0..7 {
+        if bitSet(mask, bit) {
+            n += 1
+        }
+    }
+    n
+}
+
+// How many days a week the habit asks for. Used as the goal of a week.
+fn weekTarget(s: Schedule) -> Int {
+    match s {
+        EveryDay => 7
+        Weekdays(mask) => bitCount(mask)
+        TimesPerWeek(times) => times
+    }
+}
+
+fn isScheduled(s: Schedule, d: QDate) -> Bool {
+    match s {
+        EveryDay => true
+        Weekdays(mask) => bitSet(mask, Int(d.dayOfWeek()) - 1)
+        TimesPerWeek(_) => true
+    }
+}
+
+// The schedule as the user chose it in the form: kind 0 is every day, 1 is
+// chosen weekdays (value is the bit mask), 2 is a number of times a week.
+fn scheduleFromChoice(kind: Int, value: Int) -> Result<Schedule, String> {
+    match kind {
+        0 => Ok(Schedule.EveryDay)
+        1 => {
+            if value < 1 || value > 127 {
+                return Err("choose at least one weekday")
+            }
+            Ok(Schedule.Weekdays(value))
+        }
+        2 => {
+            if value < 1 || value > 7 {
+                return Err("a habit can be done 1 to 7 times a week")
+            }
+            Ok(Schedule.TimesPerWeek(value))
+        }
+        _ => Err("unknown schedule kind {kind}")
+    }
+}
+
+// Empty when the name is usable, otherwise the reason in plain words.
+fn nameProblem(raw: String) -> String {
+    let name = raw.trimmed()
+    if name.isEmpty() {
+        return "the habit needs a name"
+    }
+    if name.size() > 60 {
+        return "the name is longer than 60 characters"
+    }
+    ""
+}
+
+// The current and the longest streak of `h`, counted up to `today`.
+// A scheduled day that was not done ends a run, except today: the day is not
+// over yet, so it can still be done. A week of a times-a-week habit ends a run
+// only when it finished short of the goal; the current week never does.
+fn streakOf(h: Habit, today: QDate) -> Streak {
+    match h.schedule {
+        TimesPerWeek(times) => weeklyStreak(h, times, today)
+        _ => dailyStreak(h, today)
+    }
+}
+
+fn earliestDay(h: Habit, fallback: QDate) -> QDate {
+    var first = fallback
+    for key in h.ticks {
+        let d = parseDay(key)
+        if d.isValid() && d < first {
+            first = d
+        }
+    }
+    first
+}
+
+fn dailyStreak(h: Habit, today: QDate) -> Streak {
+    let first = earliestDay(h, today)
+    let span = first.daysTo(today)
+    var run = 0
+    var longest = 0
+    for i in 0..=span {
+        let day = first.addDays(i)
+        if !isScheduled(h.schedule, day) {
+            continue
+        }
+        if h.ticks.contains(isoKey(day)) {
+            run += 1
+            longest = max(longest, run)
+        } else if day != today {
+            run = 0
+        }
+    }
+    Streak(current: run, longest: longest)
+}
+
+fn ticksInWeek(h: Habit, monday: QDate) -> Int {
+    var n = 0
+    for i in 0..7 {
+        if h.ticks.contains(isoKey(monday.addDays(i))) {
+            n += 1
+        }
+    }
+    n
+}
+
+fn weeklyStreak(h: Habit, goal: Int, today: QDate) -> Streak {
+    let thisMonday = weekStart(today)
+    let first = weekStart(earliestDay(h, today))
+    let weeks = first.daysTo(thisMonday) / 7
+    var run = 0
+    var longest = 0
+    for i in 0..=weeks {
+        let monday = first.addDays(i * 7)
+        if ticksInWeek(h, monday) >= goal {
+            run += 1
+            longest = max(longest, run)
+        } else if monday != thisMonday {
+            run = 0
+        }
+    }
+    Streak(current: run, longest: longest)
+}
+
+// Share of its goal that `h` met in the week that starts on `monday`, or -1
+// when the habit had no goal in that week (it did not exist yet, or was
+// archived in an earlier week). Each habit only counts from its creation week.
+fn weekRate(h: Habit, monday: QDate, today: QDate) -> Int {
+    if h.archived || weekStart(parseDay(h.createdOn)) > monday {
+        return -1
+    }
+    let target = weekTarget(h.schedule)
+    var done = 0
+    for i in 0..7 {
+        let day = monday.addDays(i)
+        if isScheduled(h.schedule, day) && h.ticks.contains(isoKey(day)) {
+            done += 1
+        }
+    }
+    min(done, target) * 100 / target
+}
+
+// Mean completion per week over the habits that have a goal in it, oldest first.
+// Each value is 0 to 100, or -1 when no habit has a goal in that week.
+fn completionByWeek(habits: [Habit], today: QDate, weeks: Int) -> [Int] {
+    var out: [Int] = []
+    let thisMonday = weekStart(today)
+    for w in 0..weeks {
+        let monday = thisMonday.addDays((w - (weeks - 1)) * 7)
+        var goal = 0
+        var met = 0
+        for h in habits {
+            let rate = weekRate(h, monday, today)
+            if rate >= 0 {
+                goal += 100
+                met += rate
+            }
+        }
+        out.append(if goal == 0 { -1 } else { met / (goal / 100) })
+    }
+    out
+}
+
+fn dayName(bit: Int) -> String {
+    match bit {
+        0 => "Mon"
+        1 => "Tue"
+        2 => "Wed"
+        3 => "Thu"
+        4 => "Fri"
+        5 => "Sat"
+        _ => "Sun"
+    }
+}
+
+// The schedule as one line for the list, such as "Every day" or "Mon, Wed, Fri".
+fn scheduleText(s: Schedule) -> String {
+    match s {
+        EveryDay => "Every day"
+        Weekdays(mask) => {
+            var text = ""
+            for bit in 0..7 {
+                if bitSet(mask, bit) {
+                    text = if text.isEmpty() { dayName(bit) } else { "{text}, {dayName(bit)}" }
+                }
+            }
+            text
+        }
+        TimesPerWeek(1) => "Once a week"
+        TimesPerWeek(times) => "{times} times a week"
+    }
+}
+
+// The inverse of scheduleFromChoice: the numbers the form shows for a schedule.
+fn scheduleKind(s: Schedule) -> Int {
+    match s {
+        EveryDay => 0
+        Weekdays(_) => 1
+        TimesPerWeek(_) => 2
+    }
+}
+
+fn scheduleValue(s: Schedule) -> Int {
+    match s {
+        EveryDay => 0
+        Weekdays(mask) => mask
+        TimesPerWeek(times) => times
+    }
+}

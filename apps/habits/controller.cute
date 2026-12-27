@@ -1,0 +1,323 @@
+// The habit list that QML shows, and every change the user makes to it.
+// Each change first saves a copy of the list for undo, then writes the file.
+// The store and the clock come in through the constructor, so tests pass fakes.
+
+fn undoLimit() -> Int {
+    30
+}
+
+fn phaseName(p: Phase) -> String {
+    match p {
+        Ready => "Ready"
+        Work => "Focus"
+        Break => "Break"
+        Done => "Done"
+    }
+}
+
+// Empty when the form can be saved, otherwise the reason in plain words.
+fn checkForm(name: String, colour: String, kind: Int, value: Int) -> Result<Schedule, String> {
+    let problem = nameProblem(name)
+    if !problem.isEmpty() {
+        return Err(problem)
+    }
+    if colour.size() != 7 || !colour.startsWith("#") {
+        return Err("the colour is not #rrggbb")
+    }
+    scheduleFromChoice(kind, value)
+}
+
+// The list before one change, with the label that the undo button shows.
+struct Snapshot {
+    label: String
+    habits: [Habit]
+}
+
+@qml
+object HabitController: QAbstractListModel {
+    let store: HabitStore
+    let clock: Clock
+    var habits: [Habit] = []
+    var undoStack: [Snapshot] = []
+    var nextId: Int = 1
+    prop lastError: String = ""
+    prop undoLabel: String = ""
+    // True while the last change could not be written to the file.
+    prop unsaved: Bool = false
+    var focus: Focus = Focus()
+    var focusWorkMs: Int = 0
+    var focusBreakMs: Int = 0
+    prop focusPhase: String = "Ready"
+    prop focusLeft: String = "0:00"
+    prop focusRunning: Bool = false
+
+    init(store: HabitStore, clock: Clock, @parent parent: QObject? = null) {
+        self.store = store
+        self.clock = clock
+        match store.load() {
+            Ok(list) => {
+                habits = list
+                for h in list {
+                    nextId = max(nextId, h.id + 1)
+                }
+            }
+            Err(problem) => lastError = describeProblem(problem)
+        }
+        showFocus()
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { habits.size() }
+    }
+
+    override fn roleNames() -> [Int32: QByteArray] {
+        var names: [Int32: QByteArray] = [:]
+        names[Qt.UserRole + 1] = "name".toUtf8()
+        names[Qt.UserRole + 2] = "colour".toUtf8()
+        names[Qt.UserRole + 3] = "scheduleText".toUtf8()
+        names[Qt.UserRole + 4] = "currentStreak".toUtf8()
+        names[Qt.UserRole + 5] = "longestStreak".toUtf8()
+        names[Qt.UserRole + 6] = "archived".toUtf8()
+        names[Qt.UserRole + 7] = "focusSessions".toUtf8()
+        names[Qt.UserRole + 8] = "doneToday".toUtf8()
+        names[Qt.UserRole + 9] = "scheduleKind".toUtf8()
+        names[Qt.UserRole + 10] = "scheduleValue".toUtf8()
+        names
+    }
+
+    override fn data(index: QModelIndex, role: Int = Qt.DisplayRole) -> QVariant {
+        if !index.isValid() || index.row() >= habits.size() { return QVariant() }
+        let h = habits[index.row()]
+        if role == Qt.UserRole + 1 { return QVariant(h.name) }
+        if role == Qt.UserRole + 2 { return QVariant(h.colour) }
+        if role == Qt.UserRole + 3 { return QVariant(scheduleText(h.schedule)) }
+        if role == Qt.UserRole + 4 { return QVariant(streakOf(h, clock.today()).current) }
+        if role == Qt.UserRole + 5 { return QVariant(streakOf(h, clock.today()).longest) }
+        if role == Qt.UserRole + 6 { return QVariant(h.archived) }
+        if role == Qt.UserRole + 7 { return QVariant(h.focusSessions) }
+        if role == Qt.UserRole + 8 { return QVariant(h.ticks.contains(isoKey(clock.today()))) }
+        if role == Qt.UserRole + 9 { return QVariant(scheduleKind(h.schedule)) }
+        if role == Qt.UserRole + 10 { return QVariant(scheduleValue(h.schedule)) }
+        QVariant()
+    }
+
+    // A field of one habit by role, for the form that edits it.
+    @invokable fn valueOf(row: Int, role: Int) -> QVariant {
+        if !validRow(row) {
+            return QVariant()
+        }
+        data(index(row, 0), role)
+    }
+
+    fn validRow(row: Int) -> Bool {
+        row >= 0 && row < habits.size()
+    }
+
+    // Saves the list as it is before a change, so that undo can bring it back.
+    fn rememberForUndo(label: String) {
+        undoStack.append(Snapshot(label: label, habits: habits))
+        if undoStack.size() > undoLimit() {
+            undoStack.removeAt(0)
+        }
+        undoLabel = label
+    }
+
+    fn persist() {
+        match store.save(habits) {
+            Ok() => {
+                lastError = ""
+                unsaved = false
+            }
+            Err(problem) => {
+                lastError = describeProblem(problem)
+                unsaved = true
+            }
+        }
+    }
+
+    fn replaceAll(list: [Habit]) {
+        beginResetModel()
+        habits = list
+        endResetModel()
+        persist()
+    }
+
+    fn refreshRow(row: Int) {
+        let i = index(row, 0)
+        dataChanged(i, i, [])
+        persist()
+    }
+
+    @invokable fn todayIso() -> String {
+        isoKey(clock.today())
+    }
+
+    @invokable fn addHabit(name: String, colour: String, kind: Int, value: Int) -> String {
+        match checkForm(name, colour, kind, value) {
+            Err(problem) => problem
+            Ok(schedule) => {
+                rememberForUndo("Undo adding {name.trimmed()}")
+                var list = habits
+                list.append(Habit(id: nextId, name: name.trimmed(), colour: colour, schedule: schedule, createdOn: isoKey(clock.today())))
+                nextId += 1
+                replaceAll(list)
+                ""
+            }
+        }
+    }
+
+    @invokable fn editHabit(row: Int, name: String, colour: String, kind: Int, value: Int) -> String {
+        if !validRow(row) {
+            return "that habit no longer exists"
+        }
+        match checkForm(name, colour, kind, value) {
+            Err(problem) => problem
+            Ok(schedule) => {
+                rememberForUndo("Undo editing {name.trimmed()}")
+                var h = habits[row]
+                h.name = name.trimmed()
+                h.colour = colour
+                h.schedule = schedule
+                var list = habits
+                list.replace(row, h)
+                replaceAll(list)
+                ""
+            }
+        }
+    }
+
+    @invokable fn setArchived(row: Int, archived: Bool) {
+        if !validRow(row) {
+            return
+        }
+        rememberForUndo(if archived { "Undo archiving {habits[row].name}" } else { "Undo restoring {habits[row].name}" })
+        var h = habits[row]
+        h.archived = archived
+        var list = habits
+        list.replace(row, h)
+        replaceAll(list)
+    }
+
+    @invokable fn deleteHabit(row: Int) {
+        if !validRow(row) {
+            return
+        }
+        rememberForUndo("Undo deleting {habits[row].name}")
+        var list = habits
+        list.removeAt(row)
+        replaceAll(list)
+    }
+
+    @invokable fn undo() {
+        if undoStack.isEmpty() {
+            return
+        }
+        let last = undoStack.size() - 1
+        let before = undoStack[last].habits
+        undoStack.removeAt(last)
+        undoLabel = if undoStack.isEmpty() { "" } else { undoStack[undoStack.size() - 1].label }
+        replaceAll(before)
+    }
+
+    @invokable fn isDoneOn(row: Int, iso: String) -> Bool {
+        validRow(row) && habits[row].ticks.contains(iso)
+    }
+
+    // Ticks or unticks a day. A day after today cannot be ticked.
+    @invokable fn toggleDay(row: Int, iso: String) -> String {
+        if !validRow(row) {
+            return "that habit no longer exists"
+        }
+        let day = parseDay(iso)
+        if !day.isValid() {
+            return "\"{iso}\" is not a date"
+        }
+        if day > clock.today() {
+            return "a day that has not come yet cannot be ticked"
+        }
+        rememberForUndo("Undo the tick of {habits[row].name} on {iso}")
+        var h = habits[row]
+        if h.ticks.contains(iso) {
+            h.ticks.remove(iso)
+        } else {
+            h.ticks.insert(iso)
+        }
+        var list = habits
+        list.replace(row, h)
+        habits = list
+        refreshRow(row)
+        ""
+    }
+
+    fn creditSessions(habitId: Int, sessions: Int) {
+        for i in 0..habits.size() {
+            if habits[i].id == habitId {
+                var h = habits[i]
+                h.focusSessions = h.focusSessions + sessions
+                var list = habits
+                list.replace(i, h)
+                habits = list
+                refreshRow(i)
+                return
+            }
+        }
+    }
+
+    fn showFocus() {
+        focusPhase = phaseName(focus.phase)
+        focusLeft = clockText(focusLeftMs(focus, clock.now()))
+        focusRunning = focus.running
+    }
+
+    // Starts a session for the habit in `row`, or resumes a paused one.
+    @invokable fn startTimer(row: Int, workMinutes: Int, breakMinutes: Int) -> String {
+        if workMinutes < 1 || workMinutes > 180 {
+            return "the work length is 1 to 180 minutes"
+        }
+        if breakMinutes < 1 || breakMinutes > 60 {
+            return "the break length is 1 to 60 minutes"
+        }
+        if focus.running {
+            return ""
+        }
+        if focus.phase == Phase.Ready || focus.phase == Phase.Done {
+            if !validRow(row) {
+                return "choose the habit that the session is for"
+            }
+            if habits[row].archived {
+                return "an archived habit cannot take sessions"
+            }
+            focusWorkMs = minutesToMs(workMinutes)
+            focusBreakMs = minutesToMs(breakMinutes)
+            focus = startFocus(focus, clock.now(), focusWorkMs, habits[row].id)
+        } else {
+            focus = startFocus(focus, clock.now(), focusWorkMs, focus.habitId)
+        }
+        showFocus()
+        ""
+    }
+
+    // Called by QML while the timer runs. Counts finished work phases, from the clock.
+    @invokable fn tickTimer() {
+        let result = advanceFocus(focus, clock.now(), focusBreakMs)
+        focus = result.focus
+        if result.sessions > 0 {
+            creditSessions(focus.habitId, result.sessions)
+        }
+        showFocus()
+    }
+
+    @invokable fn pauseTimer() {
+        focus = pauseFocus(focus, clock.now())
+        showFocus()
+    }
+
+    @invokable fn resetTimer() {
+        focus = Focus()
+        showFocus()
+    }
+
+    @invokable fn weeklyCompletion(weeks: Int) -> [Int] {
+        completionByWeek(habits, clock.today(), weeks)
+    }
+}

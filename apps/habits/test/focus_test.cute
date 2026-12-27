@@ -1,0 +1,97 @@
+// The focus timer, on clock readings in milliseconds. 25 minutes of work, 5 of break.
+
+fn at(minute: Int) -> Int {
+    minutesToMs(minute)
+}
+
+test "a fresh timer has nothing left and no sessions" {
+    let f = Focus()
+    assert f.phase == Phase.Ready
+    assert focusLeftMs(f, at(0)) == 0
+    assert advanceFocus(f, at(100), at(5)).sessions == 0
+}
+
+test "the work phase counts once it has ended" {
+    let f = startFocus(Focus(), at(0), at(25), 7)
+    assert focusLeftMs(f, at(10)) == at(15)
+    let early = advanceFocus(f, at(24), at(5))
+    assert early.sessions == 0
+    assert early.focus.phase == Phase.Work
+    let due = advanceFocus(f, at(25), at(5))
+    assert due.sessions == 1
+    assert due.focus.phase == Phase.Break
+    assert due.focus.habitId == 7
+    assert focusLeftMs(due.focus, at(25)) == at(5)
+}
+
+test "a late call counts the session once and keeps the break on time" {
+    let f = startFocus(Focus(), at(0), at(25), 1)
+    // The event loop was busy: the call comes at minute 27, the break ends at minute 30.
+    let late = advanceFocus(f, at(27), at(5))
+    assert late.sessions == 1
+    assert late.focus.phase == Phase.Break
+    assert focusLeftMs(late.focus, at(27)) == at(3)
+    let again = advanceFocus(late.focus, at(28), at(5))
+    assert again.sessions == 0, "the session is not counted twice"
+}
+
+test "a sleep that covers the whole cycle counts one session and ends the timer" {
+    let f = startFocus(Focus(), at(0), at(25), 1)
+    let slept = advanceFocus(f, at(60 * 3), at(5))
+    assert slept.sessions == 1, "three hours later is one session, not seven"
+    assert slept.focus.phase == Phase.Done
+    assert !slept.focus.running
+}
+
+test "a sleep that ends in the break counts the work and stops in the break" {
+    let f = startFocus(Focus(), at(0), at(25), 1)
+    let slept = advanceFocus(f, at(40), at(5))
+    assert slept.sessions == 1
+    assert slept.focus.phase == Phase.Done
+}
+
+test "pausing keeps the time left, and resuming does not count the pause" {
+    var f = startFocus(Focus(), at(0), at(25), 1)
+    f = pauseFocus(f, at(10))
+    assert !f.running
+    assert focusLeftMs(f, at(500)) == at(15), "time left does not move while paused"
+    f = startFocus(f, at(500), at(25), 1)
+    assert focusLeftMs(f, at(505)) == at(10)
+    let done = advanceFocus(f, at(515), at(5))
+    assert done.sessions == 1
+}
+
+test "pausing twice and starting twice does not change the end" {
+    var f = startFocus(Focus(), at(0), at(25), 1)
+    f = pauseFocus(f, at(5))
+    f = pauseFocus(f, at(9))
+    assert focusLeftMs(f, at(9)) == at(20)
+    f = startFocus(f, at(9), at(25), 1)
+    f = startFocus(f, at(12), at(25), 1)
+    assert focusLeftMs(f, at(12)) == at(17)
+}
+
+test "a pause during the break is kept for the break" {
+    var f = startFocus(Focus(), at(0), at(25), 1)
+    f = advanceFocus(f, at(25), at(5)).focus
+    f = pauseFocus(f, at(27))
+    assert f.phase == Phase.Break
+    assert focusLeftMs(f, at(90)) == at(3)
+    f = startFocus(f, at(90), at(25), 1)
+    assert f.phase == Phase.Break, "a resumed break is still a break"
+    assert advanceFocus(f, at(93), at(5)).focus.phase == Phase.Done
+}
+
+test "after the break the next start is a new work phase" {
+    var f = startFocus(Focus(), at(0), at(25), 1)
+    f = advanceFocus(f, at(40), at(5)).focus
+    f = startFocus(f, at(50), at(25), 2)
+    assert f.phase == Phase.Work
+    assert f.habitId == 2
+    assert focusLeftMs(f, at(50)) == at(25)
+}
+
+test "pausing a stopped timer changes nothing" {
+    let f = Focus()
+    assert pauseFocus(f, at(3)) == f
+}
