@@ -176,7 +176,7 @@ object NetworkHttp: QObject, Http {
     init(@parent parent: QObject? = null) {
         manager = QNetworkAccessManager(parent: self)
         manager.setRedirectPolicy(QNetworkRequest.ManualRedirectPolicy)
-        maxBytes = maxFeedBytes()
+        maxBytes = maxFeedBytes
     }
 
     fn get(url: String, etag: String, lastModified: String) -> owned Fetch {

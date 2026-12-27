@@ -18,8 +18,8 @@ struct SearchTotals {
     truncated: Bool = false
 }
 
-fn largestSearchedFile() -> Int { 4 * 1024 * 1024 }
-fn mostHits() -> Int { 5000 }
+let largestSearchedFile: Int = 4 * 1024 * 1024
+let mostHits: Int = 5000
 
 class FolderSearch {
     let fs: FileSystem
@@ -76,7 +76,7 @@ class FolderSearch {
 
     fn searchFile(path: String) -> [FileHit] {
         let stamp = fs.stamp(path)
-        if stamp.size > largestSearchedFile() {
+        if stamp.size > largestSearchedFile {
             totals.skipped += 1
             return []
         }
@@ -103,7 +103,7 @@ class FolderSearch {
         var hits: [FileHit] = []
         let lines = text.split("\n")
         for i in 0..lines.size() {
-            if totals.hits >= mostHits() {
+            if totals.hits >= mostHits {
                 totals.truncated = true
                 break
             }

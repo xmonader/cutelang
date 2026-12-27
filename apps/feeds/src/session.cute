@@ -211,7 +211,7 @@ object Session: QObject {
         if !file.open(QIODevice.ReadOnly) {
             return Err("Cannot read {path}: {file.errorString()}.")
         }
-        let outline = parseOpml(file.read(maxFeedBytes() + 1), path)?
+        let outline = parseOpml(file.read(maxFeedBytes + 1), path)?
         file.close()
         let added = importOutline(library, outline)
         var ids: [Int] = []

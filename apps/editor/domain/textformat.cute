@@ -12,9 +12,7 @@ struct TextFormat {
     original: String = ""
 
     fn name() -> String {
-        // `size()` and not `isEmpty()`: cutec takes `isEmpty()` on a list field
-        // to change the struct, and then refuses the call on a `let`.
-        if mixed.size() > 0 {
+        if !mixed.isEmpty() {
             return "Mixed endings"
         }
         if ending == "\r\n" {
@@ -46,11 +44,11 @@ fn refusal(error: DecodeError) -> String {
     }
 }
 
-fn utf8Bom() -> String { "\u{FEFF}" }
+let utf8Bom: String = "\u{FEFF}"
 
 fn decodeText(data: QByteArray) -> Result<Decoded, DecodeError> {
     // `fromUtf8` drops a byte order mark by itself, so it is taken off first.
-    let mark = utf8Bom().toUtf8()
+    let mark = utf8Bom.toUtf8()
     let bom = data.startsWith(mark)
     var body = data
     if bom {
@@ -112,7 +110,7 @@ fn encodeText(text: String, format: TextFormat) -> QByteArray {
         body.replace("\n", format.ending)
     }
     if format.bom {
-        body = utf8Bom() + body
+        body = utf8Bom + body
     }
     body.toUtf8()
 }

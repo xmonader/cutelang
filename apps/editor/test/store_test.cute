@@ -75,7 +75,7 @@ test "files that cannot be opened say why" {
     assert doc.load(fs, dir) == Err("Could not open {dir}: It is not a regular file.")
     put(dir + "/bin", "a\u{0}b")
     assert doc.load(fs, dir + "/bin") == Err("Could not open {dir}/bin: it is a binary file (it contains zero bytes).")
-    put(dir + "/big", "x".repeated(largestOpenedFile() + 1))
+    put(dir + "/big", "x".repeated(largestOpenedFile + 1))
     match doc.load(fs, dir + "/big") {
         Ok(text) => assert false
         Err(why) => assert why.contains("larger than 16 MiB")
@@ -142,7 +142,7 @@ test "recent files keep the newest first and each once" {
     for i in 0..30 {
         list = addRecent(list, "/{i}")
     }
-    assert list.size() == mostRecent()
+    assert list.size() == mostRecent
     assert list[0] == "/29"
 }
 
@@ -158,7 +158,7 @@ test "damaged state is put aside and reported" {
     assert get(dir + "/session.json.damaged") == "\{\"tabs\": ["
     assert !QFile.exists(dir + "/session.json")
     let s = store.loadSettings()
-    assert s.fontSize == largestFont()
+    assert s.fontSize == largestFont
     assert s.tabWidth == 1
     assert s.fontFamily == "monospace"
 }
@@ -229,15 +229,15 @@ test "searches a folder tree in name order" {
 
 test "the search counts what it skipped and stops at the limit" {
     let dir = Test.tempDir()
-    put(dir + "/big.txt", "needle\n" + "x".repeated(largestSearchedFile()))
-    put(dir + "/many.txt", "needle\n".repeated(mostHits() + 10))
+    put(dir + "/big.txt", "needle\n" + "x".repeated(largestSearchedFile))
+    put(dir + "/many.txt", "needle\n".repeated(mostHits + 10))
     match compileQuery(SearchQuery("needle")) {
         Ok(re) => {
             let job = FolderSearch(DiskFileSystem(), re, dir)
             while !job.done() {
                 job.step()
             }
-            assert job.totals.hits == mostHits()
+            assert job.totals.hits == mostHits
             assert job.totals.truncated
             assert job.totals.skipped == 1
         }

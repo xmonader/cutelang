@@ -6,9 +6,9 @@ struct Settings {
     dark: Bool = false
 }
 
-fn smallestFont() -> Int { 6 }
-fn largestFont() -> Int { 48 }
-fn widestTab() -> Int { 16 }
+let smallestFont: Int = 6
+let largestFont: Int = 48
+let widestTab: Int = 16
 
 fn clamped(value: Int, low: Int, high: Int) -> Int { max(low, min(high, value)) }
 
@@ -18,7 +18,7 @@ fn validSettings(s: Settings) -> Settings {
     if out.fontFamily.trimmed().isEmpty() {
         out.fontFamily = "monospace"
     }
-    out.fontSize = clamped(out.fontSize, smallestFont(), largestFont())
-    out.tabWidth = clamped(out.tabWidth, 1, widestTab())
+    out.fontSize = clamped(out.fontSize, smallestFont, largestFont)
+    out.tabWidth = clamped(out.tabWidth, 1, widestTab)
     out
 }

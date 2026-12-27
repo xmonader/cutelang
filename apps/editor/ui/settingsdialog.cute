@@ -16,10 +16,10 @@ object SettingsDialog: QDialog {
         family = QFontComboBox(parent: self)
         family.setFontFilters(QFontComboBox.MonospacedFonts)
         size = QSpinBox(parent: self)
-        size.setRange(smallestFont(), largestFont())
+        size.setRange(smallestFont, largestFont)
         size.suffix = " pt"
         tabWidth = QSpinBox(parent: self)
-        tabWidth.setRange(1, widestTab())
+        tabWidth.setRange(1, widestTab)
         tabWidth.suffix = " columns"
         wrap = QCheckBox("Wrap long lines", parent: self)
         theme = QComboBox(parent: self)

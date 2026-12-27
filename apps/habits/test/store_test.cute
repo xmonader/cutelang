@@ -58,13 +58,13 @@ test "every field survives a save and a load" {
 test "a damaged file is kept under another name and the list starts empty" {
     let dir = Test.tempDir()
     let path = "{dir}/habits.json"
-    writeText(path, "\{\"format\": 1, \"habits\": [")
+    writeText(path, r"""{"format": 1, "habits": [""")
     let store = JsonFileStore(path, SystemClock())
     match store.load() {
         Err(Damaged(p, kept, reason)) => {
             assert p == path
             assert kept.startsWith("{path}.damaged-"), "the kept name is next to the original"
-            assert readText(kept) == "\{\"format\": 1, \"habits\": ["
+            assert readText(kept) == r"""{"format": 1, "habits": ["""
             assert !QFile.exists(path), "the damaged file was moved, not copied"
             assert reason == "the file is not valid JSON"
         }
@@ -97,7 +97,7 @@ test "a second damaged file gets a new name, the first is not replaced" {
 test "an unknown schedule makes the file damaged" {
     let dir = Test.tempDir()
     let path = "{dir}/habits.json"
-    writeText(path, "\{\"format\": 1, \"habits\": [\{\"id\": 1, \"name\": \"x\", \"colour\": \"#000000\", \"schedule\": \{\"kind\": \"monthly\"\}, \"created\": \"2026-12-01\", \"archived\": false, \"focusSessions\": 0, \"ticks\": []\}]\}")
+    writeText(path, r"""{"format": 1, "habits": [{"id": 1, "name": "x", "colour": "#000000", "schedule": {"kind": "monthly"}, "created": "2026-12-01", "archived": false, "focusSessions": 0, "ticks": []}]}""")
     match JsonFileStore(path, SystemClock()).load() {
         Err(Damaged(_, _, reason)) => assert reason == "unknown schedule \"monthly\""
         _ => assert false, "an unknown schedule is damage"
@@ -107,7 +107,7 @@ test "an unknown schedule makes the file damaged" {
 test "a tick that is not a date makes the file damaged" {
     let dir = Test.tempDir()
     let path = "{dir}/habits.json"
-    writeText(path, "\{\"format\": 1, \"habits\": [\{\"id\": 1, \"name\": \"x\", \"colour\": \"#000000\", \"schedule\": \{\"kind\": \"every\"\}, \"created\": \"2026-12-01\", \"archived\": false, \"focusSessions\": 0, \"ticks\": [\"2026-02-30\"]\}]\}")
+    writeText(path, r"""{"format": 1, "habits": [{"id": 1, "name": "x", "colour": "#000000", "schedule": {"kind": "every"}, "created": "2026-12-01", "archived": false, "focusSessions": 0, "ticks": ["2026-02-30"]}]}""")
     match JsonFileStore(path, SystemClock()).load() {
         Err(Damaged(_, _, reason)) => assert reason == "a tick is not a date"
         _ => assert false, "an impossible date is damage"
@@ -127,7 +127,7 @@ test "a file that is JSON but not an object is damaged" {
 test "a file from another format version is damaged" {
     let dir = Test.tempDir()
     let path = "{dir}/habits.json"
-    writeText(path, "\{\"format\": 9, \"habits\": []\}")
+    writeText(path, r"""{"format": 9, "habits": []}""")
     match JsonFileStore(path, SystemClock()).load() {
         Err(Damaged(_, _, reason)) => assert reason == "unknown format version"
         _ => assert false, "a newer format is not guessed at"
