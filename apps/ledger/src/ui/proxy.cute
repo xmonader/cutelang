@@ -30,9 +30,7 @@ struct EntryFilter {
                 return false
             }
         }
-        // Not `text.isEmpty()`: cutec takes that call on a field to change the
-        // struct, and then the filter, a const method in C++, cannot call this.
-        if text == "" {
+        if text.isEmpty() {
             return true
         }
         e.payee.contains(text, Qt.CaseInsensitive) || e.category.contains(text, Qt.CaseInsensitive) || e.note.contains(text, Qt.CaseInsensitive)
@@ -68,15 +66,15 @@ object EntryProxy: QSortFilterProxyModel {
             let b = l.entries[right.row()]
             let column = left.column()
             var order: Int = 0
-            if column == dateColumn() {
+            if column == dateColumn {
                 order = a.date.toJulianDay() - b.date.toJulianDay()
-            } else if column == amountColumn() {
+            } else if column == amountColumn {
                 order = a.amount.cents - b.amount.cents
-            } else if column == accountColumn() {
+            } else if column == accountColumn {
                 order = l.accountName(a.account).localeAwareCompare(l.accountName(b.account))
-            } else if column == payeeColumn() {
+            } else if column == payeeColumn {
                 order = a.payee.compare(b.payee, Qt.CaseInsensitive)
-            } else if column == categoryColumn() {
+            } else if column == categoryColumn {
                 order = a.category.compare(b.category, Qt.CaseInsensitive)
             } else {
                 order = a.note.compare(b.note, Qt.CaseInsensitive)

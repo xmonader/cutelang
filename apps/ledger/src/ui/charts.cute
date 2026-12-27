@@ -5,8 +5,8 @@ import Qt.Widgets
 
 // drawText takes an int for its flags. Flags joined with `|` do not convert to
 // an int in Cute, so they are added as numbers.
-fn rightCentred() -> Int32 { Qt.AlignRight + 0 + Qt.AlignVCenter }
-fn leftCentred() -> Int32 { Qt.AlignLeft + 0 + Qt.AlignVCenter }
+let rightCentred: Int32 = Qt.AlignRight | Qt.AlignVCenter
+let leftCentred: Int32 = Qt.AlignLeft | Qt.AlignVCenter
 
 struct Area {
     rect: QRect
@@ -57,8 +57,8 @@ object Chart: QWidget {
     }
 }
 
-fn incomeColor() -> QColor { QColor(46, 125, 80) }
-fn expenseColor() -> QColor { QColor(190, 70, 60) }
+let incomeColor: QColor = QColor(46, 125, 80)
+let expenseColor: QColor = QColor(190, 70, 60)
 
 // Income and spending of each month, side by side.
 object MonthChart: Chart {
@@ -112,19 +112,19 @@ object MonthChart: Chart {
     override fn draw(painter: QPainter) {
         let area = plot()
         let line = fontMetrics().height()
-        painter.fillRect(8, 6, 10, 10, incomeColor())
+        painter.fillRect(8, 6, 10, 10, incomeColor)
         painter.drawText(24, line, "Income")
         let second = 40 + fontMetrics().horizontalAdvance("Income")
-        painter.fillRect(second, 6, 10, 10, expenseColor())
+        painter.fillRect(second, 6, 10, 10, expenseColor)
         painter.drawText(second + 16, line, "Spending")
         let top = highest()
         if top == 0 {
             painter.drawText(area, Qt.AlignCenter, "Nothing in these months.")
             return
         }
-        painter.drawText(QRect(0, 0, width() - 8, line + 4), rightCentred(), "Top of chart: {Money(top).format(locale)}")
+        painter.drawText(QRect(0, 0, width() - 8, line + 4), rightCentred, "Top of chart: {Money(top).format(locale)}")
         for i in 0..areas.size() {
-            painter.fillRect(areas[i].rect, if i % 2 == 0 { incomeColor() } else { expenseColor() })
+            painter.fillRect(areas[i].rect, if i % 2 == 0 { incomeColor } else { expenseColor })
         }
         painter.setPen(palette.color(QPalette.Mid))
         painter.drawLine(area.left(), area.bottom(), area.right(), area.bottom())
@@ -195,9 +195,9 @@ object CategoryChart: Chart {
         for i in 0..areas.size() {
             let bar = areas[i].rect
             let name = fontMetrics().elidedText(totals[i].category, Qt.ElideRight, labelWidth())
-            painter.drawText(QRect(8, bar.top(), labelWidth(), bar.height()), rightCentred(), name)
+            painter.drawText(QRect(8, bar.top(), labelWidth(), bar.height()), rightCentred, name)
             painter.fillRect(bar, QColor(70, 110, 170))
-            painter.drawText(QRect(bar.right() + 8, bar.top(), valueWidth(), bar.height()), leftCentred(), totals[i].spent.format(locale))
+            painter.drawText(QRect(bar.right() + 8, bar.top(), valueWidth(), bar.height()), leftCentred, totals[i].spent.format(locale))
         }
     }
 }

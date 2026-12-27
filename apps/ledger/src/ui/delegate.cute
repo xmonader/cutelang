@@ -14,7 +14,7 @@ object EntryDelegate: QStyledItemDelegate {
     // reads and writes its current text. Only the lists have to be supplied.
     override fn createEditor(parent: QWidget?, option: QStyleOptionViewItem, index: QModelIndex) -> QWidget? {
         if let owner = parent {
-            if index.column() == accountColumn() {
+            if index.column() == accountColumn {
                 let box = QComboBox(parent: owner)
                 if let l = ledger {
                     for a in l.accounts {
@@ -23,7 +23,7 @@ object EntryDelegate: QStyledItemDelegate {
                 }
                 return box
             }
-            if index.column() == categoryColumn() {
+            if index.column() == categoryColumn {
                 let box = QComboBox(parent: owner)
                 box.setEditable(true)
                 box.addItems(ledger?.categories() ?? [])

@@ -3,8 +3,8 @@
 
 import Qt.Widgets
 
-fn ledgerFilter() -> String { "Ledger files (*.json);;All files (*)" }
-fn csvFilter() -> String { "CSV files (*.csv);;All files (*)" }
+let ledgerFilter: String = "Ledger files (*.json);;All files (*)"
+let csvFilter: String = "CSV files (*.csv);;All files (*)"
 
 object MainWindow: QMainWindow {
     weak var session: Session? = null
@@ -430,7 +430,7 @@ object MainWindow: QMainWindow {
     fn saveAsFile() -> Bool {
         if let s = session {
             let suggested = if s.path.isEmpty() { "ledger.json" } else { s.path }
-            if let path = prompts.saveFile(self, "Save ledger", suggested, ledgerFilter()) {
+            if let path = prompts.saveFile(self, "Save ledger", suggested, ledgerFilter) {
                 return report(s.saveAs(path))
             }
         }
@@ -475,7 +475,7 @@ object MainWindow: QMainWindow {
         if !mayDiscard() {
             return
         }
-        if let path = prompts.openFile(self, "Open ledger", ledgerFilter()) {
+        if let path = prompts.openFile(self, "Open ledger", ledgerFilter) {
             openPath(path)
         }
     }
@@ -497,7 +497,7 @@ object MainWindow: QMainWindow {
     }
 
     fn importCsv() {
-        if let path = prompts.openFile(self, "Import CSV", csvFilter()) {
+        if let path = prompts.openFile(self, "Import CSV", csvFilter) {
             importFrom(path)
         }
     }
@@ -525,7 +525,7 @@ object MainWindow: QMainWindow {
 
     fn exportCsvFile() {
         if let s = session {
-            if let path = prompts.saveFile(self, "Export CSV", "transactions.csv", csvFilter()) {
+            if let path = prompts.saveFile(self, "Export CSV", "transactions.csv", csvFilter) {
                 let shown = transactions.shownEntries()
                 match writeFile(path, exportCsv(s.ledger, shown, locale).toUtf8()) {
                     Ok() => statusBar().showMessage("Exported {shown.size()} transactions.", 5000)

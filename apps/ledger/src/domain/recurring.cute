@@ -17,7 +17,7 @@ struct Due {
 }
 
 // A rule that starts long ago would otherwise create entries without end.
-fn mostAtOnce() -> Int { 1000 }
+let mostAtOnce: Int = 1000
 
 // The entries that are due on `today` and the rules with their new counts.
 fn dueEntries(ledger: Ledger, today: QDate) -> Due {
@@ -26,7 +26,7 @@ fn dueEntries(ledger: Ledger, today: QDate) -> Due {
         var r = rule
         var made = 0
         while r.nextDate().isValid() && r.nextDate() <= today {
-            if made == mostAtOnce() {
+            if made == mostAtOnce {
                 due.truncated = true
                 break
             }

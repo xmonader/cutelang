@@ -113,7 +113,7 @@ object Ledger: QObject {
         if e.amount.isZero() {
             return "The amount cannot be zero."
         }
-        if abs(e.amount.cents) > maxCents() {
+        if abs(e.amount.cents) > maxCents {
             return "The amount is too large."
         }
         if e.isTransfer() {
