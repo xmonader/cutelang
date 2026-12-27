@@ -1,0 +1,178 @@
+// The budgets of a month and how much of each has been spent.
+
+import Qt.Widgets
+
+object BudgetPage: QWidget {
+    weak var session: Session? = null
+    var locale: QLocale = QLocale()
+
+    child var month: QDateEdit
+    child var table: QTableWidget
+    child var empty: QLabel
+    child var category: QComboBox
+    child var limit: QLineEdit
+    child var setButton: QPushButton
+    child var removeButton: QPushButton
+    child var copyButton: QPushButton
+    child var problem: QLabel
+
+    init(session: Session, locale: QLocale, @parent parent: QWidget? = null) {
+        self.session = session
+        self.locale = locale
+        let layout = QVBoxLayout(self)
+        let top = QHBoxLayout()
+        layout.addLayout(top)
+        month = QDateEdit(parent: self)
+        asMonthPicker(month, session.clock.today())
+        top.addWidget(month)
+        top.addStretch()
+        copyButton = QPushButton("&Copy last month", parent: self)
+        copyButton.setToolTip("Gives this month the limits of the month before, where it has none yet.")
+        top.addWidget(copyButton)
+
+        table = QTableWidget(0, 4, parent: self)
+        table.setHorizontalHeaderLabels(["Category", "Limit", "Spent", "Used"])
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.verticalHeader().setVisible(false)
+        table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        table.setColumnWidth(0, 220)
+        table.setColumnWidth(1, 130)
+        table.setColumnWidth(2, 130)
+        layout.addWidget(table, 1)
+        empty = QLabel("No budgets for this month. Set a limit below, or copy last month's.", parent: self)
+        asEmptyNote(empty)
+        layout.addWidget(empty, 1)
+
+        let form = QHBoxLayout()
+        layout.addLayout(form)
+        category = QComboBox(parent: self)
+        category.setEditable(true)
+        category.setMinimumWidth(200)
+        category.setAccessibleName("Budget category")
+        form.addWidget(category)
+        limit = QLineEdit(parent: self)
+        limit.placeholderText = "Limit, for example {Money(25000).format(locale)}"
+        form.addWidget(limit)
+        setButton = QPushButton("&Set budget", parent: self)
+        form.addWidget(setButton)
+        removeButton = QPushButton("Remo&ve", parent: self)
+        removeButton.setToolTip("Removes the budget selected in the table.")
+        form.addWidget(removeButton)
+        problem = QLabel(parent: self)
+        problem.setStyleSheet("color: #b00020")
+        layout.addWidget(problem)
+
+        on setButton.clicked { setBudget() }
+        on limit.returnPressed { setBudget() }
+        on removeButton.clicked { removeSelected() }
+        on copyButton.clicked { copyPrevious() }
+        on month.userDateChanged { refresh() }
+        on table.itemSelectionChanged { showSelected() }
+        on session.history.changed { refresh() }
+        refresh()
+    }
+
+    fn key() -> String { monthKey(month.date) }
+
+    fn lines() -> [BudgetLine] {
+        if let s = session {
+            return budgetLines(s.ledger.entries, s.ledger.budgets, key())
+        }
+        []
+    }
+
+    override fn showEvent(event: QShowEvent) {
+        super.showEvent(event)
+        refresh()
+    }
+
+    fn refresh() {
+        // Summing a large ledger is only worth it for a page that is looked at.
+        if !isVisible() {
+            return
+        }
+        let shown = lines()
+        table.setRowCount(0)
+        table.setRowCount(shown.size())
+        for row in 0..shown.size() {
+            let line = shown[row]
+            table.setItem(row, 0, readOnlyItem(line.category))
+            table.setItem(row, 1, readOnlyItem(line.limit.format(locale), true))
+            table.setItem(row, 2, readOnlyItem(line.spent.format(locale), true))
+            let bar = QProgressBar()
+            bar.setRange(0, 100)
+            bar.setValue(min(line.percent(), 100))
+            bar.setFormat("{line.percent()} %")
+            bar.setAlignment(Qt.AlignCenter)
+            let over = line.spent.cents > line.limit.cents
+            let color = if over { "#e06666" } else if line.percent() >= 80 { "#f1c232" } else { "#8fc08f" }
+            bar.setStyleSheet("QProgressBar::chunk \{ background: {color} \} QProgressBar \{ color: black \}")
+            let left = line.limit.minus(line.spent)
+            let advice = if over { "{left.negated().format(locale)} over the limit" } else { "{left.format(locale)} left" }
+            bar.setToolTip(advice)
+            table.setCellWidget(row, 3, bar)
+        }
+        table.setVisible(!shown.isEmpty())
+        empty.setVisible(shown.isEmpty())
+        removeButton.setEnabled(false)
+        let typed = category.currentText
+        category.clear()
+        category.addItems(session?.ledger?.categories() ?? [])
+        category.setCurrentText(typed)
+    }
+
+    private fn showSelected() {
+        let row = table.currentRow()
+        let shown = lines()
+        if let line = shown.value(row) {
+            category.setCurrentText(line.category)
+            limit.text = line.limit.format(locale)
+            removeButton.setEnabled(true)
+        }
+    }
+
+    fn setBudget() {
+        problem.text = ""
+        let name = category.currentText.trimmed()
+        if name.isEmpty() {
+            problem.text = "Enter the category."
+            return
+        }
+        match parseMoney(limit.text, locale) {
+            Ok(amount) => {
+                if amount.cents <= 0 {
+                    problem.text = "The limit has to be more than zero."
+                    return
+                }
+                limit.clear()
+                session?.history?.run(SetBudgets("Set budget", [Budget(name, key(), amount)]))
+            }
+            Err(reason) => problem.text = reason
+        }
+    }
+
+    fn removeSelected() {
+        if let line = lines().value(table.currentRow()) {
+            session?.history?.run(SetBudgets("Remove budget", [Budget(line.category, key(), Money())]))
+        }
+    }
+
+    fn copyPrevious() {
+        problem.text = ""
+        if let s = session {
+            let before = monthKey(month.date.addMonths(-1))
+            var copies: [Budget] = []
+            for b in s.ledger.budgets {
+                if b.month == before && s.ledger.budgetFor(b.category, key()).isZero() {
+                    copies.append(Budget(b.category, key(), b.limit))
+                }
+            }
+            if copies.isEmpty() {
+                problem.text = "There is nothing to copy from the month before."
+                return
+            }
+            s.history.run(SetBudgets("Copy budgets", copies))
+        }
+    }
+}

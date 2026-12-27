@@ -1,0 +1,89 @@
+// Filtering and sorting of the transaction table. Both look at the ledger's
+// entries directly, which is far quicker for large ledgers than going through
+// QVariant.
+
+import Qt.Widgets
+
+struct EntryFilter {
+    // Looked for in payee, category and note, ignoring case.
+    text: String = ""
+    // Null shows every category; "" shows the entries without one.
+    category: String? = null
+    // 0 shows every account.
+    account: Int = 0
+    // An invalid date does not bound that side.
+    from: QDate = QDate()
+    to: QDate = QDate()
+
+    fn matches(e: Entry) -> Bool {
+        if account != 0 && !e.touches(account) {
+            return false
+        }
+        if from.isValid() && e.date < from {
+            return false
+        }
+        if to.isValid() && e.date > to {
+            return false
+        }
+        if let wanted = category {
+            if e.category != wanted {
+                return false
+            }
+        }
+        // Not `text.isEmpty()`: cutec takes that call on a field to change the
+        // struct, and then the filter, a const method in C++, cannot call this.
+        if text == "" {
+            return true
+        }
+        e.payee.contains(text, Qt.CaseInsensitive) || e.category.contains(text, Qt.CaseInsensitive) || e.note.contains(text, Qt.CaseInsensitive)
+    }
+}
+
+object EntryProxy: QSortFilterProxyModel {
+    weak var ledger: Ledger? = null
+    var criteria: EntryFilter = EntryFilter()
+
+    init(ledger: Ledger, @parent parent: QObject? = null) {
+        self.ledger = ledger
+    }
+
+    fn setCriteria(changed: EntryFilter) {
+        beginFilterChange()
+        criteria = changed
+        endFilterChange()
+    }
+
+    override fn filterAcceptsRow(row: Int32, parent: QModelIndex) -> Bool {
+        if let l = ledger {
+            if let e = l.entries.value(row) {
+                return criteria.matches(e)
+            }
+        }
+        false
+    }
+
+    override fn lessThan(left: QModelIndex, right: QModelIndex) -> Bool {
+        if let l = ledger {
+            let a = l.entries[left.row()]
+            let b = l.entries[right.row()]
+            let column = left.column()
+            var order: Int = 0
+            if column == dateColumn() {
+                order = a.date.toJulianDay() - b.date.toJulianDay()
+            } else if column == amountColumn() {
+                order = a.amount.cents - b.amount.cents
+            } else if column == accountColumn() {
+                order = l.accountName(a.account).localeAwareCompare(l.accountName(b.account))
+            } else if column == payeeColumn() {
+                order = a.payee.compare(b.payee, Qt.CaseInsensitive)
+            } else if column == categoryColumn() {
+                order = a.category.compare(b.category, Qt.CaseInsensitive)
+            } else {
+                order = a.note.compare(b.note, Qt.CaseInsensitive)
+            }
+            // Equal cells keep the order in which the entries were made.
+            return order < 0 || order == 0 && a.id < b.id
+        }
+        false
+    }
+}

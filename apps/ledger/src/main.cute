@@ -1,20 +1,46 @@
+// Ledger, a personal finance ledger.
+//
+//   ledger [FILE]          opens FILE, or the ledger in the user's data folder
+
+import Qt.Widgets
+
+fn defaultPath() -> String {
+    QStandardPaths.writableLocation(QStandardPaths.AppDataLocation) + "/ledger.json"
+}
+
 fn main(args: [String]) -> Int {
-    let path = args.value(1) ?? ""
-    if path.isEmpty() {
-        print("usage: ledger FILE")
-        return 2
+    let app = QApplication(args)
+    QCoreApplication.setApplicationName("cute-ledger")
+    var path = ""
+    var quitAfter = 0
+    var i = 1
+    while i < args.size() {
+        if args[i] == "--quit-after" && i + 1 < args.size() {
+            quitAfter = args[i + 1].toInt() ?? 0
+            i += 2
+            continue
+        }
+        if args[i].startsWith("-") {
+            print("usage: ledger [--quit-after SECONDS] [FILE]")
+            return 2
+        }
+        path = args[i]
+        i += 1
     }
+
     let session = Session(FileStorage(), SystemClock())
-    match session.open(path) {
-        Ok() => {
-            for a in session.ledger.accounts {
-                print("{a.name}: {session.ledger.balance(a.id).format(QLocale())}")
-            }
-            0
-        }
-        Err(reason) => {
-            print(reason)
-            1
-        }
+    let window = MainWindow(session, DialogPrompts(), QLocale())
+    window.show()
+    if path.isEmpty() {
+        path = defaultPath()
     }
+    // A file that does not exist yet opens as an empty ledger saved there later.
+    // One that cannot be read is reported and is left alone.
+    window.openPath(path)
+    if quitAfter > 0 {
+        QTimer.singleShot(quitAfter * 1000, window, || {
+            window.close()
+        })
+    }
+    app.exec()
 }

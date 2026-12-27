@@ -1,0 +1,57 @@
+// The questions the window asks. Tests answer them without a person.
+
+import Qt.Widgets
+
+enum SaveChoice {
+    Save
+    Discard
+    Cancel
+}
+
+interface Prompts {
+    // Null when the person cancels.
+    fn openFile(parent: QWidget, title: String, filter: String) -> String?
+    fn saveFile(parent: QWidget, title: String, suggested: String, filter: String) -> String?
+    fn confirm(parent: QWidget, title: String, text: String) -> Bool
+    fn askToSave(parent: QWidget) -> SaveChoice
+    fn showError(parent: QWidget, text: String)
+}
+
+class DialogPrompts: Prompts {
+    fn openFile(parent: QWidget, title: String, filter: String) -> String? {
+        let path = QFileDialog.getOpenFileName(parent, title, "", filter)
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+
+    fn saveFile(parent: QWidget, title: String, suggested: String, filter: String) -> String? {
+        let path = QFileDialog.getSaveFileName(parent, title, suggested, filter)
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+
+    fn confirm(parent: QWidget, title: String, text: String) -> Bool {
+        let buttons = QMessageBox.Yes | QMessageBox.Cancel
+        QMessageBox.question(parent, title, text, buttons, QMessageBox.Cancel) == QMessageBox.Yes
+    }
+
+    fn askToSave(parent: QWidget) -> SaveChoice {
+        let buttons = QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel
+        let answer = QMessageBox.question(parent, "Unsaved changes", "Save the changes to the ledger?", buttons, QMessageBox.Save)
+        if answer == QMessageBox.Save {
+            return SaveChoice.Save
+        }
+        if answer == QMessageBox.Discard {
+            return SaveChoice.Discard
+        }
+        SaveChoice.Cancel
+    }
+
+    fn showError(parent: QWidget, text: String) {
+        QMessageBox.warning(parent, "Ledger", text)
+    }
+}

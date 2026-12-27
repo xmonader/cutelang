@@ -1,0 +1,65 @@
+// Name and opening balance of an account.
+
+import Qt.Widgets
+
+object AccountDialog: QDialog {
+    weak var ledger: Ledger? = null
+    var locale: QLocale = QLocale()
+    // Id 0 for a new account.
+    var account: AccountData = AccountData()
+
+    child var name: QLineEdit
+    child var opening: QLineEdit
+    child var problem: QLabel
+    child var buttons: QDialogButtonBox
+
+    signal completed()
+
+    init(ledger: Ledger, locale: QLocale, start: AccountData, @parent parent: QWidget? = null) {
+        self.ledger = ledger
+        self.locale = locale
+        self.account = start
+        setWindowTitle(if start.id == 0 { "New account" } else { "Edit account" })
+        setMinimumWidth(340)
+        let form = QFormLayout(self)
+        name = QLineEdit(parent: self)
+        name.text = start.name
+        name.placeholderText = "Checking"
+        form.addRow("&Name", name)
+        opening = QLineEdit(parent: self)
+        opening.text = start.opening.format(locale)
+        opening.setToolTip("What the account held before the first transaction entered here.")
+        form.addRow("&Opening balance", opening)
+        problem = QLabel(parent: self)
+        problem.setWordWrap(true)
+        problem.setStyleSheet("color: #b00020")
+        form.addRow(problem)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+        form.addRow(buttons)
+        on buttons.accepted { submit() }
+        on buttons.rejected { reject() }
+    }
+
+    fn submit() {
+        let text = name.text.trimmed()
+        if text.isEmpty() {
+            problem.text = "Enter a name."
+            return
+        }
+        if let other = ledger?.accountByName(text) {
+            if other.id != account.id {
+                problem.text = "There is already an account with this name."
+                return
+            }
+        }
+        match parseMoney(opening.text, locale) {
+            Ok(amount) => {
+                account.name = text
+                account.opening = amount
+                completed()
+                accept()
+            }
+            Err(reason) => problem.text = reason
+        }
+    }
+}

@@ -49,17 +49,25 @@ object Ledger: QObject {
         null
     }
 
-    fn balance(id: Int) -> Money {
-        var total = account(id)?.opening ?? Money()
+    fn balance(id: Int) -> Money { balances().value(id, Money()) }
+
+    // What every account holds, by id, from one pass over the entries.
+    fn balances() -> [Int: Money] {
+        var cents: [Int: Int] = [:]
+        for a in accounts {
+            cents.insert(a.id, a.opening.cents)
+        }
         for e in entries {
-            if e.account == id {
-                total = total.plus(e.amount)
-            }
-            if e.transferTo == id {
-                total = total.minus(e.amount)
+            cents.insert(e.account, cents.value(e.account, 0) + e.amount.cents)
+            if e.isTransfer() {
+                cents.insert(e.transferTo, cents.value(e.transferTo, 0) - e.amount.cents)
             }
         }
-        total
+        var result: [Int: Money] = [:]
+        for a in accounts {
+            result.insert(a.id, Money(cents.value(a.id, 0)))
+        }
+        result
     }
 
     // Where the entry with this id is, or -1.

@@ -1,0 +1,47 @@
+// The editors of the transaction table: a calendar for dates, lists for
+// accounts and categories, a line of text for the rest.
+
+import Qt.Widgets
+
+object EntryDelegate: QStyledItemDelegate {
+    weak var ledger: Ledger? = null
+
+    init(ledger: Ledger, @parent parent: QObject? = null) {
+        self.ledger = ledger
+    }
+
+    // Qt's own editors are used: a date gets a QDateEdit, and a combo box
+    // reads and writes its current text. Only the lists have to be supplied.
+    override fn createEditor(parent: QWidget?, option: QStyleOptionViewItem, index: QModelIndex) -> QWidget? {
+        if let owner = parent {
+            if index.column() == accountColumn() {
+                let box = QComboBox(parent: owner)
+                if let l = ledger {
+                    for a in l.accounts {
+                        box.addItem(a.name)
+                    }
+                }
+                return box
+            }
+            if index.column() == categoryColumn() {
+                let box = QComboBox(parent: owner)
+                box.setEditable(true)
+                box.addItems(ledger?.categories() ?? [])
+                return box
+            }
+        }
+        super.createEditor(parent, option, index)
+    }
+
+    // Spending in red and income in green. QColor has no conversion to QVariant,
+    // so the model cannot give this as its foreground role.
+    override fn paint(painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) {
+        var changed = option
+        let cents = index.data(Qt.UserRole).toLongLong()
+        if cents != 0 {
+            let color = if cents < 0 { QColor(176, 0, 32) } else { QColor(20, 120, 50) }
+            changed.palette.setColor(QPalette.Text, color)
+        }
+        super.paint(painter, changed, index)
+    }
+}

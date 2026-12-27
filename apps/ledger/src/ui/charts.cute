@@ -1,0 +1,203 @@
+// The two charts of the report, drawn with QPainter. Each keeps the areas it
+// drew with what they say, for tooltips.
+
+import Qt.Widgets
+
+// drawText takes an int for its flags. Flags joined with `|` do not convert to
+// an int in Cute, so they are added as numbers.
+fn rightCentred() -> Int32 { Qt.AlignRight + 0 + Qt.AlignVCenter }
+fn leftCentred() -> Int32 { Qt.AlignLeft + 0 + Qt.AlignVCenter }
+
+struct Area {
+    rect: QRect
+    tip: String
+}
+
+object Chart: QWidget {
+    var areas: [Area] = []
+    var locale: QLocale = QLocale()
+
+    // Where everything goes for the current size. Subclasses fill `areas`.
+    fn arrange() {}
+    fn draw(painter: QPainter) {}
+
+    fn tipAt(point: QPoint) -> String {
+        for area in areas {
+            if area.rect.contains(point) {
+                return area.tip
+            }
+        }
+        ""
+    }
+
+    override fn paintEvent(event: QPaintEvent) {
+        arrange()
+        let painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        draw(painter)
+    }
+
+    override fn resizeEvent(event: QResizeEvent) {
+        super.resizeEvent(event)
+        arrange()
+    }
+
+    override fn event(e: QEvent) -> Bool {
+        if e.type() == QEvent.ToolTip {
+            let at = mapFromGlobal(QCursor.pos())
+            let tip = tipAt(at)
+            if tip.isEmpty() {
+                QToolTip.hideText()
+            } else {
+                QToolTip.showText(QCursor.pos(), tip, self)
+            }
+            return true
+        }
+        super.event(e)
+    }
+}
+
+fn incomeColor() -> QColor { QColor(46, 125, 80) }
+fn expenseColor() -> QColor { QColor(190, 70, 60) }
+
+// Income and spending of each month, side by side.
+object MonthChart: Chart {
+    var totals: [MonthTotal] = []
+
+    init(@parent parent: QWidget? = null) {
+        setMinimumSize(420, 220)
+        setAccessibleName("Income and spending per month")
+    }
+
+    fn setTotals(changed: [MonthTotal]) {
+        totals = changed
+        arrange()
+        update()
+    }
+
+    private fn highest() -> Int {
+        var top = 0
+        for t in totals {
+            top = max(top, max(t.income.cents, t.expense.cents))
+        }
+        top
+    }
+
+    // The part that holds the bars: below the legend, above the month names.
+    private fn plot() -> QRect {
+        let line = fontMetrics().height()
+        QRect(8, 2 * line, width() - 16, height() - 3 * line - 4)
+    }
+
+    override fn arrange() {
+        var found: [Area] = []
+        let top = highest()
+        let area = plot()
+        if top > 0 && totals.size() > 0 && area.height() > 0 {
+            let slot = area.width() / totals.size()
+            let bar = max(2, slot * 2 / 5)
+            for i in 0..totals.size() {
+                let t = totals[i]
+                let x = area.left() + i * slot + (slot -2 * bar) / 2
+                let income = t.income.cents * area.height() / top
+                let expense = t.expense.cents * area.height() / top
+                let title = monthTitle(t.month, locale)
+                found.append(Area(QRect(x, area.bottom() - income, bar, income), "{title}: income {t.income.format(locale)}"))
+                found.append(Area(QRect(x + bar, area.bottom() - expense, bar, expense), "{title}: spending {t.expense.format(locale)}"))
+            }
+        }
+        areas = found
+    }
+
+    override fn draw(painter: QPainter) {
+        let area = plot()
+        let line = fontMetrics().height()
+        painter.fillRect(8, 6, 10, 10, incomeColor())
+        painter.drawText(24, line, "Income")
+        let second = 40 + fontMetrics().horizontalAdvance("Income")
+        painter.fillRect(second, 6, 10, 10, expenseColor())
+        painter.drawText(second + 16, line, "Spending")
+        let top = highest()
+        if top == 0 {
+            painter.drawText(area, Qt.AlignCenter, "Nothing in these months.")
+            return
+        }
+        painter.drawText(QRect(0, 0, width() - 8, line + 4), rightCentred(), "Top of chart: {Money(top).format(locale)}")
+        for i in 0..areas.size() {
+            painter.fillRect(areas[i].rect, if i % 2 == 0 { incomeColor() } else { expenseColor() })
+        }
+        painter.setPen(palette.color(QPalette.Mid))
+        painter.drawLine(area.left(), area.bottom(), area.right(), area.bottom())
+        painter.setPen(palette.color(QPalette.WindowText))
+        let slot = area.width() / totals.size()
+        for i in 0..totals.size() {
+            let name = locale.toString(monthStart(totals[i].month), "MMM")
+            painter.drawText(QRect(area.left() + i * slot, area.bottom() + 3, slot, line), Qt.AlignHCenter, name)
+        }
+    }
+}
+
+// What was spent per category in one month, as horizontal bars.
+object CategoryChart: Chart {
+    var totals: [CategoryTotal] = []
+
+    init(@parent parent: QWidget? = null) {
+        setMinimumSize(420, 200)
+        setAccessibleName("Spending per category")
+    }
+
+    // Shows at most ten bars; the smaller categories are summed up.
+    fn setTotals(all: [CategoryTotal]) {
+        var shown: [CategoryTotal] = []
+        var rest = Money()
+        for i in 0..all.size() {
+            if i < 9 || all.size() == 10 {
+                shown.append(all[i])
+            } else {
+                rest = rest.plus(all[i].spent)
+            }
+        }
+        if !rest.isZero() {
+            shown.append(CategoryTotal("Other", rest))
+        }
+        totals = shown
+        arrange()
+        update()
+    }
+
+    private fn rowHeight() -> Int32 { fontMetrics().height() + 8 }
+    private fn labelWidth() -> Int32 { min(width() / 3, 200) }
+    private fn valueWidth() -> Int32 { 110 }
+
+    override fn arrange() {
+        var found: [Area] = []
+        var top = 0
+        var sum = 0
+        for t in totals {
+            top = max(top, t.spent.cents)
+            sum += t.spent.cents
+        }
+        let room = max(0, width() - labelWidth() - valueWidth() - 24)
+        for i in 0..totals.size() {
+            let t = totals[i]
+            let length = max(2, t.spent.cents * room / max(top, 1))
+            let rect = QRect(labelWidth() + 16, 4 + i * rowHeight(), length, rowHeight() - 6)
+            found.append(Area(rect, "{t.category}: {t.spent.format(locale)}, {t.spent.cents * 100 / max(sum, 1)} % of the month"))
+        }
+        areas = found
+    }
+
+    override fn draw(painter: QPainter) {
+        if totals.isEmpty() {
+            painter.drawText(rect, Qt.AlignCenter, "Nothing was spent in this month.")
+            return
+        }
+        for i in 0..areas.size() {
+            let bar = areas[i].rect
+            let name = fontMetrics().elidedText(totals[i].category, Qt.ElideRight, labelWidth())
+            painter.drawText(QRect(8, bar.top(), labelWidth(), bar.height()), rightCentred(), name)
+            painter.fillRect(bar, QColor(70, 110, 170))
+            painter.drawText(QRect(bar.right() + 8, bar.top(), valueWidth(), bar.height()), leftCentred(), totals[i].spent.format(locale))
+        }
+    }
+}

@@ -1,0 +1,41 @@
+// Small things that several views share.
+
+import Qt.Widgets
+
+// The locale's short date, always with a four digit year, so that what is shown
+// can be typed back.
+fn shortDateFormat(locale: QLocale) -> String {
+    var format = locale.dateFormat(QLocale.ShortFormat)
+    if !format.contains("yyyy") {
+        format.replace("yy", "yyyy")
+    }
+    format
+}
+
+fn monthTitle(month: String, locale: QLocale) -> String {
+    locale.toString(monthStart(month), "MMMM yyyy")
+}
+
+fn readOnlyItem(text: String, alignRight: Bool = false) -> owned QTableWidgetItem {
+    let item = QTableWidgetItem(text)
+    item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
+    if alignRight {
+        item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    }
+    item
+}
+
+// Makes a label that stands where a view would be while there is nothing to
+// show.
+fn asEmptyNote(label: QLabel) {
+    label.setAlignment(Qt.AlignCenter)
+    label.setWordWrap(true)
+    label.setForegroundRole(QPalette.PlaceholderText)
+}
+
+fn asMonthPicker(picker: QDateEdit, today: QDate) {
+    picker.setDisplayFormat("MMMM yyyy")
+    picker.date = QDate(today.year(), today.month(), 1)
+    picker.setAccessibleName("Month")
+    picker.setToolTip("The month to show. Type it or step with the arrow keys.")
+}

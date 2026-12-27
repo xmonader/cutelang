@@ -1,0 +1,536 @@
+// The window: accounts on the left, pages for transactions, budgets, reports and
+// recurring rules, and the commands in the menus.
+
+import Qt.Widgets
+
+fn ledgerFilter() -> String { "Ledger files (*.json);;All files (*)" }
+fn csvFilter() -> String { "CSV files (*.csv);;All files (*)" }
+
+object MainWindow: QMainWindow {
+    weak var session: Session? = null
+    var locale: QLocale = QLocale()
+    let prompts: Prompts
+
+    child var accounts: QListWidget
+    child var tabs: QTabWidget
+    child var transactions: TransactionPage
+    child var budgets: BudgetPage
+    child var reports: ReportPage
+    child var recurring: RecurringPage
+
+    child var newLedgerAction: QAction
+    child var openAction: QAction
+    child var saveAction: QAction
+    child var saveAsAction: QAction
+    child var importAction: QAction
+    child var exportAction: QAction
+    child var quitAction: QAction
+    child var undoAction: QAction
+    child var redoAction: QAction
+    child var newEntryAction: QAction
+    child var editEntryAction: QAction
+    child var deleteEntryAction: QAction
+    child var findAction: QAction
+    child var newAccountAction: QAction
+    child var editAccountAction: QAction
+    child var deleteAccountAction: QAction
+
+    // The dialog that is open, for tests to fill in.
+    weak var entryDialog: EntryDialog? = null
+    weak var accountDialog: AccountDialog? = null
+    weak var importDialog: ImportDialog? = null
+
+    private var listing: Bool = false
+
+    init(session: Session, prompts: Prompts, locale: QLocale, @parent parent: QWidget? = null) {
+        self.session = session
+        self.prompts = prompts
+        self.locale = locale
+        resize(1100, 700)
+
+        let split = QSplitter(parent: self)
+        setCentralWidget(split)
+        accounts = QListWidget(parent: self)
+        accounts.setToolTip("Choose an account to see only its transactions.")
+        accounts.setAccessibleName("Accounts")
+        split.addWidget(accounts)
+        tabs = QTabWidget(parent: self)
+        split.addWidget(tabs)
+        split.setStretchFactor(1, 1)
+        split.setSizes([220, 880])
+
+        transactions = TransactionPage(session, locale, parent: self)
+        budgets = BudgetPage(session, locale, parent: self)
+        reports = ReportPage(session, locale, parent: self)
+        recurring = RecurringPage(session, locale, parent: self)
+        tabs.addTab(transactions, "&Transactions")
+        tabs.addTab(budgets, "&Budgets")
+        tabs.addTab(reports, "&Reports")
+        tabs.addTab(recurring, "Rec&urring")
+
+        // A child field is set in `init` itself, not in a method it calls.
+        newLedgerAction = QAction("&New ledger", parent: self)
+        newLedgerAction.setShortcut(QKeySequence("Ctrl+Shift+N"))
+        openAction = QAction("&Open...", parent: self)
+        openAction.setShortcut(QKeySequence("Ctrl+O"))
+        saveAction = QAction("&Save", parent: self)
+        saveAction.setShortcut(QKeySequence("Ctrl+S"))
+        saveAsAction = QAction("Save &as...", parent: self)
+        saveAsAction.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        importAction = QAction("&Import CSV...", parent: self)
+        importAction.setShortcut(QKeySequence("Ctrl+I"))
+        exportAction = QAction("&Export shown transactions...", parent: self)
+        exportAction.setShortcut(QKeySequence("Ctrl+E"))
+        quitAction = QAction("&Quit", parent: self)
+        quitAction.setShortcut(QKeySequence("Ctrl+Q"))
+        undoAction = QAction("&Undo", parent: self)
+        undoAction.setShortcut(QKeySequence("Ctrl+Z"))
+        redoAction = QAction("&Redo", parent: self)
+        redoAction.setShortcut(QKeySequence("Ctrl+Shift+Z"))
+        newEntryAction = QAction("&New transaction...", parent: self)
+        newEntryAction.setShortcut(QKeySequence("Ctrl+N"))
+        editEntryAction = QAction("&Edit transaction...", parent: self)
+        editEntryAction.setShortcut(QKeySequence("Ctrl+Return"))
+        deleteEntryAction = QAction("&Delete transactions", parent: self)
+        deleteEntryAction.setShortcut(QKeySequence("Ctrl+Del"))
+        findAction = QAction("&Find", parent: self)
+        findAction.setShortcut(QKeySequence("Ctrl+F"))
+        newAccountAction = QAction("New &account...", parent: self)
+        newAccountAction.setShortcut(QKeySequence("Ctrl+Shift+A"))
+        editAccountAction = QAction("Edit a&ccount...", parent: self)
+        deleteAccountAction = QAction("Delete accoun&t...", parent: self)
+        makeMenus()
+
+        on accounts.currentRowChanged { accountChosen() }
+        on session.history.changed { refresh() }
+        on session.pathChanged { refresh() }
+        on transactions.model.rejected(reason) { statusBar().showMessage("Not changed: {reason}", 8000) }
+        on transactions.table.doubleClicked { enableActions() }
+        if let selection = transactions.table.selectionModel() {
+            on selection.selectionChanged in self { enableActions() }
+        }
+        on recurring.addRequested { newRule() }
+        on recurring.editRequested(id) { editRule(id) }
+        refresh()
+    }
+
+    private fn makeMenus() {
+        let file = menuBar().addMenu("&File")
+        file.addAction(newLedgerAction)
+        file.addAction(openAction)
+        file.addAction(saveAction)
+        file.addAction(saveAsAction)
+        file.addSeparator()
+        file.addAction(importAction)
+        file.addAction(exportAction)
+        file.addSeparator()
+        file.addAction(quitAction)
+        on newLedgerAction.triggered { startNew() }
+        on openAction.triggered { openFile() }
+        on saveAction.triggered { save() }
+        on saveAsAction.triggered { saveAsFile() }
+        on importAction.triggered { importCsv() }
+        on exportAction.triggered { exportCsvFile() }
+        on quitAction.triggered { close() }
+
+        let edit = menuBar().addMenu("&Edit")
+        edit.addAction(undoAction)
+        edit.addAction(redoAction)
+        edit.addSeparator()
+        edit.addAction(newEntryAction)
+        edit.addAction(editEntryAction)
+        edit.addAction(deleteEntryAction)
+        edit.addAction(findAction)
+        edit.addSeparator()
+        edit.addAction(newAccountAction)
+        edit.addAction(editAccountAction)
+        edit.addAction(deleteAccountAction)
+        on undoAction.triggered { session?.history?.undo() }
+        on redoAction.triggered { session?.history?.redo() }
+        on newEntryAction.triggered { newEntry() }
+        on editEntryAction.triggered { editEntry() }
+        on deleteEntryAction.triggered { deleteEntries() }
+        on findAction.triggered {
+            tabs.setCurrentWidget(transactions)
+            transactions.search.setFocus()
+            transactions.search.selectAll()
+        }
+        on newAccountAction.triggered { showNewAccount() }
+        on editAccountAction.triggered { editAccount() }
+        on deleteAccountAction.triggered { deleteAccount() }
+
+        let bar = addToolBar("Main")
+        bar.setMovable(false)
+        bar.addAction(newEntryAction)
+        bar.addAction(saveAction)
+        bar.addAction(undoAction)
+        bar.addAction(redoAction)
+        bar.addAction(importAction)
+    }
+
+    // The account chosen in the list; 0 for all of them.
+    fn chosenAccount() -> Int {
+        let row = accounts.currentRow
+        session?.ledger?.accounts?.value(row - 1)?.id ?? 0
+    }
+
+    private fn accountChosen() {
+        if !listing {
+            transactions.setAccount(chosenAccount())
+            enableActions()
+        }
+    }
+
+    private fn listAccounts() {
+        if let s = session {
+            let chosen = chosenAccount()
+            listing = true
+            accounts.clear()
+            var sum = Money()
+            var lines: [String] = []
+            var row = 0
+            let balances = s.ledger.balances()
+            for i in 0..s.ledger.accounts.size() {
+                let a = s.ledger.accounts[i]
+                let balance = balances.value(a.id, Money())
+                sum = sum.plus(balance)
+                lines.append("{a.name}\n{balance.format(locale)}")
+                if a.id == chosen {
+                    row = i + 1
+                }
+            }
+            accounts.addItem("All accounts\n{sum.format(locale)}")
+            for line in lines {
+                accounts.addItem(line)
+            }
+            accounts.setCurrentRow(row)
+            listing = false
+            // The chosen account may be gone.
+            transactions.setAccount(chosenAccount())
+        }
+    }
+
+    fn refresh() {
+        if let s = session {
+            listAccounts()
+            let name = if s.path.isEmpty() { "Untitled" } else { QFileInfo(s.path).fileName() }
+            setWindowTitle("{name}[*] - Ledger")
+            setWindowModified(s.isDirty())
+            undoAction.setEnabled(s.history.canUndo())
+            undoAction.setText("&Undo {s.history.undoText().toLower()}")
+            redoAction.setEnabled(s.history.canRedo())
+            redoAction.setText("&Redo {s.history.redoText().toLower()}")
+            enableActions()
+        }
+    }
+
+    private fn enableActions() {
+        if let s = session {
+            let haveAccount = s.ledger.accounts.size() > 0
+            newEntryAction.setEnabled(haveAccount)
+            importAction.setEnabled(haveAccount)
+            exportAction.setEnabled(!s.ledger.entries.isEmpty())
+            let selected = transactions.selectedIds().size()
+            editEntryAction.setEnabled(selected == 1)
+            deleteEntryAction.setEnabled(selected > 0)
+            editAccountAction.setEnabled(chosenAccount() != 0)
+            deleteAccountAction.setEnabled(chosenAccount() != 0)
+            recurring.addButton.setEnabled(haveAccount)
+        }
+    }
+
+    // --- transactions
+
+    private fn showEntryDialog(start: Entry, rule: Bool) -> EntryDialog {
+        let dialog = EntryDialog(session!.ledger, locale, start, rule, parent: self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.setModal(true)
+        entryDialog = dialog
+        dialog.show()
+        dialog
+    }
+
+    private fn blank() -> Entry {
+        var account = chosenAccount()
+        if account == 0 {
+            account = session?.ledger?.accounts?.value(0)?.id ?? 0
+        }
+        Entry(date: session!.clock.today(), account: account)
+    }
+
+    fn newEntry() {
+        let dialog = showEntryDialog(blank(), false)
+        dialog.completed.connect(|| addEntry(dialog.entry))
+    }
+
+    private fn addEntry(made: Entry) {
+        if let s = session {
+            var e = made
+            e.id = s.ledger.takeId()
+            s.history.run(AddEntries("Add transaction", [e]))
+            tabs.setCurrentWidget(transactions)
+            transactions.show_(e.id)
+        }
+    }
+
+    fn editEntry() {
+        let ids = transactions.selectedIds()
+        if ids.size() != 1 {
+            return
+        }
+        if let before = session?.ledger?.entry(ids[0]) {
+            let dialog = showEntryDialog(before, false)
+            dialog.completed.connect(|| changeEntry(dialog.entry))
+        }
+    }
+
+    private fn changeEntry(after: Entry) {
+        if let s = session {
+            if let before = s.ledger.entry(after.id) {
+                if before != after {
+                    s.history.run(ChangeEntry(before, after))
+                }
+            }
+        }
+    }
+
+    fn deleteEntries() {
+        let ids = transactions.selectedIds()
+        if ids.isEmpty() {
+            return
+        }
+        var doomed: Set<Int> = []
+        for id in ids {
+            doomed.insert(id)
+        }
+        session?.history?.run(RemoveEntries(doomed))
+        statusBar().showMessage("Deleted {ids.size()}. Ctrl+Z brings them back.", 6000)
+    }
+
+    // --- recurring rules
+
+    fn newRule() {
+        let dialog = showEntryDialog(blank(), true)
+        dialog.completed.connect(|| saveRule(0, dialog.entry, dialog.frequency))
+    }
+
+    fn editRule(id: Int) {
+        if let s = session {
+            for r in s.ledger.rules {
+                if r.id == id {
+                    var start = r.template
+                    start.date = r.nextDate()
+                    let dialog = showEntryDialog(start, true)
+                    dialog.repeats.setCurrentText(frequencyName(r.frequency))
+                    dialog.completed.connect(|| saveRule(id, dialog.entry, dialog.frequency))
+                }
+            }
+        }
+    }
+
+    // Adds a rule, or replaces the one with this id, and enters what is due.
+    private fn saveRule(id: Int, made: Entry, frequency: Frequency) {
+        if let s = session {
+            var template = made
+            template.id = 0
+            let rule = Recurrence(if id == 0 { s.ledger.takeId() } else { id }, frequency, made.date, 0, template)
+            var rules = s.ledger.rules.filter(|r| r.id != id)
+            rules.append(rule)
+            s.history.run(SetRules(if id == 0 { "Add recurring rule" } else { "Edit recurring rule" }, rules))
+            enterDue()
+        }
+    }
+
+    // Creates the recurring transactions whose date has come and says so.
+    fn enterDue() {
+        if let s = session {
+            let due = s.createRecurring()
+            if due.truncated {
+                prompts.showError(self, "A recurring rule starts very long ago. {due.entries.size()} transactions were entered; open the file again to enter more, or change the rule's first date.")
+            } else if !due.entries.isEmpty() {
+                statusBar().showMessage("Entered {due.entries.size()} recurring transactions.", 8000)
+            }
+        }
+    }
+
+    // --- accounts
+
+    private fn showAccountDialog(start: AccountData) {
+        let dialog = AccountDialog(session!.ledger, locale, start, parent: self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.setModal(true)
+        accountDialog = dialog
+        dialog.completed.connect(|| saveAccount(dialog.account))
+        dialog.show()
+    }
+
+    private fn saveAccount(made: AccountData) {
+        if let s = session {
+            if made.id == 0 {
+                var data = made
+                data.id = s.ledger.takeId()
+                s.history.run(AddAccount(data))
+            } else if let a = s.ledger.account(made.id) {
+                if a.data() != made {
+                    s.history.run(ChangeAccount(a.data(), made))
+                }
+            }
+        }
+    }
+
+    fn showNewAccount() { showAccountDialog(AccountData()) }
+
+    fn editAccount() {
+        if let a = session?.ledger?.account(chosenAccount()) {
+            showAccountDialog(a.data())
+        }
+    }
+
+    fn deleteAccount() {
+        if let s = session {
+            let id = chosenAccount()
+            if id == 0 {
+                return
+            }
+            var used = 0
+            for e in s.ledger.entries {
+                if e.touches(id) {
+                    used += 1
+                }
+            }
+            let question = "Delete the account {s.ledger.accountName(id)} with its {used} transactions and recurring rules?"
+            if prompts.confirm(self, "Delete account", question) {
+                s.history.run(RemoveAccount(id))
+            }
+        }
+    }
+
+    // --- files
+
+    // Saves, asking for a file name if there is none. False if nothing was saved.
+    fn save() -> Bool {
+        if let s = session {
+            if s.path.isEmpty() {
+                return saveAsFile()
+            }
+            return report(s.save())
+        }
+        false
+    }
+
+    fn saveAsFile() -> Bool {
+        if let s = session {
+            let suggested = if s.path.isEmpty() { "ledger.json" } else { s.path }
+            if let path = prompts.saveFile(self, "Save ledger", suggested, ledgerFilter()) {
+                return report(s.saveAs(path))
+            }
+        }
+        false
+    }
+
+    private fn report(result: Result<Unit, String>) -> Bool {
+        match result {
+            Ok() => {
+                statusBar().showMessage("Saved.", 3000)
+                true
+            }
+            Err(reason) => {
+                prompts.showError(self, reason)
+                false
+            }
+        }
+    }
+
+    // True when the changes are saved or given up and the ledger may be left.
+    fn mayDiscard() -> Bool {
+        if let s = session {
+            if !s.isDirty() {
+                return true
+            }
+            return match prompts.askToSave(self) {
+                SaveChoice.Save => save()
+                SaveChoice.Discard => true
+                SaveChoice.Cancel => false
+            }
+        }
+        true
+    }
+
+    fn startNew() {
+        if mayDiscard() {
+            session?.close()
+        }
+    }
+
+    fn openFile() {
+        if !mayDiscard() {
+            return
+        }
+        if let path = prompts.openFile(self, "Open ledger", ledgerFilter()) {
+            openPath(path)
+        }
+    }
+
+    fn openPath(path: String) -> Bool {
+        if let s = session {
+            match s.open(path) {
+                Ok() => {
+                    enterDue()
+                    return true
+                }
+                Err(reason) => {
+                    let backup = if QFile.exists("{path}.bak") { "\n\nThe version saved before it is in {path}.bak." } else { "" }
+                    prompts.showError(self, reason + backup)
+                }
+            }
+        }
+        false
+    }
+
+    fn importCsv() {
+        if let path = prompts.openFile(self, "Import CSV", csvFilter()) {
+            importFrom(path)
+        }
+    }
+
+    fn importFrom(path: String) {
+        match readText(path) {
+            Ok(contents) => {
+                let dialog = ImportDialog(session!.ledger, locale, contents, chosenAccount(), parent: self)
+                dialog.setAttribute(Qt.WA_DeleteOnClose)
+                dialog.setModal(true)
+                importDialog = dialog
+                dialog.completed.connect(|| addImported(dialog.plan))
+                dialog.show()
+            }
+            Err(reason) => prompts.showError(self, reason)
+        }
+    }
+
+    private fn addImported(plan: ImportPlan) {
+        if let s = session {
+            s.history.run(importCommand(plan, s.ledger))
+            statusBar().showMessage("Imported {plan.entries.size()} transactions.", 8000)
+        }
+    }
+
+    fn exportCsvFile() {
+        if let s = session {
+            if let path = prompts.saveFile(self, "Export CSV", "transactions.csv", csvFilter()) {
+                let shown = transactions.shownEntries()
+                match writeFile(path, exportCsv(s.ledger, shown, locale).toUtf8()) {
+                    Ok() => statusBar().showMessage("Exported {shown.size()} transactions.", 5000)
+                    Err(reason) => prompts.showError(self, reason)
+                }
+            }
+        }
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        if mayDiscard() {
+            event.accept()
+        } else {
+            event.ignore()
+        }
+    }
+}

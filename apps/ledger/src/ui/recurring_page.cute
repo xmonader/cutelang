@@ -1,0 +1,100 @@
+// The rules for transactions that repeat.
+
+import Qt.Widgets
+
+object RecurringPage: QWidget {
+    weak var session: Session? = null
+    var locale: QLocale = QLocale()
+
+    child var table: QTableWidget
+    child var empty: QLabel
+    child var addButton: QPushButton
+    child var editButton: QPushButton
+    child var deleteButton: QPushButton
+
+    signal addRequested()
+    signal editRequested(id: Int)
+
+    init(session: Session, locale: QLocale, @parent parent: QWidget? = null) {
+        self.session = session
+        self.locale = locale
+        let layout = QVBoxLayout(self)
+        table = QTableWidget(0, 6, parent: self)
+        table.setHorizontalHeaderLabels(["Next date", "Repeats", "Account", "Payee", "Category", "Amount"])
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.verticalHeader().setVisible(false)
+        table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        layout.addWidget(table, 1)
+        empty = QLabel("No recurring transactions. Add one for rent, salary or a subscription: it is entered when its date comes.", parent: self)
+        asEmptyNote(empty)
+        layout.addWidget(empty, 1)
+        let row = QHBoxLayout()
+        layout.addLayout(row)
+        addButton = QPushButton("&Add rule", parent: self)
+        editButton = QPushButton("Ed&it rule", parent: self)
+        deleteButton = QPushButton("De&lete rule", parent: self)
+        deleteButton.setToolTip("Stops the repetition. Transactions already entered stay.")
+        row.addWidget(addButton)
+        row.addWidget(editButton)
+        row.addWidget(deleteButton)
+        row.addStretch()
+        on addButton.clicked { addRequested() }
+        on editButton.clicked { editSelected() }
+        on table.cellDoubleClicked { editSelected() }
+        on deleteButton.clicked { deleteSelected() }
+        on table.itemSelectionChanged { enableButtons() }
+        on session.history.changed { refresh() }
+        refresh()
+    }
+
+    fn refresh() {
+        if let s = session {
+            let rules = s.ledger.rules
+            table.setRowCount(0)
+            table.setRowCount(rules.size())
+            for row in 0..rules.size() {
+                let r = rules[row]
+                let e = r.template
+                table.setItem(row, 0, readOnlyItem(locale.toString(r.nextDate(), shortDateFormat(locale))))
+                table.setItem(row, 1, readOnlyItem(frequencyName(r.frequency)))
+                let to = if e.isTransfer() { " \u{2192} {s.ledger.accountName(e.transferTo)}" } else { "" }
+                table.setItem(row, 2, readOnlyItem(s.ledger.accountName(e.account) + to))
+                table.setItem(row, 3, readOnlyItem(e.payee))
+                table.setItem(row, 4, readOnlyItem(e.category))
+                table.setItem(row, 5, readOnlyItem(e.amount.format(locale), true))
+            }
+            table.setVisible(!rules.isEmpty())
+            empty.setVisible(rules.isEmpty())
+            enableButtons()
+        }
+    }
+
+    private fn selected() -> Recurrence? {
+        if table.selectedItems().isEmpty() {
+            return null
+        }
+        session?.ledger?.rules?.value(table.currentRow())
+    }
+
+    private fn enableButtons() {
+        let chosen = selected() != null
+        editButton.setEnabled(chosen)
+        deleteButton.setEnabled(chosen)
+    }
+
+    private fn editSelected() {
+        if let r = selected() {
+            editRequested(r.id)
+        }
+    }
+
+    fn deleteSelected() {
+        if let r = selected() {
+            if let s = session {
+                let left = s.ledger.rules.filter(|other| other.id != r.id)
+                s.history.run(SetRules("Delete recurring rule", left))
+            }
+        }
+    }
+}
