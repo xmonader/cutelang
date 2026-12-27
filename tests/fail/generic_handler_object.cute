@@ -1,0 +1,14 @@
+import Qt.Gui
+
+object Bus: QObject {
+    signal ping()
+}
+
+fn listen<T>(bus: Bus, x: T) {
+    bus.ping.connect(|| print("{[x].size()}"))
+}
+
+fn main() {
+    let item = QStandardItem()
+    listen(Bus(), item) // error: `listen` cannot be given `QStandardItem`, because `listen` keeps `x` in a handler
+}

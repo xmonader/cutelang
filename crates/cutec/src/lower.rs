@@ -1330,6 +1330,12 @@ impl<'a> Lowerer<'a> {
                 );
                 return Some(Val::error());
             }
+            // What a function's `T` is only the caller knows. A class is left
+            // alone: its members were never asked this.
+            if ty.has_param() && self.ctx.self_ty.is_none() {
+                let why = format!("keeps `{name}` in a handler, which may run after an object is gone");
+                self.require(Kind::Guardable, &ty, span, "a handler", &why);
+            }
             let init = if let Ty::Owned(inner) = &ty {
                 let init = format!("{} = {}.get()", var.cname, var.cname);
                 ty = (**inner).clone();

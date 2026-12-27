@@ -1302,6 +1302,14 @@ impl<'a> Emitter<'a> {
         }
         for (p, info) in params.iter().zip(infos) {
             let is_owned = matches!(&info.ty, Ty::Owned(_));
+            let param = |t: &Ty| matches!(t, Ty::Param(_));
+            let bare = param(&info.ty) || matches!(&info.ty, Ty::Optional(t) if param(t));
+            // In a generic function; a call has made sure that `T` is a
+            // QObject or holds no object.
+            if bare && kind.is_none() {
+                watched.push(format!("cute::watched({})", self.lw.use_var(&p.name.text)));
+                continue;
+            }
             match info.ty.object() {
                 _ if is_owned => {}
                 Some(object) if self.sym.is_qobject(object) => watched.push(self.lw.use_var(&p.name.text)),
@@ -1331,7 +1339,7 @@ impl<'a> Emitter<'a> {
         }
         self.enter_function(f, &info);
         let sig = self.signature(&info);
-        let ret = sig.ret;
+        let ret = self.generic_return(&info, sig.ret);
         let name = cpp_name(&f.name.text);
         let head = if info.generics.is_empty() {
             String::new()
@@ -1354,6 +1362,18 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.param_defs = info.generics.iter().map(|g| (g.name.clone(), g.def)).collect();
         let generic = !info.generics.is_empty();
         self.lw.ctx.owner = generic.then(|| Body::function(&f.name.text));
+    }
+
+    /// The `async` body of a generic function names its result as other code
+    /// does: an object as a plain pointer.
+    fn generic_return(&mut self, info: &Method, ret: String) -> String {
+        let param = |t: &Ty| matches!(t, Ty::Param(_));
+        let bare = param(&info.ret) || matches!(&info.ret, Ty::Optional(t) if param(t));
+        if !info.is_async || !bare {
+            return ret;
+        }
+        let inner = self.lw.cpp_return(&info.ret, info.raw_return);
+        format!("QCoro::Task<cute::plain_t<{inner}>>")
     }
 
     /// A default is written at every call, but it has to fit the declared
@@ -1393,7 +1413,7 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.in_test = false;
         self.lw.ctx.may_assert = false;
         let sig = self.signature(&info);
-        let ret = sig.ret;
+        let ret = self.generic_return(&info, sig.ret);
         let out = if info.generics.is_empty() {
             &mut self.defs
         } else {

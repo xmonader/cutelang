@@ -1,0 +1,9 @@
+1 s
+i
+i
+o
+true
+2 i
+i
+told 3
+2 true

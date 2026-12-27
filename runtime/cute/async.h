@@ -48,6 +48,37 @@ private:
     QList<QPointer<const QObject>> objects_;
 };
 
+/// The result of an `async` generic function whose `T` may be an object: the
+/// plain pointer, as other functions return it.
+template <class T> struct Plain {
+    using type = T;
+};
+template <class T> struct Plain<Checked<T>> {
+    using type = T *;
+};
+template <class T> struct Plain<Weak<T>> {
+    using type = T *;
+};
+template <class T> using plain_t = typename Plain<T>::type;
+
+/// What a `Guard` watches of a value whose type a generic function does not
+/// know: the QObject it refers to, or nothing.
+template <class T> const QObject *watched(const T &) { return nullptr; }
+template <class T> const QObject *watched(const Checked<T> &object) {
+    if constexpr (std::is_base_of_v<QObject, T>) {
+        return static_cast<T *>(object);
+    } else {
+        return nullptr;
+    }
+}
+template <class T> const QObject *watched(const Weak<T> &object) {
+    if constexpr (std::is_base_of_v<QObject, T>) {
+        return object.data();
+    } else {
+        return nullptr;
+    }
+}
+
 /// Awaits one emission of a signal.
 template <class T, class Signal> auto wait(T *sender, Signal signal) { return qCoro(sender, signal); }
 template <class T, class Signal> auto wait(const Checked<T> &sender, Signal signal) {

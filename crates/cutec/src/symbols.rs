@@ -1141,8 +1141,6 @@ impl Symbols {
             Some("an `extern` function cannot be generic")
         } else if !owner.is_empty() {
             Some("a method cannot have type parameters; write a function outside the type")
-        } else if f.is_async {
-            Some("an `async fn` cannot be generic")
         } else if f.name.text == "main" {
             Some("`main` cannot be generic")
         } else {
