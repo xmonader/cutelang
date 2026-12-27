@@ -286,7 +286,10 @@ assignment.
 (parameter takes ownership), `@owned` (return value is owned by the caller),
 `@owned(deleteLater)` (owned, deleted with `deleteLater()`), `@tree_child`,
 `@cpp(header: "...", name: "...")`, `@qml`, `@invokable`. The attributes that
-occur only in generated bindings are described in `crates/cute-bindgen`.
+occur only in generated bindings are described in `crates/cute-bindgen`. One of
+them is `@static`, which marks a static function of Qt, called as
+`QDate.currentDate()`. A type of the program has no static functions: write a
+function outside the type. `cutec` refuses `@static` there.
 
 ## Built-ins
 
