@@ -1,0 +1,63 @@
+// A layout that places its items left to right and starts a new line when the
+// next one does not fit. Qt hands items to `addItem` for keeps, and the list
+// that receives them owns them.
+import Qt.Widgets
+
+// A free function: Qt declares `heightForWidth` as not changing the layout, so
+// it cannot call a method of its own that might.
+//
+// Returns the height the items need in `rect`, and moves them there if `apply`
+// is set.
+fn arrange(items: [QLayoutItem], gap: Int32, rect: QRect, apply: Bool) -> Int32 {
+    var x = rect.x()
+    var y = rect.y()
+    var line: Int32 = 0
+    for item in items {
+        let hint = item.sizeHint()
+        if x + hint.width() > rect.right() + 1 && line > 0 {
+            x = rect.x()
+            y += line + gap
+            line = 0
+        }
+        if apply {
+            item.setGeometry(QRect(QPoint(x, y), hint))
+        }
+        x += hint.width() + gap
+        line = max(line, hint.height())
+    }
+    y + line - rect.y()
+}
+
+object FlowLayout: QLayout {
+    var items: [owned QLayoutItem] = []
+
+    override fn addItem(item: owned QLayoutItem) {
+        items.append(item)
+        invalidate()
+    }
+    override fn count() -> Int32 { items.size() }
+    override fn itemAt(index: Int32) -> QLayoutItem? { items.value(index) }
+    override fn takeAt(index: Int32) -> owned QLayoutItem? {
+        if index < 0 || index >= items.size() {
+            return null
+        }
+        let taken = items.takeAt(index)
+        invalidate()
+        return taken
+    }
+
+    override fn hasHeightForWidth() -> Bool { true }
+    override fn heightForWidth(width: Int32) -> Int32 { arrange(items, spacing(), QRect(0, 0, width, 0), false) }
+    override fn sizeHint() -> QSize { minimumSize() }
+    override fn minimumSize() -> QSize {
+        var size = QSize(0, 0)
+        for item in items {
+            size = size.expandedTo(item.minimumSize())
+        }
+        size
+    }
+    override fn setGeometry(rect: QRect) {
+        super.setGeometry(rect)
+        arrange(items, spacing(), rect, true)
+    }
+}

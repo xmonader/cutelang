@@ -1518,6 +1518,51 @@ impl Symbols {
         }
     }
 
+    /// Qt gives the arguments of some virtuals away, `QLayout::addItem` for one.
+    /// An override may declare such a parameter `owned`: its callers give the
+    /// object up, as they do to Qt, and the body owns it.
+    pub fn adapt_owned_params(&mut self) {
+        let mut found = Vec::new();
+        for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+            for m in t.methods.values().flatten() {
+                let owned: Vec<usize> = (0..m.params.len())
+                    .filter(|i| {
+                        let taken = |b: &Rc<Method>| {
+                            b.is_virtual
+                                && b.params.len() == m.params.len()
+                                && b.params.get(*i).is_some_and(|p| p.transfer)
+                        };
+                        matches!(m.params[*i].ty, Ty::Owned(_))
+                            && self
+                                .ancestors(name)
+                                .iter()
+                                .skip(1)
+                                .filter(|a| a.is_extern)
+                                .any(|a| a.methods.get(&m.name).into_iter().flatten().any(taken))
+                    })
+                    .collect();
+                if !owned.is_empty() {
+                    found.push((name.clone(), m.name.clone(), owned));
+                }
+            }
+        }
+        for (owner, method, owned) in found {
+            let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
+                continue;
+            };
+            for m in own {
+                let mut adapted = (**m).clone();
+                for i in &owned {
+                    if let Some(Ty::Owned(inner)) = adapted.params.get(*i).map(|p| p.ty.clone()) {
+                        adapted.params[*i].ty = *inner;
+                        adapted.params[*i].transfer = true;
+                    }
+                }
+                *m = Rc::new(adapted);
+            }
+        }
+    }
+
     /// Marks struct methods that leave the struct unchanged as `const`. A method
     /// changes it when it assigns to a field, calls a changing method on a
     /// field, or calls another method that does.

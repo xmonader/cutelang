@@ -1,0 +1,18 @@
+import Qt.Widgets
+
+object Row: QLayout {
+    var items: [owned QLayoutItem] = []
+    override fn addItem(item: owned QLayoutItem) { items.append(item) }
+    override fn count() -> Int32 { items.size() }
+    override fn sizeHint() -> QSize { QSize() }
+    override fn itemAt(index: Int32) -> QLayoutItem? { items.value(index) }
+    override fn takeAt(index: Int32) -> owned QLayoutItem? {
+        if index < 0 || index >= items.size() {
+            return null
+        }
+        items.takeAt(index)
+    }
+    fn hand(other: Row) {
+        other.addItem(items[0]) // error: `items` still owns this element; use `items.takeAt(..)` to give it away
+    }
+}

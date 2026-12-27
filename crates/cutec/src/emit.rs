@@ -1149,7 +1149,15 @@ impl<'a> Emitter<'a> {
         let mut ret = info.ret.clone();
         let mut suffix = if info.is_const { " const" } else { "" };
         let mut by_ref = vec![false; params.len()];
+        // Parameters that Qt passes as pointers and the body owns.
+        let mut adopted = Vec::new();
         if m.is_override {
+            for (i, (own, written)) in params.iter_mut().zip(&m.params).enumerate() {
+                if own.transfer && written.ty.kind == RefKind::Owned {
+                    own.ty = Ty::Owned(Box::new(own.ty.clone()));
+                    adopted.push(i);
+                }
+            }
             let errors = self.lw.errors.len();
             let target = self.override_target(t, m, &info);
             // The declaration already reported any mismatch.
@@ -1201,6 +1209,8 @@ impl<'a> Emitter<'a> {
             }
         }
         // Slots of a type that QML cannot reach are only called from C++.
+        let wrapped = self.adopt_params(&mut plist, &params, &adopted);
+        body.splice(0..0, wrapped);
         let from_qml = self.sym.is_invokable(&t.name.text, &m.name.text)
             || self.qml.objects.contains(&t.name.text) && self.sym.qml_callable(&t.name.text, &m.name.text);
         if from_qml {
@@ -1227,6 +1237,40 @@ impl<'a> Emitter<'a> {
             let head = format!("{} {class}::{}({}){} {{", a.ret, a.name, a.params, a.suffix);
             self.define(t, head, a.body);
         }
+    }
+
+    /// Makes the parameters at `adopted` plain pointers in the signature and
+    /// gives each an owner for the body.
+    fn adopt_params(&mut self, plist: &mut [String], params: &[ParamInfo], adopted: &[usize]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for i in adopted {
+            let (Some(text), Some(param)) = (plist.get_mut(*i), params.get(*i)) else {
+                continue;
+            };
+            let Ty::Owned(object) = &param.ty else { continue };
+            let Some(class) = object
+                .non_null()
+                .as_ref()
+                .unwrap_or(object)
+                .object()
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let class = self.lw.use_type(&class);
+            let name = text.rsplit([' ', '*']).next().unwrap_or_default().to_string();
+            *text = format!("{class} *cute_given_{name}");
+            if matches!(**object, Ty::Object(_)) {
+                lines.push(format!(
+                    "if (cute_given_{name} == nullptr) cute::fail(\"null was given for `{}`, which cannot be null\");",
+                    param.name
+                ));
+            }
+            lines.push(format!(
+                "cute::Owned<{class}> {name} = cute::own<{class}>(cute_given_{name});"
+            ));
+        }
+        lines
     }
 
     /// QML passes null for any object parameter, whatever Cute declares.

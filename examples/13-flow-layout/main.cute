@@ -1,0 +1,38 @@
+import Qt.Widgets
+
+fn positions(buttons: [QPushButton]) -> String {
+    buttons.map(|b| "{b.x},{b.y}").join(" ")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let window = QWidget()
+    let flow = FlowLayout(window)
+    flow.setContentsMargins(0, 0, 0, 0)
+    flow.setSpacing(4)
+    var buttons: [QPushButton] = []
+    for i in 0..4 {
+        let button = QPushButton("{i + 1}", window)
+        button.setFixedSize(60, 20)
+        flow.addWidget(button)
+        buttons.append(button)
+    }
+    window.resize(140, 200)
+    window.show()
+    flow.activate()
+    print("{flow.count()}: {positions(buttons)}")
+
+    // Deleting a widget makes Qt take its item out of the layout with `takeAt`
+    // and delete it.
+    buttons[1].deleteLater()
+    let timer = QTimer()
+    timer.singleShot = true
+    on timer.timeout {
+        QCoreApplication.quit()
+    }
+    timer.start(0)
+    app.exec()
+    flow.activate()
+    let left = [buttons[2], buttons[3]]
+    print("after delete {flow.count()}: {positions(left)}")
+}
