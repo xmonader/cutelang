@@ -1,0 +1,3 @@
+waiting
+maybe -1
+counted 1 0

@@ -414,6 +414,11 @@ cannot carry one, and QML cannot use one.
   fewer parameters than the signal sends. It cannot be `async`. What it
   captured was fixed when it was made and is checked at each call. The context
   is `self` in a method of an object and the sender elsewhere.
+- `QTimer.singleShot(ms, context, closure)` calls the closure once, after `ms`
+  milliseconds, unless `context`, a QObject, has been deleted by then:
+  `QTimer.singleShot(10, self, || print("late"))`. The closure is a stored one
+  (see Function values). It is an argument like any other: Cute has no syntax
+  for a block after the parentheses.
 
 ## Trees
 

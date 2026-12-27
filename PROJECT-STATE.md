@@ -14,7 +14,7 @@ Open: crash dumps in commit fa5292f hold environment variables; purge them befor
   `lower` (type check + lowering of bodies), `borrow` (owners and moves per path), `emit` (classes, trees, `#line`), `fmt`,
   `lsp`, `golden` (tests).
 - `crates/cute-bindgen/src`: `clang` (libclang wrapper), `extract`, `overrides`, `render`.
-- `bindings/qt6`: `Cute.qapi` is hand-written, `Qt*.qapi` are generated, `overrides/` holds
+- `bindings/qt6`: `Cute.qapi` and `QtCoreExtra.qapi` are hand-written, `Qt*.qapi` are generated, `overrides/` holds
   ownership rules.
 - `scripts/run_examples.sh` honours CUTE_CXX, CUTE_CHECKED, CUTE_SANITIZE, CUTE_JOBS.
 
