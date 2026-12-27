@@ -458,9 +458,10 @@ class instance alive on purpose, name it first: `let me = self`, then use `me`.
 for locals, parameters and fields, not inside lists or other containers. A
 stored closure that keeps `x` and is then put into a field of `x`, or given to a
 `@stored` parameter of a method of `x`, would keep it alive forever, which is an
-error. An `async` method is let off when it only calls the parameter: calls it,
-compares it with `null`, binds it with `if let`, or passes it on to a function
-or a method of `self` that does no more. Any other use counts as keeping it. Longer cycles (A holds a closure over B, and B one over A, or one made
+error. A method is let off when it only calls the parameter (an `async fn` has
+to mark such a parameter `@stored` too): it calls it, compares it with `null`,
+binds it with `if let`, or passes it on to a function or a method of `self` that
+does no more. Any other use counts as keeping it. Longer cycles (A holds a closure over B, and B one over A, or one made
 through `let me = self`) are not detected and leak.
 
 A closure takes the types of its parameters, its result, and whether it is
