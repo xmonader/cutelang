@@ -393,6 +393,25 @@ methods can still hand it to QML.
 - An `async fn` of a `class` keeps its object alive while it runs.
 - A `struct` cannot have an `async fn`, and an `async fn` cannot borrow a list of
   objects or an object that is not a QObject.
+- `await obj.signal` sees only an emission that happens after the `await` has
+  started. A method that emits before it returns is therefore missed, and the
+  wait never ends. Emit from the event loop:
+
+  ```cute
+  object Job: QObject {
+      signal done()
+      fn start() {
+          QTimer.singleShot(0, self, || done())   // not `done()` here
+      }
+  }
+
+  async fn main() {
+      let job = Job()
+      job.start()
+      await job.done
+      print("done")
+  }
+  ```
 
 ## Generics
 
@@ -631,6 +650,50 @@ object that a value takes over and that holds that value again.
   changes a field through a method, or calls such a method of its own. Only the
   other methods can be called on a `let`.
 - `Int` arithmetic wraps around on overflow.
+- There are no bit operators on `Int` (`|` and `&` are for Qt flags), no `<<`
+  and no `>>`: use `*`, `/` and `%`. Text is repeated with `repeated` and padded
+  with `rightJustified`:
+
+  ```cute
+  fn main() {
+      print("-".repeated(10))                              // ----------
+      let day = 7
+      print("{day}".rightJustified(2, QChar(48, 0)))       // 07
+      let bits = 6
+      print("{(bits / 2) % 2 == 1}")                       // true: bit 1 is set
+  }
+  ```
+
+- `String.replace` changes the string it is called on and returns nothing, so
+  it needs a `var` and cannot be chained:
+
+  ```cute
+  fn main() {
+      var path = "a\\b"
+      path.replace("\\", "/")
+      print(path)          // a/b
+  }
+  ```
+
+- A field of a struct inside a container is changed in place, through `var`
+  variables, fields and props (a prop emits its change signal). A list element
+  is `xs[i].done = true`, also nested as in `groups[0].items[0].done = true`. A
+  map value may be missing, so it takes `!`, which stops the program when it is:
+
+  ```cute
+  struct Item {
+      done: Bool = false
+  }
+
+  fn main() {
+      var items = [Item()]
+      items[0].done = true
+      var named: [String: Item] = ["a": Item()]
+      named["a"]!.done = true
+      print("{items[0].done} {named["a"]!.done}")     // true true
+  }
+  ```
+
 - `Float` does not turn into `Int` by itself: `Int(x)` cuts off the fraction,
   and `Float(n)` goes the other way.
 - `a!.b = v` and `m[k]!.b = v` change the value in place.
@@ -970,5 +1033,6 @@ it. A list of `T?` or `weak T?` of
 objects also has `live()`, which gives a `[T]`. `sleep(ms)` inside `async fn`.
 A list literal with
 `null` in it, such as `[1, null]`, is a list of `T?`. An empty set is written
-`[]` where a `Set<T>` is expected. The methods of the
+`[]` where a `Set<T>` is expected, as in `var seen: Set<Int> = []`; `Set<Int>()`
+is not a constructor. The methods of the
 built-in types are declared in `bindings/qt6/Cute.qapi`.
