@@ -16,14 +16,16 @@ struct SignalSpy {
     qint64 count() const { return spy->count(); }
     bool wait(qint64 ms) { return spy->wait(static_cast<int>(std::clamp<qint64>(ms, 0, INT_MAX))); }
     /// Argument `index` of emission `emission`, both counted from 0.
-    QVariant arg(qint64 emission, qint64 index) const {
+    /// The last two parameters are the caller's `.cute` line.
+    QVariant arg(qint64 emission, qint64 index, const char *file = __builtin_FILE(),
+                 int line = __builtin_LINE()) const {
         if (emission < 0 || emission >= spy->count() || index < 0 || index >= spy->at(emission).size()) {
             const QString message = QStringLiteral("SignalSpy.arg(%1, %2): the signal was emitted %3 time(s)")
                                         .arg(emission)
                                         .arg(index)
                                         .arg(spy->count());
             // No exception: this may be called where one would cross Qt.
-            QTest::qFail(message.toUtf8().constData(), __FILE__, __LINE__);
+            QTest::qFail(message.toUtf8().constData(), file, line);
             return QVariant();
         }
         return spy->at(emission).at(index);

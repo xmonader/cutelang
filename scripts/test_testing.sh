@@ -6,7 +6,7 @@ set -uo pipefail
 ulimit -c 0
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/tests/testing"
-BUILD="$ROOT/build/testing"
+BUILD="$ROOT/build/testing-$(basename "${CUTE_CXX:-default}")"
 JOBS="${CUTE_JOBS:-8}"
 LOG="$(mktemp)"
 ACTUAL="$(mktemp)"

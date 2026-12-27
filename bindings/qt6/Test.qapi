@@ -10,7 +10,7 @@ extern struct Test {
 @cpp(name: "cute::test::SignalSpy", header: "cute/test_api.h")
 extern struct SignalSpy {
     @readonly prop count: Int
-    fn wait(ms: Int) -> Bool
+    @const fn wait(ms: Int) -> Bool
     @const fn arg(emission: Int, index: Int) -> QVariant
-    fn clear()
+    @const fn clear()
 }

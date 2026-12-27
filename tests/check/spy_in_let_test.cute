@@ -1,0 +1,9 @@
+// A spy is a handle: waiting and clearing work on a `let`.
+test "spy" {
+    let timer = QTimer()
+    let fired = Test.spy(timer.timeout)
+    timer.start(1)
+    assert fired.wait(1000)
+    fired.clear()
+    assert fired.count == 0
+}
