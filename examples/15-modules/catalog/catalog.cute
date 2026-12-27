@@ -1,0 +1,45 @@
+// Module `Catalog`: the products a shop sells. Everything here is public
+// unless it says `private`.
+
+enum Category {
+    Fruit
+    Tool(warranty: Int)
+}
+
+struct Product {
+    name: String
+    cents: Int
+    category: Category = Category.Fruit
+
+    fn label() -> String { "{name} {cents}c" }
+}
+
+// How a price comes about. Other modules bring their own.
+interface PriceRule {
+    fn price(product: Product) -> Int
+    fn title() -> String { "a price rule" }
+}
+
+object Inventory: QObject {
+    signal added(name: String)
+    var products: [Product] = []
+
+    fn add(name: String, cents: Int, category: Category = Category.Fruit) {
+        let clean = normalize(name)
+        products.append(Product(clean, cents, category))
+        added(clean)
+    }
+
+    fn find(name: String) -> Product? {
+        let wanted = normalize(name)
+        for p in products {
+            if p.name == wanted {
+                return p
+            }
+        }
+        null
+    }
+}
+
+// Only this module and its tests see it.
+private fn normalize(name: String) -> String { name.trimmed().toLower() }

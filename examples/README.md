@@ -29,6 +29,7 @@ How the example runner treats a directory:
 | `12-callbacks` | M2 | function types, stored closures and `@stored`, function names as values, closures in maps and structs, an undo stack with a `weak` reference |
 | `13-injection` | M2 | an `interface` with a signal and a default method, a service that takes over the store it is given, a fake store in tests with `cute_add_test` |
 | `14-flow-layout` | M2 | a layout of its own that overrides Qt virtuals and owns its items in an `[owned QLayoutItem]` |
+| `15-modules` | M2 | two libraries with `MODULE` names and an application that `USES` them: `import`, `private`, an interface implemented in another module, and tests of the libraries |
 | `fail/` | M3 | programs that must not compile; see below |
 
 ## Failure cases
