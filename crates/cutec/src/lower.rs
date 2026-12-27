@@ -1716,6 +1716,9 @@ impl<'a> Lowerer<'a> {
             (Ty::QtEnum(a), Ty::Flags(b)) => plain(a == b, 1),
             (Ty::QtEnum(_), Ty::Int) => Some(3),
             (Ty::QtEnum(_), Ty::IntN(_)) => Some(3),
+            // C++ passes combined flags where it takes an `int`.
+            (Ty::Flags(_), Ty::IntN("Int32")) => Some(3),
+            (Ty::Flags(_), Ty::Int | Ty::IntN(_)) => Some(4),
             (Ty::Object(a), Ty::Object(b)) => self.sym.upcast_distance(a, b),
             (from, Ty::List(_) | Ty::Map(..)) if from.owns_elements() && !to.owns_elements() => {
                 let view = from.view_of_owned()?;
@@ -1813,7 +1816,9 @@ impl<'a> Lowerer<'a> {
                 }
             }
             (Ty::QtEnum(_), Ty::Flags(_)) => Val::new(format!("{cpp_to}({})", val.code), to.clone()),
-            (Ty::QtEnum(_), _) if to.is_int() => Val::new(format!("static_cast<{cpp_to}>({})", val.code), to.clone()),
+            (Ty::QtEnum(_) | Ty::Flags(_), _) if to.is_int() => {
+                Val::new(format!("static_cast<{cpp_to}>({})", val.code), to.clone())
+            }
             (Ty::Owned(_), Ty::Owned(_)) if val.lvalue => self.move_out(val, to.clone(), span),
             (Ty::Owned(_), Ty::Owned(_)) => Val { ty: to.clone(), ..val },
             // Shared, taken over or borrowed: the constructors of `cute::Any`
@@ -4599,6 +4604,14 @@ impl<'a> Lowerer<'a> {
             return self.fail(message, span);
         }
         let (mut left, mut right) = (self.widen(left), self.widen(right));
+        // Adding flags gives another number as soon as two share a bit.
+        let flag = |ty: &Ty| match ty {
+            Ty::Flags(n) | Ty::QtEnum(n) => self.sym.enums.get(n).is_some_and(|e| e.flags.is_some()),
+            _ => false,
+        };
+        if op == "+" && (flag(&left.ty) || flag(&right.ty)) {
+            return self.fail("combine flags with `|`, not `+`", span);
+        }
         // `Qt.UserRole + 1`: a Qt enum next to an integer counts as that integer.
         if matches!(op, "+" | "-" | "*" | "/" | "%") {
             if matches!(left.ty, Ty::QtEnum(_)) && right.ty == Ty::Int {

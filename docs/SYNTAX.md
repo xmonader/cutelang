@@ -63,7 +63,9 @@ payload, a default value, or a signature of a signal, slot or invokable.
 or returning `int` convert implicitly at the call boundary; `--checked` builds
 assert the value fits. Unscoped Qt enums (`Qt.DisplayRole`) compare and match
 against `Int`. `+ - * / %` between a Qt enum and an integer give an `Int`, so
-model roles can be written `Qt.UserRole + 1`.
+model roles can be written `Qt.UserRole + 1`. Flags are combined with `|` and
+masked with `&`, as in `Qt.AlignRight | Qt.AlignVCenter`; the result goes where
+C++ takes the flags or an `int`. `+` on flags is refused.
 
 ### Objects in containers
 
