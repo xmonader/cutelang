@@ -44,6 +44,9 @@ class StateStore {
     let folder: String
     /// Files that could not be understood, with the reason, to show once.
     var problems: [String] = []
+    /// The session as last written, so that an unchanged one is not written
+    /// again every two seconds.
+    var written: Session? = null
 
     init(fs: FileSystem, folder: String) {
         self.fs = fs
@@ -156,6 +159,9 @@ class StateStore {
     }
 
     fn saveSession(session: Session) -> Result<Unit, String> {
+        if written == session {
+            return Ok()
+        }
         var list = QJsonArray()
         for tab in session.tabs {
             var t = QJsonObject()
@@ -168,7 +174,12 @@ class StateStore {
         var o = QJsonObject()
         o.insert("tabs", list)
         o.insert("current", session.current)
-        writeObject(file("session.json"), o)
+        let result = writeObject(file("session.json"), o)
+        match result {
+            Ok() => written = session
+            Err(why) => written = null
+        }
+        result
     }
 
     fn backupPath(id: String) -> String { backupFolder() + "/" + id + ".json" }

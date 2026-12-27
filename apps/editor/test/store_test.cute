@@ -248,3 +248,15 @@ test "the search counts what it skipped and stops at the limit" {
 test "a folder that is not there is skipped, not fatal" {
     assert searched(Test.tempDir() + "/none", "x").isEmpty()
 }
+
+test "an unchanged session is not written again" {
+    let dir = Test.tempDir()
+    let store = StateStore(DiskFileSystem(), dir)
+    let session = Session([SessionTab("/a", "1", 3, 4)], 0)
+    assert store.saveSession(session) == Ok()
+    assert QFile.remove(dir + "/session.json")
+    assert store.saveSession(session) == Ok()
+    assert !QFile.exists(dir + "/session.json")
+    assert store.saveSession(Session([SessionTab("/a", "1", 4, 4)], 0)) == Ok()
+    assert QFile.exists(dir + "/session.json")
+}
