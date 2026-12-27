@@ -562,6 +562,17 @@ object that a value takes over and that holds that value again.
   ones, are equal when they are the same object. An `Ok(..)` or `Err(..)`
   cannot stand for a value that the result owns: use `match` for that.
 - Closures: `|a, b| expr` or `|a| { stmts }`. See Function values.
+- `x as? Editor` is `qobject_cast`: the object `x` as an `Editor`, or `null`
+  when it is not one (or `x` is `null`). `x` is a QObject and `Editor` a
+  subclass of its type; the result has type `Editor?` and is borrowed from the
+  same owner as `x`. To reach a member at once, write `(x as? Editor)?.path`.
+
+  ```cute
+  if let editor = tabs.widget(i) as? Editor {
+      print(editor.path)
+  }
+  ```
+
 - `super.method(args)` in an override calls the base class.
 - A method of an object or a class may change it, so there is nothing to
   declare. That holds too for an override of a function that is `const` in C++,
@@ -589,7 +600,7 @@ object that a value takes over and that holds that value again.
 - What an `async fn` returns is a copy of what it names, as in a plain `fn`: a
   field, a list element or a captured variable keeps its value. A local that
   ends with the function may be moved, and an `owned` value is moved.
-- Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.`),
+- Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.` `as?`),
   unary (`-` `!`), `* / %`, `+ -`, `..` `..=`, `< <= > >=`, `== !=`, `&&`,
   `||`, `??`, `|` (flags), assignment.
 

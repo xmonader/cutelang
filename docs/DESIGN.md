@@ -185,6 +185,12 @@ Reference kinds for QObject types:
 | `weak Foo?` | does not keep it alive, reads as null after deletion | `QPointer<Foo>` | locals, fields |
 | `Foo` | borrowed for the current call | `cute::Checked<Foo>` | locals, parameters, containers that are not fields |
 
+A downcast is written `x as? Editor` and compiles to `qobject_cast`. It gives
+the same object or nothing, so the checker treats its result exactly as `x`:
+it cannot outlive what `x` is borrowed from, and a cast of a temporary object
+cannot be kept. There is no unchecked `as`; `(x as? Editor)!` stops with a
+message when the object is of another class.
+
 Rules the checker enforces:
 
 1. Constructing an object, `Foo(...)`, with no parent argument gives

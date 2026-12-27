@@ -778,7 +778,7 @@ impl Symbols {
         fn root_of(e: &Expr) -> Option<&str> {
             match &e.kind {
                 ExprKind::Ident(n, _) => Some(n),
-                ExprKind::Index(e, _) | ExprKind::Force(e) => root_of(e),
+                ExprKind::Index(e, _) | ExprKind::Force(e) | ExprKind::Cast(e, _) => root_of(e),
                 _ => None,
             }
         }
@@ -786,7 +786,7 @@ impl Symbols {
             match &e.kind {
                 ExprKind::Ident(n, _) => Some(n),
                 ExprKind::Member { name, .. } => Some(&name.text),
-                ExprKind::Index(e, _) | ExprKind::Force(e) => name_of(e),
+                ExprKind::Index(e, _) | ExprKind::Force(e) | ExprKind::Cast(e, _) => name_of(e),
                 _ => None,
             }
         }

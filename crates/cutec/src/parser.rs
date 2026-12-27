@@ -1233,6 +1233,19 @@ impl<'a> Parser<'a> {
                 ExprKind::Try(Box::new(expr))
             } else if self.eat("!") {
                 ExprKind::Force(Box::new(expr))
+            } else if self.at_word("as") && matches!(self.peek(1), Tok::Punct("?")) {
+                self.bump();
+                self.bump();
+                let ty = self.type_ref()?;
+                if matches!(ty.base, TypeBase::Optional(_)) || ty.kind != RefKind::Plain {
+                    return Err(Diagnostic::new("`as?` takes the class alone, and gives `T?`", ty.span));
+                }
+                // What follows the class is not part of it: `(x as? T)?.f()`.
+                let span = start.to(self.prev_span());
+                return Ok(Expr {
+                    kind: ExprKind::Cast(Box::new(expr), ty),
+                    span,
+                });
             } else {
                 return Ok(expr);
             };

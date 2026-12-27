@@ -333,6 +333,8 @@ pub enum ExprKind {
     Map(Vec<(Expr, Expr)>),
     Try(Box<Expr>),
     Force(Box<Expr>),
+    /// `obj as? Class`: the object when it is of that class, else `null`.
+    Cast(Box<Expr>, TypeRef),
     Await(Box<Expr>),
     Else(Box<Expr>, Block),
 }
@@ -457,7 +459,12 @@ pub fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
                 walk_expr(&a.value, f);
             }
         }
-        ExprKind::Neg(e) | ExprKind::Not(e) | ExprKind::Try(e) | ExprKind::Force(e) | ExprKind::Await(e) => {
+        ExprKind::Neg(e)
+        | ExprKind::Not(e)
+        | ExprKind::Try(e)
+        | ExprKind::Force(e)
+        | ExprKind::Cast(e, _)
+        | ExprKind::Await(e) => {
             walk_expr(e, f);
         }
         ExprKind::Closure(_, body) => walk_expr(body, f),

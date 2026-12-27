@@ -583,7 +583,7 @@ impl Lowerer<'_> {
     fn element_of(&mut self, e: &Expr) -> Option<(String, bool)> {
         let from = match &e.kind {
             ExprKind::Index(from, _) => from,
-            ExprKind::Force(inner) => return self.element_of(inner),
+            ExprKind::Force(inner) | ExprKind::Cast(inner, _) => return self.element_of(inner),
             ExprKind::Call(callee, _) => match &callee.kind {
                 ExprKind::Member { obj, name, .. } if matches!(&*name.text, "first" | "last" | "value" | "at") => obj,
                 _ => return None,

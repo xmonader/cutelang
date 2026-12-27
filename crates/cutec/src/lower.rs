@@ -1052,7 +1052,7 @@ impl<'a> Lowerer<'a> {
                 borrow.add(&Borrow::field(&name.text, &base_text(obj)));
                 borrow
             }
-            ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.anchor(obj),
+            ExprKind::Index(obj, _) | ExprKind::Force(obj) | ExprKind::Cast(obj, _) => self.anchor(obj),
             // `list.last()` and the like return what the container still holds.
             ExprKind::Call(callee, args) if args.len() <= 1 => match &callee.kind {
                 ExprKind::Member { obj, name, .. } if self.reads_container(obj, &name.text) => self.anchor(obj),
@@ -1089,7 +1089,11 @@ impl<'a> Lowerer<'a> {
                 !matches!(&callee.kind, ExprKind::Ident(name, _) if self.sym.types.contains_key(name))
             }
             ExprKind::Ident(name, _) => self.var_mut(name).is_some_and(|v| v.from_call),
-            ExprKind::Force(e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Else(e, _) => self.is_handed_out(e),
+            ExprKind::Force(e)
+            | ExprKind::Cast(e, _)
+            | ExprKind::Try(e)
+            | ExprKind::Await(e)
+            | ExprKind::Else(e, _) => self.is_handed_out(e),
             ExprKind::Coalesce(a, b) => self.is_handed_out(a) && self.is_handed_out(b),
             _ => false,
         }
@@ -1156,7 +1160,7 @@ impl<'a> Lowerer<'a> {
                 None => format!("field:{name}"),
             }),
             ExprKind::Member { name, .. } => Some(format!("field:{}", name.text)),
-            ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.storage_key(obj),
+            ExprKind::Index(obj, _) | ExprKind::Force(obj) | ExprKind::Cast(obj, _) => self.storage_key(obj),
             _ => None,
         }
     }
@@ -1343,7 +1347,9 @@ impl<'a> Lowerer<'a> {
     fn root_var(&mut self, e: &Expr) -> Option<&mut Var> {
         match &e.kind {
             ExprKind::Ident(name, _) => self.var_mut(name),
-            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.root_var(obj),
+            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) | ExprKind::Force(obj) | ExprKind::Cast(obj, _) => {
+                self.root_var(obj)
+            }
             _ => None,
         }
     }
@@ -3521,7 +3527,7 @@ impl<'a> Lowerer<'a> {
     fn keeper_of(&mut self, target: &Expr) -> Option<String> {
         match &target.kind {
             ExprKind::Member { obj, .. } => self.local_of(obj),
-            ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.keeper_of(obj),
+            ExprKind::Index(obj, _) | ExprKind::Force(obj) | ExprKind::Cast(obj, _) => self.keeper_of(obj),
             _ => None,
         }
     }
@@ -3530,7 +3536,7 @@ impl<'a> Lowerer<'a> {
     /// what is in them alive: what `b.gen` keeps, `b` keeps.
     fn held_by(&mut self, e: &Expr) -> Option<String> {
         match &e.kind {
-            ExprKind::Force(obj) | ExprKind::Index(obj, _) => self.held_by(obj),
+            ExprKind::Force(obj) | ExprKind::Cast(obj, _) | ExprKind::Index(obj, _) => self.held_by(obj),
             ExprKind::Member {
                 obj,
                 name,
@@ -3551,7 +3557,7 @@ impl<'a> Lowerer<'a> {
     fn local_of(&mut self, e: &Expr) -> Option<String> {
         match &e.kind {
             ExprKind::Ident(name, _) => self.var_mut(name).map(|v| v.cname.clone()),
-            ExprKind::Force(obj) => self.local_of(obj),
+            ExprKind::Force(obj) | ExprKind::Cast(obj, _) => self.local_of(obj),
             _ => None,
         }
     }
@@ -3886,6 +3892,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Array(items) => self.array(items, expected, e.span),
             ExprKind::Map(entries) => self.map(entries, expected),
             ExprKind::Try(inner) => self.try_expr(inner, e.span),
+            ExprKind::Cast(obj, class) => self.checked_cast(obj, class, e.span),
             ExprKind::Force(inner) => {
                 let val = self.expr(inner, None);
                 let Some(ty) = val.ty.non_null() else {
@@ -4180,6 +4187,52 @@ impl<'a> Lowerer<'a> {
             })
         };
         (Some(name), Box::new(map))
+    }
+
+    /// `obj as? Class`, which is `qobject_cast`. The result is the object it
+    /// was given, or `null`, so it is borrowed from the same owner.
+    fn checked_cast(&mut self, obj: &Expr, class: &TypeRef, span: Span) -> Val {
+        let val = self.expr(obj, None);
+        if val.ty == Ty::Error {
+            return val;
+        }
+        let from = val.ty.object().map(str::to_string);
+        let Some(from) = from.filter(|name| self.sym.is_qobject(name)) else {
+            let message = format!("`as?` casts a QObject to a subclass; `{}` is not one", val.ty);
+            return self.fail(message, obj.span);
+        };
+        let to = match self.sym.resolve(class, &self.ctx.type_params) {
+            Ok(Ty::Object(name)) => name,
+            Ok(other) => {
+                return self.fail(format!("`as?` needs a subclass of `{from}`, not `{other}`"), class.span);
+            }
+            Err(d) => {
+                self.errors.push(d);
+                return Val::error();
+            }
+        };
+        if self.sym.upcast_distance(&from, &to).is_some() {
+            let message = format!("this is already a `{to}`; `as?` is for a subclass of `{from}`");
+            return self.fail(message, span);
+        }
+        if self.sym.upcast_distance(&to, &from).is_none() {
+            return self.fail(format!("a `{from}` is never a `{to}`"), class.span);
+        }
+        if let Some(t) = self.sym.types.get(&to) {
+            self.refs.push((class.span, t.def));
+        }
+        let pointer = self.coerce(val, &Ty::Object(from).optional(), obj.span);
+        if pointer.ty == Ty::Error {
+            return pointer;
+        }
+        let cpp = self.use_type(&to);
+        Val {
+            code: format!("qobject_cast<{cpp}*>(cute::pointer({}))", pointer.code),
+            ty: Ty::Object(to).optional(),
+            atom: true,
+            lvalue: false,
+            ..pointer
+        }
     }
 
     fn require_non_null(&mut self, val: Val, e: &Expr) -> Val {
@@ -7079,6 +7132,7 @@ pub fn expr_text(e: &Expr) -> String {
         ExprKind::Call(callee, _) => format!("{}()", expr_text(callee)),
         ExprKind::Index(obj, _) => format!("{}[...]", expr_text(obj)),
         ExprKind::Force(inner) => format!("{}!", expr_text(inner)),
+        ExprKind::Cast(obj, _) => format!("{} as? ..", expr_text(obj)),
         _ => "this value".into(),
     }
 }

@@ -1,0 +1,7 @@
+import Qt.Widgets
+
+fn f(w: QLineEdit) {
+    let b = w as? QPushButton   // error: a `QLineEdit` is never a `QPushButton`
+}
+
+fn main() {}

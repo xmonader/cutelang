@@ -1,0 +1,10 @@
+import Qt.Widgets
+
+fn find() -> QLineEdit? {
+    let w: owned QWidget = QLineEdit()
+    w as? QLineEdit   // error: returns a borrowed reference to `w`
+}
+
+fn main() {
+    print("{find()?.text ?? "none"}")
+}

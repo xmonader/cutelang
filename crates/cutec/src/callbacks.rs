@@ -112,7 +112,7 @@ impl<'a> Uses<'a, '_> {
     fn named(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Ident(n, _) => self.names.contains(n.as_str()),
-            ExprKind::Force(inner) => self.named(inner),
+            ExprKind::Force(inner) | ExprKind::Cast(inner, _) => self.named(inner),
             _ => false,
         }
     }
