@@ -202,8 +202,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     // One mistake can be reported by the symbol table and by a body.
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
     out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
-    let templates = out.outputs.iter().filter(|o| o.templates.is_some());
-    let templates = templates.map(|o| o.stem.clone()).collect();
+    let templates = out.outputs.iter().zip(&templated).filter(|(_, t)| **t);
+    let templates = templates.map(|(o, _)| o.stem.clone()).collect();
     let facts = Facts {
         templates,
         needs,
@@ -725,15 +725,13 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
         .map(|p| format!("#include <{p}>"))
         .collect();
     let mut templates = None;
-    if !em.templates.is_empty() {
-        if namespace.is_some() {
-            // A file of its own: a change to a template recompiles only what
-            // instantiates one.
-            let mut t = vec![
-                note.clone(),
-                "#pragma once".into(),
-                format!("#include \"{stem}.cute.h\""),
-            ];
+    // In a named module the bodies are a file of their own, so that a change
+    // to one recompiles only what instantiates a template. It is written when
+    // there is none too: the build has to know every file it can get.
+    if namespace.is_some() {
+        let mut t = vec![note.clone(), "#pragma once".into()];
+        if !em.templates.is_empty() {
+            t.push(format!("#include \"{stem}.cute.h\""));
             let others = stems.iter().enumerate().filter(|(i, _)| *i != index);
             t.extend(others.map(|(_, s)| format!("#include \"{s}.cute.h\"")));
             t.extend(em.lw.used_files.iter().map(|f| include_of(sym, *f)));
@@ -742,17 +740,17 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
             t.extend(open.clone());
             t.extend(em.templates);
             t.extend(close.clone());
-            templates = Some(print_lines(sym, file, &t, &format!("{stem}.cute.tpl.h")));
-        } else {
-            h.push(format!(
-                "#if defined(CUTE_TEMPLATE_BODIES) && !defined(CUTE_GEN_{guard}_BODIES)"
-            ));
-            h.push(format!("#define CUTE_GEN_{guard}_BODIES"));
-            // Other files of the module instantiate these too.
-            h.extend(bodies.clone());
-            h.extend(em.templates);
-            h.push("#endif".into());
         }
+        templates = Some(print_lines(sym, file, &t, &format!("{stem}.cute.tpl.h")));
+    } else if !em.templates.is_empty() {
+        h.push(format!(
+            "#if defined(CUTE_TEMPLATE_BODIES) && !defined(CUTE_GEN_{guard}_BODIES)"
+        ));
+        h.push(format!("#define CUTE_GEN_{guard}_BODIES"));
+        // Other files of the module instantiate these too.
+        h.extend(bodies.clone());
+        h.extend(em.templates);
+        h.push("#endif".into());
     }
 
     let mut c = vec![note, format!("#include \"{stem}.cute.h\"")];

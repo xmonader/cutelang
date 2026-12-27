@@ -10,6 +10,7 @@ mod golden;
 mod lexer;
 mod lower;
 mod lsp;
+mod manifest;
 mod modules;
 mod parser;
 mod qml;
@@ -22,16 +23,19 @@ use std::process::ExitCode;
 
 use crate::diag::SourceFile;
 use crate::emit::Checked;
-use crate::modules::Context;
+use crate::modules::{Context, Unit};
 
 const USAGE: &str = "\
 usage: cutec compile <file.cute>... [--test FILE] --out-dir DIR [--bindings DIR] [--checked]
        cutec check <file.cute>... [--bindings DIR]
+       cutec compile --manifest FILE --out-dir DIR [--bindings DIR] [--checked]
+       cutec check --manifest FILE [--bindings DIR]
        cutec fmt [--check] <file.cute>...
        cutec lsp [--bindings DIR]
 
 All files of one command form one module and see each other's declarations.
 `--test FILE` adds a file of tests to it; `fn main` is then left out.
+`--manifest FILE` names the files and the modules used, as CMake writes them.
 fmt rewrites files in place; with --check it only lists files that would change.
   --checked   guard borrowed objects and integer narrowing at run time";
 
@@ -42,6 +46,7 @@ struct Options {
     files: Vec<String>,
     tests: Vec<String>,
     out_dir: Option<PathBuf>,
+    manifest: Option<PathBuf>,
     bindings: PathBuf,
     checked: bool,
 }
@@ -51,6 +56,7 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
         files: Vec::new(),
         tests: Vec::new(),
         out_dir: None,
+        manifest: None,
         bindings: default_bindings(),
         checked: false,
     };
@@ -61,12 +67,17 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
             "--out-dir" => opts.out_dir = Some(value()?.into()),
             "--bindings" => opts.bindings = value()?.into(),
             "--checked" => opts.checked = true,
+            "--manifest" => opts.manifest = Some(value()?.into()),
             "--test" => opts.tests.push(value()?.clone()),
             flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             file => opts.files.push(file.to_string()),
         }
     }
-    if opts.files.is_empty() && opts.tests.is_empty() {
+    let listed = !opts.files.is_empty() || !opts.tests.is_empty();
+    if opts.manifest.is_some() && listed {
+        return Err("--manifest names the files; do not list them too".into());
+    }
+    if opts.manifest.is_none() && !listed {
         return Err("no input files".into());
     }
     Ok(opts)
@@ -109,26 +120,39 @@ fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
         (None, true) => return Err("compile needs --out-dir".into()),
         _ => None,
     };
-    let mut files = Vec::new();
-    let tests = opts.tests.iter().map(|p| (p, true));
-    for (path, is_test) in opts.files.iter().map(|p| (p, false)).chain(tests) {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-        let mut file = SourceFile::new(path.clone(), text);
-        file.is_test = is_test;
-        files.push(file);
-    }
-    let (files, result) = analyze(files, &opts.bindings, opts.checked)?;
-    if !result.errors.is_empty() {
-        for d in &result.errors {
-            eprint!("{}", files[d.span.file].render(d));
+    let units = match &opts.manifest {
+        Some(path) => {
+            let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
+            manifest::units(path, &read)?
+        }
+        None => vec![Unit {
+            module: None,
+            sources: opts.files.clone(),
+            tests: opts.tests.clone(),
+            uses: Vec::new(),
+            test_of: None,
+        }],
+    };
+    let read = |path: &str| std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"));
+    let (files, ranges) = modules::load(&units, &read)?;
+    let built = modules::build(&units, files, &ranges, &opts.bindings, opts.checked)?;
+    if !built.errors.is_empty() {
+        for d in &built.errors {
+            eprint!("{}", built.files[d.span.file].render(d));
         }
         return Ok(ExitCode::FAILURE);
     }
-    if let Some(dir) = out_dir {
+    if let (Some(dir), Some(result)) = (out_dir, built.checked.last()) {
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         for out in &result.outputs {
             write_if_changed(&dir.join(format!("{}.cute.h", out.stem)), &out.header)?;
             write_if_changed(&dir.join(format!("{}.cute.cpp", out.stem)), &out.source)?;
+            if let Some(templates) = &out.templates {
+                write_if_changed(&dir.join(format!("{}.cute.tpl.h", out.stem)), templates)?;
+            }
+        }
+        for (name, text) in &result.support {
+            write_if_changed(&dir.join(name), text)?;
         }
     }
     Ok(ExitCode::SUCCESS)

@@ -46,7 +46,6 @@ impl Context {
 
 /// What lowering the bodies of a module found, which an importer needs.
 #[derive(Default)]
-#[allow(dead_code)] // Read by the manifest driver.
 pub struct Facts {
     /// What generic code asks of its type arguments, and where it is used.
     pub needs: Vec<Need>,
@@ -55,20 +54,20 @@ pub struct Facts {
     pub key_uses: HashSet<(String, String)>,
     /// The application classes that are constructed.
     pub applications: HashSet<String>,
+    #[allow(dead_code)]
     /// Methods that are `virtual` in C++, as `(type, method)`.
     pub virtuals: HashSet<(String, String)>,
     /// What QML can see.
+    #[allow(dead_code)]
     pub interface: qml::Interface,
     /// The files with template bodies of their own, as generated names.
     pub templates: Vec<String>,
 }
 
 /// A checked module, as its importers see it.
-#[allow(dead_code)]
 pub struct Export {
     pub name: String,
     pub own: Range<usize>,
-    pub direct: Vec<String>,
     /// With canonical names.
     pub programs: Vec<Program>,
     pub sym: Symbols,
@@ -76,7 +75,6 @@ pub struct Export {
 }
 
 /// One module of a build, or the files of the program or test that uses them.
-#[allow(dead_code)]
 pub struct Unit {
     pub module: Option<String>,
     /// Paths of the `.cute` files, without the test files.
@@ -87,10 +85,10 @@ pub struct Unit {
     pub test_of: Option<String>,
 }
 
-#[allow(dead_code)]
 pub struct Built {
     pub files: Vec<SourceFile>,
-    /// The result for each unit that was asked for, in order of the units.
+    /// The result for each unit, up to the first that has errors. The last
+    /// one is the unit that was asked for.
     pub checked: Vec<Checked>,
     /// The errors of the first unit that has any.
     pub errors: Vec<Diagnostic>,
@@ -156,7 +154,6 @@ pub fn check(
     let export = ctx.module.clone().filter(|_| ctx.test_of.is_none()).map(|name| Export {
         name,
         own: ctx.own.clone(),
-        direct: ctx.direct.clone(),
         programs,
         sym,
         facts,
@@ -187,7 +184,6 @@ fn shorten(errors: &mut [Diagnostic], module: Option<&str>) {
 }
 
 /// The units that `index` uses, directly or not, in the order they are listed.
-#[allow(dead_code)]
 pub fn closure(units: &[Unit], index: usize) -> Vec<usize> {
     let mut seen = HashSet::new();
     let mut stack = units[index].uses.clone();
@@ -202,7 +198,6 @@ pub fn closure(units: &[Unit], index: usize) -> Vec<usize> {
 }
 
 /// Loads the sources of all units. `read` gives the text of a path.
-#[allow(dead_code)]
 pub fn load(
     units: &[Unit],
     read: &dyn Fn(&str) -> Result<String, String>,
@@ -222,16 +217,13 @@ pub fn load(
     Ok((files, ranges))
 }
 
-/// Checks the units in order, the last one being the one to compile. With
-/// `all`, the C++ of every unit is returned, not only of the last.
-#[allow(dead_code)]
+/// Checks the units in order; the last one is the one to compile.
 pub fn build(
     units: &[Unit],
     files: Vec<SourceFile>,
     ranges: &[Range<usize>],
     bindings: &Path,
     checked: bool,
-    all: bool,
 ) -> Result<Built, String> {
     let mut exports: HashMap<usize, Rc<Export>> = HashMap::new();
     let mut built = Built {
@@ -260,9 +252,7 @@ pub fn build(
         if let Some(export) = export {
             exports.insert(i, Rc::new(export));
         }
-        if all || i + 1 == units.len() {
-            built.checked.push(result);
-        }
+        built.checked.push(result);
     }
     Ok(built)
 }
