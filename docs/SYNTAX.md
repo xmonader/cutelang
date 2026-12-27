@@ -417,6 +417,17 @@ a holder of the value nor a default method can, and `await` and `Test.spy` do
 not take a signal through an interface. A signal of an interface cannot carry
 objects in a container.
 
+**Qt and QML.** An object that derives from a Qt class cannot have a required
+member of the same name as one of that class (`Panel.update` with
+`object Panel: QWidget, Panely`), unless the Qt member is a virtual method of the
+same signature, which then meets the requirement (`fn sizeHint() -> QSize`,
+`fn event(e: QEvent) -> Bool`) and can be replaced with `override`. A Qt class
+itself conforms to nothing; declare an object built on it. An interface type
+cannot appear in a property, signal or `@invokable` that QML sees. QML uses a
+conforming object by its own members: `@invokable` methods, properties and
+signals. It does not see a default method. A widget binding cannot read an
+interface property, which has no notify signal.
+
 `==` compares identity, also between an interface value and an object or
 instance. Interface values have no hash and no order, there is no downcast, and
 `weak Store?` cannot be written. Class instances can form a cycle through

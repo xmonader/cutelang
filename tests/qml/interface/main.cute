@@ -1,0 +1,43 @@
+// An object that conforms to an interface and is used from QML.
+import Qt.Quick
+
+interface Store {
+    signal changed(total: Int)
+    fn add(item: String)
+    fn all() -> [String]
+    fn count() -> Int
+    fn summary() -> String { "{count()} items" }
+}
+
+/// The interface is used from Cute, the methods and the signal from QML too.
+fn seed(s: Store) {
+    on s.changed(n) { print("cute saw {n}") }
+    s.add("from cute")
+}
+
+@qml object Backend: QObject, Store {
+    signal changed(total: Int)
+    var items: [String] = []
+
+    @invokable fn add(item: String) {
+        items.append(item)
+        changed(items.size())
+    }
+    @invokable fn all() -> [String] { items }
+    @invokable fn count() -> Int { items.size() }
+    @invokable fn say(text: String) { print(text) }
+    @invokable fn start() {
+        seed(self)
+    }
+    @invokable fn report() {
+        let s: Store = self
+        print("cute: {s.summary()}, {s.all().join(",")}")
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QGuiApplication(args)
+    let engine = QQmlApplicationEngine()
+    engine.loadFromModule("Demo", "Main")
+    app.exec()
+}

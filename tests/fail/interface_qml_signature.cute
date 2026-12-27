@@ -1,0 +1,9 @@
+import Qt.Qml
+
+interface Store { fn count() -> Int }
+
+@qml object Backend: QObject {
+    @invokable fn use(s: Store) {} // error: parameter `s` of `Backend.use` has the type `Store`, which QML cannot use
+}
+
+fn main() {}

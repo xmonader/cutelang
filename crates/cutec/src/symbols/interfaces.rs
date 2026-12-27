@@ -233,6 +233,12 @@ impl Symbols {
             let props = required.fields.clone();
             let signals: Vec<Rc<Signal>> = required.signals.values().flatten().cloned().collect();
             for required in methods {
+                if kind == TypeKind::Object {
+                    if let Some(message) = self.qt_clash(name, &required) {
+                        errors.push(message);
+                        continue;
+                    }
+                }
                 let found = self.methods_of(name, &required.name);
                 let Some(found) = found.first() else {
                     if self.defaults.contains(&(interface.clone(), required.name.clone())) {
@@ -288,6 +294,43 @@ impl Symbols {
             .extend(errors.into_iter().map(|message| Diagnostic::new(message, at)));
     }
 
+    /// The Qt class that already has a member of that name. It may only meet
+    /// the requirement with a virtual method of the same signature, which the
+    /// object and the interface then share.
+    fn qt_clash(&self, ty: &str, required: &Method) -> Option<String> {
+        let name = &required.name;
+        let chain = self.ancestors(ty);
+        let (class, what) = chain.iter().filter(|t| t.is_extern).find_map(|t| {
+            let what = if t.methods.contains_key(name) {
+                "method"
+            } else if t.signals.contains_key(name) {
+                "signal"
+            } else if t.fields.iter().any(|f| f.name == *name || f.getter == *name) {
+                "property"
+            } else {
+                return None;
+            };
+            Some((*t, what))
+        })?;
+        let shared = class.methods.get(name).is_some_and(|overloads| {
+            overloads
+                .iter()
+                .any(|m| m.is_virtual && difference(m, required, ty, "").is_none())
+        });
+        (!shared).then(|| format!("`{ty}.{name}` is also a {what} of `{}`", class.name))
+    }
+
+    /// The Qt class that declares `name` as a `const` virtual method, which a
+    /// conforming object shares with an interface.
+    pub fn qt_const_virtual(&self, ty: &str, name: &str) -> Option<String> {
+        let chain = self.ancestors(ty);
+        let found = chain.iter().filter(|t| t.is_extern).find(|t| {
+            let overloads = t.methods.get(name);
+            overloads.is_some_and(|m| m.iter().any(|m| m.is_virtual && m.is_const))
+        });
+        found.map(|t| t.name.clone())
+    }
+
     /// Two interfaces of one type cannot ask for different things by one name.
     fn clashes(&self, first: &str, second: &str, ty: &str, errors: &mut Vec<String>) {
         let (a, b) = (&self.types[first], &self.types[second]);
@@ -336,10 +379,16 @@ impl Symbols {
                 for required in self.types[interface].methods.values().flatten() {
                     let found = self.methods_of(&t.name, &required.name);
                     let Some(own) = found.first() else { continue };
+                    // A container of objects is the one parameter type that
+                    // differs between the two ways of compiling a method.
+                    let contained = |ty: &Ty| {
+                        ty.holds_object()
+                            && !matches!(ty.non_null().as_ref().unwrap_or(ty), Ty::Object(_) | Ty::Owned(_))
+                    };
                     let refused = if t.kind == TypeKind::Struct && !own.is_const {
                         "changes `self`, so it cannot meet a requirement"
-                    } else if own.raw_return != required.raw_return && own.ret.holds_object()
-                        || own.raw_lists != required.raw_lists && own.params.iter().any(|p| p.ty.holds_object())
+                    } else if !own.is_extern && own.raw_return != required.raw_return && own.ret.holds_object()
+                        || own.raw_lists != required.raw_lists && own.params.iter().any(|p| contained(&p.ty))
                         || own.ret_ownership != required.ret_ownership
                     {
                         "is compiled differently for Qt or QML, so it cannot meet a requirement"

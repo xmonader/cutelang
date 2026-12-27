@@ -200,7 +200,10 @@ impl<'a> Emitter<'a> {
             for required in methods {
                 let method = cpp_name(&required.name);
                 let declared = self.declared_as(t, &required.name);
-                if declared.as_ref() == Some(&method) || out.iter().any(|o| o.name == method) {
+                // Qt declares it `const`, and an interface method is not: the
+                // object has both, and this one calls the other.
+                let qt_const = self.sym.qt_const_virtual(name, &required.name);
+                if declared.as_ref() == Some(&method) && qt_const.is_none() || out.iter().any(|o| o.name == method) {
                     continue;
                 }
                 let found = self.sym.methods_of(name, &required.name);
@@ -210,12 +213,12 @@ impl<'a> Emitter<'a> {
                     .iter()
                     .map(|p| format!("std::move({})", cpp_name(&p.name)))
                     .collect();
-                let call = match declared {
+                let call = match declared.filter(|_| qt_const.is_none()) {
                     // Renamed, because QML calls a method that converts.
                     Some(renamed) => format!("{renamed}({})", args.join(", ")),
                     // The type got the default method.
                     None if own.owner == *name => {
-                        let this = [vec!["this".to_string()], args].concat();
+                        let this = [vec!["this".to_string()], args.clone()].concat();
                         format!("{}({})", default_name(interface, &required.name), this.join(", "))
                     }
                     // A base declares it, which C++ does not count.
@@ -223,6 +226,13 @@ impl<'a> Emitter<'a> {
                         let base = self.lw.use_type(&own.owner);
                         format!("{base}::{method}({})", args.join(", "))
                     }
+                };
+                let call = match &qt_const {
+                    Some(class) => {
+                        let class = self.lw.use_type(class);
+                        format!("static_cast<const {class} *>(this)->{method}({})", args.join(", "))
+                    }
+                    None => call,
                 };
                 let sig = self.signature(&required);
                 let body = if required.ret == Ty::Unit {
@@ -254,10 +264,17 @@ impl<'a> Emitter<'a> {
             " override"
         };
         let forwards = self.forwards(t);
-        forwards
-            .iter()
-            .map(|f| format!("{} {}({}){suffix};", f.ret, f.name, f.params.join(", ")))
-            .collect()
+        let mut out = Vec::new();
+        for f in &forwards {
+            // Without this the new declaration would hide Qt's.
+            if let Some(class) = self.sym.qt_const_virtual(&t.name.text, &f.name) {
+                if !t.methods.iter().any(|m| m.name.text == f.name) {
+                    out.push(format!("using {}::{};", self.lw.use_type(&class), f.name));
+                }
+            }
+            out.push(format!("{} {}({}){suffix};", f.ret, f.name, f.params.join(", ")));
+        }
+        out
     }
 
     pub(super) fn forward_bodies(&mut self, t: &TypeDecl) {

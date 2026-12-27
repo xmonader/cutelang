@@ -420,6 +420,10 @@ does not declare itself: the defaults, the `prop` getters, and methods that a
 base of an object declares, which C++ does not count for another base. A method
 that QML calls has another C++ name, so it gets such a member too.
 
+Where Qt declares a `const` virtual of the required name (`sizeHint`), the
+object gets a non-const forwarder that calls it and a `using` declaration so the
+Qt one is not hidden.
+
 A signal requirement is `cute_on_<signal>(context, std::function)`, which the
 object answers with `QObject::connect`, and the interface then also has
 `cute_object()`. A connection holds a `borrowed()` copy of its own sender or

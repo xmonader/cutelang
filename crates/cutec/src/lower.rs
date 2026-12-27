@@ -1671,6 +1671,15 @@ impl<'a> Lowerer<'a> {
                     return self.fail(message, span);
                 }
             }
+            // A Qt class cannot declare conformance; an object built on it can.
+            if let (Ty::Interface(interface), Some(name)) = (&want, have.object()) {
+                if self.sym.types.get(name).is_some_and(|t| t.is_extern) {
+                    let message = format!(
+                        "the Qt class `{name}` does not conform to `{interface}`; declare `object Name: {name}, {interface}`"
+                    );
+                    return self.fail(message, span);
+                }
+            }
             return self.fail(format!("expected `{to}`, found `{found}`"), span);
         }
         if matches!(val.ty, Ty::Error | Ty::Never) || *to == Ty::Error {
@@ -3834,6 +3843,14 @@ impl<'a> Lowerer<'a> {
             return;
         }
         let text = self.sym.files[span.file].text[span.start..span.end].to_string();
+        if self.sym.is_interface(&field.owner) {
+            let message = format!(
+                "a binding cannot read `{}.{}`: an interface property has no notify signal",
+                field.owner, field.name
+            );
+            self.error(message, span);
+            return;
+        }
         match (&field.notify, field.kind) {
             (Some(signal), FieldKind::Prop) => match sender {
                 Some(sender) => {
