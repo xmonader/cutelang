@@ -28,6 +28,16 @@
 #include <variant>
 #include <vector>
 
+// There is one of what this marks in a process, also when the program and its
+// shared libraries are built with hidden visibility. Without it each would
+// keep its own record of the living objects. (Each Windows DLL does whatever
+// the attribute says, so shared Cute modules are refused there.)
+#if defined(__GNUC__) && !defined(_WIN32)
+#define CUTE_ONE_PER_PROCESS __attribute__((visibility("default")))
+#else
+#define CUTE_ONE_PER_PROCESS
+#endif
+
 namespace cute {
 
 /// Stops the program with a message: the Cute code broke a rule that can only
@@ -40,11 +50,11 @@ namespace cute {
 
 // ----- program start and output -----
 
-inline int &argc() {
+CUTE_ONE_PER_PROCESS inline int &argc() {
     static int value = 0;
     return value;
 }
-inline char **&argv() {
+CUTE_ONE_PER_PROCESS inline char **&argv() {
     static char **value = nullptr;
     return value;
 }
@@ -161,7 +171,7 @@ using Token = std::shared_ptr<Life>;
 /// The objects Cute code created or owns, by the memory they occupy, so that a
 /// pointer to any base of an object finds it. Never destroyed: objects with
 /// static storage may be deleted after everything else.
-class Registry {
+class CUTE_ONE_PER_PROCESS Registry {
 public:
     static Registry &instance() {
         static Registry *const registry = new Registry;
