@@ -684,7 +684,9 @@ method (the item leaves), `@releases_self` (the receiver moves),
 
 `print(String)` writes a line to stdout. `abs`, `min`, `max`. On `[T]` and ranges:
 `map`, `filter`, `sorted`, `contains`, and every `QList` method. `[String]`
-also has every `QStringList` method (`join`). A list of `T?` or `weak T?` of
+also has every `QStringList` method (`join`). `map`, `filter` and `sorted` work
+on the collection as it was when they were called, whatever the closure does to
+it. A list of `T?` or `weak T?` of
 objects also has `live()`, which gives a `[T]`. `sleep(ms)` inside `async fn`.
 An empty set is written `[]` where a `Set<T>` is expected. The methods of the
 built-in types are declared in `bindings/qt6/Cute.qapi`.

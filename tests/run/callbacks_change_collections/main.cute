@@ -1,0 +1,48 @@
+class B {
+    var items: [String] = ["a long enough string one", "b long enough string two"]
+    var map: [String: String] = ["k": "a long enough value one"]
+    var set: Set<String> = []
+    fn method() -> [String] { items.filter(self.check) }
+    fn check(s: String) -> Bool {
+        items.clear()
+        true
+    }
+    fn effect() -> [String] { items.filter(make()) }
+    fn make() -> fn(String) -> Bool {
+        items.append("appended by make")
+        |s| true
+    }
+    fn refill() { items = ["a long enough string one", "b long enough string two"] }
+}
+class H {
+    var pred: fn(String) -> Bool = |s| true
+}
+fn main() {
+    let b = B()
+    let h = H()
+    h.pred = |s| {
+        for i in 0..50 { b.items.append("more {i}") }
+        b.items.clear()
+        b.set.insert(s)
+        true
+    }
+    print(b.items.filter(h.pred).join(","))
+    b.refill()
+    print(b.method().join(","))
+    b.refill()
+    print(b.effect().join(","))
+    b.refill()
+    print(b.items.map(|s| {
+        b.items.clear()
+        s + "!"
+    }).join(","))
+    b.refill()
+    print(b.items.sorted(|x, y| {
+        b.items.clear()
+        x > y
+    }).join(","))
+    print(b.map.values().filter(|s| {
+        b.map.clear()
+        true
+    }).join(","))
+}
