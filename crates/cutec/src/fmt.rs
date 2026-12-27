@@ -299,13 +299,15 @@ impl Printer {
 /// follows, with nothing but types between them.
 fn closes_before_call(pieces: &[Piece]) -> bool {
     let mut depth = 0usize;
-    for (i, piece) in pieces.iter().enumerate() {
+    // Comments say nothing about it.
+    let mut tokens = pieces.iter().filter(|p| p.tok.is_some());
+    while let Some(piece) = tokens.next() {
         match &piece.tok {
             Some(Tok::Punct("<")) => depth += 1,
             Some(Tok::Punct(">")) => {
                 depth -= 1;
                 if depth == 0 {
-                    return matches!(pieces.get(i + 1).map(|p| &p.tok), Some(Some(Tok::Punct("("))));
+                    return matches!(tokens.next().map(|p| &p.tok), Some(Some(Tok::Punct("("))));
                 }
             }
             Some(Tok::Ident(_) | Tok::Punct("," | "." | "?" | "[" | "]" | ":" | "(" | ")" | "->")) => {}
@@ -414,6 +416,15 @@ mod tests {
         check(
             "fn f(g:fn ( Int,Int )->Bool,@stored h:async fn( )->Int?)->( fn( ) )?{\nlet m:[String:fn(fn())->fn()]=[:]\nlet s=Stack<fn(Int)>( )\n}",
             "fn f(g: fn(Int, Int) -> Bool, @stored h: async fn() -> Int?) -> (fn())? {\n    let m: [String: fn(fn()) -> fn()] = [:]\n    let s = Stack<fn(Int)>()\n}\n",
+        );
+    }
+
+    /// Only a `<` that sits on a lower-case name starts type arguments.
+    #[test]
+    fn type_arguments_around_comments() {
+        check(
+            "let a = id< // c\nInt>(1)\nlet b = id<Int /* d */>(2)\nlet c = id<Int> /* e */ (3)",
+            "let a = id< // c\nInt>(1)\nlet b = id<Int /* d */ >(2)\nlet c = id<Int> /* e */ (3)\n",
         );
     }
 
