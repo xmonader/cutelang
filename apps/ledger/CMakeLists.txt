@@ -41,4 +41,5 @@ target_link_libraries(ledger PRIVATE Qt6::Widgets)
 cute_add_test(ledger TARGET ledger FILES
     test/domain_test.cute
     test/storage_test.cute
-    test/window_test.cute)
+    test/window_test.cute
+    test/large_test.cute)

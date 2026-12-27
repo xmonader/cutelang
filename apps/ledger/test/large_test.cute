@@ -1,0 +1,101 @@
+// A ledger with 100,000 transactions, timed through the real table. The times
+// are printed; the limit of the test is the only bound on them.
+
+import Qt.Widgets
+
+class FixedToday: Clock {
+    fn today() -> QDate { QDate(2026, 12, 31) }
+}
+
+fn many(count: Int) -> Snapshot {
+    var data = Snapshot([AccountData(1, "Checking"), AccountData(2, "Savings")])
+    let payees = ["Bakery", "Cinema", "Grocer", "Kiosk", "Landlord", "Pharmacy", "Station"]
+    let categories = ["Food", "Fun", "Food", "Food", "Home", "Health", "Travel"]
+    let start = QDate(2015, 1, 1)
+    data.entries.reserve(count)
+    for i in 0..count {
+        let which = i * 7919 % 7
+        data.entries.append(Entry(i + 3, start.addDays(i * 13 % 4300), 1 + i % 2, 0, "{payees[which]} {i % 1000}", categories[which], "", Money(-(i * 37 % 100000 + 1))))
+    }
+    data.nextId = count + 3
+    data
+}
+
+test "a hundred thousand transactions" {
+    QLocale.setDefault(QLocale("en_US"))
+    let count = 100_000
+    let path = Test.tempDir() + "/large.json"
+    var clock = QElapsedTimer()
+    clock.start()
+    assert FileStorage().save(path, many(count)) == Ok()
+    print("save: {clock.restart()} ms, {QFileInfo(path).size() / 1024} KiB")
+
+    assert FileStorage().load(path) != Ok(null)
+    print("load the file: {clock.restart()} ms")
+
+    let session = Session(FileStorage(), FixedToday())
+    let window = MainWindow(session, DialogPrompts(), QLocale("en_US"))
+    window.resize(1100, 700)
+    window.show()
+    clock.restart()
+    assert session.open(path) == Ok()
+    QCoreApplication.processEvents()
+    print("open and show: {clock.restart()} ms")
+    let page = window.transactions
+    assert page.proxy.rowCount() == count
+
+    page.search.text = "grocer"
+    clock.restart()
+    page.applyFilter()
+    QCoreApplication.processEvents()
+    print("filter by text: {clock.restart()} ms, {page.proxy.rowCount()} rows")
+    assert page.proxy.rowCount() > 10000
+    page.search.clear()
+    page.applyFilter()
+    QCoreApplication.processEvents()
+    print("clear the filter: {clock.restart()} ms")
+
+    for column in [amountColumn(), payeeColumn(), accountColumn(), dateColumn()] {
+        page.table.sortByColumn(column, Qt.AscendingOrder)
+        QCoreApplication.processEvents()
+        print("sort by column {column}: {clock.restart()} ms")
+    }
+
+    // Each step draws the rows that come into view.
+    let bar = page.table.verticalScrollBar()
+    var slowest = 0
+    let step = bar.maximum / 100
+    var each = QElapsedTimer()
+    for i in 0..100 {
+        each.start()
+        bar.setValue(i * step)
+        page.table.viewport().repaint()
+        slowest = max(slowest, each.nsecsElapsed())
+    }
+    print("100 scrolled frames: {clock.restart()} ms, slowest {slowest / 1000000} ms")
+
+    let index = page.proxy.index(50, amountColumn())
+    assert page.proxy.setData(index, QVariant("1.00"))
+    QCoreApplication.processEvents()
+    print("edit one cell: {clock.restart()} ms")
+    page.table.selectRow(0)
+    window.deleteEntryAction.trigger()
+    QCoreApplication.processEvents()
+    print("delete one row: {clock.restart()} ms")
+    session.history.undo()
+    QCoreApplication.processEvents()
+    print("undo it: {clock.restart()} ms")
+    window.tabs.setCurrentWidget(window.reports)
+    QCoreApplication.processEvents()
+    print("report: {clock.restart()} ms")
+
+    let text = exportCsv(session.ledger, session.ledger.entries, QLocale("en_US"))
+    print("export CSV: {clock.restart()} ms")
+    let table = parseCsv(text, ",")
+    print("parse CSV: {clock.restart()} ms")
+    var mapping = guessMapping(table.rows[0].fields)
+    mapping.into = 1
+    let plan = planImport(table, mapping, session.ledger)
+    print("plan the import: {clock.restart()} ms")
+    assert plan.duplicates.size() == count, "every row is already there"
+}
