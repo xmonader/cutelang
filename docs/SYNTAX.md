@@ -135,9 +135,13 @@ owns the child. `takeAll` does not exist.
 The list is changed first and the object deleted afterwards, so a `deinit` may
 read or change the list. `for` goes over the elements the list had when the
 loop started and skips those that were deleted since. When a list dies, its
-elements are deleted last first. An element must not remove itself from the
-list with `removeOne` or `removeAt` and then go on using `self`: use
-`removeLater`.
+elements are deleted last first. An element that removes itself from the list
+with `removeOne` or `removeAt` is deleted at once, and its next use of `self`
+stops the program: use `removeLater` when it has more to do.
+
+The same holds for every method: after it has deleted the object it runs on,
+directly or through a handler or closure that it ran, using `self`, a field or
+a method of it stops the program.
 
 A parameter of a Qt virtual that Qt gives away can be declared `owned` in the
 override, and Qt calls that take or return objects in a list do the same with

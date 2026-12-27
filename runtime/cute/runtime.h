@@ -190,6 +190,86 @@ template <class T, class U> QList<U> taken(const QList<U> &objects) {
     return objects;
 }
 
+// ----- methods whose object may be deleted while they run -----
+
+class Frame;
+
+/// The methods that are running on one object. Its destructor tells them that
+/// the object is gone. A member of every class and object.
+class Selves {
+public:
+    Selves() = default;
+    Selves(const Selves &) = delete;
+    Selves &operator=(const Selves &) = delete;
+    inline ~Selves();
+
+private:
+    friend class Frame;
+    Frame *first_ = nullptr;
+};
+
+/// One running method. Coroutines end in any order, so the list has both
+/// directions.
+class Frame {
+public:
+    Frame(const Frame &) = delete;
+    Frame &operator=(const Frame &) = delete;
+
+protected:
+    Frame() = default;
+// GCC does not see that the destructor takes the address out again, and warns
+// where this is inlined.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdangling-pointer"
+#endif
+    void enter(Selves &selves) {
+        selves_ = &selves;
+        next_ = selves.first_;
+        if (next_ != nullptr) next_->previous_ = this;
+        selves.first_ = this;
+    }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+    ~Frame() {
+        if (selves_ == nullptr) return;
+        if (next_ != nullptr) next_->previous_ = previous_;
+        (previous_ != nullptr ? previous_->next_ : selves_->first_) = next_;
+    }
+    bool gone_ = false;
+
+private:
+    friend class Selves;
+    Selves *selves_ = nullptr;
+    Frame *previous_ = nullptr;
+    Frame *next_ = nullptr;
+};
+
+inline Selves::~Selves() {
+    for (Frame *frame = first_; frame != nullptr; frame = frame->next_) {
+        frame->gone_ = true;
+        frame->selves_ = nullptr;
+    }
+}
+
+/// `self` in a method that may delete it, directly or through what it calls:
+/// every use after that asks here. A `struct` has no `cute_selves`, and its
+/// default methods have nothing to check.
+template <class T> class Running : public Frame {
+public:
+    explicit Running(T *object) : object_(object) {
+        if constexpr (requires { object->cute_selves; }) enter(object->cute_selves);
+    }
+    T *get() const {
+        if (gone_) fail("used a borrowed object that was already deleted");
+        return object_;
+    }
+
+private:
+    T *object_;
+};
+
 // ----- which objects are still there -----
 
 /// Liveness of one object that is not a QObject.

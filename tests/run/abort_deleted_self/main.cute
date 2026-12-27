@@ -1,0 +1,26 @@
+// An `async fn` that deletes the object it runs on stops at the next use of
+// `self`, like any other method.
+object Keeper: QObject {
+    var item: owned Leaf? = null
+    fn drop() { item = null }
+}
+
+object Leaf: QObject {
+    var count: Int = 7
+    weak var keeper: Keeper?
+    async fn run() {
+        await sleep(1)
+        print("{count}")
+        keeper?.drop()
+        print("{count}")
+    }
+}
+
+async fn main() {
+    let keeper = Keeper()
+    let leaf = Leaf()
+    leaf.keeper = keeper
+    keeper.item = leaf
+    await keeper.item!.run()
+    print("not reached")
+}

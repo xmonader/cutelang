@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
+use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
@@ -32,6 +33,8 @@ const LINE_RESET: &str = "\u{2}";
 
 struct Emitter<'a> {
     lw: Lowerer<'a>,
+    /// The function or method whose body is lowered next.
+    body_name: String,
     sym: &'a Symbols,
     qml: &'a Interface,
     /// User methods that some `override fn` replaces: `(owner, name)`.
@@ -80,6 +83,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     let mut needs = Vec::new();
     let mut uses = Vec::new();
     let mut applications = HashSet::new();
+    let mut bodies = Vec::new();
+    let mut lowered = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -95,6 +100,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             interfaces: Vec::new(),
             templates: Vec::new(),
             defs: Vec::new(),
+            body_name: String::new(),
         };
         let (mut decl_headers, has_qml) = em.program(program);
         let is_test = sym.files[i].is_test;
@@ -113,6 +119,19 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         instances.append(&mut em.lw.instances);
         needs.append(&mut em.lw.needs);
         uses.append(&mut em.lw.uses);
+        bodies.append(&mut em.lw.bodies);
+        lowered.push((em, decl_headers, has_qml));
+    }
+    let deleting = deletes::can_delete(&bodies);
+    let known: HashSet<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
+    for (i, (mut em, decl_headers, has_qml)) in lowered.into_iter().enumerate() {
+        let frames = std::mem::take(&mut em.lw.frames);
+        let checks: Vec<bool> = frames
+            .iter()
+            .map(|f| deletes::may_delete(&f.acts, &deleting, &known))
+            .collect();
+        deletes::resolve(&mut em.defs, &frames, &checks);
+        deletes::resolve(&mut em.templates, &frames, &checks);
         out.outputs.push(render_file(
             sym,
             programs,
@@ -1390,6 +1409,7 @@ impl<'a> Emitter<'a> {
             !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_) | Ty::List(_) | Ty::Map(..));
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.raw_ret = info.raw_lists && !info.is_async;
+        self.body_name = m.name.text.clone();
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.raw_ret = false;
         self.lw.ctx.releases_ret = false;
@@ -1524,7 +1544,26 @@ impl<'a> Emitter<'a> {
         } else {
             Vec::new()
         };
+        // `init` and `deinit` cannot delete what they are building or ending.
+        let kind = self.lw.ctx.self_ty.as_ref().map(|t| self.sym.types[t].kind);
+        let in_method = matches!(kind, Some(TypeKind::Object | TypeKind::Class | TypeKind::Interface))
+            && !self.lw.ctx.in_init
+            && !self.lw.ctx.in_deinit;
+        self.lw.ctx.running = in_method;
+        let around = std::mem::take(&mut self.lw.acts);
         let mut lines = self.lw.body(body, end);
+        self.lw.ctx.running = false;
+        let acts = std::mem::replace(&mut self.lw.acts, around);
+        self.lw.bodies.push((std::mem::take(&mut self.body_name), acts.clone()));
+        if in_method {
+            let this = if kind == Some(TypeKind::Interface) {
+                "cute_this"
+            } else {
+                "this"
+            };
+            deletes::wrap(&mut lines, self.lw.frames.len());
+            self.lw.frames.push(Framed { acts, this });
+        }
         self.lw.ctx.guarded = false;
         lines.splice(0..0, guards);
         let mut params = self.lw.finish_params();
@@ -1682,6 +1721,7 @@ impl<'a> Emitter<'a> {
         };
         self.enter_function(f, &info);
         self.check_generic_defaults(f, &info);
+        self.body_name = f.name.text.clone();
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.in_test = f.is_test;
         self.lw.ctx.may_assert = f.is_test;
@@ -1930,6 +1970,8 @@ impl<'a> Emitter<'a> {
         }
         let forwards = self.forward_decls(t);
         self.decls.extend(forwards);
+        // Says to running methods that the instance is gone.
+        self.decls.push("cute::Selves cute_selves;".into());
         self.decls.push("};".into());
         self.decls.push(String::new());
         self.leave();
@@ -2164,6 +2206,7 @@ impl<'a> Emitter<'a> {
         }
         // Last, so it goes first.
         lines.push("public:".into());
+        lines.push("cute::Selves cute_selves;".into());
         lines.push("cute::Links cute_links;".into());
         lines.push("};".into());
         lines.push(String::new());

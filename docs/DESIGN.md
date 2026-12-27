@@ -315,9 +315,9 @@ Known holes, where a deleted object can be used without a message:
   `let me = self`, is not detected and leaks.
 - A closure, `async fn`, slot, invokable method or override of a Qt method that
   returns an object which a `deinit` deletes as it returns.
-- An object that a signal handler deletes while one of its own methods runs.
-- An element of an owned list that removes itself from one of its own methods
-  with `removeOne` or `removeAt` and then uses `self`. `removeLater` is safe.
+- A method of a `struct` that deletes what holds the struct (a field of an
+  object, an element of a list) and then uses its own fields. So can an `init`
+  that deletes what it is building.
 - A class empties its own owned lists. Those of a base class go after the
   fields of the derived class, as `owned` fields of a base class do, so a
   `deinit` that reaches a derived field through a `weak` reference reads a
@@ -327,6 +327,32 @@ Known holes, where a deleted object can be used without a message:
   owner left and leaks. So does a widget added to a layout that no widget ever
   gets, and an item that `removeItem` hands back after a helper had passed it
   on.
+
+### A method that deletes the object it runs on
+
+A method can delete `self` through an owner it reaches, a signal, a stored
+closure or a list that owns it. Every `class` and `object` has a
+`cute::Selves`, the list of the methods that are running on it, whose
+destructor tells them that the object is gone, whoever deleted it. A method
+that has to check links a `cute::Running` into that list and reads `self`
+through it: each use stops the program when the object is gone. Deleting and
+then not touching `self` is fine, and `removeLater` is still the way to remove
+an element that goes on working.
+
+Only a method that can delete something checks (`crates/cutec/src/deletes.rs`,
+`can_delete`): one that assigns or removes anything but plain data, emits a
+signal, calls a function value, calls a non-`const` method of a Qt object,
+creates an object, waits, or calls a function or method of the module that does,
+by name. The others are the same C++ as before, so their calls cost nothing.
+A method that checks pays two or three stores on entry, as many on return, and
+one test at each use of `self`. Counted with callgrind over a million calls of
+a method with a function value call and four other uses of `self`, at -O2: 19
+more instructions per call with g++ 15, 22 with clang++ 21. A loop over a
+method that cannot delete runs the same number of instructions as before.
+
+A handler connected in a method is such a body of its own. One that Qt does not
+disconnect when `self` dies, because neither its sender nor its context is
+`self`, holds `self` as a checked reference.
 
 ### Objects that a Qt call takes over
 

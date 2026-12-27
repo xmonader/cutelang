@@ -33,8 +33,9 @@ void Meter::setDoubled(qint64 value) {
 }
 
 void Meter::adopt(cute::Owned<Meter> other) {
+    const cute::Running cute_me(this);
 #line 15 "object.cute"
-    other->setParent(this);
-#line 39 "object.cute.cpp"
+    other->setParent(cute_me.get());
+#line 40 "object.cute.cpp"
 }
 

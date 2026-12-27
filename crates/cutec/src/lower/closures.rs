@@ -4,6 +4,7 @@
 
 use super::generics::{substitute, type_arguments};
 use super::*;
+use crate::deletes::{self, Framed, SELF};
 
 /// What a closure's frame needs when it may be kept.
 #[derive(Clone, Debug)]
@@ -128,6 +129,7 @@ impl Lowerer<'_> {
         }
         let raw = std::mem::take(&mut self.raw_handler);
         let elements = self.elements.take();
+        let weak_handler = std::mem::take(&mut self.weak_handler);
         let outer = self.ctx.clone();
         let mut borrow = std::mem::take(&mut self.borrow);
         let before = self.flow();
@@ -140,6 +142,20 @@ impl Lowerer<'_> {
         }
         let loops = std::mem::take(&mut self.loop_flows);
         self.ctx.in_closure = true;
+        // A handler is a method of its own; a stored closure checks `self`
+        // at every use already.
+        let kind = self
+            .ctx
+            .self_ty
+            .as_ref()
+            .and_then(|t| self.sym.types.get(t))
+            .map(|t| t.kind);
+        if connection {
+            self.ctx.running = kind == Some(TypeKind::Object);
+            self.ctx.self_checked |= weak_handler;
+        }
+        // A local closure runs as part of this body; the others do not.
+        let around = (connection || is_stored).then(|| std::mem::take(&mut self.acts));
         self.ctx.typed_closure = expected.is_some();
         self.ctx.in_handler |= connection;
         self.ctx.may_assert &= !connection;
@@ -230,6 +246,13 @@ impl Lowerer<'_> {
         }
         let ret = self.ctx.ret.clone().unwrap_or(Ty::Unit);
         self.ctx = outer;
+        if let Some(around) = around {
+            let acts = std::mem::replace(&mut self.acts, around);
+            if connection {
+                deletes::wrap(&mut lines, self.frames.len());
+                self.frames.push(Framed { acts, this: "this" });
+            }
+        }
         self.loop_flows = loops;
         let frame = self.scopes.last_mut().and_then(|s| s.closure.take());
         // Coroutine parameters are copies in its frame, and those of a
@@ -287,7 +310,12 @@ impl Lowerer<'_> {
         let captures_nothing = !connection && !f.uses_outer && !f.uses_this;
         let captures = if connection {
             let mut list: Vec<String> = Vec::new();
-            if f.uses_this {
+            if f.uses_this && weak_handler && !self.ctx.self_checked && !self.in_stored_closure() {
+                let name = self.ctx.self_ty.clone().unwrap_or_default();
+                let class = self.use_type(&name);
+                let from = self.this();
+                list.push(format!("cute_self = cute::Checked<{class}>({from})"));
+            } else if f.uses_this {
                 // A closure around this one holds `self` under another name.
                 list.push(self.captured_self());
             }
@@ -324,7 +352,7 @@ impl Lowerer<'_> {
 
     /// The capture a connection needs for `self`.
     fn captured_self(&self) -> String {
-        if self.in_stored_closure() {
+        if self.in_stored_closure() || self.ctx.self_checked {
             "cute_self".into()
         } else {
             "this".into()
@@ -392,9 +420,9 @@ impl Lowerer<'_> {
             match self.sym.types.get(&name).map(|t| t.kind) {
                 Some(TypeKind::Class) => {
                     let from = if nested {
-                        "std::weak_ptr(cute_self)"
+                        "std::weak_ptr(cute_self)".to_string()
                     } else {
-                        "this->weak_from_this()"
+                        format!("{}->weak_from_this()", self.this())
                     };
                     inits.insert(0, format!("cute_weak = {from}"));
                     locked = Some("auto cute_self = cute::alive(cute_weak);".to_string());
@@ -402,7 +430,7 @@ impl Lowerer<'_> {
                 }
                 _ => {
                     let class = self.use_type(&name);
-                    let from = if nested { "cute_self" } else { "this" };
+                    let from = if nested { "cute_self" } else { self.this() };
                     inits.insert(0, format!("cute_self = cute::Checked<{class}>({from})"));
                     names.insert(0, "cute_self".into());
                 }
@@ -852,6 +880,7 @@ impl Lowerer<'_> {
     // ----- calling -----
 
     pub(super) fn call_value(&mut self, val: Val, args: &[Arg], callee: &Expr) -> Val {
+        self.acts.direct = true;
         let val = self.require_non_null(val, callee);
         let (Ty::Fn(sig) | Ty::LocalFn(sig)) = val.ty.clone() else {
             if val.ty == Ty::Error {
@@ -947,7 +976,7 @@ impl Lowerer<'_> {
             );
             return self.fail(message, arg.span);
         }
-        let own_destroyed = signal.name == "destroyed" && (sender == "this" || sender == "cute_self.get()");
+        let own_destroyed = signal.name == "destroyed" && matches!(sender, "this" | SELF | "cute_self.get()");
         if own_destroyed && self.is_object_method() {
             self.error("`destroyed` is emitted after the fields are gone; use `deinit`", span);
         }

@@ -105,6 +105,7 @@ impl<'a> Emitter<'a> {
             };
             self.lw.ctx.releases_ret = releases;
             self.lw.ctx.checked_ret = !info.raw_return;
+            self.body_name = m.name.text.clone();
             let (lines, params) = self.function_body(&m.params, &info.params, &ret, false, body, m.name.span);
             self.lw.ctx.releases_ret = false;
             self.lw.ctx.checked_ret = false;

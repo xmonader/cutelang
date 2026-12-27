@@ -145,8 +145,18 @@ FAIL!  : CuteTests::a_generic_helper_fails() assert got == want: got 2, wanted 3
    right: 3
    Loc: [generic_test.cute(10)]
 
+shop.self_deleted_test.a_method_of_the_object_that_owns_it Passed
+shop.self_deleted_test.an_element_of_an_owned_list_removes_itself Passed
+shop.self_deleted_test.what_is_stored_after_the_deletion Passed
+shop.self_deleted_test.the_next_turn_of_a_loop Passed
+shop.self_deleted_test.a_signal_handler Passed
+shop.self_deleted_test.a_closure Passed
+shop.self_deleted_test.a_default_method_of_an_interface Passed
+shop.self_deleted_test.an_instance_of_a_class Passed
+shop.self_deleted_test.a_handler_that_outlives_its_object Passed
+shop.self_deleted_test.leaving_is_fine_when_nothing_is_used_afterwards Passed
 
-30% tests passed, 23 tests failed out of 33
+47% tests passed, 23 tests failed out of 43
 
 
 The following tests FAILED:
