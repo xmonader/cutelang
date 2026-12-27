@@ -47,7 +47,7 @@ def change(text, version):
     return receive()["params"]["diagnostics"]
 
 
-def definition_of(text, needle, offset, id):
+def definition_of(text, needle, offset, id, target=None):
     """Line and column the definition of the word at `needle` starts at."""
     at = text.index(needle) + offset
     line = text.count("\n", 0, at)
@@ -55,7 +55,8 @@ def definition_of(text, needle, offset, id):
     where = {"textDocument": {"uri": URI}, "position": {"line": line, "character": character}}
     send("textDocument/definition", where, id)
     result = receive()["result"]
-    return result and (result["uri"], text.splitlines()[result["range"]["start"]["line"]].strip())
+    lines = (target or text).splitlines()
+    return result and (result["uri"], lines[result["range"]["start"]["line"]].strip())
 
 
 source = FILE.read_text()
@@ -82,6 +83,27 @@ expect("nothing at a comment", definition_of(source, "//", 1, 5), None)
 change(source.replace("prop count: Int = 0", "prop  count:Int=0"), 5)
 send("textDocument/formatting", {"textDocument": {"uri": URI}, "options": {}}, 6)
 expect("formatting", receive()["result"][0]["newText"], source)
+# A test file, listed in `cute_add_test`, is checked with the app's sources.
+APP = ROOT / "examples/07-todo/main.cute"
+TEST = ROOT / "examples/07-todo/test/todo_test.cute"
+test_source = TEST.read_text()
+URI = TEST.as_uri()
+doc = {"uri": URI, "languageId": "cute", "version": 1, "text": test_source}
+send("textDocument/didOpen", {"textDocument": doc})
+expect("clean test file", receive()["params"], {"uri": URI, "diagnostics": []})
+expect(
+    "definition from a test lands in the app",
+    definition_of(test_source, "w.addButton", 2, 9, APP.read_text()),
+    (APP.as_uri(), "QPushButton as addButton {"),
+)
+expect(
+    "definition of a test helper",
+    definition_of(test_source, "filled(3)", 0, 10),
+    (URI, "test fn filled(n: Int) -> owned TodoWindow {"),
+)
+found = change(test_source.replace("w.list.count == 1", "w.list.count == true"), 2)
+expect("error in a test file", [d["message"] for d in found], ["cannot compare `Int` with `Bool`"])
+send("textDocument/didClose", {"textDocument": {"uri": URI}})
 send("no/such/method", {}, 7)
 expect("unknown method", receive()["error"]["code"], -32601)
 send("shutdown", None, 8)

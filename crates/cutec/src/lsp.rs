@@ -191,21 +191,88 @@ fn to_range(file: &SourceFile, span: Span) -> Value {
     json!({ "start": to_position(file, span.start), "end": to_position(file, span.end) })
 }
 
-/// Files compiled together with `path`: those in the same
-/// `cute_target_sources` call of the CMakeLists.txt next to it.
-fn module_of(path: &Path) -> Vec<PathBuf> {
-    let alone = vec![path.to_path_buf()];
+/// The arguments of every `name(...)` call in a CMakeLists.txt.
+fn cmake_calls(cmake: &str, name: &str) -> Vec<Vec<String>> {
+    let code: String = cmake
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let open = format!("{name}(");
+    let calls = code.split(&open).skip(1);
+    calls
+        .map(|call| {
+            let args = call.split(')').next().unwrap_or_default();
+            let clean = |a: &str| {
+                let a = a.trim_matches('"');
+                a.strip_prefix("${CMAKE_CURRENT_SOURCE_DIR}/").unwrap_or(a).to_string()
+            };
+            args.split_whitespace().map(clean).collect()
+        })
+        .collect()
+}
+
+fn cmake_lists(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join("CMakeLists.txt")).ok()
+}
+
+/// The `.cute` files of the `cute_target_sources` calls for `target`, in the
+/// CMakeLists.txt of `dir` or of a directory above it.
+fn target_files(dir: &Path, target: &str) -> Vec<PathBuf> {
+    for dir in dir.ancestors() {
+        let Some(cmake) = cmake_lists(dir) else { continue };
+        let files: Vec<PathBuf> = cmake_calls(&cmake, "cute_target_sources")
+            .iter()
+            .filter(|args| args.first().is_some_and(|t| t == target))
+            .flat_map(|args| args[1..].iter().filter(|a| a.ends_with(".cute")))
+            .map(|file| dir.join(file))
+            .collect();
+        if !files.is_empty() {
+            return files;
+        }
+    }
+    Vec::new()
+}
+
+/// For a file listed in a `cute_add_test`: the sources of the tested target.
+/// The CMakeLists.txt may be in the file's directory or in one above it.
+fn tested_by(path: &Path) -> Option<Vec<PathBuf>> {
+    let same = |other: PathBuf| {
+        other == path || std::fs::canonicalize(&other).is_ok_and(|o| std::fs::canonicalize(path).is_ok_and(|p| o == p))
+    };
+    for dir in path.ancestors().skip(1) {
+        let Some(cmake) = cmake_lists(dir) else { continue };
+        for args in cmake_calls(&cmake, "cute_add_test") {
+            let target = args.iter().position(|a| a == "TARGET").and_then(|i| args.get(i + 1));
+            let files = args.iter().skip_while(|a| *a != "FILES").skip(1);
+            let listed = files.take_while(|a| *a != "TARGET").any(|f| same(dir.join(f)));
+            if let (Some(target), true) = (target, listed) {
+                return Some(target_files(dir, target));
+            }
+        }
+    }
+    None
+}
+
+/// Files compiled together with `path`, and whether it is a test file. For a
+/// test file they are the sources of the tested target, otherwise those of the
+/// same `cute_target_sources` call of the CMakeLists.txt next to it.
+fn module_of(path: &Path) -> (Vec<PathBuf>, bool) {
+    if let Some(mut files) = tested_by(path) {
+        files.push(path.to_path_buf());
+        return (files, true);
+    }
+    let alone = (vec![path.to_path_buf()], false);
     let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
         return alone;
     };
-    let Ok(cmake) = std::fs::read_to_string(dir.join("CMakeLists.txt")) else {
+    let Some(cmake) = cmake_lists(dir) else {
         return alone;
     };
-    for call in cmake.split("cute_target_sources(").skip(1) {
-        let args = call.split(')').next().unwrap_or_default();
-        let files: Vec<&str> = args.split_whitespace().filter(|a| a.ends_with(".cute")).collect();
-        if files.contains(&name) {
-            return files.into_iter().map(|f| dir.join(f)).collect();
+    for args in cmake_calls(&cmake, "cute_target_sources") {
+        let files: Vec<&String> = args.iter().filter(|a| a.ends_with(".cute")).collect();
+        if files.iter().any(|f| *f == name) {
+            return (files.into_iter().map(|f| dir.join(f)).collect(), false);
         }
     }
     alone
@@ -214,7 +281,8 @@ fn module_of(path: &Path) -> Vec<PathBuf> {
 impl Server {
     fn analyze(&self, path: &Path) -> Result<(Vec<SourceFile>, Checked), String> {
         let mut files = Vec::new();
-        for file in module_of(path) {
+        let (module, is_test) = module_of(path);
+        for file in module {
             let text = match self.open.get(&file) {
                 Some(text) => text.clone(),
                 None => match std::fs::read_to_string(&file) {
@@ -223,7 +291,9 @@ impl Server {
                     Err(_) => continue,
                 },
             };
-            files.push(SourceFile::new(file.display().to_string(), text));
+            let mut source = SourceFile::new(file.display().to_string(), text);
+            source.is_test = is_test && file == path;
+            files.push(source);
         }
         analyze(files, &self.bindings, false)
     }
