@@ -1,0 +1,16 @@
+// Where the program gets the time from. Tests pass a fake that is set by hand.
+
+interface Clock {
+    fn now() -> Int          // milliseconds since 1970-01-01 UTC
+    fn today() -> QDate      // the calendar day in local time
+}
+
+class SystemClock: Clock {
+    fn now() -> Int {
+        QDateTime.currentMSecsSinceEpoch()
+    }
+
+    fn today() -> QDate {
+        QDate.currentDate()
+    }
+}

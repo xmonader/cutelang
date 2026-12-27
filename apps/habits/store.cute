@@ -1,0 +1,241 @@
+// Saving and loading the habits in one JSON file.
+// Saves go through QSaveFile, so the file is replaced in one step or not at all.
+// A file that cannot be parsed is renamed, never overwritten, and the list
+// starts empty. A file that cannot be read at all blocks saving, so that a
+// later save cannot replace what was not understood.
+
+enum StoreProblem {
+    Unreadable(path: String, reason: String)
+    Damaged(path: String, keptAs: String, reason: String)
+}
+
+fn describeProblem(p: StoreProblem) -> String {
+    match p {
+        Unreadable(path, reason) => "could not use {path}: {reason}"
+        Damaged(path, keptAs, reason) => "{path} is damaged ({reason}). It was kept as {keptAs}, and the list starts empty."
+    }
+}
+
+interface HabitStore {
+    fn load() -> Result<[Habit], StoreProblem>
+    fn save(habits: [Habit]) -> Result<Unit, StoreProblem>
+}
+
+// The number written to "format"; a file with another number is damaged.
+fn formatVersion() -> Int {
+    1
+}
+
+fn stringField(o: QJsonObject, key: String) -> Result<String, String> {
+    let v = o.value(key)
+    if v.isString() {
+        return Ok(v.toString())
+    }
+    Err("\"{key}\" is missing or is not text")
+}
+
+fn intField(o: QJsonObject, key: String) -> Result<Int, String> {
+    let v = o.value(key)
+    if v.isDouble() {
+        return Ok(v.toInteger())
+    }
+    Err("\"{key}\" is missing or is not a number")
+}
+
+fn boolField(o: QJsonObject, key: String) -> Result<Bool, String> {
+    let v = o.value(key)
+    if v.isBool() {
+        return Ok(v.toBool())
+    }
+    Err("\"{key}\" is missing or is not true or false")
+}
+
+fn encodeSchedule(s: Schedule) -> QJsonObject {
+    var o = QJsonObject()
+    match s {
+        EveryDay => o.insert("kind", QJsonValue("every"))
+        Weekdays(mask) => {
+            o.insert("kind", QJsonValue("weekdays"))
+            o.insert("value", QJsonValue(mask))
+        }
+        TimesPerWeek(times) => {
+            o.insert("kind", QJsonValue("per_week"))
+            o.insert("value", QJsonValue(times))
+        }
+    }
+    o
+}
+
+fn decodeSchedule(o: QJsonObject) -> Result<Schedule, String> {
+    let kind = stringField(o, "kind")?
+    match kind {
+        "every" => Ok(Schedule.EveryDay)
+        "weekdays" => {
+            let mask = intField(o, "value")?
+            if mask < 1 || mask > 127 {
+                return Err("a weekday mask is out of range")
+            }
+            Ok(Schedule.Weekdays(mask))
+        }
+        "per_week" => {
+            let times = intField(o, "value")?
+            if times < 1 || times > 7 {
+                return Err("a times-a-week goal is out of range")
+            }
+            Ok(Schedule.TimesPerWeek(times))
+        }
+        _ => Err("unknown schedule \"{kind}\"")
+    }
+}
+
+fn encodeHabit(h: Habit) -> QJsonObject {
+    var o = QJsonObject()
+    var days = QJsonArray()
+    for key in h.ticks {
+        days.append(QJsonValue(key))
+    }
+    o.insert("id", QJsonValue(h.id))
+    o.insert("name", QJsonValue(h.name))
+    o.insert("colour", QJsonValue(h.colour))
+    o.insert("schedule", encodeSchedule(h.schedule))
+    o.insert("created", QJsonValue(h.createdOn))
+    o.insert("archived", QJsonValue(h.archived))
+    o.insert("focusSessions", QJsonValue(h.focusSessions))
+    o.insert("ticks", days)
+    o
+}
+
+fn decodeTicks(o: QJsonObject) -> Result<Set<String>, String> {
+    let v = o.value("ticks")
+    if !v.isArray() {
+        return Err("\"ticks\" is missing or is not a list")
+    }
+    var ticks: Set<String> = []
+    let days = v.toArray()
+    for i in 0..days.size() {
+        let item = days.at(i)
+        if !item.isString() || !parseDay(item.toString()).isValid() {
+            return Err("a tick is not a date")
+        }
+        ticks.insert(item.toString())
+    }
+    Ok(ticks)
+}
+
+fn decodeHabit(o: QJsonObject) -> Result<Habit, String> {
+    let id = intField(o, "id")?
+    let name = stringField(o, "name")?
+    let colour = stringField(o, "colour")?
+    let created = stringField(o, "created")?
+    if !parseDay(created).isValid() {
+        return Err("habit {id} has no valid creation date")
+    }
+    let schedule = decodeSchedule(o.value("schedule").toObject())?
+    let archived = boolField(o, "archived")?
+    let sessions = intField(o, "focusSessions")?
+    let ticks = decodeTicks(o)?
+    Ok(Habit(id: id, name: name, colour: colour, schedule: schedule, createdOn: created,
+             ticks: ticks, archived: archived, focusSessions: sessions))
+}
+
+fn encodeHabits(habits: [Habit]) -> QByteArray {
+    var list = QJsonArray()
+    for h in habits {
+        list.append(QJsonValue(encodeHabit(h)))
+    }
+    var root = QJsonObject()
+    root.insert("format", QJsonValue(formatVersion()))
+    root.insert("habits", list)
+    QJsonDocument(root).toJson(QJsonDocument.Indented)
+}
+
+fn decodeHabits(bytes: QByteArray) -> Result<[Habit], String> {
+    let doc = QJsonDocument.fromJson(bytes)
+    if doc.isNull() || !doc.isObject() {
+        return Err("the file is not a JSON object")
+    }
+    let root = doc.object()
+    if root.value("format").toInteger() != formatVersion() {
+        return Err("unknown format version")
+    }
+    let list = root.value("habits")
+    if !list.isArray() {
+        return Err("\"habits\" is missing or is not a list")
+    }
+    var habits: [Habit] = []
+    let items = list.toArray()
+    for i in 0..items.size() {
+        let item = items.at(i)
+        if !item.isObject() {
+            return Err("a habit is not an object")
+        }
+        habits.append(decodeHabit(item.toObject())?)
+    }
+    Ok(habits)
+}
+
+class JsonFileStore: HabitStore {
+    let path: String
+    let clock: Clock
+    var usable: Bool = false   // false until the file was read or was moved aside
+
+    init(path: String, clock: Clock) {
+        self.path = path
+        self.clock = clock
+    }
+
+    fn load() -> Result<[Habit], StoreProblem> {
+        if !QFile.exists(path) {
+            usable = true
+            return Ok([])
+        }
+        var file = QFile(path)
+        if !file.open(QIODeviceBase.ReadOnly) {
+            return Err(StoreProblem.Unreadable(path, file.errorString()))
+        }
+        let bytes = file.readAll()
+        file.close()
+        match decodeHabits(bytes) {
+            Ok(habits) => {
+                usable = true
+                Ok(habits)
+            }
+            Err(reason) => Err(moveAside(reason))
+        }
+    }
+
+    // Renames the damaged file to a name that no file has yet.
+    fn moveAside(reason: String) -> StoreProblem {
+        let stamp = QDateTime.fromMSecsSinceEpoch(clock.now()).toString("yyyyMMdd-HHmmss")
+        var kept = "{path}.damaged-{stamp}"
+        var n = 2
+        while QFile.exists(kept) {
+            kept = "{path}.damaged-{stamp}-{n}"
+            n += 1
+        }
+        if !QFile.rename(path, kept) {
+            return StoreProblem.Unreadable(path, "the file is damaged ({reason}) and could not be moved aside")
+        }
+        usable = true
+        StoreProblem.Damaged(path, kept, reason)
+    }
+
+    fn save(habits: [Habit]) -> Result<Unit, StoreProblem> {
+        if !usable {
+            return Err(StoreProblem.Unreadable(path, "the file was not read, so it is not written"))
+        }
+        let dir = QFileInfo(path).absolutePath()
+        if !QDir().mkpath(dir) {
+            return Err(StoreProblem.Unreadable(path, "the folder {dir} cannot be created"))
+        }
+        var out = QSaveFile(path)
+        if !out.open(QIODeviceBase.WriteOnly) {
+            return Err(StoreProblem.Unreadable(path, out.errorString()))
+        }
+        out.write(encodeHabits(habits))
+        if !out.commit() {
+            return Err(StoreProblem.Unreadable(path, out.errorString()))
+        }
+        Ok()
+    }
+}
