@@ -1,0 +1,375 @@
+// The domain without files or widgets: money, the ledger and its commands,
+// recurring rules, sums and CSV.
+
+fn german() -> QLocale { QLocale("de_DE") }
+fn english() -> QLocale { QLocale("en_US") }
+
+test fn cents(text: String, locale: QLocale) -> Int {
+    match parseMoney(text, locale) {
+        Ok(m) => m.cents
+        Err(reason) => {
+            assert false, reason
+            0
+        }
+    }
+}
+
+test fn refused(text: String, locale: QLocale) -> String {
+    match parseMoney(text, locale) {
+        Ok(m) => {
+            assert false, "\"{text}\" was read as {m.cents}"
+            ""
+        }
+        Err(reason) => reason
+    }
+}
+
+test "amounts are read with the locale's signs" {
+    assert cents("1,234.56", english()) == 123456
+    assert cents("1.234,56", german()) == 123456
+    assert cents("-0,05", german()) == -5
+    assert cents("+7", english()) == 700
+    assert cents(".5", english()) == 50
+    assert cents("5.", english()) == 500
+    assert cents("  12,3 ", german()) == 1230
+    assert cents("1234567.89", english()) == 123456789
+    // Indian grouping: two digits between the last group and the first.
+    assert cents("12,34,567.00", QLocale("en_IN")) == 123456700
+    // French groups with a narrow space, which a person types as a space.
+    assert cents("1 234,50", QLocale("fr_FR")) == 123450
+    assert cents("\u{2212}3,00", german()) == -300
+}
+
+test "amounts that could mean something else are refused" {
+    // In German "." groups thousands, so this is not one and a half.
+    assert refused("1.5", german()).contains("no group of digits ends")
+    assert refused("1,23,4", english()).contains("no group of digits ends")
+    assert refused(",5", english()).contains("no group of digits ends")
+    assert refused("1.234", english()).contains("more than two decimals")
+    assert refused("1.2.3", english()).contains("more than one decimal point")
+    assert refused("", english()) == "Enter an amount."
+    assert refused("-", english()) == "Enter an amount."
+    assert refused(".", english()).contains("not an amount")
+    assert refused("12a", english()).contains("not an amount")
+    assert refused("1e5", english()).contains("not an amount")
+    assert refused("--5", english()).contains("not an amount")
+    assert refused("9999999999999", english()).contains("too large")
+    assert cents("999999999999.99", english()) == 99999999999999
+    assert cents("000000000000000001", english()) == 100
+}
+
+test "amounts print with the locale's signs and read back" {
+    assert Money(123456).format(english()) == "1,234.56"
+    assert Money(123456).format(german()) == "1.234,56"
+    assert Money(-5).format(german()) == "-0,05"
+    assert Money(0).format(english()) == "0.00"
+    assert Money(-123407).plain(",") == "-1234,07"
+    for locale in [english(), german(), QLocale("fr_FR"), QLocale("en_IN"), QLocale("ar_EG"), QLocale("de_CH"), QLocale.c()] {
+        for value in [0, 1, -1, 99, 100, 100000, -123456789, 99999999999999] {
+            assert cents(Money(value).format(locale), locale) == value, "{locale.name()} {value}"
+        }
+    }
+}
+
+class FixedClock: Clock {
+    var day: QDate
+    init(day: QDate) { self.day = day }
+    fn today() -> QDate { day }
+}
+
+class NoStorage: Storage {
+    fn load(path: String) -> Result<Snapshot?, String> { Ok(null) }
+    fn save(path: String, data: Snapshot) -> Result<Unit, String> { Err("there is no disk") }
+}
+
+// A session with a checking and a savings account, ids 1 and 2.
+test fn sample(today: QDate) -> owned Session {
+    let s = Session(NoStorage(), FixedClock(today))
+    s.history.run(AddAccount(AccountData(s.ledger.takeId(), "Checking", Money(10000))))
+    s.history.run(AddAccount(AccountData(s.ledger.takeId(), "Savings")))
+    s
+}
+
+test fn add(s: Session, date: QDate, payee: String, category: String, cents: Int) -> Int {
+    let e = Entry(id: s.ledger.takeId(), date: date, account: 1, payee: payee, category: category, amount: Money(cents))
+    assert (s.ledger.problemWith(e) ?? "") == ""
+    s.history.run(AddEntries("Add transaction", [e]))
+    e.id
+}
+
+test fn transfer(s: Session, date: QDate, cents: Int) -> Int {
+    let e = Entry(id: s.ledger.takeId(), date: date, account: 1, transferTo: 2, amount: Money(cents))
+    assert (s.ledger.problemWith(e) ?? "") == ""
+    s.history.run(AddEntries("Transfer", [e]))
+    e.id
+}
+
+test "a transfer moves money and is neither income nor spending" {
+    let day = QDate(2026, 3, 10)
+    let s = sample(day)
+    add(s, day, "Shop", "Food", -2500)
+    let id = transfer(s, day, -3000)
+    assert s.ledger.balance(1).cents == 4500
+    assert s.ledger.balance(2).cents == 3000
+    let moved = s.ledger.entry(id)!
+    assert moved.amountSeenBy(2).cents == 3000
+    assert moved.amountSeenBy(1).cents == -3000
+    let totals = monthlyTotals(s.ledger.entries, "2026-03", 1)
+    assert totals[0].expense.cents == 2500
+    assert totals[0].income.cents == 0
+}
+
+test "what a ledger refuses" {
+    let day = QDate(2026, 3, 10)
+    let s = sample(day)
+    let good = Entry(date: day, account: 1, payee: "a", amount: Money(1))
+    assert s.ledger.problemWith(good) == null
+    var bad = good
+    bad.date = QDate(2026, 2, 30)
+    assert s.ledger.problemWith(bad)!.contains("date")
+    bad = good
+    bad.account = 9
+    assert s.ledger.problemWith(bad) == "Choose an account."
+    bad = good
+    bad.amount = Money(0)
+    assert s.ledger.problemWith(bad) == "The amount cannot be zero."
+    bad = good
+    bad.payee = "  "
+    assert s.ledger.problemWith(bad) == "Enter a payee."
+    bad = good
+    bad.transferTo = 1
+    assert s.ledger.problemWith(bad) == "A transfer needs two different accounts."
+}
+
+test "every change can be undone and redone" {
+    let day = QDate(2026, 3, 10)
+    let s = sample(day)
+    let first = add(s, day, "A", "Food", -100)
+    let second = add(s, day, "B", "Food", -200)
+    let third = add(s, day, "C", "Fun", -300)
+    s.history.run(RemoveEntries([first, third]))
+    assert s.ledger.entries.map(|e| e.id) == [second]
+    s.history.undo()
+    assert s.ledger.entries.map(|e| e.id) == [first, second, third]
+    s.history.redo()
+    assert s.ledger.entries.map(|e| e.id) == [second]
+    s.history.undo()
+    s.history.run(RemoveEntries([second]))
+    s.history.undo()
+    assert s.ledger.entries.map(|e| e.payee) == ["A", "B", "C"]
+
+    var changed = s.ledger.entry(second)!
+    changed.payee = "B2"
+    s.history.run(ChangeEntry(s.ledger.entry(second)!, changed))
+    assert s.ledger.entry(second)!.payee == "B2"
+    s.history.undo()
+    assert s.ledger.entry(second)!.payee == "B"
+    assert !s.history.canRedo() == false
+    s.history.run(ChangeAccount(s.ledger.account(1)!.data(), AccountData(1, "Main", Money(5))))
+    assert !s.history.canRedo(), "a new change drops what was undone"
+    assert s.ledger.accountName(1) == "Main"
+    s.history.undo()
+    assert s.ledger.accountName(1) == "Checking"
+}
+
+test "deleting an account takes what belongs to it, and undo gives it all back" {
+    let day = QDate(2026, 3, 10)
+    let s = sample(day)
+    add(s, day, "A", "Food", -100)
+    transfer(s, day, -50)
+    s.history.run(SetRules("Add rule", [Recurrence(3, Frequency.Monthly, day, 0, Entry(account: 1, payee: "Rent", amount: Money(-1)))]))
+    let account = s.ledger.account(1)!
+    s.history.run(RemoveAccount(1))
+    assert s.ledger.accounts.map(|a| a.name) == ["Savings"]
+    assert s.ledger.entries.isEmpty()
+    assert s.ledger.rules.isEmpty()
+    s.history.undo()
+    assert s.ledger.accounts.map(|a| a.name) == ["Checking", "Savings"]
+    assert s.ledger.account(1)! == account, "the same object comes back"
+    assert s.ledger.entries.size() == 2
+    assert s.ledger.rules.size() == 1
+    s.history.redo()
+    assert s.ledger.accounts.size() == 1
+    s.history.undo()
+    assert account.name == "Checking"
+}
+
+test "the ledger is dirty until the state on disk is reached again" {
+    let s = sample(QDate(2026, 3, 10))
+    assert s.isDirty()
+    s.history.markClean()
+    assert !s.isDirty()
+    add(s, QDate(2026, 3, 1), "A", "", -1)
+    assert s.isDirty()
+    s.history.undo()
+    assert !s.isDirty()
+    s.history.undo()
+    assert s.isDirty()
+    s.history.redo()
+    assert !s.isDirty()
+    // Another change in the place of an undone one is not the saved state.
+    s.history.undo()
+    add(s, QDate(2026, 3, 1), "B", "", -1)
+    assert s.isDirty()
+    assert s.saveAs("x") == Err("there is no disk")
+    assert s.isDirty()
+}
+
+test "recurring transactions are created when their date has come" {
+    let s = sample(QDate(2026, 1, 30))
+    let rent = Entry(account: 1, payee: "Rent", amount: Money(-90000))
+    s.history.run(SetRules("Add rule", [Recurrence(3, Frequency.Monthly, QDate(2026, 1, 31), 0, rent)]))
+    assert s.createRecurring().entries.isEmpty(), "the day before"
+    let clock = FixedClock(QDate(2026, 4, 30))
+    let later = Session(NoStorage(), clock)
+    later.ledger.load(s.ledger.snapshot())
+    let due = later.createRecurring()
+    // A rule of the 31st takes the last day of a shorter month and returns.
+    assert due.entries.map(|e| e.date.toString(Qt.ISODate)) == ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"]
+    assert later.ledger.entries.size() == 4
+    assert later.ledger.rules[0].nextDate() == QDate(2026, 5, 31)
+    assert later.createRecurring().entries.isEmpty(), "nothing twice"
+    later.history.undo()
+    assert later.ledger.entries.isEmpty()
+    assert later.ledger.rules[0].created == 0
+    later.history.redo()
+    assert later.ledger.entries.size() == 4
+    assert later.ledger.entries.map(|e| e.id).size() == 4
+}
+
+test "weekly and yearly rules, and a rule that is very old" {
+    let day = QDate(2024, 2, 29)
+    let yearly = Recurrence(1, Frequency.Yearly, day, 0, Entry())
+    assert yearly.occurrence(1) == QDate(2025, 2, 28)
+    assert yearly.occurrence(4) == QDate(2028, 2, 29)
+    assert Recurrence(1, Frequency.Weekly, day, 0, Entry()).occurrence(2) == QDate(2024, 3, 14)
+    let s = sample(QDate(2026, 3, 10))
+    s.history.run(SetRules("Add rule", [Recurrence(3, Frequency.Weekly, QDate(1900, 1, 1), 0, Entry(account: 1, payee: "x", amount: Money(-1)))]))
+    let due = s.createRecurring()
+    assert due.truncated
+    assert due.entries.size() == 1000
+}
+
+test "spending by category counts refunds and leaves out income and transfers" {
+    let s = sample(QDate(2026, 3, 10))
+    add(s, QDate(2026, 3, 1), "Shop", "Food", -5000)
+    add(s, QDate(2026, 3, 2), "Shop", "Food", 1000)
+    add(s, QDate(2026, 3, 3), "Cinema", "Fun", -4000)
+    add(s, QDate(2026, 3, 4), "Employer", "Salary", 200000)
+    add(s, QDate(2026, 3, 4), "?", "", -10)
+    add(s, QDate(2026, 2, 28), "Shop", "Food", -77)
+    add(s, QDate(2026, 3, 5), "Return", "Clothes", -500)
+    add(s, QDate(2026, 3, 6), "Return", "Clothes", 500)
+    transfer(s, QDate(2026, 3, 5), -100)
+    let by = spentByCategory(s.ledger.entries, "2026-03")
+    assert by.map(|c| c.category) == ["Food", "Fun", "(no category)"]
+    assert by.map(|c| c.spent.cents) == [4000, 4000, 10]
+    let months = monthlyTotals(s.ledger.entries, "2026-03", 12)
+    assert months.size() == 12
+    assert months[0].month == "2025-04"
+    assert months[10].expense.cents == 77
+    assert months[11].income.cents == 201500
+}
+
+test "budgets per category and month, set, copied and undone" {
+    let s = sample(QDate(2026, 3, 10))
+    add(s, QDate(2026, 3, 1), "Shop", "Food", -7500)
+    s.history.run(SetBudgets("Set budget", [Budget("Food", "2026-03", Money(5000))]))
+    var lines = budgetLines(s.ledger.entries, s.ledger.budgets, "2026-03")
+    assert lines.size() == 1
+    assert lines[0].spent.cents == 7500
+    assert lines[0].percent() == 150
+    assert budgetLines(s.ledger.entries, s.ledger.budgets, "2026-04").isEmpty()
+    s.history.run(SetBudgets("Set budget", [Budget("Food", "2026-03", Money(10000))]))
+    assert s.ledger.budgetFor("Food", "2026-03").cents == 10000
+    s.history.undo()
+    assert s.ledger.budgetFor("Food", "2026-03").cents == 5000
+    s.history.run(SetBudgets("Remove budget", [Budget("Food", "2026-03", Money(0))]))
+    assert s.ledger.budgets.isEmpty()
+    s.history.undo()
+    assert s.ledger.budgets.size() == 1
+    assert BudgetLine("x", Money(1), Money(99999999999999)).percent() == 999
+    assert BudgetLine("x", Money(0), Money(5)).percent() == 0
+}
+
+test "CSV fields may hold separators, quotes and line breaks" {
+    let table = parseCsv("\u{FEFF}a,b\r\n\"x,y\",\"he said \"\"no\"\"\"\r\n\"two\nlines\",z\r\n\r\nlast,1", ",")
+    assert table.errors.isEmpty()
+    assert table.rows.map(|r| r.line) == [1, 2, 3, 6]
+    assert table.rows[1].fields == ["x,y", "he said \"no\""]
+    assert table.rows[2].fields == ["two\nlines", "z"]
+    assert table.rows[3].fields == ["last", "1"]
+    assert parseCsv("", ",").rows.isEmpty()
+}
+
+test "a broken CSV line is reported with its number and the rest is read" {
+    let table = parseCsv("h,i\nok,1\nbad\"quote,2\n\"x\"y,3\nfine,4\n\"never closed,5\nmore", ",")
+    assert table.errors.map(|e| e.line) == [3, 4, 6]
+    assert table.errors[2].reason.contains("never closed")
+    assert table.rows.map(|r| r.line) == [1, 2, 5]
+}
+
+test "the separator is taken from the first line" {
+    assert detectSeparator("a;b;c\n1,5;2;3") == ";"
+    assert detectSeparator("a\tb\n") == "\t"
+    assert detectSeparator("alone") == ","
+}
+
+test "import reports bad lines and skips what the ledger already has" {
+    let s = sample(QDate(2026, 3, 10))
+    add(s, QDate(2026, 3, 1), "Bakery", "Food", -350)
+    let text = [
+        "Date;Payee;Amount;Account",
+        "01.03.2026;bakery;-3,50;",
+        "01.03.2026;Bakery;-3,50;",
+        "31.02.2026;Nobody;-1,00;",
+        "02.03.2026;Kiosk;1.5;",
+        "02.03.2026;Kiosk;-2,00;Nowhere",
+        "02.03.2026",
+        "02.03.2026;;-2,00;",
+        "03.03.2026;Cafe;-4,00;savings",
+    ].join("\n")
+    let table = parseCsv(text, ";")
+    var mapping = guessMapping(table.rows[0].fields)
+    mapping.dateFormat = "dd.MM.yyyy"
+    mapping.amounts = german()
+    mapping.into = 1
+    let plan = planImport(table, mapping, s.ledger)
+    // One of the two equal rows is the transaction already there.
+    assert plan.duplicates == [2]
+    assert plan.entries.map(|e| e.payee) == ["Bakery", "Cafe"]
+    assert plan.entries[1].account == 2
+    assert plan.errors.map(|e| e.line) == [4, 5, 6, 7, 8]
+    assert plan.errors[0].reason.contains("is not a date")
+    assert plan.errors[2].reason.contains("Nowhere")
+    assert plan.errors[4].reason == "Enter a payee."
+    s.history.run(importCommand(plan, s.ledger))
+    assert s.ledger.entries.size() == 3
+    assert planImport(table, mapping, s.ledger).entries.isEmpty(), "a second import adds nothing"
+    s.history.undo()
+    assert s.ledger.entries.size() == 1
+    mapping.amount = -1
+    assert planImport(table, mapping, s.ledger).errors[0].reason.contains("choose the columns")
+}
+
+test "an exported file imports into an empty ledger as it was" {
+    let day = QDate(2026, 3, 10)
+    for locale in [english(), german()] {
+        let s = sample(day)
+        add(s, day, "Shop \"One\", Ltd; city", "Food", -123456)
+        transfer(s, day, -5000)
+        let text = exportCsv(s.ledger, s.ledger.entries, locale)
+        let table = parseCsv(text, detectSeparator(text))
+        assert table.errors.isEmpty()
+        var mapping = guessMapping(table.rows[0].fields)
+        mapping.amounts = locale
+        mapping.into = 1
+        let other = sample(day)
+        let plan = planImport(table, mapping, other.ledger)
+        assert plan.errors.isEmpty()
+        other.history.run(importCommand(plan, other.ledger))
+        assert other.ledger.entries.map(|e| e.payee) == s.ledger.entries.map(|e| e.payee)
+        assert other.ledger.balance(1) == s.ledger.balance(1)
+        assert other.ledger.balance(2) == s.ledger.balance(2)
+    }
+}

@@ -1,0 +1,190 @@
+// Importing a CSV file: which column is what, how dates and amounts are
+// written, what will be added, and which lines cannot be.
+
+import Qt.Widgets
+
+fn previewRows() -> Int { 20 }
+
+object ImportDialog: QDialog {
+    weak var ledger: Ledger? = null
+    var locale: QLocale = QLocale()
+    private var text: String = ""
+    private var table: CsvTable = CsvTable()
+    var plan: ImportPlan = ImportPlan()
+
+    child var separator: QComboBox
+    child var header: QCheckBox
+    var columns: [child QComboBox] = []
+    child var dates: QComboBox
+    child var decimals: QComboBox
+    child var into: QComboBox
+    child var preview: QTableWidget
+    child var problems: QListWidget
+    child var summary: QLabel
+    child var buttons: QDialogButtonBox
+
+    signal completed()
+
+    init(ledger: Ledger, locale: QLocale, contents: String, account: Int, @parent parent: QWidget? = null) {
+        self.ledger = ledger
+        self.locale = locale
+        self.text = contents
+        setWindowTitle("Import CSV")
+        resize(760, 640)
+        let layout = QVBoxLayout(self)
+        let options = QGridLayout()
+        layout.addLayout(options)
+
+        separator = QComboBox(parent: self)
+        separator.addItem("Comma", QVariant(","))
+        separator.addItem("Semicolon", QVariant(";"))
+        separator.addItem("Tab", QVariant("\t"))
+        separator.setCurrentIndex(separator.findData(QVariant(detectSeparator(contents))))
+        header = QCheckBox("First line holds the column names", parent: self)
+        header.setChecked(true)
+        dates = QComboBox(parent: self)
+        dates.setEditable(true)
+        dates.addItems(["yyyy-MM-dd", "dd.MM.yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "d.M.yyyy", "dd-MM-yyyy"])
+        dates.setToolTip("How dates are written: d day, M month, y year.")
+        decimals = QComboBox(parent: self)
+        decimals.addItem("12.50 (point)", QVariant("en_US"))
+        decimals.addItem("12,50 (comma)", QVariant("de_DE"))
+        decimals.setCurrentIndex(if locale.decimalPoint() == "," { 1 } else { 0 })
+        into = QComboBox(parent: self)
+        for a in ledger.accounts {
+            into.addItem(a.name, QVariant(a.id))
+        }
+        if account != 0 {
+            into.setCurrentIndex(into.findData(QVariant(account)))
+        }
+        let settings: [QWidget] = [separator, dates, decimals, into]
+        let labels = ["Se&parator", "Date &form", "Amo&unts", "&Into account"]
+        for i in 0..settings.size() {
+            let label = QLabel(labels[i], parent: self)
+            label.setBuddy(settings[i])
+            options.addWidget(label, i, 0)
+            options.addWidget(settings[i], i, 1)
+        }
+        options.addWidget(header, settings.size(), 0, 1, 2)
+        let names = columnNames()
+        for i in 0..names.size() {
+            let box = QComboBox(parent: self)
+            let label = QLabel("{names[i]} column", parent: self)
+            label.setBuddy(box)
+            options.addWidget(label, i, 2)
+            options.addWidget(box, i, 3)
+            columns.append(box)
+        }
+        options.setColumnStretch(1, 1)
+        options.setColumnStretch(3, 1)
+
+        preview = QTableWidget(parent: self)
+        preview.setToolTip("The first lines of the file.")
+        preview.verticalHeader().setVisible(false)
+        layout.addWidget(preview, 2)
+        summary = QLabel(parent: self)
+        summary.setWordWrap(true)
+        layout.addWidget(summary)
+        problems = QListWidget(parent: self)
+        layout.addWidget(problems, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+        layout.addWidget(buttons)
+        on buttons.accepted { submit() }
+        on buttons.rejected { reject() }
+
+        readFile()
+        on separator.currentIndexChanged { readFile() }
+        on header.toggled { readFile() }
+        on dates.currentTextChanged { replan() }
+        on decimals.currentIndexChanged { replan() }
+        on into.currentIndexChanged { replan() }
+        for box in columns {
+            box.currentIndexChanged.connect(|i| replan())
+        }
+    }
+
+    // Splits the file again and guesses the columns from the first line.
+    private fn readFile() {
+        table = parseCsv(text, separator.currentData().toString())
+        let first = table.rows.value(0)?.fields ?? []
+        let guess = guessMapping(first)
+        let found = [guess.date, guess.account, guess.transferTo, guess.payee, guess.category, guess.amount, guess.note]
+        for i in 0..columns.size() {
+            let box = columns[i]
+            box.blockSignals(true)
+            box.clear()
+            box.addItem("(none)")
+            for c in 0..first.size() {
+                box.addItem(if header.isChecked() { first[c] } else { "Column {c + 1}" })
+            }
+            box.setCurrentIndex(if header.isChecked() { found[i] + 1 } else { 0 })
+            box.blockSignals(false)
+        }
+        showPreview(first.size())
+        replan()
+    }
+
+    private fn showPreview(width: Int) {
+        let first = if header.isChecked() { 1 } else { 0 }
+        let count = max(0, min(table.rows.size() - first, previewRows()))
+        preview.setRowCount(0)
+        preview.setColumnCount(width + 1)
+        var titles = ["Line"]
+        for c in 0..width {
+            titles.append(if header.isChecked() { table.rows.value(0)?.fields?.value(c) ?? "" } else { "Column {c + 1}" })
+        }
+        preview.setHorizontalHeaderLabels(titles)
+        preview.setRowCount(count)
+        for r in 0..count {
+            let row = table.rows[first + r]
+            preview.setItem(r, 0, readOnlyItem("{row.line}", true))
+            for c in 0..width {
+                preview.setItem(r, c + 1, readOnlyItem(row.fields.value(c) ?? ""))
+            }
+        }
+    }
+
+    private fn mapping() -> Mapping {
+        var m = Mapping()
+        m.date = columns[0].currentIndex - 1
+        m.account = columns[1].currentIndex - 1
+        m.transferTo = columns[2].currentIndex - 1
+        m.payee = columns[3].currentIndex - 1
+        m.category = columns[4].currentIndex - 1
+        m.amount = columns[5].currentIndex - 1
+        m.note = columns[6].currentIndex - 1
+        m.header = header.isChecked()
+        m.dateFormat = dates.currentText
+        m.amounts = QLocale(decimals.currentData().toString())
+        m.into = into.currentData().toLongLong()
+        m
+    }
+
+    private fn replan() {
+        if let l = ledger {
+            plan = planImport(table, mapping(), l)
+        }
+        problems.clear()
+        // A file in which every line is wrong would make a list nobody reads.
+        for i in 0..min(plan.errors.size(), 500) {
+            let error = plan.errors[i]
+            problems.addItem("Line {error.line}: {error.reason}")
+        }
+        if plan.errors.size() > 500 {
+            problems.addItem("{plan.errors.size() - 500} more lines with problems are not listed.")
+        }
+        problems.setVisible(!plan.errors.isEmpty())
+        summary.text = "{plan.entries.size()} to import, {plan.duplicates.size()} already in the ledger, {plan.errors.size()} with problems."
+        if let ok = buttons.button(QDialogButtonBox.Ok) {
+            ok.setText("Import {plan.entries.size()}")
+            ok.setEnabled(!plan.entries.isEmpty())
+        }
+    }
+
+    fn submit() {
+        if !plan.entries.isEmpty() {
+            completed()
+            accept()
+        }
+    }
+}

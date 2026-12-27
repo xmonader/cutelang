@@ -1,0 +1,210 @@
+// The transactions of a ledger as a table model. An edit in a cell becomes a
+// command, so it can be undone.
+
+import Qt.Widgets
+
+fn dateColumn() -> Int32 { 0 }
+fn accountColumn() -> Int32 { 1 }
+fn payeeColumn() -> Int32 { 2 }
+fn categoryColumn() -> Int32 { 3 }
+fn amountColumn() -> Int32 { 4 }
+fn noteColumn() -> Int32 { 5 }
+
+// What a cell needs to know about the view besides its entry. The functions
+// below are free because Qt's data() is const and a method of a Cute object
+// never is.
+struct CellStyle {
+    locale: QLocale
+    dateFormat: String
+    viewer: Int
+}
+
+fn cellText(e: Entry, column: Int32) -> String {
+    if column == payeeColumn() {
+        if e.isTransfer() && e.payee.isEmpty() {
+            return "Transfer"
+        }
+        return e.payee
+    }
+    if column == categoryColumn() {
+        return e.category
+    }
+    if column == noteColumn() {
+        // A cell shows one line.
+        var line = e.note
+        line.replace("\n", " ")
+        return line
+    }
+    ""
+}
+
+fn cell(ledger: Ledger, style: CellStyle, e: Entry, column: Int32, role: Int32) -> QVariant {
+    if role == Qt.DisplayRole {
+        if column == dateColumn() {
+            return QVariant(style.locale.toString(e.date, style.dateFormat))
+        }
+        if column == accountColumn() {
+            if e.isTransfer() {
+                return QVariant("{ledger.accountName(e.account)} \u{2192} {ledger.accountName(e.transferTo)}")
+            }
+            return QVariant(ledger.accountName(e.account))
+        }
+        if column == amountColumn() {
+            return QVariant(e.amountSeenBy(style.viewer).format(style.locale))
+        }
+        return QVariant(cellText(e, column))
+    }
+    if role == Qt.EditRole {
+        if column == dateColumn() {
+            return QVariant(e.date)
+        }
+        if column == accountColumn() {
+            return QVariant(ledger.accountName(e.account))
+        }
+        if column == amountColumn() {
+            return QVariant(e.amountSeenBy(style.viewer).format(style.locale))
+        }
+        return QVariant(cellText(e, column))
+    }
+    if role == Qt.TextAlignmentRole && column == amountColumn() {
+        // Flags have no conversion to QVariant; their sum is the same number.
+        return QVariant(Qt.AlignRight + 0 + Qt.AlignVCenter)
+    }
+    // The sign, for the delegate to colour by.
+    if role == Qt.UserRole && column == amountColumn() && !e.isTransfer() {
+        return QVariant(e.amount.cents)
+    }
+    if role == Qt.ToolTipRole && column == noteColumn() && !e.note.isEmpty() {
+        return QVariant(e.note)
+    }
+    QVariant()
+}
+
+object EntryModel: QAbstractTableModel {
+    weak var session: Session? = null
+    var locale: QLocale = QLocale()
+    private var dateFormat: String = ""
+    // The account whose side of a transfer is shown; 0 for none.
+    private var viewer: Int = 0
+
+    signal rejected(reason: String)
+
+    init(session: Session, locale: QLocale, @parent parent: QObject? = null) {
+        self.session = session
+        self.locale = locale
+        dateFormat = shortDateFormat(locale)
+        let ledger = session.ledger
+        on ledger.entriesAboutToBeInserted(first, count) {
+            beginInsertRows(QModelIndex(), first, first + count - 1)
+        }
+        on ledger.entriesInserted { endInsertRows() }
+        on ledger.entriesAboutToBeRemoved(first, count) {
+            beginRemoveRows(QModelIndex(), first, first + count - 1)
+        }
+        on ledger.entriesRemoved { endRemoveRows() }
+        on ledger.entryChanged(row) {
+            dataChanged(index(row, 0), index(row, noteColumn()))
+        }
+        on ledger.entriesAboutToBeReset { beginResetModel() }
+        on ledger.entriesReset { endResetModel() }
+        on ledger.accountsChanged {
+            if rowCount() > 0 {
+                dataChanged(index(0, accountColumn()), index(rowCount() - 1, accountColumn()))
+            }
+        }
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { session?.ledger?.entries?.size() ?? 0 }
+    }
+
+    override fn columnCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { 6 }
+    }
+
+    override fn headerData(section: Int32, orientation: Qt.Orientation, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if orientation != Qt.Horizontal || role != Qt.DisplayRole {
+            return QVariant()
+        }
+        let names = ["Date", "Account", "Payee", "Category", "Amount", "Note"]
+        QVariant(names.value(section) ?? "")
+    }
+
+    // The account whose point of view amounts and transfers are shown from.
+    fn setViewer(account: Int) {
+        if account == viewer {
+            return
+        }
+        viewer = account
+        if rowCount() > 0 {
+            dataChanged(index(0, amountColumn()), index(rowCount() - 1, amountColumn()))
+        }
+    }
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if let s = session {
+            if let e = s.ledger.entries.value(index.row()) {
+                return cell(s.ledger, CellStyle(locale, dateFormat, viewer), e, index.column(), role)
+            }
+        }
+        QVariant()
+    }
+
+    override fn flags(index: QModelIndex) -> Qt.ItemFlags {
+        let fixed = Qt.ItemIsSelectable | Qt.ItemIsEnabled
+        if index.isValid() {
+            return fixed | Qt.ItemIsEditable
+        }
+        fixed
+    }
+
+    override fn setData(index: QModelIndex, value: QVariant, role: Int32 = Qt.EditRole) -> Bool {
+        if role != Qt.EditRole {
+            return false
+        }
+        if let s = session {
+            if let before = s.ledger.entries.value(index.row()) {
+                match edited(before, index.column(), value) {
+                    Ok(after) => {
+                        if after != before {
+                            s.history.run(ChangeEntry(before, after))
+                        }
+                        return true
+                    }
+                    Err(reason) => rejected(reason)
+                }
+            }
+        }
+        false
+    }
+
+    private fn edited(before: Entry, column: Int32, value: QVariant) -> Result<Entry, String> {
+        var after = before
+        if column == dateColumn() {
+            after.date = value.toDate()
+        } else if column == accountColumn() {
+            after.account = session!.ledger.accountByName(value.toString())?.id ?? 0
+        } else if column == payeeColumn() {
+            after.payee = value.toString().trimmed()
+            // What an empty payee of a transfer shows is not text of its own.
+            if before.isTransfer() && before.payee.isEmpty() && after.payee == "Transfer" {
+                after.payee = ""
+            }
+        } else if column == categoryColumn() {
+            after.category = value.toString().trimmed()
+        } else if column == amountColumn() {
+            let typed = parseMoney(value.toString(), locale)?
+            after.amount = if viewer != 0 && viewer == before.transferTo { typed.negated() } else { typed }
+        } else {
+            after.note = value.toString()
+            // An untouched note with line breaks was shown on one line.
+            if after.note == cellText(before, noteColumn()) {
+                after.note = before.note
+            }
+        }
+        if let problem = session!.ledger.problemWith(after) {
+            return Err(problem)
+        }
+        Ok(after)
+    }
+}

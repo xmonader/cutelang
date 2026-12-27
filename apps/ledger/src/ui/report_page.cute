@@ -1,0 +1,57 @@
+// The monthly report.
+
+import Qt.Widgets
+
+object ReportPage: QWidget {
+    weak var session: Session? = null
+    var locale: QLocale = QLocale()
+
+    child var month: QDateEdit
+    child var summary: QLabel
+    child var months: MonthChart
+    child var categories: CategoryChart
+
+    init(session: Session, locale: QLocale, @parent parent: QWidget? = null) {
+        self.session = session
+        self.locale = locale
+        let layout = QVBoxLayout(self)
+        let top = QHBoxLayout()
+        layout.addLayout(top)
+        month = QDateEdit(parent: self)
+        asMonthPicker(month, session.clock.today())
+        top.addWidget(month)
+        summary = QLabel(parent: self)
+        top.addSpacing(16)
+        top.addWidget(summary, 1)
+        months = MonthChart(parent: self)
+        months.locale = locale
+        layout.addWidget(months, 1)
+        categories = CategoryChart(parent: self)
+        categories.locale = locale
+        layout.addWidget(categories, 1)
+        on month.userDateChanged { refresh() }
+        on session.history.changed { refresh() }
+    }
+
+    fn refresh() {
+        // Summing a large ledger is only worth it for a page that is looked at.
+        if !isVisible() {
+            return
+        }
+        if let s = session {
+            let key = monthKey(month.date)
+            let totals = monthlyTotals(s.ledger.entries, key, 12)
+            months.setTotals(totals)
+            categories.setTotals(spentByCategory(s.ledger.entries, key))
+            if let current = totals.last() {
+                let balance = current.income.minus(current.expense)
+                summary.text = "Income {current.income.format(locale)}    Spending {current.expense.format(locale)}    Difference {balance.format(locale)}"
+            }
+        }
+    }
+
+    override fn showEvent(event: QShowEvent) {
+        super.showEvent(event)
+        refresh()
+    }
+}

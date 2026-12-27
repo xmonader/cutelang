@@ -1,0 +1,511 @@
+// The main flows, driven through the real widgets. Only the file dialogs and
+// message boxes are replaced, and the date.
+
+import Qt.Widgets
+
+class FixedDay: Clock {
+    var day: QDate
+    init(day: QDate) { self.day = day }
+    fn today() -> QDate { day }
+}
+
+// Answers the window's questions and keeps the errors it shows.
+class Answers: Prompts {
+    var path: String = ""
+    var yes: Bool = true
+    var choice: SaveChoice = SaveChoice.Discard
+    var errors: [String] = []
+    var asked: Int = 0
+
+    fn openFile(parent: QWidget, title: String, filter: String) -> String? {
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+    fn saveFile(parent: QWidget, title: String, suggested: String, filter: String) -> String? {
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+    fn confirm(parent: QWidget, title: String, text: String) -> Bool { yes }
+    fn askToSave(parent: QWidget) -> SaveChoice {
+        asked += 1
+        choice
+    }
+    fn showError(parent: QWidget, text: String) { errors.append(text) }
+}
+
+// A window with its session, which the window only borrows.
+object Rig: QObject {
+    child var session: Session
+    var answers: Answers = Answers()
+    owned var window: MainWindow? = null
+
+    init(language: String) {
+        session = Session(FileStorage(), FixedDay(QDate(2026, 3, 15)), parent: self)
+        window = MainWindow(session, answers, QLocale(language))
+        window!.show()
+    }
+}
+
+test fn rig(language: String = "en_US") -> owned Rig {
+    QLocale.setDefault(QLocale(language))
+    Rig(language)
+}
+
+test fn press(buttons: QDialogButtonBox) {
+    Test.click(buttons.button(QDialogButtonBox.Ok)!)
+}
+
+test fn addAccount(r: Rig, name: String, opening: String) {
+    let w = r.window!
+    w.showNewAccount()
+    let dialog = w.accountDialog!
+    Test.type(dialog.name, name)
+    dialog.opening.text = opening
+    press(dialog.buttons)
+    assert !dialog.isVisible(), dialog.problem.text
+}
+
+// Fills the dialog that `newEntry` opens and accepts it.
+test fn addEntry(r: Rig, payee: String, category: String, amount: String, day: Int = 15) {
+    let w = r.window!
+    w.newEntryAction.trigger()
+    let dialog = w.entryDialog!
+    dialog.date.date = QDate(2026, 3, day)
+    Test.type(dialog.payee, payee)
+    dialog.category.setCurrentText(category)
+    Test.type(dialog.amount, amount)
+    press(dialog.buttons)
+    assert !dialog.isVisible(), dialog.problem.text
+}
+
+test fn shown(r: Rig) -> [String] {
+    r.window!.transactions.shownEntries().map(|e| e.payee)
+}
+
+test fn cellText_(r: Rig, row: Int32, column: Int32) -> String {
+    let proxy = r.window!.transactions.proxy
+    proxy.data(proxy.index(row, column)).toString()
+}
+
+test fn sample(language: String = "en_US") -> owned Rig {
+    let r = rig(language)
+    addAccount(r, "Checking", "100")
+    addAccount(r, "Savings", "0")
+    addEntry(r, "Bakery", "Food", "3.50", 10)
+    addEntry(r, "Cinema", "Fun", "12", 12)
+    addEntry(r, "Grocer", "Food", "40.25", 2)
+    r
+}
+
+test "an empty ledger says what to do and offers only what works" {
+    let r = rig()
+    let w = r.window!
+    assert w.transactions.empty.isVisible()
+    assert w.transactions.empty.text.contains("adding an account")
+    assert !w.newEntryAction.enabled
+    assert !w.importAction.enabled
+    assert !w.undoAction.enabled
+    assert !w.windowModified
+    addAccount(r, "Cash", "0")
+    assert w.newEntryAction.enabled
+    assert w.windowModified
+    assert w.transactions.empty.text.contains("Ctrl+N")
+}
+
+test "a transaction is entered through the dialog" {
+    let r = sample()
+    let w = r.window!
+    assert shown(r) == ["Cinema", "Bakery", "Grocer"], "newest first"
+    assert cellText_(r, 0, amountColumn()) == "-12.00"
+    assert cellText_(r, 0, dateColumn()) == "3/12/2026"
+    assert w.accounts.item(1)!.text() == "Checking\n44.25"
+    assert w.accounts.item(0)!.text() == "All accounts\n44.25"
+    assert w.transactions.table.isVisible()
+}
+
+test "the dialog keeps what is wrong open and says why" {
+    let r = sample()
+    let w = r.window!
+    w.newEntryAction.trigger()
+    let dialog = w.entryDialog!
+    press(dialog.buttons)
+    assert dialog.isVisible()
+    assert dialog.problem.text == "Enter an amount."
+    Test.type(dialog.amount, "5")
+    press(dialog.buttons)
+    assert dialog.problem.text == "Enter a payee."
+    Test.type(dialog.payee, "x")
+    dialog.amount.text = "-5"
+    press(dialog.buttons)
+    assert dialog.problem.text.contains("without a minus sign")
+    Test.click(dialog.buttons.button(QDialogButtonBox.Cancel)!)
+    assert r.session.ledger.entries.size() == 3, "cancelling adds nothing"
+}
+
+test "a transfer and an income through the dialog" {
+    let r = sample()
+    let w = r.window!
+    w.newEntryAction.trigger()
+    var dialog = w.entryDialog!
+    dialog.kind.setCurrentIndex(2)
+    assert dialog.toAccount.isVisible()
+    Test.type(dialog.amount, "20")
+    press(dialog.buttons)
+    assert !dialog.isVisible(), dialog.problem.text
+    assert r.session.ledger.balance(2).cents == 2000
+    w.newEntryAction.trigger()
+    dialog = w.entryDialog!
+    assert !dialog.toAccount.isVisible()
+    dialog.kind.setCurrentIndex(1)
+    Test.type(dialog.payee, "Employer")
+    Test.type(dialog.amount, "1,000.00")
+    press(dialog.buttons)
+    assert r.session.ledger.entries.last()!.amount.cents == 100000
+    // Seen from the savings account the transfer is money coming in.
+    w.accounts.setCurrentRow(2)
+    assert shown(r) == [""]
+    assert cellText_(r, 0, amountColumn()) == "20.00"
+    assert cellText_(r, 0, payeeColumn()) == "Transfer"
+    assert cellText_(r, 0, accountColumn()) == "Checking \u{2192} Savings"
+}
+
+test "a cell is edited in the table with validation" {
+    let r = sample()
+    let w = r.window!
+    let table = w.transactions.table
+    let cell = w.transactions.proxy.index(0, amountColumn())
+    table.setCurrentIndex(cell)
+    table.edit(cell)
+    // The offscreen window may not be the active one, so ask it for its focus.
+    let editor = w.focusWidget()!
+    Test.key(editor, Qt.Key_A, Qt.ControlModifier)
+    // The cell holds a signed amount, as it is shown.
+    Test.type(editor, "-99.99")
+    Test.key(editor, Qt.Key_Return)
+    closeEditor()
+    assert cellText_(r, 0, amountColumn()) == "-99.99"
+    assert w.undoAction.text == "&Undo edit transaction"
+
+    let again = w.transactions.proxy.index(0, amountColumn())
+    assert !w.transactions.proxy.setData(again, QVariant("twelve"))
+    assert w.statusBar().currentMessage().contains("not an amount")
+    assert !w.transactions.proxy.setData(w.transactions.proxy.index(0, payeeColumn()), QVariant("  "))
+    assert cellText_(r, 0, payeeColumn()) == "Cinema"
+    assert w.transactions.proxy.setData(w.transactions.proxy.index(0, accountColumn()), QVariant("Savings"))
+    assert r.session.ledger.entries[1].account == 2
+    assert w.transactions.proxy.setData(w.transactions.proxy.index(0, dateColumn()), QVariant(QDate(2026, 1, 1)))
+    // The table is sorted by date, so the edited row moved to the end.
+    assert shown(r) == ["Bakery", "Grocer", "Cinema"]
+}
+
+// Lets the view close its editor.
+test fn closeEditor() {
+    QCoreApplication.processEvents()
+}
+
+test "delete, undo and redo through the menu" {
+    let r = sample()
+    let w = r.window!
+    let table = w.transactions.table
+    table.clearSelection()
+    assert !w.deleteEntryAction.enabled
+    table.selectRow(0)
+    assert w.deleteEntryAction.enabled
+    w.deleteEntryAction.trigger()
+    assert shown(r) == ["Bakery", "Grocer"]
+    w.undoAction.trigger()
+    assert shown(r) == ["Cinema", "Bakery", "Grocer"]
+    w.redoAction.trigger()
+    assert shown(r) == ["Bakery", "Grocer"]
+    w.undoAction.trigger()
+    w.accounts.setCurrentRow(2)
+    w.deleteAccountAction.trigger()
+    assert r.session.ledger.accounts.size() == 1
+    assert w.accounts.count == 2
+    w.undoAction.trigger()
+    assert w.accounts.count == 3
+}
+
+test "filter by text, category, account and date, and sort" {
+    let r = sample()
+    let w = r.window!
+    let page = w.transactions
+    Test.type(page.search, "CIN")
+    Test.key(page.search, Qt.Key_Return)
+    assert shown(r) == ["Cinema"]
+    assert page.totals.text == "1 of 3 transactions. Income 0.00, spending 12.00."
+    page.search.clear()
+    page.applyFilter()
+    page.category.setCurrentIndex(page.category.findData(QVariant("Food")))
+    page.applyFilter()
+    assert shown(r) == ["Bakery", "Grocer"]
+    page.from.date = QDate(2026, 3, 5)
+    assert shown(r) == ["Bakery"]
+    page.useFrom.setChecked(false)
+    page.to.date = QDate(2026, 3, 5)
+    assert shown(r) == ["Grocer"]
+    page.useTo.setChecked(false)
+    w.accounts.setCurrentRow(2)
+    assert shown(r).isEmpty()
+    assert page.empty.isVisible()
+    assert page.empty.text == "No transaction matches the filter."
+    w.accounts.setCurrentRow(0)
+    page.category.setCurrentIndex(0)
+    page.applyFilter()
+    page.table.sortByColumn(amountColumn(), Qt.AscendingOrder)
+    assert shown(r) == ["Grocer", "Cinema", "Bakery"]
+    page.table.sortByColumn(payeeColumn(), Qt.AscendingOrder)
+    assert shown(r) == ["Bakery", "Cinema", "Grocer"]
+    // A new entry takes its place in the order.
+    addEntry(r, "Cafe", "Food", "2")
+    assert shown(r) == ["Bakery", "Cafe", "Cinema", "Grocer"]
+}
+
+test "budgets show how much is used" {
+    let r = sample()
+    let w = r.window!
+    w.tabs.setCurrentWidget(w.budgets)
+    let page = w.budgets
+    assert page.empty.isVisible()
+    page.category.setCurrentText("Food")
+    Test.type(page.limit, "40")
+    Test.click(page.setButton)
+    assert page.table.rowCount == 1
+    assert page.table.item(0, 2)!.text() == "43.75"
+    assert page.lines()[0].percent() == 109
+    page.category.setCurrentText("Fun")
+    Test.type(page.limit, "0")
+    Test.click(page.setButton)
+    assert page.problem.text == "The limit has to be more than zero."
+    page.month.date = QDate(2026, 4, 1)
+    assert page.table.rowCount == 0
+    Test.click(page.copyButton)
+    assert page.table.rowCount == 1
+    Test.click(page.copyButton)
+    assert page.problem.text.contains("nothing to copy")
+    w.undoAction.trigger()
+    assert page.table.rowCount == 0
+}
+
+test "the report sums the month and its charts have tooltips" {
+    let r = sample()
+    let w = r.window!
+    w.tabs.setCurrentWidget(w.reports)
+    let page = w.reports
+    assert page.summary.text.contains("Spending 55.75")
+    let months = page.months
+    assert months.areas.size() == 24
+    // March is last; its spending bar is the highest.
+    let bar = months.areas[23]
+    assert months.tipAt(bar.rect.center()) == "March 2026: spending 55.75"
+    assert months.tipAt(QPoint(0, 0)) == ""
+    let categories = page.categories
+    assert categories.areas.size() == 2
+    assert categories.tipAt(categories.areas[0].rect.center()) == "Food: 43.75, 78 % of the month"
+    page.month.date = QDate(2025, 1, 1)
+    assert categories.areas.isEmpty()
+}
+
+test "a recurring rule enters what is due" {
+    let r = sample()
+    let w = r.window!
+    w.tabs.setCurrentWidget(w.recurring)
+    assert w.recurring.empty.isVisible()
+    Test.click(w.recurring.addButton)
+    let dialog = w.entryDialog!
+    dialog.date.date = QDate(2026, 1, 31)
+    Test.type(dialog.payee, "Rent")
+    Test.type(dialog.amount, "500")
+    press(dialog.buttons)
+    assert !dialog.isVisible(), dialog.problem.text
+    // January and February have passed on 15 March.
+    assert r.session.ledger.entries.size() == 5
+    assert w.recurring.table.rowCount == 1
+    assert w.recurring.table.item(0, 0)!.text() == "3/31/2026"
+    w.undoAction.trigger()
+    assert r.session.ledger.entries.size() == 3
+    w.undoAction.trigger()
+    assert w.recurring.table.rowCount == 0
+    w.redoAction.trigger()
+    w.recurring.table.selectRow(0)
+    Test.click(w.recurring.deleteButton)
+    assert w.recurring.table.rowCount == 0
+}
+
+test "a CSV file is imported through the dialog" {
+    let r = sample()
+    let w = r.window!
+    let path = Test.tempDir() + "/bank.csv"
+    let lines = [
+        "Datum;Name;Betrag",
+        "10.03.2026;Bakery;-3,50",
+        "14.03.2026;Kiosk;-1,20",
+        "yesterday;Kiosk;-1,00",
+    ]
+    assert writeFile(path, lines.join("\n").toUtf8()) == Ok()
+    r.answers.path = path
+    w.importAction.trigger()
+    let dialog = w.importDialog!
+    // The header says "Datum", "Name" and "Betrag", which are all known.
+    assert dialog.columns[0].currentIndex == 1
+    dialog.decimals.setCurrentIndex(1)
+    dialog.dates.setCurrentText("dd.MM.yyyy")
+    assert dialog.summary.text == "1 to import, 1 already in the ledger, 1 with problems."
+    assert dialog.problems.item(0)!.text().startsWith("Line 4: \"yesterday\" is not a date")
+    assert dialog.preview.item(1, 2)!.text() == "Kiosk"
+    press(dialog.buttons)
+    assert r.session.ledger.entries.size() == 4
+    w.undoAction.trigger()
+    assert r.session.ledger.entries.size() == 3
+}
+
+test "cancelling a file dialog does nothing" {
+    let r = sample()
+    let w = r.window!
+    w.importAction.trigger()
+    assert w.importDialog == null
+    assert !w.save()
+    assert w.windowModified
+    w.exportCsvFile()
+    assert r.answers.errors.isEmpty()
+}
+
+test "the shown transactions are exported" {
+    let r = sample()
+    let w = r.window!
+    r.answers.path = Test.tempDir() + "/out.csv"
+    w.transactions.search.text = "bak"
+    w.transactions.applyFilter()
+    w.exportCsvFile()
+    let text = readText(r.answers.path) else { "" }
+    assert text == "Date,Account,Transfer to,Payee,Category,Amount,Note\r\n2026-03-10,Checking,,Bakery,Food,-3.50,\r\n"
+}
+
+test "closing with unsaved work asks first" {
+    let r = sample()
+    let w = r.window!
+    r.answers.choice = SaveChoice.Cancel
+    assert !w.close()
+    assert w.isVisible()
+    // Save, then cancel the file dialog: the window stays.
+    r.answers.choice = SaveChoice.Save
+    assert !w.close()
+    let path = Test.tempDir() + "/ledger.json"
+    r.answers.path = path
+    assert w.close()
+    assert QFile.exists(path)
+    assert r.answers.asked == 3
+    assert !w.windowModified
+}
+
+test "a damaged file is reported and nothing is lost" {
+    let r = sample()
+    let w = r.window!
+    let path = Test.tempDir() + "/ledger.json"
+    assert writeFile(path, "\{\"version\": 2, \"acc".toUtf8()) == Ok()
+    assert writeFile("{path}.bak", "x".toUtf8()) == Ok()
+    assert !w.openPath(path)
+    assert r.answers.errors.size() == 1
+    assert r.answers.errors[0].contains(path)
+    assert r.answers.errors[0].contains("not valid JSON")
+    assert r.answers.errors[0].contains("{path}.bak")
+    assert r.session.ledger.entries.size() == 3
+    assert r.session.path == ""
+}
+
+test "save, start new, open again" {
+    let r = sample()
+    let w = r.window!
+    let path = Test.tempDir() + "/ledger.json"
+    r.answers.path = path
+    assert w.save()
+    assert w.windowTitle == "ledger.json[*] - Ledger"
+    w.startNew()
+    assert r.session.ledger.accounts.isEmpty()
+    assert r.answers.asked == 0, "nothing was unsaved"
+    w.openFile()
+    assert shown(r) == ["Cinema", "Bakery", "Grocer"]
+}
+
+// Pictures of the window in its main states, saved to the folder named by
+// LEDGER_SCREENSHOTS, or to a temporary one.
+
+fn screenshotFolder(fallback: String) -> String {
+    let wanted = QProcessEnvironment.systemEnvironment().value("LEDGER_SCREENSHOTS")
+    if wanted.isEmpty() {
+        return fallback
+    }
+    wanted
+}
+
+test fn grab(window: QWidget, name: String, fallback: String) {
+    QCoreApplication.processEvents()
+    let path = "{screenshotFolder(fallback)}/{name}.png"
+    assert window.grab().save(path), path
+}
+
+test "pictures of the window" {
+    let fallback = Test.tempDir()
+    let r = rig()
+    let w = r.window!
+    w.resize(1100, 700)
+    grab(w, "empty", fallback)
+    addAccount(r, "Checking", "1,250.00")
+    addAccount(r, "Savings", "4000")
+    addEntry(r, "Corner Bakery", "Food", "3.50", 2)
+    addEntry(r, "City Cinema", "Fun", "24", 7)
+    addEntry(r, "Green Grocer", "Food", "86.40", 9)
+    addEntry(r, "Power Company", "Home", "74.10", 1)
+    addEntry(r, "Rail Pass", "Travel", "49", 3)
+    addEntry(r, "Landlord", "Home", "900", 1)
+    let ledger = r.session.ledger
+    r.session.history.run(AddEntries("Add", [
+        Entry(ledger.takeId(), QDate(2026, 3, 1), 1, 0, "Employer", "Salary", "", Money(310000)),
+        Entry(ledger.takeId(), QDate(2026, 2, 1), 1, 0, "Employer", "Salary", "", Money(310000)),
+        Entry(ledger.takeId(), QDate(2026, 2, 3), 1, 0, "Landlord", "Home", "", Money(-90000)),
+        Entry(ledger.takeId(), QDate(2026, 1, 5), 1, 0, "Travel Agency", "Travel", "", Money(-120000)),
+        Entry(ledger.takeId(), QDate(2026, 3, 4), 1, 2, "", "", "", Money(-25000)),
+    ]))
+    grab(w, "transactions", fallback)
+    for budget in [Budget("Food", "2026-03", Money(30000)), Budget("Fun", "2026-03", Money(2000)), Budget("Home", "2026-03", Money(100000))] {
+        r.session.history.run(SetBudgets("Set budget", [budget]))
+    }
+    w.tabs.setCurrentWidget(w.budgets)
+    grab(w, "budgets", fallback)
+    w.tabs.setCurrentWidget(w.reports)
+    grab(w, "report", fallback)
+    w.tabs.setCurrentWidget(w.transactions)
+    w.newEntryAction.trigger()
+    let dialog = w.entryDialog!
+    Test.type(dialog.amount, "12.345")
+    press(dialog.buttons)
+    grab(dialog, "dialog_error", fallback)
+    dialog.reject()
+    let path = Test.tempDir() + "/bank.csv"
+    assert writeFile(path, "date,description,amount\n2026-03-02,Corner Bakery,-3.50\n2026-03-11,Florist,-15\n2026-13-01,Kiosk,-1\n2026-03-12,Kiosk,one\n".toUtf8()) == Ok()
+    w.importFrom(path)
+    grab(w.importDialog!, "import_error", fallback)
+    w.importDialog!.reject()
+}
+
+test "editing a rule of the 31st keeps the 31st" {
+    let r = sample()
+    let w = r.window!
+    let rent = Entry(account: 1, payee: "Rent", amount: Money(-100))
+    r.session.history.run(SetRules("Add rule", [Recurrence(9, Frequency.Monthly, QDate(2026, 1, 31), 1, rent)]))
+    // The next date is 28 February. Only the payee is changed.
+    w.editRule(9)
+    let dialog = w.entryDialog!
+    assert dialog.date.date == QDate(2026, 2, 28)
+    dialog.payee.text = "New rent"
+    press(dialog.buttons)
+    assert !dialog.isVisible(), dialog.problem.text
+    let rule = r.session.ledger.rules[0]
+    assert rule.template.payee == "New rent"
+    // February was due on 15 March and has been entered; March comes next.
+    assert rule.nextDate() == QDate(2026, 3, 31)
+}

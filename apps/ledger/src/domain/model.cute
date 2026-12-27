@@ -1,0 +1,110 @@
+// The things a ledger holds.
+
+// One transaction. A transfer is a single record: `amount` is what leaves
+// `account` (negative) and arrives in `transferTo`.
+struct Entry {
+    id: Int = 0
+    date: QDate = QDate()
+    account: Int = 0
+    transferTo: Int = 0
+    payee: String = ""
+    category: String = ""
+    note: String = ""
+    amount: Money = Money()
+
+    fn isTransfer() -> Bool { transferTo != 0 }
+    fn touches(id: Int) -> Bool { account == id || transferTo == id }
+
+    // The amount as it affects the account `viewer`; 0 means no particular one.
+    fn amountSeenBy(viewer: Int) -> Money {
+        if viewer != 0 && viewer == transferTo { amount.negated() } else { amount }
+    }
+}
+
+struct AccountData {
+    id: Int = 0
+    name: String = ""
+    opening: Money = Money()
+}
+
+// An account in a ledger, or in the command that removed it from one.
+object Account: QObject {
+    let id: Int
+    var name: String = ""
+    var opening: Money = Money()
+
+    init(data: AccountData) {
+        self.id = data.id
+        self.name = data.name
+        self.opening = data.opening
+    }
+
+    fn data() -> AccountData { AccountData(id, name, opening) }
+}
+
+// A spending limit for one category in one month, written "2026-03".
+struct Budget {
+    category: String = ""
+    month: String = ""
+    limit: Money = Money()
+}
+
+enum Frequency {
+    Weekly
+    Monthly
+    Yearly
+}
+
+fn frequencyName(frequency: Frequency) -> String {
+    match frequency {
+        Frequency.Weekly => "weekly"
+        Frequency.Monthly => "monthly"
+        Frequency.Yearly => "yearly"
+    }
+}
+
+fn frequencyFromName(name: String) -> Frequency? {
+    if name == "weekly" {
+        return Frequency.Weekly
+    }
+    if name == "monthly" {
+        return Frequency.Monthly
+    }
+    if name == "yearly" {
+        return Frequency.Yearly
+    }
+    null
+}
+
+// A transaction that repeats. Dates are counted from `start`, so a rule that
+// starts on the 31st returns to the 31st after a shorter month.
+struct Recurrence {
+    id: Int = 0
+    frequency: Frequency = Frequency.Monthly
+    start: QDate = QDate()
+    created: Int = 0
+    template: Entry = Entry()
+
+    fn occurrence(n: Int) -> QDate {
+        match frequency {
+            Frequency.Weekly => start.addDays(n * 7)
+            Frequency.Monthly => start.addMonths(n)
+            Frequency.Yearly => start.addYears(n)
+        }
+    }
+
+    fn nextDate() -> QDate { occurrence(created) }
+}
+
+// Everything a ledger file contains.
+struct Snapshot {
+    accounts: [AccountData] = []
+    entries: [Entry] = []
+    budgets: [Budget] = []
+    rules: [Recurrence] = []
+    nextId: Int = 1
+}
+
+fn monthKey(date: QDate) -> String { date.toString("yyyy-MM") }
+
+fn monthStart(key: String) -> QDate { QDate.fromString("{key}-01", Qt.ISODate) }

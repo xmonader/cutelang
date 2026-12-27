@@ -1,0 +1,210 @@
+// The transaction table with its filter bar and a line of totals.
+
+import Qt.Widgets
+
+fn setUpDate(box: QDateEdit, start: QDate) {
+    box.setCalendarPopup(true)
+    box.setDisplayFormat(shortDateFormat(QLocale()))
+    box.date = start
+}
+
+object TransactionPage: QWidget {
+    weak var session: Session? = null
+    var locale: QLocale = QLocale()
+
+    child var model: EntryModel
+    child var proxy: EntryProxy
+    child var search: QLineEdit
+    child var category: QComboBox
+    child var useFrom: QCheckBox
+    child var from: QDateEdit
+    child var useTo: QCheckBox
+    child var to: QDateEdit
+    child var table: QTableView
+    child var empty: QLabel
+    child var totals: QLabel
+    private child var typing: QTimer
+    private var account: Int = 0
+
+    init(session: Session, locale: QLocale, @parent parent: QWidget? = null) {
+        self.session = session
+        self.locale = locale
+        model = EntryModel(session, locale, parent: self)
+        proxy = EntryProxy(session.ledger, parent: self)
+        proxy.setSourceModel(model)
+
+        let layout = QVBoxLayout(self)
+        let bar = QHBoxLayout()
+        layout.addLayout(bar)
+        search = QLineEdit(parent: self)
+        search.placeholderText = "Search payee, category or note"
+        search.clearButtonEnabled = true
+        bar.addWidget(search, 1)
+        category = QComboBox(parent: self)
+        category.setMinimumWidth(150)
+        category.setAccessibleName("Category filter")
+        bar.addWidget(category)
+        useFrom = QCheckBox("From", parent: self)
+        from = QDateEdit(parent: self)
+        setUpDate(from, session.clock.today().addMonths(-1))
+        useTo = QCheckBox("To", parent: self)
+        to = QDateEdit(parent: self)
+        setUpDate(to, session.clock.today())
+        bar.addWidget(useFrom)
+        bar.addWidget(from)
+        bar.addWidget(useTo)
+        bar.addWidget(to)
+
+        table = QTableView(parent: self)
+        table.setModel(proxy)
+        table.setItemDelegate(EntryDelegate(session.ledger, parent: self))
+        table.setSortingEnabled(true)
+        table.sortByColumn(dateColumn(), Qt.DescendingOrder)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setAlternatingRowColors(true)
+        table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        table.setWordWrap(false)
+        // Every row has the same height, so the view never measures rows.
+        table.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        table.verticalHeader().setVisible(false)
+        table.horizontalHeader().setStretchLastSection(true)
+        table.setColumnWidth(dateColumn(), 100)
+        table.setColumnWidth(accountColumn(), 170)
+        table.setColumnWidth(payeeColumn(), 200)
+        table.setColumnWidth(categoryColumn(), 130)
+        table.setColumnWidth(amountColumn(), 110)
+        layout.addWidget(table, 1)
+        empty = QLabel(parent: self)
+        asEmptyNote(empty)
+        layout.addWidget(empty, 1)
+        totals = QLabel(parent: self)
+        layout.addWidget(totals)
+
+        // Filtering waits for a pause in typing.
+        typing = QTimer(parent: self)
+        typing.setSingleShot(true)
+        typing.setInterval(200)
+        on typing.timeout { applyFilter() }
+        on search.textChanged { typing.start() }
+        on search.returnPressed { applyFilter() }
+        on category.activated { applyFilter() }
+        on useFrom.toggled { applyFilter() }
+        on useTo.toggled { applyFilter() }
+        on from.userDateChanged {
+            useFrom.setChecked(true)
+            applyFilter()
+        }
+        on to.userDateChanged {
+            useTo.setChecked(true)
+            applyFilter()
+        }
+        on session.history.changed { refresh() }
+        refresh()
+    }
+
+    fn setAccount(id: Int) {
+        account = id
+        model.setViewer(id)
+        applyFilter()
+    }
+
+    fn applyFilter() {
+        typing.stop()
+        var f = EntryFilter(text: search.text.trimmed(), account: account)
+        if category.currentIndex > 0 {
+            f.category = category.currentData().toString()
+        }
+        if useFrom.isChecked() {
+            f.from = from.date
+        }
+        if useTo.isChecked() {
+            f.to = to.date
+        }
+        proxy.setCriteria(f)
+        showTotals()
+    }
+
+    // After any change: the categories on offer, the totals, the empty note.
+    fn refresh() {
+        if let s = session {
+            let chosen = category.currentData()
+            category.clear()
+            category.addItem("All categories")
+            category.addItem(uncategorized(), QVariant(""))
+            for name in s.ledger.categories() {
+                category.addItem(name, QVariant(name))
+            }
+            if chosen.isValid() {
+                category.setCurrentIndex(max(0, category.findData(chosen)))
+            }
+        }
+        showTotals()
+    }
+
+    private fn showTotals() {
+        if let s = session {
+            var count = 0
+            var income = 0
+            var expense = 0
+            for e in s.ledger.entries {
+                if !proxy.criteria.matches(e) {
+                    continue
+                }
+                count += 1
+                if !e.isTransfer() {
+                    if e.amount.isNegative() {
+                        expense -= e.amount.cents
+                    } else {
+                        income += e.amount.cents
+                    }
+                }
+            }
+            let all = s.ledger.entries.size()
+            totals.text = "{locale.toString(count)} of {locale.toString(all)} transactions. Income {Money(income).format(locale)}, spending {Money(expense).format(locale)}."
+            empty.text = if s.ledger.accounts.size() == 0 { "Start by adding an account (Ctrl+Shift+A), or open a ledger (Ctrl+O)." } else if all == 0 { "No transactions yet. Press Ctrl+N to enter one, or Ctrl+I to import a CSV file." } else { "No transaction matches the filter." }
+            table.setVisible(count > 0)
+            empty.setVisible(count == 0)
+        }
+    }
+
+    // The entries under the selection, in the order shown.
+    fn selectedIds() -> [Int] {
+        var ids: [Int] = []
+        if let s = session {
+            if let selection = table.selectionModel() {
+                for index in selection.selectedRows() {
+                    if let e = s.ledger.entries.value(proxy.mapToSource(index).row()) {
+                        ids.append(e.id)
+                    }
+                }
+            }
+        }
+        ids
+    }
+
+    // The entries the filter lets through, in the order shown.
+    fn shownEntries() -> [Entry] {
+        var shown: [Entry] = []
+        if let s = session {
+            shown.reserve(proxy.rowCount())
+            for row in 0..proxy.rowCount() {
+                shown.append(s.ledger.entries[proxy.mapToSource(proxy.index(row, 0)).row()])
+            }
+        }
+        shown
+    }
+
+    fn show_(id: Int) {
+        if let s = session {
+            let row = s.ledger.rowOf(id)
+            if row >= 0 {
+                let index = proxy.mapFromSource(model.index(row, 0))
+                if index.isValid() {
+                    table.selectRow(index.row())
+                    table.scrollTo(index)
+                }
+            }
+        }
+    }
+}

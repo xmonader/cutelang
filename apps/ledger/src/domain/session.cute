@@ -1,0 +1,56 @@
+// One open ledger: its data, its undo history, the file it belongs to and the
+// clock. The user interface works through this.
+
+object Session: QObject {
+    let storage: Storage
+    let clock: Clock
+    child var ledger: Ledger
+    child var history: History
+    // Empty until the ledger has a file.
+    var path: String = ""
+
+    signal pathChanged()
+
+    init(storage: Storage, clock: Clock, @parent parent: QObject? = null) {
+        self.storage = storage
+        self.clock = clock
+        ledger = Ledger(parent: self)
+        history = History(ledger, parent: self)
+    }
+
+    fn isDirty() -> Bool { !history.isClean() }
+
+    // Replaces the ledger with the one at `file`. A file that does not exist
+    // gives an empty ledger. On an error nothing changes, so that a damaged
+    // file is never written over.
+    fn open(file: String) -> Result<Unit, String> {
+        let data = storage.load(file)?
+        ledger.load(data ?? Snapshot())
+        history.clear()
+        path = file
+        pathChanged()
+        Ok()
+    }
+
+    fn close() {
+        ledger.load(Snapshot())
+        history.clear()
+        path = ""
+        pathChanged()
+    }
+
+    fn save() -> Result<Unit, String> { saveAs(path) }
+
+    fn saveAs(file: String) -> Result<Unit, String> {
+        if file.isEmpty() {
+            return Err("Choose where to save the ledger.")
+        }
+        storage.save(file, ledger.snapshot())?
+        path = file
+        history.markClean()
+        pathChanged()
+        Ok()
+    }
+
+    fn createRecurring() -> Due { createDue(ledger, history, clock.today()) }
+}

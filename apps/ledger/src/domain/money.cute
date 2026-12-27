@@ -1,0 +1,152 @@
+// An amount of money as a whole number of cents. Parsing and printing follow a
+// locale, and no floating point is involved anywhere.
+
+struct Money {
+    cents: Int = 0
+
+    fn plus(other: Money) -> Money { Money(cents + other.cents) }
+    fn minus(other: Money) -> Money { Money(cents - other.cents) }
+    fn negated() -> Money { Money(-cents) }
+    fn magnitude() -> Money { Money(abs(cents)) }
+    fn isZero() -> Bool { cents == 0 }
+    fn isNegative() -> Bool { cents < 0 }
+
+    // With the locale's digits, group separators and decimal point.
+    fn format(locale: QLocale) -> String {
+        let sign = if cents < 0 { locale.negativeSign() } else { "" }
+        "{sign}{locale.toString(abs(cents) / 100)}{fraction(locale)}"
+    }
+
+    // Without group separators, for CSV files.
+    fn plain(decimalPoint: String) -> String {
+        let sign = if cents < 0 { "-" } else { "" }
+        let rest = abs(cents) % 100
+        let pad = if rest < 10 { "0" } else { "" }
+        "{sign}{abs(cents) / 100}{decimalPoint}{pad}{rest}"
+    }
+
+    private fn fraction(locale: QLocale) -> String {
+        let rest = abs(cents) % 100
+        "{locale.decimalPoint()}{locale.toString(rest / 10)}{locale.toString(rest % 10)}"
+    }
+}
+
+// The largest amount accepted: a hundred thousand billion cents. Sums of a
+// million such amounts still fit in an Int.
+fn maxCents() -> Int { 100_000_000_000_000 }
+
+// Reads an amount typed by a person in `locale`. Group separators are optional,
+// but one that is there has to stand where a group ends, so that "1.5" in a
+// locale that groups with "." is refused instead of being read as fifteen.
+fn parseMoney(input: String, locale: QLocale) -> Result<Money, String> {
+    var text = input.trimmed()
+    var negative = false
+    for sign in [locale.negativeSign(), "-", "\u{2212}"] {
+        if text.startsWith(sign) {
+            negative = true
+            text = text.mid(sign.size()).trimmed()
+            break
+        }
+    }
+    if !negative && text.startsWith("+") {
+        text = text.mid(1).trimmed()
+    }
+    if text.isEmpty() {
+        return Err("Enter an amount.")
+    }
+
+    let point = locale.decimalPoint()
+    let parts = text.split(point)
+    if parts.size() > 2 {
+        return Err("\"{input}\" has more than one decimal point.")
+    }
+    let whole = readGroups(parts[0], locale)?
+    let written = parts.value(1) ?? ""
+    let decimals = asciiDigits(written, locale)
+    if !allDigits(decimals) {
+        return Err("\"{input}\" is not an amount.")
+    }
+    if decimals.size() > 2 {
+        return Err("\"{input}\" has more than two decimals.")
+    }
+    if whole.isEmpty() && decimals.isEmpty() {
+        return Err("\"{input}\" is not an amount.")
+    }
+
+    var units = whole
+    while units.startsWith("0") {
+        units = units.mid(1)
+    }
+    if units.size() > 12 {
+        return Err("\"{input}\" is too large.")
+    }
+    let cents = digitsValue(units) * 100 + digitsValue("{decimals}00".left(2))
+    Ok(Money(if negative { -cents } else { cents }))
+}
+
+// The digits before the decimal point, without group separators, as ASCII.
+fn readGroups(input: String, locale: QLocale) -> Result<String, String> {
+    var group = locale.groupSeparator()
+    var text = input
+    // French and others group with a narrow or no-break space, which nobody
+    // can type, so any space stands for it.
+    if group.trimmed().isEmpty() {
+        text.replace("\u{202F}", " ")
+        text.replace("\u{A0}", " ")
+        group = " "
+    }
+    let groups = text.split(group)
+    var digits = ""
+    for i in 0..groups.size() {
+        let part = asciiDigits(groups[i], locale)
+        if !allDigits(part) {
+            return Err("\"{input}\" is not an amount.")
+        }
+        if groups.size() > 1 {
+            // The last group has three digits, those between two or three (as in
+            // 12,34,567), and the first one to three.
+            let size = part.size()
+            let fits = if i == groups.size() - 1 {
+                size == 3
+            } else if i == 0 {
+                size >= 1 && size <= 3
+            } else {
+                size == 2 || size == 3
+            }
+            if !fits {
+                return Err("\"{input}\" has a \"{group}\" where no group of digits ends.")
+            }
+        }
+        digits += part
+    }
+    Ok(digits)
+}
+
+// Replaces the locale's own digits with 0 to 9.
+fn asciiDigits(text: String, locale: QLocale) -> String {
+    if locale.zeroDigit() == "0" {
+        return text
+    }
+    var result = text
+    for d in 0..10 {
+        result.replace(locale.toString(d), "{d}")
+    }
+    result
+}
+
+fn allDigits(text: String) -> Bool {
+    for i in 0..text.size() {
+        if !"0123456789".contains(text.mid(i, 1)) {
+            return false
+        }
+    }
+    true
+}
+
+fn digitsValue(digits: String) -> Int {
+    var value = 0
+    for i in 0..digits.size() {
+        value = value * 10 + "0123456789".indexOf(digits.mid(i, 1))
+    }
+    value
+}

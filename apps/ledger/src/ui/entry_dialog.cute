@@ -1,0 +1,159 @@
+// The form for a new or changed transaction, also used for recurring rules.
+
+import Qt.Widgets
+
+object EntryDialog: QDialog {
+    weak var ledger: Ledger? = null
+    var locale: QLocale = QLocale()
+    // What is being changed; id 0 for a new one.
+    var original: Entry = Entry()
+    var entry: Entry = Entry()
+    var frequency: Frequency = Frequency.Monthly
+    private var recurring: Bool = false
+
+    child var kind: QComboBox
+    child var repeats: QComboBox
+    child var date: QDateEdit
+    child var account: QComboBox
+    child var toAccount: QComboBox
+    child var payee: QLineEdit
+    child var category: QComboBox
+    child var amount: QLineEdit
+    child var note: QPlainTextEdit
+    child var problem: QLabel
+    child var buttons: QDialogButtonBox
+    private child var form: QFormLayout
+
+    // Emitted when the form holds a transaction the ledger can take.
+    signal completed()
+
+    init(ledger: Ledger, locale: QLocale, start: Entry, recurring: Bool, @parent parent: QWidget? = null) {
+        self.ledger = ledger
+        self.locale = locale
+        self.original = start
+        self.recurring = recurring
+        setWindowTitle(if recurring { "Recurring transaction" } else if start.id == 0 { "New transaction" } else { "Edit transaction" })
+        setMinimumWidth(380)
+
+        form = QFormLayout(self)
+        kind = QComboBox(parent: self)
+        kind.addItems(["Expense", "Income", "Transfer"])
+        form.addRow("&Kind", kind)
+        repeats = QComboBox(parent: self)
+        repeats.addItems(["weekly", "monthly", "yearly"])
+        repeats.setCurrentText("monthly")
+        date = QDateEdit(parent: self)
+        date.setCalendarPopup(true)
+        date.setDisplayFormat(shortDateFormat(locale))
+        date.setMinimumDate(QDate(1900, 1, 1))
+        date.date = start.date
+        if recurring {
+            form.addRow("R&epeats", repeats)
+            form.addRow("&First date", date)
+        } else {
+            repeats.setVisible(false)
+            form.addRow("&Date", date)
+        }
+
+        account = QComboBox(parent: self)
+        toAccount = QComboBox(parent: self)
+        for a in ledger.accounts {
+            account.addItem(a.name, QVariant(a.id))
+            toAccount.addItem(a.name, QVariant(a.id))
+        }
+        form.addRow("&Account", account)
+        form.addRow("T&o account", toAccount)
+        payee = QLineEdit(parent: self)
+        form.addRow("&Payee", payee)
+        category = QComboBox(parent: self)
+        category.setEditable(true)
+        category.addItem("")
+        category.addItems(ledger.categories())
+        form.addRow("&Category", category)
+        amount = QLineEdit(parent: self)
+        amount.placeholderText = Money(1250).format(locale)
+        amount.setToolTip("A positive amount. The kind above says which way the money goes.")
+        form.addRow("A&mount", amount)
+        note = QPlainTextEdit(parent: self)
+        note.setTabChangesFocus(true)
+        note.setMaximumHeight(70)
+        form.addRow("&Note", note)
+        problem = QLabel(parent: self)
+        problem.setWordWrap(true)
+        problem.setStyleSheet("color: #b00020")
+        form.addRow(problem)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+        form.addRow(buttons)
+        on buttons.accepted { submit() }
+        on buttons.rejected { reject() }
+
+        fill(start)
+        on kind.currentIndexChanged { showRows() }
+        showRows()
+        if recurring || start.account == 0 {
+            date.setFocus()
+        } else {
+            payee.setFocus()
+        }
+    }
+
+    private fn fill(start: Entry) {
+        if start.isTransfer() {
+            kind.setCurrentIndex(2)
+        } else if start.amount.cents > 0 {
+            kind.setCurrentIndex(1)
+        }
+        if start.account != 0 {
+            account.setCurrentIndex(account.findData(QVariant(start.account)))
+        }
+        if start.isTransfer() {
+            toAccount.setCurrentIndex(toAccount.findData(QVariant(start.transferTo)))
+        } else if toAccount.count > 1 {
+            toAccount.setCurrentIndex(if account.currentIndex == 0 { 1 } else { 0 })
+        }
+        payee.text = start.payee
+        category.setCurrentText(start.category)
+        if !start.amount.isZero() {
+            amount.text = start.amount.magnitude().format(locale)
+        }
+        note.setPlainText(start.note)
+    }
+
+    private fn showRows() {
+        form.setRowVisible(toAccount, kind.currentIndex == 2)
+    }
+
+    // Reads the form. The dialog stays open and says why when it cannot.
+    fn submit() {
+        if let l = ledger {
+            match read(l) {
+                Ok(read) => {
+                    entry = read
+                    frequency = frequencyFromName(repeats.currentText) ?? Frequency.Monthly
+                    completed()
+                    accept()
+                }
+                Err(reason) => problem.text = reason
+            }
+        }
+    }
+
+    private fn read(l: Ledger) -> Result<Entry, String> {
+        var e = original
+        e.date = date.date
+        e.account = account.currentData().toLongLong()
+        e.transferTo = if kind.currentIndex == 2 { toAccount.currentData().toLongLong() } else { 0 }
+        e.payee = payee.text.trimmed()
+        e.category = category.currentText.trimmed()
+        e.note = note.toPlainText()
+        let typed = parseMoney(amount.text, locale)?
+        if typed.isNegative() {
+            return Err("Enter the amount without a minus sign and choose the kind instead.")
+        }
+        e.amount = if kind.currentIndex == 1 { typed } else { typed.negated() }
+        if let why = l.problemWith(e) {
+            return Err(why)
+        }
+        Ok(e)
+    }
+}
