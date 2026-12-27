@@ -93,8 +93,27 @@ FAIL!  : CuteTests::never_answers() timed out after 300 ms; the rest of this run
    Loc: [async_test.cute(30)]
 cleanup
 
+shop.stops_test.index_5_of_a_one_element_list_stops Passed
+shop.stops_test.index_0_does_not_stop ***Failed
+FAIL!  : CuteTests::index_0_does_not_stop() expected the program to stop with "outside a list", but it kept running
+   Loc: [stops_test.cute(13)]
 
-17% tests passed, 15 tests failed out of 18
+shop.stops_test.the_text_has_to_match ***Failed
+FAIL!  : CuteTests::the_text_has_to_match() expected the program to stop with "division by zero", but it printed:
+    cute: index 0 is outside a list of 0
+   Loc: [stops_test.cute(20)]
+
+shop.stops_test.a_block_that_the_second_run_does_not_reach ***Failed
+FAIL!  : CuteTests::a_block_that_the_second_run_does_not_reach() the second run of this test never reached the `assert stops` block; it printed:
+    FAIL!  : CuteTests::a_block_that_the_second_run_does_not_reach() assert !QFile.exists(marker): left over from the first run
+       Loc: [stops_test.cute(28)]
+   Loc: [stops_test.cute(32)]
+
+shop.stops_test.every_turn_of_a_loop_has_its_own_block Passed
+shop.stops_test.stops_after_waiting Passed
+shop.stops_test.a_temporary_directory Passed
+
+28% tests passed, 18 tests failed out of 25
 
 
 The following tests FAILED:
@@ -113,3 +132,6 @@ The following tests FAILED:
   - shop.repr_test.a_condition_that_is_not_a_comparison (Failed)
   - shop.async_test.the_helper_fails_after_waiting (Failed)
   - shop.async_test.never_answers (Failed)
+  - shop.stops_test.index_0_does_not_stop (Failed)
+  - shop.stops_test.the_text_has_to_match (Failed)
+  - shop.stops_test.a_block_that_the_second_run_does_not_reach (Failed)

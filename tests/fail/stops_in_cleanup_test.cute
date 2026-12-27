@@ -1,0 +1,3 @@
+cleanup {
+    assert stops("x") {}  // error: `assert stops` belongs in a `test` or a `test fn`
+}

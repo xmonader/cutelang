@@ -261,9 +261,17 @@ inline void end() {
 
 // ----- assert stops -----
 
-inline QString tail(const QByteArray &output) {
-    const QString text = QString::fromUtf8(output).trimmed();
-    return text.isEmpty() ? QStringLiteral("(nothing)") : text.right(2000);
+/// What a second run printed, indented. Of Qt Test's report only its failures
+/// are kept.
+inline QString printed(const QByteArray &report_and_errors) {
+    QStringList lines;
+    const QStringList all = QString::fromUtf8(report_and_errors).split(u'\n', Qt::SkipEmptyParts);
+    for (const QString &line : all) {
+        const bool frame = line.startsWith(u"*********") || line.startsWith(u"Config: ") ||
+                           line.startsWith(u"PASS ") || line.startsWith(u"Totals: ");
+        if (!frame) lines.append(QStringLiteral("    ") + line);
+    }
+    return lines.isEmpty() ? QStringLiteral("    (nothing)") : lines.join(u'\n').right(2000);
 }
 
 /// True in the second run of the test, which goes on into the block. The first
@@ -297,7 +305,7 @@ inline bool stops(const QString &wanted, const char *site, const char *file, int
     const qsizetype mark = errors.indexOf(reached_mark);
     if (mark < 0) {
         report(QStringLiteral("the second run of this test never reached the `assert stops` block; it printed:\n") +
-                   tail(output + errors),
+                   printed(output + errors),
                file, line);
     }
     const QByteArray after = errors.mid(mark + static_cast<qsizetype>(qstrlen(reached_mark)));
@@ -306,7 +314,7 @@ inline bool stops(const QString &wanted, const char *site, const char *file, int
         if (child.exitCode() == survived_code) report(expected + QStringLiteral(", but it kept running"), file, line);
         report(expected + QStringLiteral(", but it exited with code %1").arg(child.exitCode()), file, line);
     }
-    if (!after.contains(wanted.toUtf8())) report(expected + QStringLiteral(", but it printed:\n") + tail(after), file, line);
+    if (!after.contains(wanted.toUtf8())) report(expected + QStringLiteral(", but it printed:\n") + printed(after), file, line);
     return false;
 }
 

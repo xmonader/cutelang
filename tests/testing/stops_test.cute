@@ -1,0 +1,63 @@
+// `assert stops`: the block runs in a second run of the test, which must crash
+// and print the text. Three of these are meant to fail.
+
+test "index 5 of a one element list stops" {
+    let rows = [1]
+    assert stops("outside a list") {
+        print("{rows[5]}")
+    }
+}
+
+test "index 0 does not stop" {
+    let rows = [1]
+    assert stops("outside a list") {
+        print("{rows[0]}")
+    }
+}
+
+test "the text has to match" {
+    let rows: [Int] = []
+    assert stops("division by zero") {
+        print("{rows[0]}")
+    }
+}
+
+// The first run creates the file, so the second one fails before the block.
+test "a block that the second run does not reach" {
+    let marker = "second-run-marker"   // in the build directory
+    assert !QFile.exists(marker), "left over from the first run"
+    let file = QFile(marker)
+    assert file.open(QIODevice.WriteOnly)
+    file.close()
+    assert stops("outside a list") {
+        print("{[1][5]}")
+    }
+}
+
+test "every turn of a loop has its own block" {
+    let rows = [1, 2]
+    var checked = 0
+    for i in 2..4 {
+        assert stops("index {i} is outside a list") {
+            print("{rows[i]}")
+        }
+        checked += 1
+    }
+    assert checked == 2
+}
+
+async test "stops after waiting" {
+    await sleep(1)
+    let zero = 0
+    assert stops("division by zero") {
+        print("{1 / zero}")
+    }
+}
+
+test "a temporary directory" {
+    let dir = Test.tempDir()
+    assert QDir(dir).exists()
+    assert stops("outside a list") {
+        print("{[1][5]}")
+    }
+}

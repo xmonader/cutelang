@@ -19,6 +19,7 @@ if ! cmake -S "$SRC" -B "$BUILD" "${flags[@]}" >"$LOG" 2>&1 || ! cmake --build "
   exit 1
 fi
 
+rm -f "$BUILD/second-run-marker"
 # Banners and times change from run to run; paths differ from tree to tree.
 ctest --test-dir "$BUILD" --output-on-failure 2>&1 |
   sed -E -e "s|$SRC/||g" -e "s|$BUILD/|<build>/|g" \

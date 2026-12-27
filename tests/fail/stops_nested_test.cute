@@ -1,0 +1,5 @@
+test "nested" {
+    assert stops("x") {
+        assert stops("y") {}  // error: `assert stops` cannot be inside another one
+    }
+}
