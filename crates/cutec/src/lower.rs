@@ -129,6 +129,8 @@ struct Var {
     /// The class instances in it came from a function or method, so somebody
     /// else may keep them.
     lent: bool,
+    /// A function or method returned what it holds.
+    from_call: bool,
     /// For a closure: it refers to nothing around it.
     captures_nothing: bool,
     def: Span,
@@ -137,7 +139,7 @@ struct Var {
 #[derive(Clone, Debug)]
 struct Frame {
     /// `Some` for closures that outlive the statement; lists the C++ names of
-    /// objects they may capture.
+    /// the objects they capture unchecked: the sender and the context.
     allowed: Option<Vec<String>>,
     /// `Some` for a closure that holds what it captured.
     stored: Option<Stored>,
@@ -882,6 +884,7 @@ impl<'a> Lowerer<'a> {
                 weak,
                 child_of_self: false,
                 lent: false,
+                from_call: false,
                 captures_nothing: false,
                 def: name.span,
             });
@@ -912,6 +915,7 @@ impl<'a> Lowerer<'a> {
                 weak: false,
                 child_of_self: false,
                 lent: false,
+                from_call: false,
                 captures_nothing: false,
                 def: f.def,
             });
@@ -1039,7 +1043,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Call(callee, _) => {
                 !matches!(&callee.kind, ExprKind::Ident(name, _) if self.sym.types.contains_key(name))
             }
-            ExprKind::Ident(name, _) => self.var_mut(name).is_some_and(|v| v.lent),
+            ExprKind::Ident(name, _) => self.var_mut(name).is_some_and(|v| v.from_call),
             ExprKind::Force(e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Else(e, _) => self.is_handed_out(e),
             ExprKind::Coalesce(a, b) => self.is_handed_out(a) && self.is_handed_out(b),
             _ => false,
@@ -1056,6 +1060,7 @@ impl<'a> Lowerer<'a> {
         let lent = handed_out && self.sym.owns(&ty);
         if let Some(var) = self.var_mut(name) {
             var.lent = lent;
+            var.from_call = handed_out;
         }
     }
 
@@ -1201,9 +1206,12 @@ impl<'a> Lowerer<'a> {
                     let certain = local || base == Some(o.base.as_str()) && !container;
                     o.code == code && (certain || !guarded && !container)
                 };
+                // What a call returned may have left an owner that a later
+                // call could take it from; it is checked at run time.
+                let left = |o: &Owner| guarded && var.from_call && var.state.left.contains(&o.code);
                 // A name bound by `match` is a part of the value.
                 let is_part = var.part_of.as_deref() == Some(code) && !var.state.moved;
-                if is_part || var.state.borrow.owners.iter().any(hit) {
+                if is_part || var.state.borrow.owners.iter().any(|o| hit(o) && !left(o)) {
                     var.state.stale = Some(name.to_string());
                 }
                 if var.state.source.as_ref().is_some_and(|s| s.depends_on(code)) {
@@ -1211,6 +1219,36 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+    }
+
+    /// A call that can take objects out of the owners in `given`: `takeItem`,
+    /// or one whose body decides. References into them may now be elsewhere.
+    fn may_take(&mut self, given: &Borrow) {
+        for var in self.scopes.iter_mut().flat_map(|s| &mut s.vars) {
+            for owner in var.state.borrow.owners.iter().filter(|o| given.depends_on(&o.code)) {
+                if !var.state.left.contains(&owner.code) {
+                    var.state.left.push(owner.code.clone());
+                }
+            }
+        }
+    }
+
+    /// An existing object was handed to the owners in `given`. A reference to
+    /// one that was taken out may be to it, so it now depends on them too.
+    fn may_receive(&mut self, given: &Borrow) {
+        let mut owners = given.clone();
+        owners.owners.retain(|o| !o.code.is_empty());
+        for var in self.scopes.iter_mut().flat_map(|s| &mut s.vars) {
+            if !var.state.left.is_empty() {
+                var.state.borrow.add(&owners);
+            }
+        }
+    }
+
+    /// `Item(..)`: no reference to what it makes exists yet.
+    fn is_new_object(&self, e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::Call(callee, _)
+            if matches!(&callee.kind, ExprKind::Ident(name, _) if self.sym.types.contains_key(name)))
     }
 
     /// Says what the variable declared last depends on.
@@ -1405,6 +1443,7 @@ impl<'a> Lowerer<'a> {
                 continue;
             }
             let Some(allowed) = &frame.allowed else { continue };
+            let is_end = allowed.contains(&var.cname);
             // The connection gets a copy of the closure, not of what it refers to.
             if var.ty.holds_closure() && !var.captures_nothing {
                 self.error(
@@ -1423,20 +1462,27 @@ impl<'a> Lowerer<'a> {
                 );
                 return Some(Val::error());
             }
-            if ty.holds_object() && !allowed.contains(&var.cname) {
-                self.error(
-                    format!("closure captures borrowed `{name}`, which is neither the sender nor the context"),
-                    span,
-                );
-                return Some(Val::error());
-            }
             // What a function's `T` is only the caller knows. A class is left
             // alone: its members were never asked this.
             if ty.has_param() && self.ctx.self_ty.is_none() {
                 let why = format!("keeps `{name}` in a handler, which may run after an object is gone");
                 self.require(Kind::Guardable, &ty, span, "a handler", &why);
             }
-            let init = if let Ty::Owned(inner) = &ty {
+            // Qt drops the connection when the sender or the context dies, so
+            // those are captured as they are. Any other object is held as a
+            // stored closure holds it, and checked when it is used.
+            let init = if ty.holds_object() && !is_end {
+                let Some((init, inner, now_weak)) = self.capture_stored(&var, &ty, weak, false, span) else {
+                    return Some(Val::error());
+                };
+                ty = inner;
+                weak = now_weak;
+                if init == var.cname {
+                    init
+                } else {
+                    format!("{} = {init}", var.cname)
+                }
+            } else if let Ty::Owned(inner) = &ty {
                 let init = format!("{} = {}.get()", var.cname, var.cname);
                 ty = (**inner).clone();
                 init
@@ -1633,6 +1679,12 @@ impl<'a> Lowerer<'a> {
             (Ty::Owned(_), Ty::Owned(_)) if val.lvalue => self.move_out(val, to.clone(), span),
             (Ty::Owned(_), Ty::Owned(_)) => Val { ty: to.clone(), ..val },
             (Ty::Owned(_), _) => Val::new(format!("{}.get()", val.op()), to.clone()),
+            // A `QPointer` is not made from a checked reference directly. Like
+            // `T?`, the weak reference reads null when the object is gone.
+            (Ty::Object(_), Ty::Weak(n)) => {
+                let class = self.use_type(n);
+                Val::new(format!("cute::Weak<{class}>({}).data()", val.code), to.clone())
+            }
             (Ty::Optional(_), Ty::Optional(_)) => Val { ty: to.clone(), ..val },
             (from, Ty::Optional(inner)) if !inner.is_pointer() => {
                 let _ = from;
@@ -3999,17 +4051,20 @@ impl<'a> Lowerer<'a> {
             return Val::new(tmp, Ty::Bool);
         }
         let show = self.is_shown(span);
-        // `r == Ok(6)`: the type of an `Ok` or `Err` comes from the other side.
+        // `r == Ok(6)`, `list == [Ok(6)]`: the type of an `Ok` or `Err` comes
+        // from the other side.
         let equality = op == "==" || op == "!=";
-        let ctors = [l, r].map(|e| self.result_ctor(e).filter(|_| equality));
+        let untyped = [l, r].map(|e| equality && self.takes_type(e));
         let mut first = Ty::Error;
         let mut vals = self.sequence(&[l, r], l.span, |s, i, e| {
-            let val = match ctors[i] {
-                Some(name) if ctors[1 - i].is_none() => {
-                    let other = if i == 0 { s.probe(r) } else { first.clone() };
-                    s.compared_result(name, e, other)
+            let val = if untyped[i] && !untyped[1 - i] {
+                let other = if i == 0 { s.probe(r) } else { first.clone() };
+                match s.result_ctor(e) {
+                    Some(name) => s.compared_result(name, e, other),
+                    None => s.expr(e, Some(&other)),
                 }
-                _ => s.expr(e, None),
+            } else {
+                s.expr(e, None)
             };
             if i == 0 {
                 first = val.ty.clone();
@@ -4051,6 +4106,16 @@ impl<'a> Lowerer<'a> {
                 self.fail(format!("cannot compare `{}` with `{}`", left.ty, right.ty), span)
             }
             _ => self.arithmetic(op, left, right, span),
+        }
+    }
+
+    /// Whether `e` has no type of its own: an `Ok` or `Err`, or a list or map
+    /// literal whose type would be taken from one.
+    fn takes_type(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Array(items) => items.first().is_some_and(|i| self.takes_type(i)),
+            ExprKind::Map(entries) => entries.first().is_some_and(|(_, v)| self.takes_type(v)),
+            _ => self.result_ctor(e).is_some(),
         }
     }
 
@@ -4270,11 +4335,8 @@ impl<'a> Lowerer<'a> {
     }
 
     fn array(&mut self, items: &[Expr], expected: Option<&Ty>, span: Span) -> Val {
-        let expected = expected.map(|t| match t {
-            Ty::Optional(t) => (**t).clone(),
-            t => t.clone(),
-        });
-        let (mut elem, is_set) = match &expected {
+        let expected = expected.map(Ty::without_null);
+        let (mut elem, is_set) = match expected {
             Some(Ty::List(t)) => (Some((**t).clone()), false),
             Some(Ty::Set(t)) => (Some((**t).clone()), true),
             _ => (None, false),
@@ -4339,7 +4401,7 @@ impl<'a> Lowerer<'a> {
         if entries.is_empty() {
             return Val::new("{}", Ty::EmptyMap);
         }
-        let mut types: [Option<Ty>; 2] = match expected {
+        let mut types: [Option<Ty>; 2] = match expected.map(Ty::without_null) {
             Some(Ty::Map(k, v)) => [Some((**k).clone()), Some((**v).clone())],
             _ => [None, None],
         };
@@ -4845,6 +4907,7 @@ impl<'a> Lowerer<'a> {
                 return Val::error();
             };
             self.after_call(name, at);
+            self.may_take(&self.borrow.clone());
             self.returned_from(name, &f.ret, "");
             let code = format!("{FUNCTIONS}::{}({})", cpp_name(name), join_codes(&vals));
             let (code, ret) = if f.is_async {
@@ -4950,7 +5013,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             "Ok" | "Err" => {
-                let expected = match expected {
+                let expected = match expected.map(Ty::without_null) {
                     Some(Ty::Result(t, e)) => Some(((**t).clone(), (**e).clone())),
                     Some(Ty::Error) => None,
                     _ => {
@@ -5585,6 +5648,14 @@ impl<'a> Lowerer<'a> {
         }
         if !method.is_extern {
             self.after_call(name, at);
+        }
+        let takes = matches!(method.loan, Loan::Releases | Loan::ReleasesSelf | Loan::ReleasesAll);
+        if !method.is_extern || takes || method.ret_ownership != Ownership::Borrowed {
+            self.may_take(&self.borrow.clone());
+        }
+        let mut released = method.params.iter().zip(args).filter(|(p, _)| p.releases);
+        if released.any(|(_, a)| !self.is_new_object(&a.value)) {
+            self.may_receive(&self.borrow.clone());
         }
         if !(method.is_extern && method.is_const) {
             self.effects += 1;

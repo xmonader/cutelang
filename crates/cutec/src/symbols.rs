@@ -429,6 +429,7 @@ impl Symbols {
                 wanted.extend(deps.iter().map(|d| d.to_string()));
             }
         }
+        externs.push(sym.load_binding(bindings_dir, "QtCoreExtra")?);
         if tests && loaded.contains("Qt.Widgets") {
             externs.push(sym.load_binding(bindings_dir, "TestWidgets")?);
         }

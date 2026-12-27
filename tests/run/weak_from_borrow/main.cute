@@ -1,0 +1,65 @@
+// A borrowed object stored as `weak T?`, in every place that can hold one.
+object Item: QObject {
+    prop name: String = "item"
+}
+struct Box {
+    weak item: Item? = null
+}
+object Holder: QObject {
+    weak var seen: Item? = null
+    fn keep(o: Item) { seen = o }
+}
+fn ret(o: Item) -> weak Item? { o }
+fn retNarrow(o: Item?) -> weak Item? { return o }
+fn param(o: weak Item?) -> String { o?.name ?? "-" }
+fn check(o: Item) {
+    let a: weak Item? = o
+    var b: weak Item? = o
+    b = o
+    let xs: [weak Item?] = [o]
+    var ys: [weak Item?] = []
+    ys.append(o)
+    ys[0] = o
+    let h = Holder()
+    h.keep(o)
+    h.seen = o
+    var s = Box(item: o)
+    s.item = o
+    let t: Item? = o
+    let c: weak Item? = t
+    print("{a?.name ?? "-"} {b != null} {xs.size()} {ys.size()} {s.item != null} {c != null} {param(o)}")
+}
+fn main() {
+    let o = Item()
+    check(o)
+    print("{ret(o) != null} {retNarrow(o) != null}")
+    print(pick(o, o, 1))
+}
+class Node {
+    weak var w: Item? = null
+    var x: weak Item? = null
+    init(o: Item) { w = o; x = o }
+}
+object Init: QObject {
+    weak var w: Item? = null
+    prop p: weak Item? = null
+    init(o: Item) { w = o; p = o }
+    fn me() -> weak Init? { self }
+}
+struct S { weak a: Item? = null }
+fn pick(o: Item, p: Item, n: Int) -> String {
+    let v: weak Item? = if n > 0 { o } else { p }
+    let m: weak Item? = match n { 0 => o, _ => null }
+    let f: fn(Item) -> weak Item? = |i| i
+    var map: [String: weak Item?] = ["a": o]
+    map["b"] = o
+    let ls: [[weak Item?]] = [[o]]
+    let n1 = Node(o)
+    let i1 = Init(o)
+    print("{v?.name ?? "-"} {m != null} {f(o) != null} {map.size()} {ls.size()} {n1.w != null} {i1.p != null} {i1.me() != null}")
+    for i in [o, p] {
+        let q: weak Item? = i
+        print("{q != null}")
+    }
+    "done"
+}

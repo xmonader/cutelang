@@ -1,0 +1,36 @@
+// `QTimer.singleShot` with a context object: the call is dropped when the
+// context is gone, and the closure holds what it uses as a stored one does.
+object Counter: QObject {
+    prop total: Int = 0
+
+    fn later(ms: Int32) {
+        QTimer.singleShot(ms, self, || total += 1)
+    }
+}
+
+object Account: QObject {
+    prop total: Int = 0
+}
+
+fn main(args: [String]) {
+    let app = QCoreApplication(args)
+    let c = Counter()
+    c.later(1)
+    let held = Account()
+    if true {
+        let gone = Counter()
+        gone.later(1)
+        QTimer.singleShot(1, gone, || print("not reached"))
+    }
+    if true {
+        let short = Account()
+        let maybe: Account? = short
+        QTimer.singleShot(5, held, || print("maybe {maybe?.total ?? -1}"))
+    }
+    QTimer.singleShot(10, app, || {
+        print("counted {c.total} {held.total}")
+        app.quit()
+    })
+    print("waiting")
+    let _ = app.exec()
+}

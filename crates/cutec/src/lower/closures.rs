@@ -851,6 +851,7 @@ impl Lowerer<'_> {
         let Some(vals) = self.arguments(&infos, args, &what, false, callee.span) else {
             return Val::error();
         };
+        self.may_take(&self.borrow.clone());
         if !kept {
             self.after_closures(callee.span);
         }

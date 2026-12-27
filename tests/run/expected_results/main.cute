@@ -1,0 +1,23 @@
+// `Ok` and `Err` take their type from the other side of a comparison, also
+// inside list and map literals, and through a nullable type.
+fn wrapped(n: Int) -> Result<Int, String>? {
+    if n > 0 {
+        return Ok(n)
+    }
+    if n < 0 { Err("negative") } else { null }
+}
+
+fn last(n: Int) -> Result<Int, String>? { Ok(n) }
+
+fn main() {
+    let list: [Result<Int, String>] = [Ok(1)]
+    let map: [String: Result<Int, String>] = ["a": Ok(1)]
+    let maybe: [String: Result<Int, String>]? = ["b": Err("x")]
+    print("{list == [Ok(1)]} {[Ok(2)] == list} {list != [Err("no")]}")
+    print("{map == ["a": Ok(1)]} {["a": Ok(2)] == map} {maybe == ["b": Err("x")]}")
+    print("{[list] == [[Ok(1)]]}")
+    for n in [2, -2, 0] {
+        print("{wrapped(n) == null} {wrapped(n) == Ok(2)} {wrapped(n) == Err("negative")}")
+    }
+    print("{last(3) == Ok(3)}")
+}

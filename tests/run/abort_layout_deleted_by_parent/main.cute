@@ -1,0 +1,17 @@
+// A lent layout item that is a layout, deleted by the parent it got later.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let box = QVBoxLayout()
+    box.addLayout(QHBoxLayout())
+    let seen = box.itemAt(0)!
+    let held = box.takeAt(0)!
+    if true {
+        let gone = QWidget()
+        let inner = QVBoxLayout(parent: gone)
+        inner.addLayout(held.layout()!)
+        print("{seen.isEmpty()}")
+    }
+    print("{seen.isEmpty()}")
+}

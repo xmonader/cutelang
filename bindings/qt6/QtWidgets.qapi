@@ -2692,7 +2692,7 @@ extern object QBoxLayout: QLayout {
     @const @virtual fn expandingDirections() -> Qt.Orientations
     @virtual fn invalidate()
     @const @virtual @lends fn itemAt(arg1: Int32) -> QLayoutItem?
-    @virtual @releases fn takeAt(arg1: Int32) -> QLayoutItem?
+    @virtual @owned fn takeAt(arg1: Int32) -> QLayoutItem?
     @const @virtual fn count() -> Int32
     @virtual fn setGeometry(@ref arg1: QRect)
 }
@@ -3487,7 +3487,7 @@ extern object QFormLayout: QLayout {
     @const fn labelForField(field: QLayout?) -> QWidget?
     @virtual fn addItem(@transfer @releases item: QLayoutItem?)
     @const @virtual @lends fn itemAt(index: Int32) -> QLayoutItem?
-    @virtual @releases fn takeAt(index: Int32) -> QLayoutItem?
+    @virtual @owned fn takeAt(index: Int32) -> QLayoutItem?
     @virtual fn setGeometry(@ref rect: QRect)
     @const @virtual fn minimumSize() -> QSize
     @const @virtual fn sizeHint() -> QSize
@@ -4865,7 +4865,7 @@ extern object QGridLayout: QLayout {
     @const fn originCorner() -> Qt.Corner
     @const @virtual @lends fn itemAt(index: Int32) -> QLayoutItem?
     @const @lends fn itemAtPosition(row: Int32, column: Int32) -> QLayoutItem?
-    @virtual @releases fn takeAt(index: Int32) -> QLayoutItem?
+    @virtual @owned fn takeAt(index: Int32) -> QLayoutItem?
     @const @virtual fn count() -> Int32
     @virtual fn setGeometry(@ref arg1: QRect)
     fn addItem(@transfer @releases item: QLayoutItem?, row: Int32, column: Int32, rowSpan: Int32 = 1, columnSpan: Int32 = 1, @optional arg6: Qt.Alignment)
@@ -6578,7 +6578,7 @@ extern object QStackedLayout: QLayout {
     @const @virtual fn sizeHint() -> QSize
     @const @virtual fn minimumSize() -> QSize
     @const @virtual @lends fn itemAt(arg1: Int32) -> QLayoutItem?
-    @virtual @releases fn takeAt(arg1: Int32) -> QLayoutItem?
+    @virtual @owned fn takeAt(arg1: Int32) -> QLayoutItem?
     @virtual fn setGeometry(@ref rect: QRect)
     @const @virtual fn hasHeightForWidth() -> Bool
     @const @virtual fn heightForWidth(width: Int32) -> Int32

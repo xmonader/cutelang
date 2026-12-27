@@ -1,0 +1,6 @@
+QBoxLayout: took 3, first is gone true
+QGridLayout: took 3, first is gone true
+QFormLayout: took 4, first is gone true
+QStackedLayout: took 2, first is gone true
+kept 1
+done

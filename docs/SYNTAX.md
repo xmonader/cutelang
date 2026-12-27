@@ -354,8 +354,11 @@ call itself, directly or through others, with a larger type (`[T]` for `T`).
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
   type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
-  one side takes its type from the other, as in `r == Ok(6)`, so two of them
-  cannot be compared with each other. Two results are equal when both are `Ok`
+  one side takes its type from the other, as in `r == Ok(6)`, and so does a list
+  or map literal that starts with one, as in `list == [Ok(1)]`. Two of them
+  cannot be compared with each other. Where a `Result<T, E>?` is expected, such
+  as in the body of a function that returns one, `Ok(..)` and `Err(..)` make the
+  `Result<T, E>`. Two results are equal when both are `Ok`
   with equal values or both are `Err` with equal errors. Objects, also owned
   ones, are equal when they are the same object. An `Ok(..)` or `Err(..)`
   cannot stand for a value that the result owns: use `match` for that.
@@ -465,9 +468,14 @@ cannot carry one, and QML cannot use one.
 - `on sig { }` and `on sig(a, b) { }` inside an object: context is `self`.
 - `on obj.sig { }` in a free function: context is `obj`.
 - `on obj.sig in ctx { }`: context is `ctx`.
-- A connection closure may capture objects only if they are `self`, the
-  sender, the context, or `weak`. Plain values are captured by copy. Mutable
-  locals cannot be captured.
+- A connection closure captures plain values by copy. Mutable locals cannot be
+  captured. The sender and the context are captured as they are: Qt drops the
+  connection when either dies. Any other object, borrowed or `owned`, is held as
+  a stored closure holds it (see the table in Function values): using it after
+  it was deleted stops the program with a message, a nullable or `weak` one
+  reads null, and ownership stays where it was. So an object that is not a
+  QObject and that Qt creates itself cannot be captured. `self` follows its own
+  rules below.
 - A connection closure may use a local closure only if that closure refers to
   nothing around it: no locals, parameters, `self` or other local closures that
   do. Otherwise write its body in the handler or use a function.
@@ -477,6 +485,11 @@ cannot carry one, and QML cannot use one.
   fewer parameters than the signal sends. It cannot be `async`. What it
   captured was fixed when it was made and is checked at each call. The context
   is `self` in a method of an object and the sender elsewhere.
+- `QTimer.singleShot(ms, context, closure)` calls the closure once, after `ms`
+  milliseconds, unless `context`, a QObject, has been deleted by then:
+  `QTimer.singleShot(10, self, || print("late"))`. The closure is a stored one
+  (see Function values). It is an argument like any other: Cute has no syntax
+  for a block after the parentheses.
 
 ## Trees
 

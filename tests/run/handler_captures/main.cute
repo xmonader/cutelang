@@ -1,0 +1,79 @@
+// Connection closures and handlers may capture objects that are neither the
+// sender nor the context. Each is checked when the closure uses it, and a
+// nullable one reads null once its object is gone.
+import Qt.Widgets
+
+object Source: QObject {
+    signal hit()
+}
+
+object Account: QObject {
+    prop total: Int = 0
+    fn put(n: Int) { total += n }
+}
+
+fn borrowed(s: Source, a: Account) {
+    on s.hit { a.put(1) }
+}
+
+fn maybe(s: Source, a: Account?) {
+    on s.hit { print("maybe {a?.total ?? -1}") }
+}
+
+fn many(s: Source, all: [Account]) {
+    s.hit.connect(|| {
+        for a in all {
+            a.put(100)
+        }
+    })
+}
+
+fn nested(s: Source, inner: Source, a: Account) {
+    on s.hit {
+        on inner.hit { a.put(1000) }
+    }
+}
+
+object Panel: QObject {
+    fn wire(s: Source, a: Account) {
+        on s.hit { a.put(10) }
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let s = Source()
+    let inner = Source()
+    let kept = Account()
+    let local = Account()
+    let panel = Panel()
+    on s.hit { local.put(5) }
+    borrowed(s, kept)
+    panel.wire(s, kept)
+    nested(s, inner, kept)
+    if true {
+        let short = Account()
+        maybe(s, short)
+        s.hit()
+        print("kept {kept.total}, local {local.total}")
+    }
+    s.hit()
+    inner.hit()
+    print("kept {kept.total}, local {local.total}")
+    let one = Account()
+    let two = Account()
+    let other = Source()
+    many(other, [one, two])
+    other.hit()
+    print("many {one.total} {two.total}")
+
+    let timer = QTimer()
+    timer.setSingleShot(true)
+    on timer.timeout {
+        kept.put(4)
+        print("timer {kept.total}")
+        app.quit()
+    }
+    timer.start(1)
+    let _ = app.exec()
+}

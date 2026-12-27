@@ -341,6 +341,16 @@ template <class T>
 using tracked_t = typename std::conditional_t<std::has_virtual_destructor_v<T> && !std::is_final_v<T>,
                                               std::type_identity<Tracked<T>>, std::type_identity<T>>::type;
 
+/// The QObject in an object that is also something else, as a `QLayout` is a
+/// `QLayoutItem`; null when there is none.
+template <class T> QObject *qobject_side(T *object) {
+    if constexpr (std::is_polymorphic_v<T>) {
+        return dynamic_cast<QObject *>(object);
+    } else {
+        return nullptr;
+    }
+}
+
 /// Notices when one object is gone: a `QPointer` for a QObject, the token of
 /// the object otherwise. An object with neither, one that Qt created itself and
 /// no method lent, always counts as there.
@@ -354,6 +364,14 @@ public:
             is_qobject_ = true;
         } else {
             life_ = Registry::instance().find(object);
+            // A layout is also a QObject, which `QPointer` notices whoever
+            // deletes it. A pointer known to be dead is not looked at.
+            if (life_ != nullptr && life_->gone()) return;
+            if (QObject *side = qobject_side(object)) {
+                life_.reset();
+                object_ = side;
+                is_qobject_ = true;
+            }
         }
     }
     explicit Watch(Token life) : life_(std::move(life)) {}
@@ -496,7 +514,8 @@ template <class T> T *kept(T *object) {
 
 /// Sole owner of an object. After `release()` it keeps pointing at the object
 /// without owning it. A QObject that has got a Qt parent belongs to that
-/// parent, and one that is already gone is not deleted again.
+/// parent, and one that is already gone is not deleted again. The same holds
+/// for an owner of a `QLayoutItem` that is a layout.
 /// `T` only has to be complete where an object is put in, so a class can own
 /// an object of a type defined later.
 template <class T> class Owned {
@@ -508,7 +527,9 @@ public:
         if constexpr (std::is_base_of_v<QObject, T>) {
             watch_ = Watch(object);
         } else if (owns_) {
-            watch_ = Watch(Registry::instance().find_or_add(object, sizeof(T)));
+            // Recorded also for a layout: `drop_` marks the record dead.
+            Token life = Registry::instance().find_or_add(object, sizeof(T));
+            watch_ = qobject_side(object) != nullptr ? Watch(object) : Watch(std::move(life));
         }
         drop_ = [](void *whole, bool later) {
             T *object = static_cast<T *>(whole);
@@ -519,6 +540,8 @@ public:
                     return;
                 }
             } else {
+                const QObject *side = qobject_side(object);
+                if (side != nullptr && side->parent() != nullptr) return;
                 Registry::instance().retire(whole);
             }
             delete object;
