@@ -26,6 +26,7 @@ Item {
 
         Label {
             Layout.alignment: Qt.AlignHCenter
+            objectName: "focusPhase"
             text: habits.focusPhase + (page.paused ? qsTr(" (paused)") : "")
             font.pixelSize: 18
             color: Theme.muted
@@ -33,6 +34,7 @@ Item {
 
         Label {
             Layout.alignment: Qt.AlignHCenter
+            objectName: "timeLeft"
             text: habits.focusPhase === "Ready" ? workBox.value + ":00" : habits.focusLeft
             font.pixelSize: 72
             font.bold: true
@@ -79,6 +81,7 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             spacing: 12
             Button {
+                objectName: "startTimer"
                 text: habits.focusRunning ? qsTr("Pause") : (page.paused ? qsTr("Resume") : qsTr("Start"))
                 highlighted: true
                 focus: true

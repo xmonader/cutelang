@@ -16,12 +16,13 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     width: Math.min(360, (Overlay.overlay ? Overlay.overlay.width : 360) - 32)
     title: habitName
+    objectName: "calendar"
     standardButtons: Dialog.Close
 
     function openFor(r, name) {
         row = r
         habitName = name
-        const t = new Date()
+        const t = new Date(habits.today + "T00:00:00")
         shown = new Date(t.getFullYear(), t.getMonth(), 1)
         feedback = ""
         open()
@@ -73,7 +74,7 @@ Dialog {
             }
             ToolButton {
                 text: ">"
-                enabled: cal.shown < new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+                enabled: cal.shown < new Date(Number(habits.today.slice(0, 4)), Number(habits.today.slice(5, 7)) - 1, 1)
                 onClicked: cal.shiftMonth(1)
                 Accessible.name: qsTr("Next month")
                 ToolTip.visible: hovered
@@ -104,12 +105,13 @@ Dialog {
                 model: 42
                 Rectangle {
                     id: cell
+                    objectName: inMonth ? "day" + iso : ""
                     required property int index
                     readonly property int day: index - cal.leadingBlanks() + 1
                     readonly property bool inMonth: day >= 1 && day <= cal.daysInMonth()
                     readonly property string iso: inMonth ? cal.isoOf(day) : ""
-                    readonly property bool future: inMonth && iso > habits.todayIso()
-                    readonly property bool isToday: inMonth && iso === habits.todayIso()
+                    readonly property bool future: inMonth && iso > habits.today
+                    readonly property bool isToday: inMonth && iso === habits.today
                     readonly property bool done: cal.revision >= 0 && inMonth && habits.isDoneOn(cal.row, iso)
 
                     Layout.preferredWidth: 38

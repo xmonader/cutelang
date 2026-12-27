@@ -1,0 +1,71 @@
+// The clock and the stores that the controller and window tests set by hand.
+
+class ManualClock: Clock {
+    var ms: Int = 1767225600000
+    var day: QDate = QDate(2026, 12, 27)
+
+    fn setDay(d: QDate) {
+        day = d
+        ms = d.startOfDay().toMSecsSinceEpoch()
+    }
+
+    fn advanceBy(minutes: Int) {
+        ms = ms + minutes * 60000
+    }
+
+    fn now() -> Int {
+        ms
+    }
+
+    fn today() -> QDate {
+        day
+    }
+}
+
+class MemoryStore: HabitStore {
+    var saved: [Habit] = []
+    var stored: [Habit] = []
+    var loadError: String = ""   // when set, load fails with it
+    var saveError: String = ""   // when set, save fails with it
+
+    fn load() -> Result<[Habit], StoreProblem> {
+        if loadError.isEmpty() {
+            return Ok(stored)
+        }
+        Err(StoreProblem.Unreadable("memory", loadError))
+    }
+
+    fn save(habits: [Habit]) -> Result<Unit, StoreProblem> {
+        if !saveError.isEmpty() {
+            return Err(StoreProblem.Unreadable("memory", saveError))
+        }
+        saved = habits
+        Ok()
+    }
+}
+
+class MemoryPreferences: Preferences {
+    var theme: Bool = false
+    var saves: Int = 0
+    var broken: Bool = false   // when set, saving fails
+
+    fn dark() -> Bool {
+        theme
+    }
+
+    fn saveDark(dark: Bool) -> Bool {
+        if broken {
+            return false
+        }
+        theme = dark
+        saves += 1
+        true
+    }
+}
+
+test fn writeText(path: String, text: String) {
+    var f = QFile(path)
+    assert f.open(QIODeviceBase.WriteOnly), "the test can write its own file"
+    f.write(text.toUtf8())
+    f.close()
+}

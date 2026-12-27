@@ -37,6 +37,7 @@ struct Snapshot {
 object HabitController: QAbstractListModel {
     let store: HabitStore
     let clock: Clock
+    let preferences: Preferences
     var habits: [Habit] = []
     var undoStack: [Snapshot] = []
     var nextId: Int = 1
@@ -50,10 +51,16 @@ object HabitController: QAbstractListModel {
     prop focusPhase: String = "Ready"
     prop focusLeft: String = "0:00"
     prop focusRunning: Bool = false
+    prop dark: Bool = false
+    // The day, as `yyyy-MM-dd`, that the rows and streaks were computed for.
+    prop today: String = ""
 
-    init(store: HabitStore, clock: Clock, @parent parent: QObject? = null) {
+    init(store: HabitStore, clock: Clock, preferences: Preferences, @parent parent: QObject? = null) {
         self.store = store
         self.clock = clock
+        self.preferences = preferences
+        dark = preferences.dark()
+        today = isoKey(clock.today())
         match store.load() {
             Ok(list) => {
                 habits = list
@@ -148,8 +155,28 @@ object HabitController: QAbstractListModel {
         persist()
     }
 
-    @invokable fn todayIso() -> String {
-        isoKey(clock.today())
+    // QML calls this on a timer: a window can stay open past midnight, and
+    // "Done today" and the streaks are about the day that has begun.
+    @invokable fn checkDate() {
+        let now = isoKey(clock.today())
+        if now == today {
+            return
+        }
+        today = now
+        if !habits.isEmpty() {
+            dataChanged(index(0, 0), index(habits.size() - 1, 0), [])
+        }
+    }
+
+    @invokable fn chooseTheme(darkTheme: Bool) {
+        dark = darkTheme
+        if !preferences.saveDark(darkTheme) {
+            lastError = "the theme could not be saved"
+        }
+    }
+
+    @invokable fn sessionsLabel(sessions: Int) -> String {
+        sessionsText(sessions)
     }
 
     @invokable fn addHabit(name: String, colour: String, kind: Int, value: Int) -> String {

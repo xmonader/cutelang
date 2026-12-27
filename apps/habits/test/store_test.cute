@@ -13,13 +13,6 @@ fn sample() -> [Habit] {
     ]
 }
 
-test fn writeText(path: String, text: String) {
-    var f = QFile(path)
-    assert f.open(QIODeviceBase.WriteOnly), "the test can write its own file"
-    f.write(text.toUtf8())
-    f.close()
-}
-
 test fn readText(path: String) -> String {
     var f = QFile(path)
     assert f.open(QIODeviceBase.ReadOnly), "the test can read the file"

@@ -248,6 +248,10 @@ fn scheduleText(s: Schedule) -> String {
     }
 }
 
+fn sessionsText(sessions: Int) -> String {
+    if sessions == 1 { "1 focus session" } else { "{sessions} focus sessions" }
+}
+
 // The inverse of scheduleFromChoice: the numbers the form shows for a schedule.
 fn scheduleKind(s: Schedule) -> Int {
     match s {

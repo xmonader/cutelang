@@ -27,6 +27,7 @@ Item {
                 color: Theme.text
             }
             Button {
+                objectName: "newHabit"
                 text: qsTr("New habit")
                 highlighted: true
                 onClicked: page.openForm(-1)
@@ -56,7 +57,7 @@ Item {
             visible: count > 0
             model: habits
             focus: true
-            Keys.onSpacePressed: if (currentIndex >= 0) habits.toggleDay(currentIndex, habits.todayIso())
+            Keys.onSpacePressed: if (currentIndex >= 0) habits.toggleDay(currentIndex, habits.today)
             Keys.onReturnPressed: if (currentIndex >= 0) page.openForm(currentIndex)
 
             delegate: Rectangle {
@@ -88,6 +89,7 @@ Item {
                 }
 
                 MouseArea {
+                    objectName: "openCalendar" + row.index
                     anchors.fill: parent
                     anchors.rightMargin: 230
                     cursorShape: Qt.PointingHandCursor
@@ -122,11 +124,13 @@ Item {
                         color: Theme.muted
                     }
                     Label {
+                        objectName: "summary" + row.index
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         color: Theme.muted
-                        text: qsTr("Streak %1, best %2, %3 focus sessions")
-                              .arg(row.currentStreak).arg(row.longestStreak).arg(row.focusSessions)
+                        text: qsTr("Streak %1, best %2, %3")
+                              .arg(row.currentStreak).arg(row.longestStreak)
+                              .arg(habits.sessionsLabel(row.focusSessions))
                     }
                 }
 
@@ -140,10 +144,11 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         CheckBox {
+                            objectName: "done" + row.index
                             text: qsTr("Done today")
                             checked: row.doneToday
                             enabled: !row.archived
-                            onClicked: habits.toggleDay(row.index, habits.todayIso())
+                            onClicked: habits.toggleDay(row.index, habits.today)
                             ToolTip.visible: hovered
                             ToolTip.delay: 600
                             ToolTip.text: qsTr("Tick or untick today (Space)")

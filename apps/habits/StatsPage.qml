@@ -15,7 +15,7 @@ Item {
 
     // The Monday that begins the week `back` weeks before this one, as "d MMM".
     function weekLabel(back) {
-        const d = new Date()
+        const d = new Date(habits.today + "T00:00:00")
         const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7) - 7 * back)
         return Qt.formatDate(monday, "d MMM")
     }
@@ -118,8 +118,8 @@ Item {
                 width: ListView.view.width
                 elide: Text.ElideRight
                 color: Theme.text
-                text: name + (archived ? qsTr(" (archived)") : "") + qsTr(": streak %1, best %2, %3 focus sessions")
-                      .arg(currentStreak).arg(longestStreak).arg(focusSessions)
+                text: name + (archived ? qsTr(" (archived)") : "") + qsTr(": streak %1, best %2, %3")
+                      .arg(currentStreak).arg(longestStreak).arg(habits.sessionsLabel(focusSessions))
             }
         }
     }

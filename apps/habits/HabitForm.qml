@@ -7,6 +7,7 @@ import Habits
 // asked to check and save; a reason it gives stays on the form.
 Dialog {
     id: dialog
+    objectName: "habitForm"
     property int row: -1
     property var weekdays: [false, false, false, false, false, false, false]
 
@@ -63,6 +64,7 @@ Dialog {
 
         TextField {
             id: nameField
+            objectName: "nameField"
             Layout.fillWidth: true
             placeholderText: qsTr("Name, for example Read ten pages")
             Keys.onReturnPressed: dialog.save()
@@ -165,6 +167,7 @@ Dialog {
                 onClicked: dialog.close()
             }
             Button {
+                objectName: "saveHabit"
                 text: qsTr("Save")
                 highlighted: true
                 onClicked: dialog.save()

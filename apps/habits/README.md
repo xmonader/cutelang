@@ -10,9 +10,9 @@ A habit tracker with a focus timer. The rules and storage are in Cute, the windo
 - Add, edit, archive (the history is kept) and delete. Ctrl+Z undoes the last 30 changes. The footer offers the undo of the last change.
 - Focus timer: a work length and a break length, with pause, resume and reset. Each finished work phase adds one session to the chosen habit. The timer reads the clock every 250 ms and computes what is left, so a late tick or a sleeping computer does not lose time. A work phase that ended during sleep counts as done. The timer then stops after the break, and it does not count more than one session per run.
 - Statistics: the completion of the active habits for each of the last 12 weeks, drawn as bars, and one line per habit with its streaks and focus sessions.
-- Light and dark theme, from the View menu.
+- Light and dark theme, from the View menu or with Ctrl+T. The choice is stored.
 - Keyboard: Ctrl+N new habit, Ctrl+Z undo, Ctrl+Q quit, Space ticks today in the list, Enter edits the selected habit.
-- Storage: one JSON file. Each change is written through `QSaveFile`, so the file is replaced in one step or not at all.
+- Storage: one JSON file. Each change is written through `QSaveFile`, so the file is replaced in one step or not at all. The theme is kept next to it, in `habits.json.ini`.
 
 ## Where the data is
 
@@ -51,18 +51,18 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build/habits
 - `controller.cute`: `HabitController`, the list model that QML reads, every change with its undo entry, and the timer calls. The store and the clock come in through the constructor.
 - `main.cute`: the start-up. It chooses the file, builds the objects and shows the window.
 - `Main.qml`, `HabitsPage.qml`, `HabitForm.qml`, `HabitCalendar.qml`, `FocusPage.qml`, `StatsPage.qml`: the window and its pages. `Theme.qml` and `Roles.qml` are singletons: the colours and the role numbers of the list.
-- `test/`: `domain_test.cute`, `store_test.cute`, `controller_test.cute` and `focus_test.cute`.
+- `prefs.cute`: the `Preferences` interface and its file, for the theme.
+- `test/`: `domain_test.cute`, `store_test.cute`, `controller_test.cute`, `focus_test.cute` and `window_test.cute`; `fakes.cute` holds the clock, store and preferences they share.
 
 ## Tests and their limits
 
 The tests use `cute_add_test`. The domain and timer tests use fixed dates and milliseconds. The storage tests write real files in `Test.tempDir()`. The controller tests set the date with a `ManualClock`, keep the file in a `MemoryStore`, and call the same methods that QML calls.
 
-The tests do not run the QML. A `@qml` type is not registered in a test executable (`docs/SYNTAX.md`, Limits), so the window is checked by running the program offscreen and by screenshots.
+`window_test.cute` loads `Main.qml` with a controller built from the fakes and drives it with clicks and keys: adding, ticking, undo, a day in the calendar, a change of date while the window is open, the timer, a damaged file and the question before quitting. Offscreen tests do not cover how a desktop draws the window or moves the focus.
 
 ## Known limits
 
-- The "Done today" flag of a list row is computed when the row is read. A window that stays open past midnight shows yesterday's flag until the next change.
-- The theme is not saved between runs.
+- The date is checked once a second and when the window becomes active, so "Done today" and the streaks change at most a second after midnight.
 - Archived habits are left out of the completion bars. They still appear in the list and in the per-habit lines.
 - Closing the window asks first when a focus session runs or when the last save failed.
 - A running focus session is not saved. Quitting loses it, as the dialog says.

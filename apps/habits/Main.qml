@@ -56,15 +56,33 @@ ApplicationWindow {
             title: qsTr("&View")
             Action {
                 text: Theme.dark ? qsTr("Use the &light theme") : qsTr("Use the &dark theme")
-                onTriggered: Theme.dark = !Theme.dark
+                shortcut: "Ctrl+T"
+                onTriggered: habits.chooseTheme(!habits.dark)
             }
         }
     }
+
+    // The model keeps the choice, so that it is there at the next start.
+    Binding {
+        target: Theme
+        property: "dark"
+        value: habits.dark
+    }
+
+    // "Done today" and the streaks follow the calendar while the window is open.
+    Timer {
+        interval: 1000
+        repeat: true
+        running: true
+        onTriggered: habits.checkDate()
+    }
+    onActiveChanged: if (active) habits.checkDate()
 
     // One rectangle holds the tabs, the pages and the status line, so that the
     // whole window is painted in the theme colour.
     Rectangle {
         id: body
+        objectName: "body"
         anchors.fill: parent
         color: Theme.background
 
@@ -75,9 +93,9 @@ ApplicationWindow {
             TabBar {
                 id: tabs
                 Layout.fillWidth: true
-                TabButton { text: qsTr("Habits") }
-                TabButton { text: qsTr("Focus") }
-                TabButton { text: qsTr("Statistics") }
+                TabButton { objectName: "habitsTab"; text: qsTr("Habits") }
+                TabButton { objectName: "focusTab"; text: qsTr("Focus") }
+                TabButton { objectName: "statsTab"; text: qsTr("Statistics") }
             }
 
             StackLayout {
@@ -104,12 +122,14 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 8
                     Label {
+                        objectName: "errorLabel"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: habits.lastError !== "" ? Theme.danger : Theme.text
                         text: habits.lastError
                     }
                     Button {
+                        objectName: "undoButton"
                         visible: habits.lastError === "" && habits.undoLabel !== ""
                         text: habits.undoLabel
                         onClicked: habits.undo()
@@ -131,12 +151,27 @@ ApplicationWindow {
 
     Dialog {
         id: quitDialog
+        objectName: "quitDialog"
         modal: true
         anchors.centerIn: Overlay.overlay
         title: qsTr("Quit Habits?")
-        standardButtons: Dialog.Yes | Dialog.No
+        // With a footer of its own, a width taken from the contents would
+        // depend on itself.
+        width: 340
+        footer: DialogButtonBox {
+            Button {
+                objectName: "quitNo"
+                text: qsTr("No")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "quitYes"
+                text: qsTr("Yes")
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
         Label {
-            width: 300
+            width: parent.width
             wrapMode: Text.WordWrap
             text: habits.focusRunning
                   ? qsTr("A focus session is running. Quitting loses it.")

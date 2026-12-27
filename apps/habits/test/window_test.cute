@@ -1,0 +1,133 @@
+// The window as the user sees it: the QML of the program with a clock and stores
+// that the test sets.
+
+import Qt.Quick
+
+test fn opened(store: HabitStore, clock: Clock, preferences: Preferences) -> owned HabitController {
+    HabitController(store, clock, preferences)
+}
+
+test fn shown(c: HabitController) -> QmlTest {
+    let ui = Test.qml()
+    ui.setContextProperty("habits", c)
+    ui.load("Habits", "Main")
+    ui
+}
+
+test fn textOf(ui: QmlTest, name: String) -> String {
+    ui.find(name).property("text").toString()
+}
+
+test fn checkedOf(ui: QmlTest, name: String) -> Bool {
+    ui.find(name).property("checked").toBool()
+}
+
+// Opens the form, types a name and saves it.
+test fn add(ui: QmlTest, name: String) {
+    ui.click(ui.find("newHabit"))
+    assert ui.waitUntil(2000, || ui.find("habitForm").property("opened").toBool())
+    ui.type(name)
+    ui.click(ui.find("saveHabit"))
+    assert ui.waitUntil(2000, || !ui.find("habitForm").property("visible").toBool())
+}
+
+test "a habit is added, ticked and undone" {
+    let store = MemoryStore()
+    let c = opened(store, ManualClock(), MemoryPreferences())
+    let ui = shown(c)
+    add(ui, "Read ten pages")
+    assert c.rowCount() == 1
+    assert store.saved[0].name == "Read ten pages"
+    assert textOf(ui, "summary0") == "Streak 0, best 0, 0 focus sessions"
+    ui.click(ui.find("done0"))
+    assert checkedOf(ui, "done0")
+    assert textOf(ui, "summary0") == "Streak 1, best 1, 0 focus sessions"
+    assert textOf(ui, "undoButton").startsWith("Undo the tick of Read ten pages")
+    ui.click(ui.find("undoButton"))
+    assert !checkedOf(ui, "done0")
+    assert store.saved[0].ticks.isEmpty()
+    ui.key(Qt.Key_Z, Qt.ControlModifier)
+    assert c.rowCount() == 0
+}
+
+test "a past day is ticked in the calendar" {
+    let store = MemoryStore()
+    let c = opened(store, ManualClock(), MemoryPreferences())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    let ui = shown(c)
+    ui.click(ui.find("openCalendar0"))
+    assert ui.waitUntil(2000, || ui.find("calendar").property("opened").toBool())
+    ui.click(ui.find("day2026-12-26"))
+    assert c.isDoneOn(0, "2026-12-26")
+    ui.click(ui.find("day2026-12-28"))
+    assert !c.isDoneOn(0, "2026-12-28"), "a day that has not come cannot be ticked"
+}
+
+test "the rows follow the calendar while the window is open" {
+    let clock = ManualClock()
+    let c = opened(MemoryStore(), clock, MemoryPreferences())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    let ui = shown(c)
+    ui.click(ui.find("done0"))
+    clock.setDay(QDate(2026, 12, 28))
+    assert ui.waitUntil(3000, || !checkedOf(ui, "done0"))
+    assert textOf(ui, "summary0") == "Streak 1, best 1, 0 focus sessions"
+    clock.setDay(QDate(2026, 12, 29))
+    assert ui.waitUntil(3000, || textOf(ui, "summary0") == "Streak 0, best 1, 0 focus sessions")
+}
+
+test "a finished work phase counts one focus session" {
+    let clock = ManualClock()
+    let c = opened(MemoryStore(), clock, MemoryPreferences())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    let ui = shown(c)
+    ui.click(ui.find("focusTab"))
+    assert textOf(ui, "timeLeft") == "25:00"
+    ui.click(ui.find("startTimer"))
+    assert textOf(ui, "focusPhase") == "Focus"
+    clock.advanceBy(25)
+    assert ui.waitUntil(3000, || textOf(ui, "focusPhase") == "Break")
+    ui.click(ui.find("habitsTab"))
+    assert textOf(ui, "summary0") == "Streak 0, best 0, 1 focus session"
+}
+
+test "a damaged file is kept aside and the window says so" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "not json at all")
+    let clock = ManualClock()
+    let c = opened(JsonFileStore(path, clock), clock, MemoryPreferences())
+    let ui = shown(c)
+    assert textOf(ui, "errorLabel").contains("damaged")
+    assert !QFile.exists(path)
+    assert QDir(dir).entryList(QDir.Files).join(",").startsWith("habits.json.damaged-")
+}
+
+test "quitting with a session running asks first" {
+    let c = opened(MemoryStore(), ManualClock(), MemoryPreferences())
+    c.addHabit("Read", "#3366cc", 0, 0)
+    let ui = shown(c)
+    ui.click(ui.find("focusTab"))
+    ui.click(ui.find("startTimer"))
+    ui.key(Qt.Key_Q, Qt.ControlModifier)
+    assert ui.waitUntil(2000, || ui.find("quitDialog").property("opened").toBool())
+    ui.click(ui.find("quitNo"))
+    assert ui.waitUntil(2000, || !ui.find("quitDialog").property("visible").toBool())
+    assert !ui.quitRequested()
+    ui.key(Qt.Key_Q, Qt.ControlModifier)
+    assert ui.waitUntil(2000, || ui.find("quitDialog").property("opened").toBool())
+    ui.click(ui.find("quitYes"))
+    assert ui.waitUntil(2000, || ui.quitRequested())
+}
+
+test "the theme is applied, stored and there at the next start" {
+    let preferences = MemoryPreferences()
+    let c = opened(MemoryStore(), ManualClock(), preferences)
+    let ui = shown(c)
+    let light = ui.grab().pixelColor(2, 300).name()
+    ui.key(Qt.Key_T, Qt.ControlModifier)
+    assert preferences.theme
+    assert ui.grab().pixelColor(2, 300).name() != light
+    let again = shown(opened(MemoryStore(), ManualClock(), preferences))
+    assert again.grab().pixelColor(2, 300).name() == "#1b1d22"
+}

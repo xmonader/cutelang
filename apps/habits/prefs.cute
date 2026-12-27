@@ -1,0 +1,28 @@
+// What the user chose about the window, kept apart from the habits. The store is
+// an interface, so tests keep it in memory.
+
+interface Preferences {
+    fn dark() -> Bool
+    fn saveDark(dark: Bool) -> Bool      // false when it could not be written
+}
+
+// An INI file next to the file of habits.
+class IniPreferences: Preferences {
+    let path: String
+
+    init(path: String) {
+        self.path = path
+    }
+
+    fn dark() -> Bool {
+        let settings = QSettings(path, QSettings.IniFormat)
+        settings.value("dark").toBool()
+    }
+
+    fn saveDark(dark: Bool) -> Bool {
+        let settings = QSettings(path, QSettings.IniFormat)
+        settings.setValue("dark", QVariant(dark))
+        settings.sync()
+        settings.status() == QSettings.NoError
+    }
+}
