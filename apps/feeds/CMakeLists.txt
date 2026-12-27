@@ -17,6 +17,11 @@ cute_target_sources(feeds
     src/refresher.cute
     src/downloads.cute
     src/session.cute
+    src/feedtree.cute
+    src/settingsdialog.cute
+    src/mainwindow.cute
+    src/articleview.cute
+    src/downloadpanel.cute
     src/main.cute)
 target_link_libraries(feeds PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network QCoro::Core QCoro::Network)
 
@@ -25,4 +30,4 @@ target_link_libraries(feeds PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
 # per test program, so the shared file is added to the list of sources first.
 cute_add_test(feeds TARGET feeds FILES test/domain_test.cute test/storage_test.cute)
 set_property(TARGET feeds APPEND PROPERTY CUTE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/test/server.cute")
-cute_add_test(feeds TARGET feeds FILES test/network_test.cute)
+cute_add_test(feeds TARGET feeds FILES test/network_test.cute test/window_test.cute)

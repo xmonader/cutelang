@@ -1,0 +1,437 @@
+// The window: feeds on the left, articles and the reading pane on the right,
+// downloads below. It asks the Session to do things and shows what it says.
+
+import Qt.Widgets
+
+object MainWindow: QMainWindow {
+    weak var session: Session? = null
+
+    child var address: QLineEdit
+    child var subscribeButton: QPushButton
+    child var search: QLineEdit
+    child var tree: FeedTree
+    child var model: ArticleModel
+    child var list: QTableView
+    child var view: ArticleView
+    child var files: QComboBox
+    child var downloadButton: QPushButton
+    child var fileBar: QWidget
+    child var panel: DownloadPanel
+    child var message: QLabel
+    child var stopAction: QAction
+
+    /// The article shown in the reading pane.
+    var openFeed: Int = 0
+    var openArticle: String = ""
+    var showing: Bool = false
+    /// Asks before something is deleted; tests replace it.
+    var confirm: (fn(String) -> Bool)? = null
+
+    init(session: Session, @parent parent: QWidget? = null) {
+        self.session = session
+        setWindowTitle("Feeds")
+
+        address = QLineEdit(parent: self)
+        address.setPlaceholderText("Feed address, for example https://site.org/feed.xml")
+        address.setToolTip("A new feed goes into the folder chosen on the left (Ctrl+N)")
+        address.setClearButtonEnabled(true)
+        subscribeButton = QPushButton("Subscribe", parent: self)
+        search = QLineEdit(parent: self)
+        search.setPlaceholderText("Search articles (Ctrl+F)")
+        search.setClearButtonEnabled(true)
+        search.setMinimumWidth(230)
+        search.setMaximumWidth(280)
+
+        tree = FeedTree(parent: self)
+        model = ArticleModel(parent: self)
+        list = QTableView(parent: self)
+        view = ArticleView(parent: self)
+        files = QComboBox(parent: self)
+        downloadButton = QPushButton("Download", parent: self)
+        downloadButton.setToolTip("Add the file to the download list (Ctrl+L)")
+        fileBar = QWidget(parent: self)
+        panel = DownloadPanel(session.downloads, parent: self)
+        message = QLabel(parent: self)
+        stopAction = QAction("Stop refreshing", parent: self)
+
+        layoutWidgets()
+        setupList()
+        setupMenus(session)
+
+        on subscribeButton.clicked { addFeed() }
+        on address.returnPressed { addFeed() }
+        on search.textChanged(text) { showArticles() }
+        on tree.chosen(key) { showArticles() }
+        let picks = list.selectionModel()!
+        on picks.currentRowChanged(current, previous) { openRow(current.row()) }
+        on downloadButton.clicked { downloadFile() }
+        on view.anchorClicked(url) { followLink(url) }
+        on session.changed() { refreshAll() }
+        on session.notice(text, isError) { showNotice(text, isError) }
+        on session.refresher.busyChanged() { updateBusy() }
+
+        refreshAll()
+        updateBusy()
+        for problem in session.problems {
+            showNotice(problem, true)
+        }
+        resize(1100, 760)
+    }
+
+    fn layoutWidgets() {
+        let top = QHBoxLayout()
+        top.addWidget(address, 1)
+        top.addWidget(subscribeButton)
+        top.addSpacing(16)
+        top.addWidget(search)
+
+        let fileRow = QHBoxLayout(parent: fileBar)
+        fileRow.setContentsMargins(0, 0, 0, 0)
+        fileRow.addWidget(QLabel("Attached file:"))
+        fileRow.addWidget(files, 1)
+        fileRow.addWidget(downloadButton)
+
+        let reading = QWidget(parent: self)
+        let readingColumn = QVBoxLayout(parent: reading)
+        readingColumn.setContentsMargins(0, 0, 0, 0)
+        readingColumn.addWidget(view)
+        readingColumn.addWidget(fileBar)
+
+        let right = QSplitter(Qt.Vertical, parent: self)
+        right.addWidget(list)
+        right.addWidget(reading)
+        right.setSizes([260, 300])
+
+        let across = QSplitter(Qt.Horizontal, parent: self)
+        across.addWidget(tree)
+        across.addWidget(right)
+        across.setStretchFactor(1, 1)
+        across.setSizes([240, 860])
+
+        let down = QSplitter(Qt.Vertical, parent: self)
+        down.addWidget(across)
+        down.addWidget(panel)
+        down.setStretchFactor(0, 1)
+        down.setSizes([560, 160])
+
+        let body = QWidget(parent: self)
+        let column = QVBoxLayout(parent: body)
+        column.addLayout(top)
+        column.addWidget(down, 1)
+        setCentralWidget(body)
+        message.setWordWrap(true)
+        message.setTextFormat(Qt.PlainText)
+        statusBar().addWidget(message, 1)
+    }
+
+    fn setupList() {
+        list.setModel(model)
+        list.setSelectionBehavior(QAbstractItemView.SelectRows)
+        list.setSelectionMode(QAbstractItemView.SingleSelection)
+        list.setShowGrid(false)
+        list.verticalHeader().hide()
+        list.setColumnWidth(0, 36)
+        list.setColumnWidth(2, 150)
+        list.setColumnWidth(3, 100)
+        list.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+    }
+
+    fn command(menu: QMenu, text: String, keys: String, @stored run: fn()) -> QAction {
+        let action = menu.addAction(text)
+        if !keys.isEmpty() { action.setShortcut(QKeySequence(keys)) }
+        on action.triggered { run() }
+        action
+    }
+
+    fn setupMenus(session: Session) {
+        let file = menuBar().addMenu("&File")
+        command(file, "&Import subscriptions (OPML)...", "Ctrl+I", self.chooseImport)
+        command(file, "&Export subscriptions (OPML)...", "Ctrl+E", self.chooseExport)
+        file.addSeparator()
+        command(file, "&Preferences...", "Ctrl+,", self.preferences)
+        command(file, "&Quit", "Ctrl+Q", self.quit)
+
+        let feeds = menuBar().addMenu("F&eeds")
+        command(feeds, "&Add a feed", "Ctrl+N", self.focusAddress)
+        command(feeds, "New &folder...", "Ctrl+Shift+N", self.newFolder)
+        command(feeds, "&Move feed to folder...", "Ctrl+Shift+M", self.chooseFolder)
+        command(feeds, "&Unsubscribe or delete folder", "Del", self.removeChosen)
+        feeds.addSeparator()
+        command(feeds, "Refresh a&ll", "F5", self.refreshEvery)
+        command(feeds, "&Refresh chosen", "Ctrl+R", self.refreshChosen)
+        feeds.addAction(stopAction)
+        stopAction.setShortcut(QKeySequence("Esc"))
+        on stopAction.triggered { session.refresher.cancel() }
+
+        let article = menuBar().addMenu("&Article")
+        command(article, "&Star or unstar", "Ctrl+D", self.toggleStar)
+        command(article, "Mark read or &unread", "Ctrl+M", self.toggleRead)
+        command(article, "Mark &all shown feeds read", "Ctrl+Shift+A", self.markAllRead)
+        command(article, "&Open in web browser", "Ctrl+O", self.openOriginal)
+        command(article, "Down&load attached file", "Ctrl+L", self.downloadFile)
+        command(article, "&Find", "Ctrl+F", self.focusSearch)
+    }
+
+    fn showNotice(text: String, isError: Bool) {
+        message.setStyleSheet(if isError { "color: #b00020" } else { "" })
+        message.setText(text)
+        message.setToolTip(text.toHtmlEscaped())
+    }
+
+    fn updateBusy() {
+        let refresher = session!.refresher
+        stopAction.setEnabled(refresher.isBusy())
+        if refresher.isBusy() && refresher.pending() > 0 {
+            showNotice("Refreshing, {refresher.pending()} to go. Esc stops.", false)
+        } else if message.text.startsWith("Refreshing") {
+            showNotice("", false)
+        }
+    }
+
+    // Showing.
+
+    fn refreshAll() {
+        tree.rebuild(session!.library)
+        showArticles()
+    }
+
+    /// Lists the chosen scope again, keeping the article that is open.
+    fn showArticles() {
+        showing = true
+        let found = session!.library.entries(tree.scope(), search.text)
+        model.show(found)
+        let row = model.rowOf(openFeed, openArticle)
+        if row >= 0 {
+            list.selectRow(row)
+            updateFiles(model.rows[row])
+        } else {
+            openFeed = 0
+            openArticle = ""
+            fileBar.hide()
+            view.showText(emptyText(found.size()))
+        }
+        showing = false
+    }
+
+    fn emptyText(count: Int) -> String {
+        if session!.library.feeds.isEmpty() {
+            "No feeds yet. Type the address of an RSS or Atom feed above and press Enter, or import an OPML file (Ctrl+I)."
+        } else if !search.text.isEmpty() && count == 0 {
+            "No article contains \"{search.text}\"."
+        } else if count == 0 {
+            "No articles here. F5 refreshes all feeds."
+        } else {
+            "Choose an article above."
+        }
+    }
+
+    fn openRow(row: Int) {
+        if showing || row < 0 || row >= model.rows.size() { return }
+        let e = model.rows[row]
+        openFeed = e.feedId
+        openArticle = e.article.id
+        view.showArticle(e)
+        updateFiles(e)
+        if session!.setRead(e.feedId, e.article.id, true) {
+            var a = e.article
+            a.read = true
+            model.update(row, a)
+            tree.rebuild(session!.library)
+        }
+    }
+
+    fn updateFiles(e: Entry) {
+        files.clear()
+        for f in e.article.enclosures {
+            let size = if f.length > 0 { " ({byteText(f.length)})" } else { "" }
+            files.addItem(fileNameFor(f.url) + size, QVariant(f.url))
+        }
+        fileBar.setVisible(!e.article.enclosures.isEmpty())
+    }
+
+    fn openedRow() -> Int {
+        model.rowOf(openFeed, openArticle)
+    }
+
+    // Actions.
+
+    fn focusAddress() {
+        address.setFocus()
+        address.selectAll()
+    }
+
+    fn focusSearch() {
+        search.setFocus()
+        search.selectAll()
+    }
+
+    fn quit() {
+        close()
+    }
+
+    fn addFeed() {
+        let folder = tree.chosenFolder(session!.library)
+        match session!.subscribe(address.text, folder) {
+            Ok(id) => {
+                address.clear()
+                tree.select("feed:{id}")
+                showArticles()
+            }
+            Err(problem) => showNotice(problem, true)
+        }
+    }
+
+    fn newFolder() {
+        var path = QInputDialog.getText(self, "New folder", "Name (use / for a folder inside another):")
+        path = cleanFolder(path)
+        if !path.isEmpty() { session!.addFolder(path) }
+    }
+
+    fn chooseFolder() {
+        if let id = chosenFeed() {
+            let folders = [""]
+            var all = folders
+            all.append(session!.library.folders)
+            let current = max(0, all.indexOf(folderOf(session!.library, id)))
+            let picked = QInputDialog.getItem(self, "Move feed", "Folder (empty for the top):", all, current, true)
+            session!.moveFeed(id, picked)
+        } else {
+            showNotice("Choose a feed to move first.", true)
+        }
+    }
+
+    fn chosenFeed() -> Int? {
+        match tree.scope() {
+            Scope.One(id) => id
+            _ => null
+        }
+    }
+
+    fn ask(question: String) -> Bool {
+        if let answer = confirm { return answer(question) }
+        QMessageBox.question(self, "Feeds", question) == QMessageBox.Yes
+    }
+
+    fn removeChosen() {
+        match tree.scope() {
+            Scope.One(id) => if let f = session!.library.feed(id) {
+                if ask("Unsubscribe from {f.name()}? Its articles, also starred ones, are deleted.") {
+                    session!.unsubscribe(id)
+                }
+            }
+            Scope.Folder(path) => if ask("Delete the folder {path}? Its feeds move up.") {
+                session!.removeFolder(path)
+            }
+            _ => showNotice("Choose a feed or a folder to remove.", true)
+        }
+    }
+
+    fn refreshEvery() {
+        session!.refresher.refreshAll()
+    }
+
+    fn refreshChosen() {
+        var ids: [Int] = []
+        let library = session!.library
+        for f in library.feeds {
+            if library.inScope(f, tree.scope()) { ids.append(f.id) }
+        }
+        session!.refresher.refresh(ids)
+    }
+
+    fn toggleStar() {
+        let row = openedRow()
+        if row < 0 { return }
+        var a = model.rows[row].article
+        if session!.toggleStar(openFeed, a.id) {
+            a.starred = !a.starred
+            model.update(row, a)
+            tree.rebuild(session!.library)
+        }
+    }
+
+    fn toggleRead() {
+        let row = openedRow()
+        if row < 0 { return }
+        var a = model.rows[row].article
+        if session!.setRead(openFeed, a.id, !a.read) {
+            a.read = !a.read
+            model.update(row, a)
+            tree.rebuild(session!.library)
+        }
+    }
+
+    fn markAllRead() {
+        session!.markAllRead(tree.scope())
+    }
+
+    fn openOriginal() {
+        let row = openedRow()
+        if row >= 0 { openLink(QUrl(model.rows[row].article.link)) }
+    }
+
+    /// A link in an article may be relative to the article's page.
+    fn followLink(url: QUrl) {
+        let row = openedRow()
+        if row < 0 { return }
+        openLink(QUrl(model.rows[row].article.link).resolved(url))
+    }
+
+    fn openLink(url: QUrl) {
+        if isWebScheme(url.scheme()) {
+            QDesktopServices.openUrl(url)
+        }
+    }
+
+    fn downloadFile() {
+        if !fileBar.isVisibleTo(self) { return }
+        let url = files.currentData().toString()
+        match session!.download(url) {
+            Ok(_) => showNotice("Added to the downloads, in {session!.downloadDir()}.", false)
+            Err(problem) => showNotice(problem, true)
+        }
+    }
+
+    fn chooseImport() {
+        let path = QFileDialog.getOpenFileName(self, "Import subscriptions", "", "OPML files (*.opml *.xml);;All files (*)")
+        if !path.isEmpty() { importFile(path) }
+    }
+
+    fn importFile(path: String) {
+        match session!.importOpml(path) {
+            Ok(count) => showNotice("Imported {count} new feeds from {path}.", false)
+            Err(problem) => showNotice(problem, true)
+        }
+    }
+
+    fn chooseExport() {
+        let path = QFileDialog.getSaveFileName(self, "Export subscriptions", "subscriptions.opml", "OPML files (*.opml)")
+        if !path.isEmpty() { exportFile(path) }
+    }
+
+    fn exportFile(path: String) {
+        if let problem = session!.exportOpml(path) {
+            showNotice(problem, true)
+        } else {
+            showNotice("Exported the subscriptions to {path}.", false)
+        }
+    }
+
+    fn preferences() {
+        let dialog = SettingsDialog(session!.settings, session!.downloadDir(), parent: self)
+        if dialog.exec() == QDialog.Accepted {
+            session!.applySettings(dialog.settings())
+        }
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        // Asked before anything is stopped, so that "no" leaves all running.
+        session!.flush()
+        if session!.unsaved() && !ask("The last changes could not be saved. {message.text} Quit anyway?") {
+            event.ignore()
+            return
+        }
+        session!.close()
+        super.closeEvent(event)
+    }
+}

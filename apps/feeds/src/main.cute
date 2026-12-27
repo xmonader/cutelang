@@ -1,2 +1,54 @@
-// The window is added in a later step.
-fn main() {}
+// Feeds: a reader for RSS and Atom with a download queue.
+
+import Qt.Widgets
+
+fn dataDir(args: [String]) -> String {
+    let at = args.indexOf("--data")
+    if at >= 0 && at + 1 < args.size() {
+        return QDir.current().absoluteFilePath(args[at + 1])
+    }
+    QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    QCoreApplication.setApplicationName("cute-feeds")
+    let dir = dataDir(args)
+    if !QDir().mkpath(dir) {
+        QMessageBox.critical(null, "Feeds", "Cannot create the data folder {dir}.")
+        return 1
+    }
+    // Two copies of the program would overwrite each other's files.
+    let lock = QLockFile(dir + "/lock")
+    if !lock.tryLock(100) {
+        QMessageBox.critical(null, "Feeds", "Feeds is already running with the data in {dir}.")
+        return 1
+    }
+    let session = Session(JsonStorage(dir), NetworkHttp())
+    let window = MainWindow(session)
+    window.show()
+    session.refresher.refreshAll()
+    // For scripted runs: close the window as a user would, after this long.
+    let at = args.indexOf("--quit-after")
+    if at >= 0 && at + 1 < args.size() {
+        QTimer.singleShot(args[at + 1].toInt() ?? 0, window, || closeWindow(window))
+    }
+    let status = app.exec()
+    session.close()
+    drain(session)
+    status
+}
+
+/// Cancelled coroutines end through the event loop; give them the chance.
+fn drain(session: Session) {
+    var clock = QElapsedTimer()
+    clock.start()
+    while session.refresher.isBusy() && clock.elapsed() < 1000 {
+        QCoreApplication.processEvents()
+    }
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+}
+
+fn closeWindow(window: MainWindow) {
+    window.close()
+}
