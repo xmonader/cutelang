@@ -11,6 +11,9 @@ foreach(_dir IN LISTS _dirs)
     qt_add_executable(run_${_dir})
     cute_target_sources(run_${_dir} ${_files})
     target_link_libraries(run_${_dir} PRIVATE Qt6::Core Qt6::Widgets Qt6::Network Qt6::Qml QCoro::Core)
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/CMakeLists.txt")
+    # Several modules.
+    add_subdirectory(${_dir})
   elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/main.cpp")
     # The runtime header used from C++.
     add_executable(run_${_dir} ${_dir}/main.cpp)

@@ -1,0 +1,27 @@
+object Node: QObject {
+    prop name: String = "node"
+    signal changed(value: Int)
+
+    fn poke(v: Int) { changed(v) }
+    deinit { print("free {name}") }
+}
+
+object Hub: QObject {
+    var kids: [child Node] = []
+    var keeper: (fn())? = null
+    owned var spare: Node? = null
+
+    fn add(name: String) {
+        let n = Node(parent: self)
+        n.name = name
+        kids.append(n)
+    }
+    fn keep(@stored f: fn()) { keeper = f }
+    fn run() { if keeper != null { keeper!() } }
+    fn names() -> String { kids.map(|x| x.name).join(" ") }
+}
+
+async fn later(x: Int) -> Int {
+    await sleep(1)
+    x + 1
+}

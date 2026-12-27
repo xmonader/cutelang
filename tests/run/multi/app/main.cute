@@ -1,0 +1,60 @@
+import Models
+import Store
+
+fn greetAll<T: Named>(x: T) -> String { x.greet("hi") }
+
+fn double(x: Int) -> Int { x * 2 }
+
+class Fake: Store {
+    var log: String = ""
+    fn add(item: String) { log = log + item }
+    fn count() -> Int { 41 }
+}
+
+object Listener: QObject {
+    var total: Int = 0
+    fn watch(n: Node) {
+        on n.changed(value) { total += value }
+    }
+}
+
+async fn main() {
+    let e = entry("pear")
+    print(describe(e.item))
+    print(e.item.label())
+    print(colors(e.color) + " " + colors(Color.Custom(7)))
+    print(greetAll(Thing()))
+    print(greetAll(Point("point")))
+    print(biggest(["b", "a"]))
+    print("{filled()}")
+    print(bag())
+
+    let fake = Fake()
+    fill(fake)
+    print("{fake.log} {fake.summary()}")
+
+    let strings = Bag<String>()
+    strings.add("s")
+    print(strings.show())
+    print("{largest([3, 9, 4])!}")
+    print("{apply(double, 21)} {apply(|x| x + 1, 1)}")
+
+    let l = Listener()
+    if true {
+        let hub = Hub()
+        hub.add("a")
+        hub.add("b")
+        let s = Special(parent: hub)
+        s.name = "special"
+        l.watch(s)
+        s.poke(5)
+        s.poke(6)
+        print("{hub.names()} / {l.total}")
+        var runs = 0
+        hub.keep(|| print("kept ran"))
+        hub.run()
+        hub.spare = Node()
+        hub.spare!.name = "spare"
+    }
+    print("{await later(1)}")
+}

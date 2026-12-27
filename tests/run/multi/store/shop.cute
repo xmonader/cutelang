@@ -1,0 +1,51 @@
+import Models
+
+// The same name as a type of `Models`.
+struct Entry {
+    item: Item
+    color: Color = Color.Red
+}
+
+class Memory: Store {
+    var items: [String] = []
+    fn add(item: String) { items.append(item) }
+    fn count() -> Int { items.size() }
+}
+
+object Thing: QObject, Named {
+    prop name: String = "thing"
+    fn suffix() -> String { "?" }
+}
+
+struct Point: Named {
+    name: String
+    fn suffix() -> String { "." }
+}
+
+object Special: Node {
+    var seen: Int = 0
+}
+
+fn entry(name: String) -> Entry { Entry(Item(name, 2)) }
+
+fn colors(c: Color) -> String {
+    match c {
+        Color.Red => "red"
+        Color.Custom(code) => "custom {code}"
+    }
+}
+
+fn biggest(xs: [String]) -> String { largest(xs) ?? "none" }
+
+fn filled() -> Int {
+    let m = Memory()
+    fill(m)
+    m.count()
+}
+
+fn bag() -> String {
+    let b = Bag<Int>()
+    b.add(4)
+    b.add(5)
+    "{b.size()}: {b.show()}"
+}
