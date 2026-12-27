@@ -209,12 +209,24 @@ and calls it. A signal with a nullable, map or enum argument is two signals:
 and `name`, which QML handles. It takes a `QVariant` for each argument that
 QML would otherwise convert without checking: numbers, `Bool`, `String`,
 enums, structs, lists, maps and nullable values. Emitting it from Cute emits
-both. QML can emit it too: every such value is checked as for a method,
-converted and passed on to the Cute handlers. When one does not fit, that is a
-JavaScript error, the Cute handlers do not run, and QML handlers, which get
-what was emitted, do. A signal without a nullable, map or enum argument has one
-form, and QML converts what it emits as JavaScript does. Objects
-that QML cannot reach are not changed.
+both, the one for QML first. QML can emit it too: every such value is checked
+as for a method, converted and passed on to the Cute handlers. When one does
+not fit, that is a JavaScript error, the Cute handlers do not run, and QML
+handlers, which get what was emitted, do. A signal without a nullable, map or
+enum argument has one form, and QML converts what it emits as JavaScript does.
+Objects that QML cannot reach are not changed.
+
+A handler may emit the signal it is handling, from Cute or from QML. Each
+emission reaches each handler once, with its own values, and the inner one is
+delivered in full before the outer one goes on. The handlers that QML declares
+(`onName:` and `Connections`) run first, as for every Qt signal, so they do not
+yet see what the Cute handlers of that emission change. So a Cute handler may delete the
+object that emits: they have run by then, and as with any Qt signal the
+handlers that have not run yet are not called. The one thing Qt does not allow
+is deleting an object while one of its declared QML handlers is running, which
+happens when such a handler emits again and a Cute handler of the inner
+emission deletes the object. Qt stops the program with "destroyed while one of
+its QML signal handlers is in progress".
 
 A `@qml` object can be created from QML when its `init` can be called without
 arguments, and gets the defaults then. Otherwise it is uncreatable there, and
@@ -249,7 +261,15 @@ methods can still hand it to QML.
   after construction (`Node(name: "a", parent: root)`).
 - Optional access: `a?.b`, `a ?? b`, force unwrap `a!` (aborts with a message
   when null).
-- Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`.
+- Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
+  `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
+- `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
+  type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
+  one side takes its type from the other, as in `r == Ok(6)`, so two of them
+  cannot be compared with each other. Two results are equal when both are `Ok`
+  with equal values or both are `Err` with equal errors. Objects, also owned
+  ones, are equal when they are the same object. An `Ok(..)` or `Err(..)`
+  cannot stand for a value that the result owns: use `match` for that.
 - Closures: `|a, b| expr` or `|a| { stmts }`.
 - `super.method(args)` in an override calls the base class.
 - `Int` arithmetic wraps around on overflow.
@@ -400,7 +420,8 @@ FAIL!  : CuteTests::joins_names() assert names == ["nail", "hammer"]: second ele
 Other conditions show their source text. Strings are quoted, structs appear as
 `Name(field: value)`, enum cases as `Case(field: value)`, maps and sets in key
 order, objects as `Type "objectName"`, `class` objects as `<Type>` and Qt values
-as `qDebug` writes them. `==` is the `==` of the program: floats compare exactly.
+as `qDebug` writes them and results as `Ok(6)`, `Ok()` or
+`Err(TooMuch(missing: 1))`. `==` is the `==` of the program: floats compare exactly.
 
 A failing `setup` skips the test; `cleanup` runs all the same. An `async test`
 that is not done in time fails, and the executable ends after `cleanup`: the

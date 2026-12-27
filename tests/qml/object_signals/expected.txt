@@ -4,8 +4,8 @@ table item
 sum x
 qml both 1 item
 both 1 item
-two 2 true -1
 qml two 2 1 null
+two 2 true -1
 fire undefined
 qml two 1 1 4
 two 1 true 4

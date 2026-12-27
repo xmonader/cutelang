@@ -1,0 +1,3 @@
+fn check() -> Bool {
+    Ok(1) != Err(2) // error: the type of this `Ok` is not known here
+}
