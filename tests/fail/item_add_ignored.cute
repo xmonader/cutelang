@@ -1,0 +1,13 @@
+// Qt ignores the second `addItem`, and no call can have taken the item from `c`.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    var c: owned QListWidget? = QListWidget()
+    c!.addItem("kept")
+    let d = QListWidget()
+    let it = c!.item(0)!
+    d.addItem(it)
+    c = null
+    print(it.text())   // error: `it` refers to an object of `c`, which has been replaced or moved
+}

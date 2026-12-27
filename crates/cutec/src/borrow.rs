@@ -75,8 +75,8 @@ pub struct State {
     pub unset: bool,
     /// The owner it referred to has been replaced or given away.
     pub stale: Option<String>,
-    /// A call since may have taken its object out of the owner.
-    pub loose: bool,
+    /// Owners in `borrow` that a call since may have taken its object out of.
+    pub left: Vec<String>,
     /// An `await` happened since it got an object that nothing is sure to check.
     pub awaited: bool,
     /// An owned object that a new parent keeps alive; `borrow` names it.
@@ -92,7 +92,11 @@ impl State {
         self.kept &= other.kept;
         self.unset |= other.unset;
         self.awaited |= other.awaited;
-        self.loose |= other.loose;
+        for code in &other.left {
+            if !self.left.contains(code) {
+                self.left.push(code.clone());
+            }
+        }
         if self.stale.is_none() {
             self.stale.clone_from(&other.stale);
         }

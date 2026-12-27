@@ -1,6 +1,6 @@
-// An item that a function or method returned may have left its owner by the
-// time the owner is replaced, so using it is not a compile error. It is checked
-// at run time.
+// An item that a function or method returned may have left its owner when the
+// owner is replaced, after a call that can take it out: using it is then not a
+// compile error. It is checked at run time.
 import Qt.Widgets
 
 fn first(w: QListWidget) -> QListWidgetItem? { w.item(0) }
@@ -31,9 +31,4 @@ fn main(args: [String]) {
     moveFirst(d!, b)
     d = null
     print(third?.text() ?? "gone")
-    var e: owned QListWidget? = list("dropped")
-    let lost = e!.item(0)
-    e!.sortItems()
-    e = null
-    print(lost?.text() ?? "gone")
 }

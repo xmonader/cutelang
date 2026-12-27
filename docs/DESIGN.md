@@ -194,11 +194,15 @@ Rules the checker enforces:
    Generic non-QObject classes are fine and lower to templates.
 
 One case is left to the run-time check: a reference to an object that a
-function or method returned, when a call since was given the owner or something
-borrowed from it (`print` does not count). That call may have moved the object,
-as `b.addItem(a.takeItem(0)!)` does, so replacing `a` afterwards does not make
-its use certain to fail. A second name for the owner itself, a field read, and a
-reference with no call in between are still errors.
+function or method returned, when a later call can have taken it out of the
+owner. Such calls are a method that gives an `owned` result or is marked
+`@releases` (`takeItem`, `takeChildren`), a function or method of the module and
+a function value. So after `b.addItem(a.takeItem(0)!)`, replacing `a` does not
+make the use certain to fail; the reference then depends on `b`, which was
+handed an existing object, and replacing `b` is an error. A second name for the
+owner itself, a field read, and a reference that no such call followed are
+still errors. The run-time check does not see an item that was taken out and
+passed on until a method lends it again (see the holes below).
 
 The compiler reports a replaced or moved owner when the same function does it.
 A call, a signal, Qt itself or a `deinit` can also delete or replace an object.
