@@ -554,6 +554,12 @@ object that a value takes over and that holds that value again.
   cannot stand for a value that the result owns: use `match` for that.
 - Closures: `|a, b| expr` or `|a| { stmts }`. See Function values.
 - `super.method(args)` in an override calls the base class.
+- A method of an object or a class may change it, so there is nothing to
+  declare. That holds too for an override of a function that is `const` in C++,
+  such as `data`, `rowCount` or `sizeHint`: it may call any method and fill a
+  cache. A method of a `struct` changes the value when it assigns to a field,
+  changes a field through a method, or calls such a method of its own. Only the
+  other methods can be called on a `let`.
 - `Int` arithmetic wraps around on overflow.
 - `a!.b = v` and `m[k]!.b = v` change the value in place.
 - Operands and arguments are evaluated left to right. The generated C++ stores

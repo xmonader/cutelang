@@ -1,0 +1,12 @@
+// Qt declares `data` and `rowCount` `const`; the bodies are plain members.
+object Model: QAbstractListModel {
+    var asked: Int = 0
+
+    fn text() -> String {
+        asked += 1
+        "row"
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 { 1 }
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant { QVariant(text()) }
+}

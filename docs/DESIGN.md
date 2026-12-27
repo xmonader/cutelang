@@ -142,6 +142,34 @@ Qt API names keep their C++ spelling (`addWidget`, `setText`), so every Qt
 documentation page applies to Cute unchanged. For properties, Cute code uses
 the property (`label.text = "x"`), not the setter.
 
+### `const` in the generated C++
+
+Cute has no `const` to write. The compiler decides it in two places.
+
+A method of a `struct` is a `const` member unless it assigns to a field, calls
+a method that changes a field (looked up on the field's own type, so
+`text.isEmpty()` does not count and `text.append("x")` does), or calls a method
+of its own that does. The same answer decides whether it can be called on a
+`let`.
+
+Methods of objects and classes are never `const`. An override has to repeat the
+`const` of the Qt function (`data`, `rowCount`, `sizeHint`, `lessThan`), and its
+body must still be able to do what any method does. The compiler emits
+
+```cpp
+QVariant data(const QModelIndex &index, int role) const override
+{ return const_cast<Model *>(this)->cute_body_data(std::move(index), std::move(role)); }
+QVariant cute_body_data(const QModelIndex &index, int role);
+```
+
+and writes the body into `cute_body_data`. The cast is defined behaviour here:
+a Cute object is created with `new` and never declared `const`, so the pointer
+being converted refers to a non-const object. It is what a C++ programmer does
+with `mutable` for a cache. Deriving `const` through the call graph was the
+other choice. It would have refused a `data` that fills a cache or emits a
+signal, and it would have had to follow handlers, closures, interface methods
+and generic classes to give an answer.
+
 ## Ownership model
 
 GObject-style reference counting does not apply here: QObject is not

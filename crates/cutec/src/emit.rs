@@ -736,6 +736,11 @@ fn template_head(params: &[Name]) -> String {
 }
 
 /// Defaults that can sit in the class body: no names, no statements.
+/// The member that holds the body of an override of a `const` function of Qt.
+fn const_body_name(name: &str) -> String {
+    format!("cute_body_{name}")
+}
+
 fn is_constant(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Null => true,
@@ -1153,8 +1158,23 @@ impl<'a> Emitter<'a> {
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
                 let ret = self.method_return(&info, &base.ret);
-                let suffix = if base.is_const { " const" } else { "" };
-                return format!("{invokable}{ret} {name}({}){suffix} override;", params.join(", "));
+                let params = params.join(", ");
+                if !base.is_const {
+                    return format!("{invokable}{ret} {name}({params}) override;");
+                }
+                // A method of a Cute object may change it, so the body is a
+                // plain member and the `const` function Qt calls forwards to it.
+                let class = cpp_name(&t.name.text);
+                let body = const_body_name(&name);
+                let args: Vec<String> = info
+                    .params
+                    .iter()
+                    .map(|p| format!("std::move({})", cpp_name(&p.name)))
+                    .collect();
+                let args = args.join(", ");
+                return format!(
+                    "{invokable}{ret} {name}({params}) const override {{ return const_cast<{class} *>(this)->{body}({args}); }}\n{ret} {body}({params});"
+                );
             }
             return String::new();
         }
@@ -1272,7 +1292,7 @@ impl<'a> Emitter<'a> {
                     .zip(&info.params)
                     .all(|(b, own)| same_shape(&b.ty, &own.ty))
         });
-        let Some(base) = matching.cloned() else {
+        let Some(mut base) = matching.cloned() else {
             let list: Vec<String> = bases[0]
                 .params
                 .iter()
@@ -1293,6 +1313,21 @@ impl<'a> Emitter<'a> {
             );
             return None;
         };
+        // Qt's `const` and `const &` hold for an override of a Cute override too.
+        let same: Vec<&Method> = bases
+            .iter()
+            .filter(|b| b.params.len() == info.params.len())
+            .filter(|b| {
+                b.params
+                    .iter()
+                    .zip(&info.params)
+                    .all(|(b, own)| same_shape(&b.ty, &own.ty))
+            })
+            .collect();
+        base.is_const = same.iter().any(|b| b.is_const);
+        for (i, p) in base.params.iter_mut().enumerate() {
+            p.by_ref = same.iter().any(|b| b.params[i].by_ref);
+        }
         let gives_away = base.ret_ownership != Ownership::Borrowed;
         if !same_shape(&base.ret, &info.ret)
             || base.is_async != info.is_async
@@ -1349,6 +1384,7 @@ impl<'a> Emitter<'a> {
         let mut by_ref = vec![false; params.len()];
         // Parameters that Qt passes as pointers and the body owns.
         let mut adopted = Vec::new();
+        let mut forwarded = false;
         if m.is_override {
             for (i, (own, written)) in params.iter_mut().zip(&m.params).enumerate() {
                 if own.transfer && written.ty.kind == RefKind::Owned {
@@ -1370,7 +1406,8 @@ impl<'a> Emitter<'a> {
                 if ret.is_int() || ret.is_float() {
                     ret = base.ret.clone();
                 }
-                suffix = if base.is_const { " const" } else { "" };
+                forwarded = base.is_const;
+                suffix = "";
             }
         }
         if m.is_slot && matches!(ret, Ty::Result(..)) {
@@ -1430,6 +1467,7 @@ impl<'a> Emitter<'a> {
         } else {
             cpp_name(&m.name.text)
         };
+        let name = if forwarded { const_body_name(&name) } else { name };
         let head = format!("{cpp_ret} {class}::{name}({}){suffix} {{", plist.join(", "));
         self.define(t, head, body);
         if let Some(a) = self.adapter(t, m) {
