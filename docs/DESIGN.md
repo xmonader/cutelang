@@ -185,14 +185,25 @@ Rules the checker enforces:
    held as a base class that is not a QObject, and local closures), calling a
    function of the module that may replace an `owned` field ends them. Only an `owned var` field with a nullable type can be moved out of; it is
    null afterwards.
-6. Borrowed references cannot be stored in fields. A connection closure may
-   capture objects only if they are `self`, the sender, the connection context
-   (`on obj.sig in ctx`), or `weak`: Qt drops the connection when the sender or
-   context dies, so those captures cannot dangle. A stored closure (see
-   "Function values") may be kept in a field with captured objects, because
-   each is a checked or weak reference.
+6. Borrowed references cannot be stored in fields, except inside an interface
+   value, whose every use is checked (see "Interfaces"). A connection closure
+   captures the sender and the connection context (`on obj.sig in ctx`) as
+   plain pointers: Qt drops the connection when either dies, so those cannot
+   dangle. Every other object it captures, and every object a stored closure
+   (see "Function values") captures, is a checked or weak reference.
 7. Generic QObject classes are rejected: moc cannot process class templates.
    Generic non-QObject classes are fine and lower to templates.
+
+One case is left to the run-time check: a reference to an object that a
+function or method returned, when a later call can have taken it out of the
+owner. Such calls are a method that gives an `owned` result or is marked
+`@releases` (`takeItem`, `takeChildren`), a function or method of the module and
+a function value. So after `b.addItem(a.takeItem(0)!)`, replacing `a` does not
+make the use certain to fail; the reference then depends on `b`, which was
+handed an existing object, and replacing `b` is an error. A second name for the
+owner itself, a field read, and a reference that no such call followed are
+still errors. The run-time check does not see an item that was taken out and
+passed on until a method lends it again (see the holes below).
 
 The compiler reports a replaced or moved owner when the same function does it.
 A call, a signal, Qt itself or a `deinit` can also delete or replace an object.
@@ -232,6 +243,13 @@ through C++ keep the check, and all references to one item share the record:
   ties it to the new owner, also for references made before. Qt ignores an item
   that is already in a widget without saying so, which is why adding one does
   not tie it to the receiver.
+- `takeAt` of the box, grid, form and stacked layouts gives an `owned
+  QLayoutItem?`, so a result that is dropped deletes the item. A nested layout
+  is such an item and also a QObject: once another layout has become its Qt
+  parent, the owner of the item does not delete it, and when Qt deletes it the
+  owner reads null. Methods that hand over a list (`takeChildren`, `takeRow`)
+  cannot be marked, because a list cannot own objects, so those items leak
+  unless they are passed on.
 - A tie only says what the bindings know. A result that the receiver does not
   own (`QGraphicsView.itemAt`: the scene owns it) has no rule.
 - `clear()` of the four item classes marks what they lent as deleted, after the
@@ -279,10 +297,11 @@ Known holes, where a deleted object can be used without a message:
 - With more than 64 records, those that no reference holds are dropped. A plain
   pointer to such an item is then unchecked until it is lent again.
 - A QObject held as a base class that is not a QObject (`QLayoutItem`,
-  `QGraphicsItem`, `QPaintDevice`) is not checked. For these types the compiler
-  predicts replaced owners from the names of the functions called, also for the
-  lists and generic classes that hold such references, and a reference of such a
-  type cannot outlive a handed-out instance.
+  `QGraphicsItem`, `QPaintDevice`) is checked through `QPointer`, but a local
+  closure or coroutine may still hold its plain pointer. For these types the
+  compiler also predicts replaced owners from the names of the functions called,
+  also for the lists and generic classes that hold such references, and a
+  reference of such a type cannot outlive a handed-out instance.
 - A list that Qt or QML hands to Cute is checked from that moment. An object
   that was already deleted then is not noticed.
 - A list passed to Qt is a copy of plain pointers. A deleted object in it stops
@@ -411,6 +430,80 @@ emit again, so nothing stored in the object can say which emission the
 connection is looking at. The QML signal therefore has a last argument,
 `cute::Origin`, which names the object when its Cute code emits. It has a
 default, so QML emits without it.
+
+## Generics
+
+A generic function lowers to a C++ template in the generated header, after the
+declarations of all files, where the member functions of generic classes are.
+Every call writes the template arguments, so C++ deduces nothing. They are the
+types that lists and generic classes hold: `cute::Checked<X>` for an object,
+`cute::Weak<X>` for a nullable one. Parameters and locals of type `T` are
+therefore checked references without further code in the body, and a result of
+type `T` is read back as a plain pointer and checked at the call. An `async`
+function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
+bare `T` parameter into its `cute::Guard` through `cute::watched`.
+
+`cutec` checks a generic body once, with `T` unknown, and records what it needs
+of each parameter (`generics.rs`). A function must name these as constraints.
+A generic class names nothing, so the records are kept per member, because C++
+compiles a member of a class template only when it is used. Uses of generic
+declarations inside generic ones pass the records on until nothing changes;
+every use with concrete types is then checked. The C++ compiler is left with
+nothing to reject. Constraints are not repeated as C++20 concepts, since a
+second statement of a rule could disagree with the first.
+
+Two things `async` and connected closures need are recorded the same way, also
+for functions, because no constraint names them: that `T` holds no object, or
+only a QObject that can be watched.
+
+A declaration that reaches itself with a larger type argument is refused: C++
+would instantiate it without end.
+
+A generic function never owns a `T`. The result of a call depends on every
+object passed to it (rule 5 above), and a generic class among the arguments
+counts as keeping the others.
+
+## Interfaces
+
+An interface lowers to a plain C++ struct of pure virtual functions with a
+virtual destructor and no `Q_OBJECT`. A `prop name` requirement is
+`cute_get_name()`. A conforming `class` or `object` derives from it, an object
+after its one QObject base. A `struct` has no base, so it stays an aggregate.
+
+A default method is one template, `cute_5Store_summary(Self *)`, checked once
+against the interface. A conforming type gets members that answer for what it
+does not declare itself: the defaults, the `prop` getters, and methods that a
+base of an object declares, which C++ does not count for another base. A method
+that QML calls has another C++ name, so it gets such a member too.
+
+Where Qt declares a `const` virtual of the required name (`sizeHint`), the
+object gets a non-const forwarder that calls it and a `using` declaration so the
+Qt one is not hidden.
+
+A signal requirement is `cute_on_<signal>(context, std::function)`, which the
+object answers with `QObject::connect`, and the interface then also has
+`cute_object()`. A connection holds a `borrowed()` copy of its own sender or
+context, one that does not keep a taken-over object alive.
+
+`<T: Store>` uses no virtual call: the body reaches the object through
+`cute::via`, which works for a struct value and for every kind of reference.
+
+A value of an interface type is a `cute::Any<I>`: the pointer to the object,
+a `shared_ptr` that holds a class instance or the `cute::Owned` of an object
+that was taken over, and a `cute::Watch` that notices a deleted object. Its
+constructors tell the three cases apart by the C++ type of what is put in, and
+an `Owned` temporary is moved in while an `Owned` variable is borrowed.
+`operator->` checks the object and returns a proxy that holds a copy of the
+`shared_ptr` until the end of the call, so a call costs that copy and the
+check. Arguments with effects are stored before the check. Because every call
+checks, the borrow checker does not end such a borrow when its owner is
+replaced; it still rejects a value that certainly outlives its owner. A test
+file prints a failing comparison with the object's class and name, or the
+interface.
+
+Interface structs come first in their header, before the headers it includes.
+Two files may then refer to each other: what an interface mentions only has to
+be declared by then, and what derives from it needs it defined.
 
 ## Errors
 

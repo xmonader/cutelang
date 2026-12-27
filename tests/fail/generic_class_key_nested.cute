@@ -1,0 +1,13 @@
+class Keys<K> {
+    var seen: Set<K> = []
+    fn add(k: K) { seen.insert(k) }
+}
+
+class Outer<T> {
+    fn use(x: T) { Keys<T>().add(x) }
+}
+
+fn main() {
+    let o: Outer<Int?> = Outer() // error: `Outer<Int?>` needs `Int?` to be `Hashable`, because `Keys` uses `K` as a key
+    o.use(null)
+}

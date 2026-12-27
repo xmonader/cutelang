@@ -1,0 +1,5 @@
+class Logger {}
+
+class Fancy: Logger {} // error: only an `object` can have a base type, and `Logger` is not an interface
+
+fn main() {}

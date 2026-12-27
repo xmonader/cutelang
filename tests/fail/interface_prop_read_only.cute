@@ -1,0 +1,7 @@
+interface Named { prop name: String }
+class Field: Named { var name: String = "field" }
+
+fn main() {
+    let n: Named = Field()
+    n.name = "x" // error: property `name` is read-only
+}

@@ -1,0 +1,7 @@
+// What a body does with `T` needs a constraint.
+
+fn same<T>(a: T, b: T) -> Bool {
+    a == b // error: `==` needs `T: Equatable`
+}
+
+fn main() {}

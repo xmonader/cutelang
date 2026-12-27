@@ -1,0 +1,19 @@
+interface Named { fn label() -> String }
+object Db: QObject, Named {
+    fn label() -> String { "db" }
+    deinit { print("gone") }
+}
+class Holder {
+    var n: Named
+    init(n: Named) { self.n = n }
+}
+fn main() {
+    if true {
+        let h = Holder(Db())
+        print(h.n.label())
+    }
+    var d: owned Db? = Db()
+    let h = Holder(d!)
+    d = null
+    print(h.n.label())
+}

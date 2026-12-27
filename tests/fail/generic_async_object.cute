@@ -1,0 +1,9 @@
+import Qt.Gui
+
+async fn later<T>(x: T) {
+    await sleep(1)
+}
+
+async fn main() {
+    await later(QStandardItem()) // error: `later` is `async` and cannot be given `QStandardItem`
+}

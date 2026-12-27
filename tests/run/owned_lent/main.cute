@@ -1,0 +1,26 @@
+// An item that a widget lends stays usable after it moves into an owned list.
+import Qt.Widgets
+object N: QObject {
+    let text: String
+    signal poked()
+    init(text: String) { self.text = text }
+    deinit { print("free {text}") }
+    fn poke() { poked() }
+}
+fn main(args: [String]) {
+    let qt = QApplication(args)
+    let widget = QListWidget()
+    widget.addItem("one")
+    widget.addItem("two")
+    var kept: [owned QListWidgetItem] = []
+    if let seen = widget.item(0) {
+        kept.append(widget.takeItem(0)!)
+        print(seen.text())
+    }
+    kept.append(widget.takeItem(0)!)
+    widget.clear()
+    print(kept.map(|i| i.text()).join(" "))
+    let shown = kept[0]
+    widget.addItem(kept.takeAt(0))
+    print("{shown.text()} {widget.count} {kept.size()}")
+}

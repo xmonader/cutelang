@@ -1,0 +1,9 @@
+import Qt.Widgets
+
+object Source: QObject {
+    signal hit()
+}
+
+fn wire(s: Source, item: QListWidgetItem) {
+    on s.hit { print(item.text()) }   // error: a stored closure cannot capture `item`: a `QListWidgetItem` cannot be checked later
+}

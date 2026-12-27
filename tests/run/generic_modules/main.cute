@@ -1,0 +1,30 @@
+class Holder<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn get() -> T { v }
+    fn same(o: T) -> Bool { v == o }
+    fn less(o: T) -> Bool { v < o }
+    fn text() -> String { "{v}" }
+    fn has(list: [T]) -> Bool { list.contains(v) }
+    fn best(o: T) -> T { max(v, o) }
+    fn order(list: [T]) -> [T] { list.sorted() }
+    fn show() -> String { describe(v) }
+}
+
+struct Q { x: Int }
+
+fn main() {
+    let a = Holder(Q(1))
+    print("{a.get().x} {a.same(Q(1))}")
+    let b = holder(2)
+    print("{b.less(3)} {b.text()} {b.has([1, 2])} {b.best(9)} {b.order([3, 1, 2])[0]} {b.show()}")
+    let c: Cache<String, Int> = Cache()
+    c.put("a", 1)
+    print("{c.get("a")!} {describe("x", prefix: "p")} {describe<Int>(5)}")
+    let x = 1
+    let y = 2
+    let z = 3
+    print("{x<y} {both(x < y, y > (z))}")
+    print(describe<String>("done"))
+}
+fn both(a: Bool, b: Bool) -> Bool { a && b }

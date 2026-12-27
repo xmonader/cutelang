@@ -1,0 +1,43 @@
+interface Feed {
+    signal updated(n: Int)
+    fn poke()
+}
+object Ticker: QObject, Feed {
+    signal updated(n: Int)
+    var n: Int = 6
+    fn poke() { n += 1
+        updated(n) }
+    deinit { print("ticker gone") }
+}
+object Panel: QObject {
+    var feed: Feed? = null
+    var seen: Int = 0
+    fn watch(f: Feed) {
+        feed = f
+        on f.updated(n) { seen += n }
+        on self.feed!.updated { print("panel saw it") }
+    }
+}
+fn told(n: Int) { print("told {n}") }
+fn main() {
+    let t = Ticker()
+    let f: Feed = t
+    on f.updated(n) { print("got {n}") }
+    f.poke()
+    print("--")
+    if true {
+        let own: Feed = Ticker()
+        on own.updated(n) { print("own {n}") }
+        on own.updated { print("again {own == f}") }
+        own.poke()
+    }
+    print("--")
+    let p = Panel()
+    p.watch(t)
+    let link = f.updated.connect(told)
+    let other = f.updated.connect(|| print("no args"))
+    f.poke()
+    print("{p.seen} {link.disconnect()}")
+    on f.updated(n) in p { print("in context {n}") }
+    f.poke()
+}

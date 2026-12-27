@@ -1,0 +1,17 @@
+interface Shape {
+    fn area() -> Int
+    fn describe() -> String { "area {area()}" }
+}
+struct Square: Shape {
+    side: Int
+    fn area() -> Int { side * side }
+}
+class Dot: Shape {
+    fn area() -> Int { 1 }
+    fn describe() -> String { "dot" }
+}
+fn show<T: Shape>(s: T) { print(s.describe()) }
+fn main() {
+    show(Square(3))
+    show(Dot())
+}

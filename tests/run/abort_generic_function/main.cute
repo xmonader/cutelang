@@ -1,0 +1,20 @@
+object Item: QObject {
+    prop name: String = "a"
+}
+
+object Holder: QObject {
+    owned var item: Item? = null
+    fn clear() { item = null }
+}
+
+fn after<T>(x: T, h: Holder) -> T {
+    h.clear()
+    x
+}
+
+fn main() {
+    let h = Holder()
+    h.item = Item(name: "b")
+    let r = after(h.item!, h)
+    print(r.name)
+}

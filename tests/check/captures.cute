@@ -1,4 +1,5 @@
-// Fixes capture_without_context.cute: a context or a weak reference.
+// What a connection closure may capture: the context, a weak reference, and any
+// other object, which is checked when it is used.
 object Src: QObject {
     prop n: Int = 0
     signal hit()
@@ -8,4 +9,5 @@ fn wire(s: Src, l: Src) {
     on s.hit in l { l.n = 1 }
     let w: weak Src? = l
     on s.hit { w?.objectName }
+    on s.hit { l.n = 2 }
 }

@@ -1,0 +1,7 @@
+interface Store { fn count() -> Int }
+
+class MemoryStore: Store { // error: `count` of `MemoryStore` is private, so it cannot meet a requirement of `Store`
+    private fn count() -> Int { 0 }
+}
+
+fn main() {}

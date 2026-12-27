@@ -1,0 +1,27 @@
+// Interface requirements met by what a Qt class declares.
+import Qt.Widgets
+interface Hinted { fn sizeHint() -> QSize
+    fn event(e: QEvent) -> Bool }
+object Panel: QWidget, Hinted {
+    override fn sizeHint() -> QSize { QSize(1, 2) }
+}
+object Plain: QWidget, Hinted {}
+object Wider: Panel {
+    override fn sizeHint() -> QSize { QSize(3, 4) }
+}
+object Obj: QObject, Ev {}
+interface Ev { fn event(e: QEvent) -> Bool }
+fn show<T: Hinted>(h: T) { print("{h.sizeHint().width()}") }
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let a: Hinted = Panel()
+    let w: Hinted = Wider()
+    let p: Hinted = Plain()
+    print("{a.sizeHint().width()} {w.sizeHint().width()} {p.sizeHint().width()}")
+    show(Panel())
+    show(Wider())
+    let q = Wider()
+    print("{q.sizeHint().height()}")
+    let e: Ev = Obj()
+    print("{e.event(QEvent(QEvent.User))}")
+}

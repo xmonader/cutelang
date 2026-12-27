@@ -48,6 +48,7 @@ template <class T> QString repr(const cute::Child<T> &object);
 template <class T> QString repr(const cute::Checked<T> &object);
 template <class T> QString repr(const cute::Weak<T> &object);
 template <class T> QString repr(const QPointer<T> &object);
+template <class I> QString repr(const cute::Any<I> &value);
 
 inline QString quoted(const QString &text) {
     QString out = QStringLiteral("\"");
@@ -123,6 +124,14 @@ template <class T> QString repr(T *object) {
     }
 }
 
+/// A value of an interface type: the object by class and name, anything else
+/// by the interface.
+template <class I> QString repr(const cute::Any<I> &value) {
+    I *held = value.data();
+    if (held == nullptr) return QStringLiteral("null");
+    if (const auto *object = dynamic_cast<const QObject *>(held)) return repr(object);
+    return u'<' + type_name<I>() + u'>';
+}
 template <class T> QString repr(const std::shared_ptr<T> &object) { return repr(object.get()); }
 template <class T> QString repr(const std::optional<T> &value) {
     return value ? repr(*value) : QStringLiteral("null");

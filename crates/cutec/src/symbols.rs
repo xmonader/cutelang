@@ -7,8 +7,11 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, SourceFile};
+use crate::generics::Kind;
 use crate::parser;
 use crate::types::{FnSig, Ty, SIZED_INTS};
+
+mod interfaces;
 
 /// Importable modules: name, binding file, modules it re-exports.
 const MODULES: &[(&str, &str, &[&str])] = &[
@@ -67,11 +70,21 @@ pub enum Ownership {
     OwnedDeleteLater,
 }
 
+/// A type parameter of a function.
+#[derive(Clone, Debug)]
+pub struct Generic {
+    pub name: String,
+    pub constraints: Vec<Kind>,
+    pub def: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct Method {
     pub name: String,
     pub owner: String,
     pub is_extern: bool,
+    /// Type parameters; only functions of the module have them.
+    pub generics: Vec<Generic>,
     pub params: Vec<ParamInfo>,
     pub ret: Ty,
     pub ret_ownership: Ownership,
@@ -161,6 +174,8 @@ pub struct TypeInfo {
     pub header: Option<String>,
     pub type_params: Vec<String>,
     pub base: Option<String>,
+    /// The interfaces this type declares that it conforms to.
+    pub interfaces: Vec<String>,
     /// Further C++ bases: `QWidget` is a `QPaintDevice` too.
     pub also: Vec<String>,
     /// Bindings only: cannot be created directly.
@@ -218,6 +233,8 @@ pub struct Symbols {
     /// Every first half of a key in `constants`.
     scopes: HashSet<String>,
     pub functions: HashMap<String, Rc<Method>>,
+    /// Methods of interfaces that have a body, as `(interface, method)`.
+    pub defaults: HashSet<(String, String)>,
     /// Names that mean something else inside some class: nested Qt types and
     /// members of the module's own types.
     hidden: HashSet<String>,
@@ -420,6 +437,7 @@ impl Symbols {
                 wanted.extend(deps.iter().map(|d| d.to_string()));
             }
         }
+        externs.push(sym.load_binding(bindings_dir, "QtCoreExtra")?);
         if tests && loaded.contains("Qt.Widgets") {
             externs.push(sym.load_binding(bindings_dir, "TestWidgets")?);
         }
@@ -435,7 +453,9 @@ impl Symbols {
                 sym.errors.push(d);
             }
         }
+        sym.split_bases(programs);
         sym.check_hierarchy();
+        sym.conform();
         sym.find_hidden(programs);
         sym.find_owning();
         sym.find_qobject_bases();
@@ -496,6 +516,7 @@ impl Symbols {
                             header: attr_value(&t.attrs, "cpp", "header"),
                             type_params: t.type_params.iter().map(|p| p.text.clone()).collect(),
                             base,
+                            interfaces: Vec::new(),
                             also: attr_values(&t.attrs, "also"),
                             is_abstract: attr(&t.attrs, "abstract").is_some(),
                             unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),
@@ -1066,7 +1087,7 @@ impl Symbols {
             }
         }
         for f in &t.fields {
-            if f.kind == FieldKind::Prop && !t.is_extern {
+            if f.kind == FieldKind::Prop && !t.is_extern && t.kind != TypeKind::Interface {
                 if cpp_name(&f.name.text) != f.name.text {
                     let message = format!("`{}` is a reserved word in C++ and cannot name a `prop`", f.name.text);
                     self.errors.push(Diagnostic::new(message, f.name.span));
@@ -1112,6 +1133,12 @@ impl Symbols {
             self.errors
                 .push(Diagnostic::new("only one `init` is allowed", t.inits[1].span));
         }
+        let interface = t.kind == TypeKind::Interface;
+        if interface {
+            let with_body = t.methods.iter().filter(|m| m.body.is_some());
+            self.defaults
+                .extend(with_body.map(|m| (owner.clone(), m.name.text.clone())));
+        }
         let Some(info) = self.types.get_mut(owner) else { return };
         if info.is_extern != t.is_extern {
             return;
@@ -1122,6 +1149,9 @@ impl Symbols {
         for (name, overloads) in methods {
             // The prelude is loaded first and wins over generated overloads.
             info.methods.entry(name).or_insert(overloads);
+        }
+        if interface {
+            self.check_interface(t);
         }
     }
 
@@ -1152,6 +1182,7 @@ impl Symbols {
         };
         let is_object = ty.object().is_some() && !matches!(ty, Ty::Owned(_));
         let mut ty = ty;
+        let interface = t.kind == TypeKind::Interface;
         if child_elements && !t.is_extern {
             if let Err(message) = self.check_child_elements(&ty, t.kind, f.kind) {
                 self.errors.push(Diagnostic::new(message, f.ty.span));
@@ -1169,13 +1200,13 @@ impl Symbols {
                 self.errors.push(Diagnostic::new(message, f.ty.span));
                 ty = Ty::Error;
             }
-        } else if !t.is_extern && !is_object && ty.holds_object() {
+        } else if !t.is_extern && !interface && !is_object && ty.holds_object() {
             let message =
                 "a field cannot keep borrowed objects in a container; use `owned`, `child` or `weak` elements";
             self.errors.push(Diagnostic::new(message, f.ty.span));
             ty = Ty::Error;
         }
-        if !t.is_extern {
+        if !t.is_extern && !interface {
             let mut fail = |message: &str| self.errors.push(Diagnostic::new(message, f.name.span));
             match f.ty.kind {
                 RefKind::Plain if is_object => {
@@ -1223,14 +1254,20 @@ impl Symbols {
             }
         }
         let is_prop = f.kind == FieldKind::Prop;
-        let getter = attr_value(&f.attrs, "getter", "").unwrap_or_else(|| cpp_name(&name));
-        let setter = if !is_prop || attr(&f.attrs, "readonly").is_some() {
+        let getter = attr_value(&f.attrs, "getter", "").unwrap_or_else(|| {
+            if interface {
+                format!("cute_get_{name}")
+            } else {
+                cpp_name(&name)
+            }
+        });
+        let setter = if !is_prop || interface || attr(&f.attrs, "readonly").is_some() {
             None
         } else {
             Some(attr_value(&f.attrs, "setter", "").unwrap_or_else(|| format!("set{}", capitalize(&name))))
         };
         let notify = match (is_prop, t.is_extern) {
-            (true, false) => Some(format!("{name}Changed")),
+            (true, false) if !interface => Some(format!("{name}Changed")),
             (true, true) => attr_value(&f.attrs, "notify", ""),
             _ => None,
         };
@@ -1342,6 +1379,12 @@ impl Symbols {
     }
 
     fn method(&mut self, f: &FnDecl, owner: &str, type_params: &[String], is_extern: bool) -> Option<Method> {
+        let generics = self.generics(f, owner, is_extern);
+        let own: Vec<String> = generics.iter().map(|g| g.name.clone()).collect();
+        // A method's own are refused above; resolving them avoids a second error.
+        let refused: Vec<String> = f.type_params.iter().map(|p| p.name.text.clone()).collect();
+        let with_refused = [type_params, &refused].concat();
+        let type_params = if owner.is_empty() { &own } else { &with_refused };
         let params = self.params(&f.params, type_params, is_extern)?;
         let ret = match &f.ret {
             None => Ty::Unit,
@@ -1378,6 +1421,7 @@ impl Symbols {
             name: f.name.text.clone(),
             owner: owner.to_string(),
             is_extern,
+            generics,
             params,
             ret,
             ret_ownership,
@@ -1401,6 +1445,65 @@ impl Symbols {
             call: attr_value(&f.attrs, "call", ""),
             def: f.name.span,
         })
+    }
+
+    fn generics(&mut self, f: &FnDecl, owner: &str, is_extern: bool) -> Vec<Generic> {
+        let Some(first) = f.type_params.first() else {
+            return Vec::new();
+        };
+        let refused = if is_extern {
+            Some("an `extern` function cannot be generic")
+        } else if !owner.is_empty() {
+            Some("a method cannot have type parameters; write a function outside the type")
+        } else if f.name.text == "main" {
+            Some("`main` cannot be generic")
+        } else {
+            None
+        };
+        if let Some(message) = refused {
+            self.errors.push(Diagnostic::new(message, first.name.span));
+            return Vec::new();
+        }
+        let mut out: Vec<Generic> = Vec::new();
+        for p in &f.type_params {
+            let name = &p.name.text;
+            let taken = name == &f.name.text || self.types.contains_key(name) || self.enums.contains_key(name);
+            if out.iter().any(|g| &g.name == name) {
+                self.duplicate(&p.name);
+                continue;
+            } else if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let message = format!("the name of a type parameter starts with a capital letter: `{name}`");
+                self.errors.push(Diagnostic::new(message, p.name.span));
+            } else if taken {
+                self.duplicate(&p.name);
+            } else {
+                self.check_type_name(&p.name);
+            }
+            let mut constraints = Vec::new();
+            for c in &p.constraints {
+                let interface = self.is_interface(&c.text).then(|| Kind::interface(&c.text));
+                match Kind::named(&c.text).or(interface) {
+                    Some(kind) => constraints.push(kind),
+                    None => {
+                        let message = format!("`{}` is not a constraint or an interface", c.text);
+                        self.errors.push(Diagnostic::new(message, c.span));
+                    }
+                }
+            }
+            out.push(Generic {
+                name: name.clone(),
+                constraints,
+                def: p.name.span,
+            });
+        }
+        // C++ does not let a parameter shadow a template parameter.
+        for p in &f.params {
+            if out.iter().any(|g| g.name == p.name.text) {
+                let message = format!("`{}` is the name of a type parameter", p.name.text);
+                self.errors.push(Diagnostic::new(message, p.name.span));
+            }
+        }
+        out
     }
 
     pub fn find_qml(&mut self, programs: &[Program]) {
@@ -1784,9 +1887,17 @@ impl Symbols {
                 _ => fail("only object types can be `owned`, `child` or `weak`".into()),
             },
             RefKind::Child => fail("`child` is only allowed on fields of an `object`".into()),
-            RefKind::Owned if matches!(base, Ty::Param(_)) => fail(format!(
-                "`owned` needs an object type: a generic class cannot own objects of its `{base}`"
-            )),
+            RefKind::Owned
+                if matches!(base, Ty::Param(_)) || matches!(&base, Ty::Optional(t) if matches!(**t, Ty::Param(_))) =>
+            {
+                let name = match &base {
+                    Ty::Optional(t) => t.to_string(),
+                    t => t.to_string(),
+                };
+                fail(format!(
+                    "`owned {name}` is not supported: `{name}` may not be an object"
+                ))
+            }
             RefKind::Owned if matches!(base, Ty::List(_) | Ty::Map(..)) => {
                 fail("`owned` goes before the element type, as in `[owned T]`".into())
             }
@@ -2003,6 +2114,7 @@ impl Symbols {
                     match t.kind {
                         TypeKind::Struct => Ty::Struct(name.to_string()),
                         TypeKind::Object => Ty::Object(name.to_string()),
+                        TypeKind::Interface => Ty::Interface(name.to_string()),
                         TypeKind::Class => {
                             let args: Result<Vec<Ty>, _> = args.iter().map(|a| self.resolve(a, type_params)).collect();
                             let args = args?;

@@ -1,0 +1,7 @@
+fn top<T: Comparable>(a: T) -> T { a }
+
+fn use<T: Equatable>(a: T) -> T {
+    top(a) // error: `top` needs `T: Comparable`
+}
+
+fn main() {}

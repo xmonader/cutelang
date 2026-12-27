@@ -1,0 +1,9 @@
+import Qt.Widgets
+
+interface Panely { fn update() }
+
+object Panel: QWidget, Panely { // error: `Panel.update` is also a method of `QWidget`
+    fn update() {}
+}
+
+fn main() {}

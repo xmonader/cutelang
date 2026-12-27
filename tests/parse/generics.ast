@@ -1,0 +1,370 @@
+Program {
+    imports: [],
+    items: [
+        Fn(
+            FnDecl {
+                name: Name {
+                    text: "first",
+                },
+                is_async: false,
+                is_override: false,
+                is_slot: false,
+                is_private: false,
+                is_test: false,
+                attrs: [],
+                type_params: [
+                    TypeParam {
+                        name: Name {
+                            text: "T",
+                        },
+                        constraints: [],
+                    },
+                ],
+                params: [
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "xs",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: List(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "T",
+                                        [],
+                                    ),
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                ],
+                ret: Some(
+                    TypeRef {
+                        kind: Plain,
+                        base: Optional(
+                            TypeRef {
+                                kind: Plain,
+                                base: Named(
+                                    "T",
+                                    [],
+                                ),
+                            },
+                        ),
+                    },
+                ),
+                body: Some(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                kind: Expr(
+                                    Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Member {
+                                                    obj: Expr {
+                                                        kind: Ident(
+                                                            "xs",
+                                                            [],
+                                                        ),
+                                                    },
+                                                    name: Name {
+                                                        text: "first",
+                                                    },
+                                                    optional: false,
+                                                },
+                                            },
+                                            [],
+                                        ),
+                                    },
+                                ),
+                            },
+                        ],
+                    },
+                ),
+            },
+        ),
+        Fn(
+            FnDecl {
+                name: Name {
+                    text: "index",
+                },
+                is_async: false,
+                is_override: false,
+                is_slot: false,
+                is_private: false,
+                is_test: false,
+                attrs: [],
+                type_params: [
+                    TypeParam {
+                        name: Name {
+                            text: "K",
+                        },
+                        constraints: [
+                            Name {
+                                text: "Hashable",
+                            },
+                        ],
+                    },
+                    TypeParam {
+                        name: Name {
+                            text: "V",
+                        },
+                        constraints: [
+                            Name {
+                                text: "Printable",
+                            },
+                            Name {
+                                text: "Equatable",
+                            },
+                        ],
+                    },
+                ],
+                params: [
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "m",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Map(
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "K",
+                                        [],
+                                    ),
+                                },
+                                TypeRef {
+                                    kind: Plain,
+                                    base: Named(
+                                        "V",
+                                        [],
+                                    ),
+                                },
+                            ),
+                        },
+                        default: None,
+                    },
+                    Param {
+                        attrs: [],
+                        name: Name {
+                            text: "v",
+                        },
+                        ty: TypeRef {
+                            kind: Plain,
+                            base: Named(
+                                "V",
+                                [],
+                            ),
+                        },
+                        default: None,
+                    },
+                ],
+                ret: Some(
+                    TypeRef {
+                        kind: Plain,
+                        base: Optional(
+                            TypeRef {
+                                kind: Plain,
+                                base: Named(
+                                    "K",
+                                    [],
+                                ),
+                            },
+                        ),
+                    },
+                ),
+                body: Some(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                kind: Expr(
+                                    Expr {
+                                        kind: Null,
+                                    },
+                                ),
+                            },
+                        ],
+                    },
+                ),
+            },
+        ),
+        Fn(
+            FnDecl {
+                name: Name {
+                    text: "main",
+                },
+                is_async: false,
+                is_override: false,
+                is_slot: false,
+                is_private: false,
+                is_test: false,
+                attrs: [],
+                type_params: [],
+                params: [],
+                ret: None,
+                body: Some(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "a",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Ident(
+                                                    "empty",
+                                                    [
+                                                        TypeRef {
+                                                            kind: Plain,
+                                                            base: Named(
+                                                                "String",
+                                                                [],
+                                                            ),
+                                                        },
+                                                    ],
+                                                ),
+                                            },
+                                            [],
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "b",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Ident(
+                                                    "f",
+                                                    [],
+                                                ),
+                                            },
+                                            [
+                                                Arg {
+                                                    name: None,
+                                                    value: Expr {
+                                                        kind: Binary(
+                                                            "<",
+                                                            Expr {
+                                                                kind: Ident(
+                                                                    "x",
+                                                                    [],
+                                                                ),
+                                                            },
+                                                            Expr {
+                                                                kind: Ident(
+                                                                    "y",
+                                                                    [],
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                },
+                                                Arg {
+                                                    name: None,
+                                                    value: Expr {
+                                                        kind: Binary(
+                                                            ">",
+                                                            Expr {
+                                                                kind: Ident(
+                                                                    "y",
+                                                                    [],
+                                                                ),
+                                                            },
+                                                            Expr {
+                                                                kind: Ident(
+                                                                    "z",
+                                                                    [],
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                },
+                                            ],
+                                        ),
+                                    },
+                                },
+                            },
+                            Stmt {
+                                kind: Let {
+                                    mutable: false,
+                                    name: Name {
+                                        text: "c",
+                                    },
+                                    ty: None,
+                                    init: Expr {
+                                        kind: Call(
+                                            Expr {
+                                                kind: Ident(
+                                                    "pair",
+                                                    [
+                                                        TypeRef {
+                                                            kind: Plain,
+                                                            base: List(
+                                                                TypeRef {
+                                                                    kind: Plain,
+                                                                    base: Named(
+                                                                        "Int",
+                                                                        [],
+                                                                    ),
+                                                                },
+                                                            ),
+                                                        },
+                                                        TypeRef {
+                                                            kind: Plain,
+                                                            base: Named(
+                                                                "Box",
+                                                                [
+                                                                    TypeRef {
+                                                                        kind: Plain,
+                                                                        base: Optional(
+                                                                            TypeRef {
+                                                                                kind: Plain,
+                                                                                base: Named(
+                                                                                    "String",
+                                                                                    [],
+                                                                                ),
+                                                                            },
+                                                                        ),
+                                                                    },
+                                                                ],
+                                                            ),
+                                                        },
+                                                    ],
+                                                ),
+                                            },
+                                            [
+                                                Arg {
+                                                    name: None,
+                                                    value: Expr {
+                                                        kind: Int(
+                                                            1,
+                                                        ),
+                                                    },
+                                                },
+                                            ],
+                                        ),
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                ),
+            },
+        ),
+    ],
+}

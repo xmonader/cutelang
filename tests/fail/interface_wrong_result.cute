@@ -1,0 +1,7 @@
+interface Store { fn count() -> Int }
+
+class MemoryStore: Store { // error: `count` of `MemoryStore` returns `String`, but `Store.count` returns `Int`
+    fn count() -> String { "none" }
+}
+
+fn main() {}

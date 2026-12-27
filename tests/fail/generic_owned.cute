@@ -1,0 +1,3 @@
+fn take<T>(a: owned T) {} // error: `owned T` is not supported: `T` may not be an object
+
+fn main() {}

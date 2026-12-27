@@ -4,5 +4,5 @@ object N: QObject {
 }
 
 class Holder<T> {
-    var items: [owned T] = [] // error: a generic class cannot own objects of its `T`
+    var items: [owned T] = [] // error: `owned T` is not supported: `T` may not be an object
 }

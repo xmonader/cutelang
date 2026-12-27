@@ -1,0 +1,5 @@
+fn has<T>(xs: [T], x: T) -> Bool {
+    xs.contains(x) // error: `contains` needs `T: Equatable`
+}
+
+fn main() {}

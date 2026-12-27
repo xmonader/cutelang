@@ -1,0 +1,7 @@
+// What the generator cannot take from the headers, hand-written. Loaded after
+// `QtCore.qapi`, whose classes it adds to.
+
+extern object QTimer: QObject {
+    // The call is dropped when `context` is deleted before the time is up.
+    @static fn singleShot(msec: Int32, context: QObject, @stored action: fn())
+}

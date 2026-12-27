@@ -1,0 +1,5 @@
+fn text<T>(a: T) -> String {
+    "{a}" // error: putting `a` into a string needs `T: Printable`
+}
+
+fn main() {}

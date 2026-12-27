@@ -1,0 +1,5 @@
+interface Shape { fn area() -> Int }
+
+fn show<T>(s: T) -> Int { s.area() } // error: `T` has no method `area`
+
+fn main() {}

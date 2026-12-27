@@ -1,0 +1,16 @@
+// The item was taken out of `a` and handed to `b`, so it is gone with `b`.
+import Qt.Widgets
+
+fn first(w: QListWidget) -> QListWidgetItem { w.item(0)! }
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    var a: owned QListWidget? = QListWidget()
+    var b: owned QListWidget? = QListWidget()
+    a!.addItem("kept")
+    let it = first(a!)
+    b!.addItem(a!.takeItem(0)!)
+    a = null
+    b = null
+    print(it.text())   // error: `it` refers to an object of `b`, which has been replaced or moved
+}

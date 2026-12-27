@@ -1,0 +1,25 @@
+fn mapBoth<T, U>(a: T, b: T, f: fn(T) -> U) -> [U] { [f(a), f(b)] }
+fn convert<T, U>(xs: [T], f: fn(T) -> U) -> [U] {
+    var out: [U] = []
+    for x in xs { out.append(f(x)) }
+    out
+}
+fn keep<T>(xs: [T], f: fn(T) -> Bool) -> [T] {
+    var out: [T] = []
+    for x in xs { if f(x) { out.append(x) } }
+    out
+}
+fn chain<A, B, C>(x: A, g: fn(B) -> C, f: fn(A) -> B) -> C { g(f(x)) }
+fn made<T>(f: fn(Int) -> T) -> T { f(2) }
+fn square(n: Int) -> Int { n * n }
+async fn load<T>() -> [T] { [] }
+async fn main() {
+    print(mapBoth(1, 2, |n| "n{n}").join(","))
+    print(convert([1, 2], |x| "{x}").join(","))
+    print("{keep([1, 2, 3], |x| x > 1).size()}")
+    print(chain(3, |s| s + "!", |n| "v{n}"))
+    let xs = convert([made(|n| n + 1)], square)
+    print("{xs[0]}")
+    let e: [String] = await load()
+    print("{e.size()}")
+}

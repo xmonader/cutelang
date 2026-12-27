@@ -341,6 +341,16 @@ template <class T>
 using tracked_t = typename std::conditional_t<std::has_virtual_destructor_v<T> && !std::is_final_v<T>,
                                               std::type_identity<Tracked<T>>, std::type_identity<T>>::type;
 
+/// The QObject in an object that is also something else, as a `QLayout` is a
+/// `QLayoutItem`; null when there is none.
+template <class T> QObject *qobject_side(T *object) {
+    if constexpr (std::is_polymorphic_v<T>) {
+        return dynamic_cast<QObject *>(object);
+    } else {
+        return nullptr;
+    }
+}
+
 /// Notices when one object is gone: a `QPointer` for a QObject, the token of
 /// the object otherwise. An object with neither, one that Qt created itself and
 /// no method lent, always counts as there.
@@ -354,6 +364,14 @@ public:
             is_qobject_ = true;
         } else {
             life_ = Registry::instance().find(object);
+            // A layout is also a QObject, which `QPointer` notices whoever
+            // deletes it. A pointer known to be dead is not looked at.
+            if (life_ != nullptr && life_->gone()) return;
+            if (QObject *side = qobject_side(object)) {
+                life_.reset();
+                object_ = side;
+                is_qobject_ = true;
+            }
         }
     }
     explicit Watch(Token life) : life_(std::move(life)) {}
@@ -471,9 +489,6 @@ public:
     }
     explicit operator bool() const { return f_ != nullptr; }
     friend bool operator==(const Fn &f, std::nullptr_t) { return f.f_ == nullptr; }
-    /// `cutec` rejects comparing function values. A generic class that compares
-    /// its elements still gets this when it is used with them: the same value.
-    friend bool operator==(const Fn &a, const Fn &b) { return a.f_ == b.f_; }
 
 private:
     std::shared_ptr<std::function<R(A...)>> f_;
@@ -501,7 +516,8 @@ template <class T> class Checked;
 
 /// Sole owner of an object. After `release()` it keeps pointing at the object
 /// without owning it. A QObject that has got a Qt parent belongs to that
-/// parent, and one that is already gone is not deleted again.
+/// parent, and one that is already gone is not deleted again. The same holds
+/// for an owner of a `QLayoutItem` that is a layout.
 /// `T` only has to be complete where an object is put in, so a class can own
 /// an object of a type defined later.
 template <class T> class Owned {
@@ -515,11 +531,9 @@ public:
         } else if (owns_) {
             // Ours now: the record no longer goes with whoever lent the object.
             Registry::instance().unbind(object);
-            QObject *as_object = nullptr;
-            if constexpr (std::is_polymorphic_v<T>) as_object = dynamic_cast<QObject *>(object);
-            // A layout is also a QObject, and Qt may delete it as one.
-            watch_ = as_object != nullptr ? Watch(as_object)
-                                          : Watch(Registry::instance().find_or_add(object, sizeof(T)));
+            // Recorded also for a layout: `drop_` marks the record dead.
+            Token life = Registry::instance().find_or_add(object, sizeof(T));
+            watch_ = qobject_side(object) != nullptr ? Watch(object) : Watch(std::move(life));
         }
         drop_ = [](void *whole, bool later) {
             T *object = static_cast<T *>(whole);
@@ -530,6 +544,8 @@ public:
                     return;
                 }
             } else {
+                const QObject *side = qobject_side(object);
+                if (side != nullptr && side->parent() != nullptr) return;
                 Registry::instance().retire(whole);
             }
             delete object;
@@ -649,6 +665,16 @@ private:
     qsizetype limit_ = 32;
 };
 
+/// The object behind a value of a type parameter that an interface constrains:
+/// `T` may be a struct, or a reference of any kind to a conforming instance.
+template <class T> auto via(T &&value) {
+    if constexpr (requires { value.operator->(); }) {
+        return value.operator->();
+    } else {
+        return std::addressof(value);
+    }
+}
+
 /// `self` of a `class` as a value.
 template <class T> std::shared_ptr<T> self(T *object) {
     auto shared = object->weak_from_this().lock();
@@ -744,6 +770,90 @@ template <class A> bool operator==(const Weak<A> &a, std::nullptr_t) { return a.
 
 /// Stops if `value` is a reference to a deleted object: `for` over borrowed
 /// objects, also in a generic class, whose elements may be anything.
+/// A value of an interface type. What holding one means depends on what was
+/// put in: an instance of a class is shared, a new object is taken over and
+/// deleted with the last copy unless it got a parent meanwhile, and a named
+/// object is borrowed. Every call checks that the object is still there.
+/// `I` says what to report when it is not (`cute_gone`, `cute_unset`).
+template <class I> class Any {
+public:
+    Any() = default;
+    Any(std::nullptr_t) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(std::shared_ptr<T> instance) : object_(instance.get()), keep_(std::move(instance)) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(T *object) : object_(object), watch_(object) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Checked<T> &object) : Any(static_cast<T *>(object)) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Weak<T> &object) : Any(object.data()) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Child<T> &object) : Any(object.data()) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(const Owned<T> &object) : Any(object.get()) {}
+    template <class T>
+        requires std::is_convertible_v<T *, I *>
+    Any(Owned<T> &&object) : Any(object.get()) {
+        if (object_ != nullptr) keep_ = std::make_shared<Owned<T>>(std::move(object));
+    }
+
+    /// What a call goes through: it keeps the instance or the object alive for
+    /// as long as the call runs, also when the last other copy goes away.
+    struct Call {
+        I *object;
+        std::shared_ptr<void> keep;
+        I *operator->() const { return object; }
+    };
+    Call operator->() const {
+        if (object_ == nullptr) fail(I::cute_unset);
+        if (watch_.gone()) fail(I::cute_gone);
+        return Call{object_, keep_};
+    }
+
+    /// The same object, without keeping it alive: what a connection holds of
+    /// its own sender.
+    Any borrowed() const {
+        Any out = *this;
+        out.keep_.reset();
+        return out;
+    }
+
+    /// Null when nothing was put in, or the object is gone.
+    I *data() const { return watch_.gone() ? nullptr : object_; }
+    explicit operator bool() const { return data() != nullptr; }
+
+    /// Identity. It never stops, and a deleted object equals no live one.
+    friend bool operator==(const Any &a, const Any &b) {
+        return a.object_ == b.object_ && a.watch_.same(b.watch_);
+    }
+    friend bool operator==(const Any &a, std::nullptr_t) { return a.data() == nullptr; }
+
+private:
+    I *object_ = nullptr;
+    std::shared_ptr<void> keep_;
+    Watch watch_;
+};
+
+/// A callable that passes only the first `N` arguments on to `f`, for a
+/// handler that takes fewer than its signal sends.
+template <std::size_t N, class F> auto first_args(F f) {
+    return [f = std::move(f)](auto &&...args) mutable {
+        [[maybe_unused]] auto all = std::forward_as_tuple(args...);
+        [&]<std::size_t... I>(std::index_sequence<I...>) { f(std::get<I>(all)...); }(std::make_index_sequence<N>{});
+    };
+}
+
+template <class I> Any<I> unwrap(Any<I> v, const char *what) {
+    if (!v) fail(what);
+    return v;
+}
+
 template <class T> void check(const T &) {}
 template <class T> void check(const Checked<T> &value) { static_cast<void>(static_cast<T *>(value)); }
 
@@ -915,6 +1025,9 @@ template <class T> struct Nullable<std::optional<T>> {
 template <class S> struct Nullable<Fn<S>> {
     using type = Fn<S>;
 };
+template <class I> struct Nullable<Any<I>> {
+    using type = Any<I>;
+};
 template <class T> using nullable = typename Nullable<T>::type;
 
 /// The value inside a non-null `T?`, for code generic in `T`.
@@ -923,6 +1036,7 @@ template <class T> const std::shared_ptr<T> &held(const std::shared_ptr<T> &v) {
 template <class T> const T &held(const std::optional<T> &v) { return *v; }
 template <class T> Checked<T> held(const Weak<T> &v) { return Checked<T>(v); }
 template <class S> const Fn<S> &held(const Fn<S> &v) { return v; }
+template <class I> const Any<I> &held(const Any<I> &v) { return v; }
 
 template <class K, class V> nullable<V> lookup(const QHash<K, V> &map, const std::type_identity_t<K> &key) {
     const auto it = map.constFind(key);

@@ -19,6 +19,8 @@ pub struct Parser<'a> {
     /// Open expressions, blocks, types and patterns.
     depth: usize,
     mode: Mode,
+    /// Inside a member of an interface.
+    in_interface: bool,
 }
 
 /// Where `assert` is a statement. In a program it is one only where the same
@@ -52,6 +54,7 @@ pub fn parse_in(src: &str, file: usize, mode: Mode) -> PResult<Program> {
         pos: 0,
         depth: 0,
         mode,
+        in_interface: false,
     };
     parser.program()
 }
@@ -295,7 +298,8 @@ impl<'a> Parser<'a> {
             "class" => self.type_decl(TypeKind::Class, m).map(|t| Item::Type(Box::new(t))),
             "object" => self.type_decl(TypeKind::Object, m).map(|t| Item::Type(Box::new(t))),
             "enum" => self.enum_decl(m).map(Item::Enum),
-            _ => self.fail("`fn`, `struct`, `class`, `object`, `enum` or `import`"),
+            "interface" => self.type_decl(TypeKind::Interface, m).map(|t| Item::Type(Box::new(t))),
+            _ => self.fail("`fn`, `struct`, `class`, `object`, `interface`, `enum` or `import`"),
         }
     }
 
@@ -389,13 +393,16 @@ impl<'a> Parser<'a> {
 
     fn function(&mut self, m: Modifiers) -> PResult<FnDecl> {
         let name = self.member_name()?;
-        if self.at("<") {
-            return Err(Diagnostic::new("functions cannot be generic", self.span()));
-        }
+        let type_params = if self.eat("<") {
+            self.list(">", Self::type_param)?
+        } else {
+            Vec::new()
+        };
         let params = self.params()?;
         let ret = if self.eat("->") { Some(self.type_ref()?) } else { None };
         let body = if self.at("{") { Some(self.block()?) } else { None };
-        if body.is_none() && !matches!(self.tok(), Tok::Newline | Tok::Eof) && !self.at("}") {
+        let next = self.in_interface && ["fn", "signal", "prop"].iter().any(|w| self.at_word(w));
+        if body.is_none() && !matches!(self.tok(), Tok::Newline | Tok::Eof) && !self.at("}") && !next {
             return self.fail("`{`");
         }
         Ok(FnDecl {
@@ -406,10 +413,23 @@ impl<'a> Parser<'a> {
             is_private: m.is_private,
             is_test: false,
             attrs: m.attrs,
+            type_params,
             params,
             ret,
             body,
         })
+    }
+
+    fn type_param(&mut self) -> PResult<TypeParam> {
+        let name = self.name("a type parameter")?;
+        let mut constraints = Vec::new();
+        if self.eat(":") {
+            constraints.push(self.name("a constraint")?);
+            while self.eat("+") {
+                constraints.push(self.name("a constraint")?);
+            }
+        }
+        Ok(TypeParam { name, constraints })
     }
 
     fn params(&mut self) -> PResult<Vec<Param>> {
@@ -574,8 +594,28 @@ impl<'a> Parser<'a> {
         } else {
             self.name("a type name")?
         };
+        let interface = kind == TypeKind::Interface;
+        if interface && m.is_extern {
+            return Err(Diagnostic::new("an interface cannot be `extern`", name.span));
+        }
+        if interface && (self.at("<") || self.at(":")) {
+            let message = if self.at("<") {
+                "an interface cannot be generic"
+            } else {
+                "an interface cannot extend another"
+            };
+            return Err(Diagnostic::new(message, self.span()));
+        }
         let type_params = if self.eat("<") {
-            self.list(">", |p| p.name("a type parameter"))?
+            self.list(">", |p| {
+                let name = p.name("a type parameter")?;
+                if p.at(":") {
+                    let message = "a class parameter cannot have a constraint: what its members do with it is \
+                                   checked where an instance is made";
+                    return Err(Diagnostic::new(message, p.span()));
+                }
+                Ok(name)
+            })?
         } else {
             Vec::new()
         };
@@ -584,11 +624,9 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        if base.is_some() && kind != TypeKind::Object && !m.is_extern {
-            return Err(Diagnostic::new(
-                "only an `object` can have a base type",
-                self.prev_span(),
-            ));
+        let mut more = Vec::new();
+        while base.is_some() && self.eat(",") {
+            more.push(self.dotted_name("an interface")?);
         }
         let mut decl = TypeDecl {
             kind,
@@ -597,6 +635,7 @@ impl<'a> Parser<'a> {
             is_extern: m.is_extern,
             type_params,
             base,
+            more,
             fields: Vec::new(),
             methods: Vec::new(),
             signals: Vec::new(),
@@ -609,8 +648,10 @@ impl<'a> Parser<'a> {
         self.skip_separators();
         while !self.at("}") {
             self.member(&mut decl)?;
-            // Struct fields may share a line: `struct P { x: Int, y: Int }`.
-            if !(kind == TypeKind::Struct && self.eat(",")) {
+            // Struct fields may share a line: `struct P { x: Int, y: Int }`, and
+            // so may the members of an interface, which mostly have no body.
+            let next = interface && ["fn", "signal", "prop"].iter().any(|w| self.at_word(w));
+            if !(kind == TypeKind::Struct && self.eat(",") || next) {
                 self.end_of_statement()?;
             }
             self.skip_separators();
@@ -623,6 +664,9 @@ impl<'a> Parser<'a> {
         let m = self.modifiers()?;
         let start = self.span();
         let is_object = decl.kind == TypeKind::Object;
+        if decl.kind == TypeKind::Interface {
+            return self.requirement(decl, m);
+        }
         if self.at_word("fn") {
             self.bump();
             let f = self.function(m)?;
@@ -693,6 +737,54 @@ impl<'a> Parser<'a> {
         }
         decl.fields.push(self.field(decl.kind, m, decl.is_extern)?);
         Ok(())
+    }
+
+    /// A member of an interface: `fn`, `prop` or `signal`.
+    fn requirement(&mut self, decl: &mut TypeDecl, m: Modifiers) -> PResult<()> {
+        if m.is_override || m.is_slot || m.is_extern || m.is_private {
+            return self.fail("a member of an interface, which takes no `override`, `slot`, `extern` or `private`");
+        }
+        if self.at_word("fn") {
+            self.bump();
+            let outer = std::mem::replace(&mut self.in_interface, true);
+            let f = self.function(m);
+            self.in_interface = outer;
+            decl.methods.push(f?);
+            return Ok(());
+        }
+        if m.is_async {
+            return self.fail("`fn`");
+        }
+        if self.at_word("signal") {
+            self.bump();
+            let name = self.member_name()?;
+            let params = self.params()?;
+            decl.signals.push(SignalDecl {
+                attrs: m.attrs,
+                name,
+                params,
+            });
+            return Ok(());
+        }
+        if self.at_word("prop") {
+            self.bump();
+            let name = self.member_name()?;
+            self.expect(":")?;
+            let ty = self.type_ref()?;
+            if self.at("=") {
+                return Err(Diagnostic::new("a `prop` of an interface has no value", self.span()));
+            }
+            decl.fields.push(FieldDecl {
+                attrs: m.attrs,
+                is_private: false,
+                kind: FieldKind::Prop,
+                name,
+                ty,
+                default: None,
+            });
+            return Ok(());
+        }
+        self.fail("`fn`, `prop` or `signal`")
     }
 
     fn field(&mut self, owner: TypeKind, m: Modifiers, is_extern: bool) -> PResult<FieldDecl> {
@@ -1067,8 +1159,11 @@ impl<'a> Parser<'a> {
     }
 
     /// `Stack<Int>(...)`: only a type argument list directly followed by `(`.
+    /// Before the name of a function, `<` must also sit on the name, so that
+    /// `a < b` stays a comparison.
     fn call_type_args(&mut self, name: &str) -> Vec<TypeRef> {
-        if !self.at("<") || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        let joined = self.prev_span().end == self.span().start;
+        if !self.at("<") || !joined && !name.starts_with(|c: char| c.is_ascii_uppercase()) {
             return Vec::new();
         }
         let start = self.pos;
@@ -1420,6 +1515,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             mode: self.mode,
             depth: self.depth + 1,
+            in_interface: false,
         };
         let expr = sub.expr()?;
         if !matches!(sub.tok(), Tok::Eof) {

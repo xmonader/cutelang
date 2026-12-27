@@ -1,0 +1,6 @@
+interface Named {
+    fn name_() -> String
+}
+fn main() {
+    var a: [owned Named] = [] // error: only object types can be `owned`, `child` or `weak`
+}

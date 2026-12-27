@@ -5,7 +5,7 @@ examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
 Four review rounds ran, the last one with QML; fixes have tests in tests/run, tests/qml, tests/fail.
 References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
-Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. Phases A (checked collections), B (function values) and C (test framework) are merged; D (generic functions, then interfaces) and E (owned collections) are in progress.
+Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. Phases A (checked collections), B (function values) and C (test framework) are merged; D (generic functions and interfaces) is merged; E (owned collections) is in review.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
 Open: crash dumps in commit fa5292f hold environment variables; purge them before any push.
 
@@ -14,7 +14,7 @@ Open: crash dumps in commit fa5292f hold environment variables; purge them befor
   `lower` (type check + lowering of bodies), `borrow` (owners and moves per path), `emit` (classes, trees, `#line`), `fmt`,
   `lsp`, `golden` (tests).
 - `crates/cute-bindgen/src`: `clang` (libclang wrapper), `extract`, `overrides`, `render`.
-- `bindings/qt6`: `Cute.qapi` is hand-written, `Qt*.qapi` are generated, `overrides/` holds
+- `bindings/qt6`: `Cute.qapi` and `QtCoreExtra.qapi` are hand-written, `Qt*.qapi` are generated, `overrides/` holds
   ownership rules.
 - `scripts/run_examples.sh` honours CUTE_CXX, CUTE_CHECKED, CUTE_SANITIZE, CUTE_JOBS.
 

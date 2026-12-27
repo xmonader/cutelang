@@ -1,0 +1,10 @@
+interface Feed { signal updated(n: Int)  fn poke()  prop name: String }
+interface Shape {
+  fn area()->Int
+  fn describe() -> String { "area {area()}" }
+}
+struct Square: Shape { side: Int
+  fn area() -> Int { side*side } }
+object A: QObject, Feed,Shape { }
+fn main() { let interface = 1
+  print("{interface}") }

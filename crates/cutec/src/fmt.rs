@@ -91,8 +91,11 @@ pub fn format(text: &str) -> PResult<String> {
 #[derive(Default)]
 struct Printer {
     out: String,
-    /// Line on which each open bracket started.
+    /// For each open bracket, the indentation level of the line it is on, so
+    /// that brackets opened on one line indent once: `f(|x| {`.
     open: Vec<usize>,
+    /// Level of the line being printed, without that of a continuation.
+    level: usize,
     /// Open `<` of type arguments.
     generics: usize,
     in_closure_params: bool,
@@ -164,7 +167,8 @@ impl Printer {
                 let below = self.comment_column.filter(|(old, _)| {
                     p.tok.is_none() && before.is_some_and(|b| b.tok.is_none()) && *old == column(text, p.span.start)
                 });
-                let width = below.map_or_else(|| 4 * self.indent(pieces, i), |(_, new)| new);
+                let indent = self.indent(pieces, i);
+                let width = below.map_or(4 * indent, |(_, new)| new);
                 self.out.push_str(&" ".repeat(width));
             } else if let Some(b) = before {
                 let gap = &text[b.span.end.min(p.span.start)..p.span.start];
@@ -178,7 +182,7 @@ impl Printer {
                     self.out.push(' ');
                 }
             }
-            self.track(pieces, i, starts_line);
+            self.track(pieces, i);
             self.out.push_str(p.text);
             previous_line = p.end_line;
         }
@@ -188,15 +192,19 @@ impl Printer {
         self.out
     }
 
-    fn indent(&self, pieces: &[Piece], i: usize) -> usize {
-        // Brackets opened on one line indent once: `f(|x| {`.
+    /// Sets the level of the line that `pieces[i]` starts and returns its
+    /// indentation.
+    fn indent(&mut self, pieces: &[Piece], i: usize) -> usize {
         let closers = pieces[i..]
             .iter()
             .take_while(|p| p.line == pieces[i].line && (is(p, "}") || is(p, ")") || is(p, "]")))
             .count();
-        let still_open = &self.open[..self.open.len().saturating_sub(closers)];
-        let mut lines: Vec<usize> = still_open.to_vec();
-        lines.dedup();
+        // A line that closes brackets goes back to where the outermost of them
+        // was opened, also when more follows: `}, 1)`.
+        self.level = match closers {
+            0 => self.open.last().map_or(0, |level| level + 1),
+            n => self.open.get(self.open.len().saturating_sub(n)).copied().unwrap_or(0),
+        };
         let continues = is(&pieces[i], ".") || is(&pieces[i], "?.") || {
             let last = pieces[..i].iter().rev().find(|p| p.tok.is_some());
             last.is_some_and(|p| {
@@ -206,14 +214,14 @@ impl Printer {
                 )) && closers == 0
             })
         };
-        lines.len() + usize::from(continues)
+        self.level + usize::from(continues)
     }
 
-    fn track(&mut self, pieces: &[Piece], i: usize, _starts_line: bool) {
+    fn track(&mut self, pieces: &[Piece], i: usize) {
         let p = &pieces[i];
         let Some(Tok::Punct(t)) = &p.tok else { return };
         match *t {
-            "(" | "[" | "{" => self.open.push(p.line),
+            "(" | "[" | "{" => self.open.push(self.level),
             ")" | "]" | "}" => {
                 self.open.pop();
             }
@@ -225,11 +233,17 @@ impl Printer {
         }
     }
 
-    /// `Set<T>` and `Stack<Int>(...)`, not `a < b`.
+    /// `Set<T>`, `Stack<Int>(...)`, `fn first<T>` and `empty<Int>()`, not
+    /// `a < b`: the `<` sits on the name, and a lower-case name is being
+    /// declared or its type arguments are followed by `(`.
     fn opens_generics(&self, pieces: &[Piece], i: usize) -> bool {
         let Some(b) = pieces[..i].last() else { return false };
-        let upper = matches!(&b.tok, Some(Tok::Ident(n)) if n.starts_with(|c: char| c.is_ascii_uppercase()));
-        upper && b.span.end == pieces[i].span.start
+        let Some(Tok::Ident(name)) = &b.tok else { return false };
+        if b.span.end != pieces[i].span.start {
+            return false;
+        }
+        let declared = i >= 2 && matches!(&pieces[i - 2].tok, Some(Tok::Ident(w)) if w == "fn");
+        declared || name.starts_with(|c: char| c.is_ascii_uppercase()) || closes_before_call(&pieces[i..])
     }
 
     /// Whether a space goes before `pieces[i]`, which follows another token.
@@ -281,6 +295,26 @@ impl Printer {
     }
 }
 
+/// Whether the `<` that starts `pieces` is matched by a `>` that a `(`
+/// follows, with nothing but types between them.
+fn closes_before_call(pieces: &[Piece]) -> bool {
+    let mut depth = 0usize;
+    for (i, piece) in pieces.iter().enumerate() {
+        match &piece.tok {
+            Some(Tok::Punct("<")) => depth += 1,
+            Some(Tok::Punct(">")) => {
+                depth -= 1;
+                if depth == 0 {
+                    return matches!(pieces.get(i + 1).map(|p| &p.tok), Some(Some(Tok::Punct("("))));
+                }
+            }
+            Some(Tok::Ident(_) | Tok::Punct("," | "." | "?" | "[" | "]" | ":" | "(" | ")" | "->")) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::format;
@@ -298,6 +332,10 @@ mod tests {
             "fn f(a: Int, b: [String] = []) -> Int {\n    let x = -a * 2 + b[0].length()\n    return x\n}\n",
         );
         check(
+            "fn first<T>( x:T )->T{x}\nfn f<K:Hashable,V:Printable+Equatable>(){}\nlet a=empty<[Int],Box<String?>>( )\nlet b=f(x < y,y > (z))",
+            "fn first<T>(x: T) -> T { x }\nfn f<K: Hashable, V: Printable + Equatable>() {}\nlet a = empty<[Int], Box<String?>>()\nlet b = f(x < y, y > (z))\n",
+        );
+        check(
             "let s=Stack<Int>( )\nlet t=a<b",
             "let s = Stack<Int>()\nlet t = a < b\n",
         );
@@ -312,6 +350,10 @@ mod tests {
         check("if !a&&b!=null{x!.y( )}", "if !a && b != null { x!.y() }\n");
         check("for i in 0 .. 4{ }\nlet r=g()?", "for i in 0..4 {}\nlet r = g()?\n");
         check("a.child ( 0 )\nb?.object [1]", "a.child(0)\nb?.object[1]\n");
+        check(
+            "let a = keep<fn(Int)->Int>(xs)\nlet b = keep<(fn())?>(xs)",
+            "let a = keep<fn(Int) -> Int>(xs)\nlet b = keep<(fn())?>(xs)\n",
+        );
     }
 
     #[test]
@@ -353,6 +395,17 @@ mod tests {
         check(
             "fn f() {\n\n\nlet a = g(|x| {\nx\n})\n\n\n\nlet b = a\n.c()\n}\n",
             "fn f() {\n    let a = g(|x| {\n        x\n    })\n\n    let b = a\n        .c()\n}\n",
+        );
+    }
+
+    #[test]
+    fn arguments_after_a_closure() {
+        let program =
+            "run(|x| {\n    x\n}, 1)\nrun(|x| {\n    x\n}, |y| {\n    y\n})\nlet a = f([\n    1,\n], {\n    2\n}, 3)\n";
+        check(program, program);
+        check(
+            "g(a,\nh(|y| {\ny\n}, 1),\n2)",
+            "g(a,\n    h(|y| {\n        y\n    }, 1),\n    2)\n",
         );
     }
 

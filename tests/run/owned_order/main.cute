@@ -37,9 +37,9 @@ fn chosen() {
     a.append(if a.size() == 0 { b.takeAll() } else { c.takeAll() })
     a.append(if a.size() == 0 {
         b.takeAll()
-        } else {
-            c.append(N("k"))
-            c.takeAll()
+    } else {
+        c.append(N("k"))
+        c.takeAll()
     })
     print(names(a))
 }

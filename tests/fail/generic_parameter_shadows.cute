@@ -1,0 +1,3 @@
+fn keep<T>(T: T) -> Int { 1 } // error: `T` is the name of a type parameter
+
+fn main() {}

@@ -1,0 +1,11 @@
+fn largest<T: Comparable>(xs: [T]) -> T? {
+    xs.first()
+}
+
+struct Point {
+    x: Int
+}
+
+fn main() {
+    let p = largest([Point(1)]) // error: `largest` needs `T: Comparable`, and `Point` is not
+}

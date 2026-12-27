@@ -1,0 +1,9 @@
+fn first<T>(x: T, n: Int) {
+    if n > 0 {
+        second([x], n - 1) // error: `first` calls itself with a larger type, which would never end
+    }
+}
+
+fn second<U>(y: U, n: Int) { first(y, n) }
+
+fn main() {}

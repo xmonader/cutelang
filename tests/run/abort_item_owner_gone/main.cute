@@ -1,0 +1,15 @@
+// The item was not the one that was taken out: it is gone with its owner.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let kept = QListWidget()
+    var a: owned QListWidget? = QListWidget()
+    a!.addItem("first")
+    a!.addItem("second")
+    let second = a!.item(1)!
+    kept.addItem(a!.takeItem(0)!)
+    a = null
+    print("{kept.count}")
+    print(second.text())
+}

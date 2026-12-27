@@ -24,6 +24,7 @@ Program {
                         text: "QWidget",
                     },
                 ),
+                more: [],
                 fields: [
                     FieldDecl {
                         kind: Prop,
@@ -84,6 +85,7 @@ Program {
                         is_private: false,
                         is_test: false,
                         attrs: [],
+                        type_params: [],
                         params: [],
                         ret: Some(
                             TypeRef {
@@ -372,6 +374,7 @@ Program {
                     },
                 ],
                 base: None,
+                more: [],
                 fields: [
                     FieldDecl {
                         kind: Let,

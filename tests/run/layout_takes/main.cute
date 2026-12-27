@@ -1,0 +1,94 @@
+// What `takeAt` of a layout returns belongs to the caller: dropping it deletes
+// the item. A nested layout that was given to another layout is left alone.
+import Qt.Widgets
+
+// One function per class: each has a `takeAt` of its own in the bindings.
+fn drainBox(layout: QBoxLayout) {
+    let first: QLayoutItem? = layout.itemAt(0)
+    var taken = 0
+    while layout.count() > 0 {
+        layout.takeAt(0)
+        taken += 1
+    }
+    print("QBoxLayout: took {taken}, first is gone {first == null}")
+}
+
+fn drainGrid(layout: QGridLayout) {
+    let first: QLayoutItem? = layout.itemAt(0)
+    var taken = 0
+    while layout.count() > 0 {
+        layout.takeAt(0)
+        taken += 1
+    }
+    print("QGridLayout: took {taken}, first is gone {first == null}")
+}
+
+fn drainForm(layout: QFormLayout) {
+    let first: QLayoutItem? = layout.itemAt(0)
+    var taken = 0
+    while layout.count() > 0 {
+        layout.takeAt(0)
+        taken += 1
+    }
+    print("QFormLayout: took {taken}, first is gone {first == null}")
+}
+
+fn drainStack(layout: QStackedLayout) {
+    let first: QLayoutItem? = layout.itemAt(0)
+    var taken = 0
+    while layout.count() > 0 {
+        layout.takeAt(0)
+        taken += 1
+    }
+    print("QStackedLayout: took {taken}, first is gone {first == null}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+
+    let box = QVBoxLayout()
+    box.addLayout(QHBoxLayout())
+    box.addSpacerItem(QSpacerItem(4, 4))
+    box.addStretch()
+    drainBox(box)
+
+    let page = QWidget()
+    let grid = QGridLayout(parent: page)
+    grid.addWidget(QLabel(text: "a"), 0, 0)
+    grid.addLayout(QHBoxLayout(), 1, 0)
+    grid.addItem(QSpacerItem(4, 4), 2, 0)
+    drainGrid(grid)
+
+    let sheet = QWidget()
+    let form = QFormLayout(parent: sheet)
+    form.addRow(QLabel(text: "a"), QLabel(text: "b"))
+    form.addRow(QHBoxLayout())
+    form.addItem(QSpacerItem(4, 4))
+    drainForm(form)
+
+    let deck = QWidget()
+    let stack = QStackedLayout(parent: deck)
+    stack.addWidget(QLabel(text: "a"))
+    stack.addWidget(QLabel(text: "b"))
+    drainStack(stack)
+
+    let host = QWidget()
+    let other = QVBoxLayout(parent: host)
+    let row = QVBoxLayout()
+    row.addLayout(QHBoxLayout())
+    if true {
+        let item = row.takeAt(0)!
+        other.addLayout(item.layout()!)
+    }
+    print("kept {other.count()}")
+
+    let spare = QVBoxLayout()
+    spare.addLayout(QHBoxLayout())
+    let held = spare.takeAt(0)!
+    if true {
+        let gone = QWidget()
+        let inner = QVBoxLayout(parent: gone)
+        inner.addLayout(held.layout()!)
+    }
+    print("done")
+}

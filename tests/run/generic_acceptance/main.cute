@@ -1,0 +1,34 @@
+fn firstOr<T>(xs: [T], other: T) -> T { xs.first() ?? other }
+
+fn largest<T: Comparable>(xs: [T]) -> T? {
+    var best: T? = null
+    for x in xs {
+        if best == null || best! < x { best = x }
+    }
+    best
+}
+
+struct P { x: Int }
+
+object Item: QObject {
+    prop name: String = "a"
+}
+
+fn second<T>(x: T, y: T) -> T { y }
+
+class Show<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn text() -> String { "{v}" }
+}
+
+fn main() {
+    print("{firstOr([1, 2], 0)} {firstOr<String>([], "none")}")
+    print("{largest([3, 9, 4])!} {largest(["b", "a"])!}")
+    let a = Item()
+    var b: owned Item? = Item(name: "b")
+    let r = second(a, b!)
+    print(r.name)
+    b = null
+    print(Show(3).text())
+}

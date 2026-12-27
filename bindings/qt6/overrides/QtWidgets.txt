@@ -7,7 +7,13 @@ QTreeWidgetItem.init.treeview @parent
 # ----- layouts -----
 QLayout.addWidget.w @transfer
 QLayout.addItem.arg1 @transfer
+# Each class declares its own `takeAt`. All hand the item to the caller, and a
+# nested layout loses its parent on the way out.
 QLayout.takeAt @owned
+QBoxLayout.takeAt @owned
+QFormLayout.takeAt @owned
+QGridLayout.takeAt @owned
+QStackedLayout.takeAt @owned
 QLayout.replaceWidget.to @transfer
 QLayout.replaceWidget @owned
 QBoxLayout.addItem.arg1 @transfer
@@ -288,10 +294,6 @@ QTableWidget.clear @clears
 QGraphicsScene.clear @clears
 
 # Items that leave their owner or move elsewhere. `@owned` results do already.
-QBoxLayout.takeAt @releases
-QFormLayout.takeAt @releases
-QGridLayout.takeAt @releases
-QStackedLayout.takeAt @releases
 QTreeWidgetItem.takeChildren @releases
 QTreeWidgetItem.takeChildren @owned
 QFormLayout.takeRow @releases_all

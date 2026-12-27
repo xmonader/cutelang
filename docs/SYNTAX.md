@@ -330,6 +330,186 @@ methods can still hand it to QML.
 - A `struct` cannot have an `async fn`, and an `async fn` cannot borrow a list of
   objects or an object that is not a QObject.
 
+## Generics
+
+```
+fn first<T>(xs: [T]) -> T? { xs.first() }
+fn largest<T: Comparable>(xs: [T]) -> T? { ... }
+fn describe<K: Hashable + Printable, V>(m: [K: V]) -> String { ... }
+class Cache<K, V> { var items: [K: V] = [:] ... }
+
+largest([3, 9, 4])              // T is Int, taken from the argument
+let none = empty<String>()      // written out: all parameters or none
+let names: [String] = empty()   // taken from the type the result must have
+```
+
+A function of the program, also a `test fn`, can have type parameters. A
+method, `main`, an `extern` function, a struct and an `object` cannot. The name
+of a type parameter starts with a capital letter and is not the name of a type.
+A parameter of the function cannot have the same name.
+
+**Type arguments.** The compiler takes them from the arguments that are not
+closures, then from the result of each closure whose parameter types are known
+by then (one closure may supply what the next one takes), then from the type
+that the result must have, after which the closures are tried again. So
+`convert([1, 2], |x| "{x}")` finds that the result is a `String`. An owned
+object counts as borrowed, `Int32` and the other sized numbers as `Int`,
+`Float32` as `Float`, and `[]` and `null` say nothing. Two arguments that
+disagree are an error, unless one type converts to the other without changing
+the value: `T` to `T?`, or a class to its base. Before the name of a function,
+`<` must sit on the name and the matching `>` must be followed by `(`, so `f(a
+< b, c > (d))` stays two comparisons. `await` passes the expected type on, so
+`let names: [String] = await load()` works like the call without `await`.
+
+**Constraints.** Without one, a `T` can only be passed on, returned and kept in
+variables, lists, map values, `Result` and generic classes.
+
+| Constraint | Allows | Types that have it |
+|------------|--------|--------------------|
+| `Equatable` | `==`, `!=`, `contains`, `indexOf`, `removeAll` and the other list methods that compare | every type that `==` works on |
+| `Comparable`, includes `Equatable` | `<` `<=` `>` `>=`, `sorted()`, `min`, `max` | numbers, `String`, ordered Qt types such as `QDate` |
+| `Hashable`, includes `Equatable` | `Set<T>`, map keys | every type that can be a map key |
+| `Printable` | `"{x}"` | numbers, `Bool`, `String` |
+
+An interface is also a constraint, see Interfaces.
+There are no other constraints, a type of the program cannot declare that it is
+`Comparable` or `Printable`, and arithmetic on `T` is an error. The body of a
+function is checked once, with `T` unknown: an error names the line in the body
+and the missing constraint. A call is checked against the constraints.
+
+**Classes** take no constraints. The compiler finds what each member does with
+a parameter (compares, orders, puts it into a string, uses it as a key) and
+checks that where an instance is made, for the members that the program uses:
+
+```
+let s = Show(Q(3))   // error: `Show<Q>` needs `Q` to be `Printable`,
+print(s.text())      //        because `Show.text` puts `v` into a string
+```
+
+A generic function that uses a class with its own `T` needs the matching
+constraint. A parameter that a class uses as a key in a field or a body must be
+hashable in every instance.
+
+**What `T` can be.** Any type that a variable can have, except `Unit`, a
+closure, an owned object and a list or map that owns objects; `owned T` cannot
+be written. An object given as `T` is borrowed and checked at run time, as in a
+list, and a generic function takes an `[owned N]` as the `[N]` it can be read
+as. When `T` is nullable,
+such as `Int?`, `T?` is the same type, so a null `T` and "no value" cannot be
+told apart, and `!` stops on either.
+
+An `async` generic function cannot be given an object that is not a QObject, or
+a list or generic class that holds objects: it could be deleted while the
+function waits. A function that keeps a `T` in a connected closure has the same
+limit.
+
+A default value is written into every call. It cannot name a type parameter and
+must fit every `T`, as `null` fits `T?` and `[]` fits `[T]`. A function cannot
+call itself, directly or through others, with a larger type (`[T]` for `T`).
+
+## Interfaces
+
+```
+interface Store {
+    fn add(item: String)
+    fn count() -> Int
+    fn summary() -> String { "{count()} items" }     // default method
+    prop name: String                                // read-only requirement
+}
+
+class MemoryStore: Store {
+    var name: String = "memory"                      // a field meets a prop
+    var items: [String] = []
+    fn add(item: String) { items.append(item) }
+    fn count() -> Int { items.size() }
+}
+
+object SqlStore: QObject, Store { ... }              // the Qt base comes first
+struct Fixed: Store2 { ... }
+```
+
+`interface` is a word only where a declaration can start, so existing names keep
+working. An interface has methods, `prop` requirements and signals. It has no
+fields, takes no type parameters, extends nothing and cannot be `extern`.
+
+**Conformance** is declared after `:`, never guessed. A `class` or `struct`
+lists only interfaces. An `object` names its Qt or Cute base first, which is
+required, and then any number of interfaces. Every member without a body must be
+present with the same parameter types, result and `@stored`, also one that the
+base of an object declares. A private member does not count. A method with a
+body is a default: a type that does not write the method gets it, and a type
+that writes it replaces it, without `override`. A subclass of a conforming
+object conforms too; to replace a method there, write `override fn`.
+
+A `prop` requirement is met by a property or a field of that name and type, and
+is read-only through the interface. A default method can only use the members of
+its interface, by name or through `self.`; it cannot pass `self` on or use it in
+a stored closure. A `struct` cannot be changed through an interface, so a method
+of a struct that changes `self` cannot meet a requirement. Two interfaces of one
+type cannot ask for one name with different types, and when both have a default
+of that name the type writes the method. An `async` method in an interface is
+not supported yet.
+
+**As a constraint**, `fn run<T: Store>(s: T)` works for every conforming type,
+structs included, and the calls are resolved when compiled. `T: Store +
+Printable` asks for both.
+
+**As a type**, `Store` and `Store?` are values that can be kept in locals,
+fields, lists and maps, passed and returned; `[Store]` is a list of them, also
+as a field. A `class` instance and an `object` can be put in, a `struct` cannot.
+What holding one means depends on what was put in:
+
+| Put in | The value | Lifetime |
+|--------|-----------|----------|
+| a `class` instance | shares it | the instance lives as long as the value |
+| a new object with no owner, `Service(SqlStore())` | takes it over | deleted with the last copy, unless it got a parent meanwhile |
+| a named object (a variable, field, borrowed reference, `self`) | borrows it | its owner deletes it as before; then a call stops with a message and a `Store?` reads `null` |
+
+```
+let db = SqlStore()
+let s = Service(db)          // borrows: `db` keeps ownership
+let t = Service(SqlStore())  // takes over: deleted with `t`'s last copy
+```
+
+A value that borrowed from a named object may be kept in a field, because every
+call through it checks the object. Replacing or clearing the owner is therefore
+no compile error. Where a failure is certain the compiler still reports it:
+returning, or keeping in an outer scope, a value that refers to an object which
+dies with the current scope. A call through the value keeps what it works on
+alive until it returns, also when the last copy goes away meanwhile. A stored
+closure and a connected one may capture an interface value; they get a copy.
+
+**Signals.** Only an `object` can conform to an interface with a `signal`.
+`on feed.updated(n) { }`, `on feed.updated in context`, and `.connect` with a
+closure or function work through the value; the context is `self` in a method of
+an object and the sender elsewhere, and the connection ends when either is
+destroyed. They work the same on a value of a `T: Iface`. A handler that names
+the value it is connected to does not keep the object alive. Only that name is
+treated so: a handler that reaches the same object by another one (a copy of the
+value, or the struct that holds it) keeps it as any closure would, so an object
+taken over by that value is then never deleted. A function value made from it (`feed.poke` passed to `connect`)
+does, as any stored closure keeps what it holds. Only the object emits: neither
+a holder of the value nor a default method can, and `await` and `Test.spy` do
+not take a signal through an interface. A signal of an interface cannot carry
+objects in a container.
+
+**Qt and QML.** An object that derives from a Qt class cannot have a required
+member of the same name as one of that class (`Panel.update` with
+`object Panel: QWidget, Panely`), unless the Qt member is a virtual method of the
+same signature, which then meets the requirement (`fn sizeHint() -> QSize`,
+`fn event(e: QEvent) -> Bool`) and can be replaced with `override`. A Qt class
+itself conforms to nothing; declare an object built on it. An interface type
+cannot appear in a property, signal or `@invokable` that QML sees. QML uses a
+conforming object by its own members: `@invokable` methods, properties and
+signals. It does not see a default method. A widget binding cannot read an
+interface property, which has no notify signal.
+
+`==` compares identity, also between an interface value and an object or
+instance. Interface values have no hash and no order, there is no downcast, and
+`weak Store?` cannot be written. Class instances can form a cycle through
+interface fields, as through class fields, and such a cycle leaks; so does an
+object that a value takes over and that holds that value again.
+
 ## Statements and expressions
 
 - A `let` and a parameter cannot be reassigned, and a value they hold (struct,
@@ -354,8 +534,11 @@ methods can still hand it to QML.
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
   type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
-  one side takes its type from the other, as in `r == Ok(6)`, so two of them
-  cannot be compared with each other. Two results are equal when both are `Ok`
+  one side takes its type from the other, as in `r == Ok(6)`, and so does a list
+  or map literal that starts with one, as in `list == [Ok(1)]`. Two of them
+  cannot be compared with each other. Where a `Result<T, E>?` is expected, such
+  as in the body of a function that returns one, `Ok(..)` and `Err(..)` make the
+  `Result<T, E>`. Two results are equal when both are `Ok`
   with equal values or both are `Err` with equal errors. Objects, also owned
   ones, are equal when they are the same object. An `Ok(..)` or `Err(..)`
   cannot stand for a value that the result owns: use `match` for that.
@@ -465,9 +648,14 @@ cannot carry one, and QML cannot use one.
 - `on sig { }` and `on sig(a, b) { }` inside an object: context is `self`.
 - `on obj.sig { }` in a free function: context is `obj`.
 - `on obj.sig in ctx { }`: context is `ctx`.
-- A connection closure may capture objects only if they are `self`, the
-  sender, the context, or `weak`. Plain values are captured by copy. Mutable
-  locals cannot be captured.
+- A connection closure captures plain values by copy. Mutable locals cannot be
+  captured. The sender and the context are captured as they are: Qt drops the
+  connection when either dies. Any other object, borrowed or `owned`, is held as
+  a stored closure holds it (see the table in Function values): using it after
+  it was deleted stops the program with a message, a nullable or `weak` one
+  reads null, and ownership stays where it was. So an object that is not a
+  QObject and that Qt creates itself cannot be captured. `self` follows its own
+  rules below.
 - A connection closure may use a local closure only if that closure refers to
   nothing around it: no locals, parameters, `self` or other local closures that
   do. Otherwise write its body in the handler or use a function.
@@ -477,6 +665,11 @@ cannot carry one, and QML cannot use one.
   fewer parameters than the signal sends. It cannot be `async`. What it
   captured was fixed when it was made and is checked at each call. The context
   is `self` in a method of an object and the sender elsewhere.
+- `QTimer.singleShot(ms, context, closure)` calls the closure once, after `ms`
+  milliseconds, unless `context`, a QObject, has been deleted by then:
+  `QTimer.singleShot(10, self, || print("late"))`. The closure is a stored one
+  (see Function values). It is an argument like any other: Cute has no syntax
+  for a block after the parentheses.
 
 ## Trees
 

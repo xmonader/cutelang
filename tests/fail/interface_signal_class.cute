@@ -1,0 +1,6 @@
+interface Feed { signal updated(n: Int) }
+
+class Ticker: Feed { // error: `Feed` has signals, so only an `object` can conform to it
+}
+
+fn main() {}

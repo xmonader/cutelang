@@ -1,0 +1,15 @@
+class Cache<K, V> {
+    var items: [K: V] = [:]
+    fn put(k: K, v: V) { items.insert(k, v) }
+    fn get(k: K) -> V? { items[k] }
+}
+
+struct Entry {
+    var name: String
+}
+
+fn describe<T: Printable>(x: T, prefix: String = "item") -> String {
+    "{prefix} {x}"
+}
+
+fn holder<T>(x: T) -> Holder<T> { Holder(x) }

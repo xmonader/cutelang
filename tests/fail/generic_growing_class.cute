@@ -1,0 +1,12 @@
+class Nest<T> {
+    var depth: Int = 0
+    fn grow(x: T, n: Int) {
+        if n > 0 {
+            Nest<[T]>().grow([x], n - 1) // error: `Nest.grow` calls itself with a larger type
+        }
+    }
+}
+
+fn main() {
+    Nest<Int>().grow(1, 2)
+}

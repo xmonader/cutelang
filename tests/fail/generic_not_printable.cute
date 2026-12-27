@@ -1,0 +1,6 @@
+fn show<T: Printable>(x: T) -> String { "{x}" }
+
+fn main() {
+    let n: Int? = 1
+    print(show(n)) // error: `show` needs `T: Printable`, and `Int?` is not
+}

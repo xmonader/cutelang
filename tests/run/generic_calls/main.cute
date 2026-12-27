@@ -1,0 +1,7 @@
+fn id<T>(x: T) -> T { x }
+
+fn main() {
+    print(colorName("it"))
+    // Deeply nested calls are checked in linear time.
+    print("{id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(1))))))))))))))))))))))))))))))))}")
+}

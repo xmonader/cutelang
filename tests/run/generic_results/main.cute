@@ -1,0 +1,60 @@
+object Item: QObject { prop name: String = "a" }
+
+fn empty<T>() -> [T] { [] }
+fn none<T>() -> T? { null }
+
+fn or<T>(x: T?, d: T) -> T {
+    match x {
+        null => d
+        _ => x!
+    }
+}
+
+fn same<T>(x: T) -> T {
+    match x {
+        v => v
+    }
+}
+
+fn last<T>(xs: [T]) -> T? {
+    var i = 0
+    var out: T? = none()
+    while i < xs.size() {
+        out = xs[i]
+        i += 1
+    }
+    out
+}
+
+fn has<T: Equatable>(x: T?, y: T) -> Bool { x == y }
+
+async fn wrapped<T>(x: T, ok: Bool) -> Result<T, String> {
+    await sleep(1)
+    if ok { Ok(x) } else { Err("no") }
+}
+
+async fn unwrapped<T>(x: T) -> Result<T, String> {
+    let v = (await wrapped(x, true))?
+    Ok(v)
+}
+
+fn take(names: [String]) -> Int { names.size() }
+
+async fn main(args: [String]) {
+    let a: [String] = empty()
+    var b: [Item] = empty()
+    b = empty()
+    let i = Item(name: "i")
+    let n: Int? = none()
+    print("{a.size()} {n == null} {take(empty())} {empty<Int>().size()} {take(empty<String>())}")
+    print("{or(i, i).name} {or(n, 2)} {same(3)} {same(i).name} {last([1, 2])!} {last([i])!.name}")
+    print("{has(n, 1)} {has<Item>(i, i)} {has<Item?>(null, i)}")
+    let r = await unwrapped(i)
+    match r {
+        Ok(v) => print(v.name)
+        Err(e) => print(e)
+    }
+    let q = await wrapped(1, false)
+    let v = q else { 9 }
+    print("{v}")
+}

@@ -1,0 +1,14 @@
+2 1
+ticker gone
+ticker gone
+ticker gone
+--
+generic saw 5
+generic closure
+default saw 5
+ticker gone
+generic saw 5
+generic closure
+default saw 5
+1 2
+ticker gone

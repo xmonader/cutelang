@@ -1,0 +1,13 @@
+import Qt.Widgets
+
+interface Named { prop name: String }
+
+object Win: QWidget {
+    let named: Named
+    init(n: Named) { named = n }
+    tree {
+        QLabel { text: named.name } // error: a binding cannot read `Named.name`: an interface property has no notify signal
+    }
+}
+
+fn main() {}

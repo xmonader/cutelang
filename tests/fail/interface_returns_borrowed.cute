@@ -1,0 +1,14 @@
+interface Store { fn count() -> Int }
+object SqlStore: QObject, Store { fn count() -> Int { 1 } }
+
+class Service {
+    var store: Store
+    init(store: Store) { self.store = store }
+}
+
+fn make() -> Service {
+    let db = SqlStore()
+    Service(db) // error: returns a borrowed reference to `db`
+}
+
+fn main() {}

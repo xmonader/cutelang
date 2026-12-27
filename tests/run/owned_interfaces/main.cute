@@ -1,0 +1,41 @@
+// Elements of owned and child lists held as interface values.
+import Qt.Widgets
+interface Named {
+    fn name_() -> String
+}
+object N: QObject, Named {
+    let text: String
+    init(text: String, @parent parent: QObject? = null) { self.text = text }
+    deinit { print("free {text}") }
+    fn name_() -> String { text }
+}
+class Shelf: Named {
+    var rows: [owned N] = [N("in")]
+    fn name_() -> String { rows.map(|r| r.text).join(",") }
+}
+object Box: QObject, Named {
+    var rows: [owned N] = [N("box")]
+    var kids: [child N] = []
+    fn name_() -> String { rows.map(|r| r.text).join(",") }
+    fn grow() { kids.append(N("kid", parent: self)) }
+}
+fn main() {
+    var views: [Named] = []
+    var a: [owned N] = [N("a"), N("b")]
+    views.append(a.takeAt(0))
+    views.append(N("new"))
+    views.append(a[0])
+    views.append(Shelf())
+    views.append(Box())
+    print(views.map(|v| v.name_()).join(" "))
+    let v: Named = a.takeFirst()!
+    views.clear()
+    print("cleared {v.name_()}")
+    let box = Box()
+    box.grow()
+    let k: Named = box.kids[0]
+    print(k.name_())
+    box.kids.removeAt(0)
+    print(k.name_())
+    print("end")
+}

@@ -1,0 +1,8 @@
+object N: QObject {
+    init() {}
+}
+fn size<T>(xs: [T]) -> Int { xs.size() }
+fn main() {
+    var a: [owned N] = [N()]
+    let n = size<[owned N]>(a) // error: a type argument cannot own objects
+}

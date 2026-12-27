@@ -1,0 +1,11 @@
+object Node: QObject { prop name: String = "n" }
+object Own: QObject { owned var n: Node? = Node()
+    fn drop() { n = null } }
+fn later<T>(x: T) -> fn() -> T { || x }
+fn main() {
+    let o = Own()
+    let f = later<Node>(o.n!)
+    print(f().name)
+    o.drop()
+    print(f().name)
+}

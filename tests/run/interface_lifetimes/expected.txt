@@ -1,0 +1,13 @@
+a still here
+deinit a
+after next
+--
+--
+dc
+deinit c
+deinit d
+--
+e
+--
+f
+deinit f

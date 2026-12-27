@@ -41,6 +41,8 @@ pub enum Ty {
     /// `weak C?` of a class: a `std::weak_ptr`, read as `C?`.
     WeakClass(Box<Ty>),
     Param(String),
+    /// A value of an interface type: `cute::Any` in C++.
+    Interface(String),
     /// A function value that may be kept: `cute::Fn` in C++.
     Fn(FnSig),
     /// A local closure, or a parameter without `@stored`: valid while the
@@ -111,7 +113,10 @@ impl Ty {
 
     /// Null is represented by the C++ value itself, not by `std::optional`.
     pub fn is_pointer(&self) -> bool {
-        matches!(self, Ty::Object(_) | Ty::Class(..) | Ty::Fn(_) | Ty::LocalFn(_))
+        matches!(
+            self,
+            Ty::Object(_) | Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::LocalFn(_)
+        )
     }
 
     /// The object class behind any kind of object reference.
@@ -124,6 +129,14 @@ impl Ty {
     }
 
     /// The non-null type inside a nullable one.
+    /// `T` of a `T?`, and any other type as it is.
+    pub fn without_null(&self) -> &Ty {
+        match self {
+            Ty::Optional(t) => t,
+            t => t,
+        }
+    }
+
     pub fn non_null(&self) -> Option<Ty> {
         match self {
             Ty::Optional(t) => Some((**t).clone()),
@@ -208,7 +221,7 @@ impl Ty {
 
     /// Can depend on an object that somebody else owns.
     pub fn borrows(&self) -> bool {
-        self.holds_object() || self.signature().is_some() || matches!(self, Ty::Task(_))
+        self.holds_object() || self.signature().is_some() || matches!(self, Ty::Task(_) | Ty::Interface(_))
     }
 
     /// The class of the objects that an `[owned T]` list or a `[K: owned T]`
@@ -324,7 +337,13 @@ impl fmt::Display for Ty {
                 let args: Vec<String> = args.iter().map(Ty::to_string).collect();
                 write!(f, "{n}<{}>", args.join(", "))
             }
-            Ty::Struct(n) | Ty::Enum(n) | Ty::QtEnum(n) | Ty::Object(n) | Ty::Class(n, _) | Ty::Param(n) => {
+            Ty::Struct(n)
+            | Ty::Enum(n)
+            | Ty::QtEnum(n)
+            | Ty::Object(n)
+            | Ty::Class(n, _)
+            | Ty::Param(n)
+            | Ty::Interface(n) => {
                 write!(f, "{n}")
             }
             Ty::Flags(n) => write!(f, "flags of {n}"),

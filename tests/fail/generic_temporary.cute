@@ -1,0 +1,10 @@
+object Item: QObject {
+    prop name: String = "a"
+}
+
+fn id<T>(x: T) -> T { x }
+
+fn main() {
+    let r = id(Item()) // error: `r` would refer to a new object, which is deleted at the end of its statement
+    print(r.name)
+}

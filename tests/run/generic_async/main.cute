@@ -1,0 +1,54 @@
+object Item: QObject {
+    prop name: String = "a"
+}
+
+object Bus: QObject {
+    signal ping()
+}
+
+async fn later<T>(x: T) -> T {
+    await sleep(1)
+    x
+}
+
+async fn maybeLater<T>(x: T?) -> T? {
+    await sleep(1)
+    x
+}
+
+async fn chain<T>(x: T) -> T {
+    let first = await later(x)
+    let second: T = await later<T>(first)
+    second
+}
+
+async fn many<T>(x: T) -> [T] {
+    let y = await later(x)
+    [y, x]
+}
+
+async fn tell<T: Printable>(x: T) {
+    await sleep(1)
+    print("told {x}")
+}
+
+async fn main() {
+    print("{await later(1)} {await chain("s")}")
+    let item = Item(name: "i")
+    let got = await later(item)
+    print(got.name)
+    let got2 = await chain(item)
+    print(got2.name)
+    var owner: owned Item? = Item(name: "o")
+    let n = await maybeLater(owner)
+    print(n!.name)
+    let nothing = await maybeLater<Item>(null)
+    print("{nothing == null}")
+    let list = await many(item)
+    print("{list.size()} {list[1].name}")
+    let task = later(item)
+    print((await task).name)
+    await tell(3)
+    let ints = await many<Int?>(null)
+    print("{ints.size()} {ints[0] == null}")
+}

@@ -1,0 +1,6 @@
+interface Shape {
+    fn area() -> Int
+    fn me() { print("{self}") } // error: a default method can only use the members of `Shape`, not `self` as a value
+}
+
+fn main() {}

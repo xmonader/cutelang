@@ -1,0 +1,64 @@
+interface Users {
+    fn find(id: Int) -> String?
+    fn describe() -> String { "users with {find(1) ?? "nobody"}" }
+}
+interface Clock { signal tick(n: Int)
+    fn start() }
+object Sql: QObject, Users, Clock {
+    var rows: [String] = ["ada", "bob"]
+    signal tick(n: Int)
+    fn find(id: Int) -> String? { if id < rows.size() { rows[id] } else { null } }
+    fn start() { tick(rows.size()) }
+    deinit { print("sql gone") }
+}
+class Fake: Users {
+    var asked: [Int] = []
+    fn find(id: Int) -> String? {
+        asked.append(id)
+        null
+    }
+}
+class Service {
+    var users: Users
+    var extra: [Users] = []
+    var byName: [String: Users] = [:]
+    var hook: (fn(String))? = null
+    init(users: Users) { self.users = users }
+    fn greet(id: Int) -> String {
+        let r = "hi {users.find(id) ?? "?"}"
+        if let h = hook { h(r) }
+        r
+    }
+}
+fn best<T: Users>(x: T) -> String { x.describe() }
+object Own: QObject { owned var s: Sql? = Sql()
+    fn drop() { s = null } }
+fn main() {
+    let fake = Fake()
+    let s = Service(fake)
+    s.hook = |r| print("hook {r}")
+    print(s.greet(3))
+    print("{fake.asked.size()} {best(fake)}")
+    if true {
+        let t = Service(Sql())
+        print("{t.greet(0)} {t.users.describe()}")
+        t.extra.append(fake)
+        t.extra.append(Sql())
+        t.byName["a"] = t.extra[1]
+        t.extra.clear()
+        print("{t.byName["a"]!.find(1)!}")
+        let f: fn(Int) -> String? = t.users.find
+        print("{f(1) ?? "-"}")
+    }
+    let clock = Sql()
+    let c: Clock = clock
+    on c.tick(n) { print("tick {n}") }
+    c.start()
+    let o = Own()
+    let v = Service(o.s!)
+    let w: Users? = o.s
+    print(v.greet(1))
+    o.drop()
+    print("{w == null}")
+    print(v.greet(1))
+}

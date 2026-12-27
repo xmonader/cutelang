@@ -1,0 +1,48 @@
+// New objects appended to lists of interface values, signals through a
+// constraint, a default method using its own signal, and default methods of
+// interfaces whose names run together.
+
+interface Feed {
+    signal updated(n: Int)
+    fn poke()
+    fn watch() {
+        on updated(n) { print("default saw {n}") }
+        poke()
+    }
+}
+
+object Ticker: QObject, Feed {
+    signal updated(n: Int)
+    fn poke() { updated(5) }
+    deinit { print("ticker gone") }
+}
+
+fn listen<T: Feed>(x: T) {
+    on x.updated(n) { print("generic saw {n}") }
+    x.updated.connect(|| print("generic closure"))
+    x.watch()
+}
+
+interface A_b {
+    fn c() -> Int { 1 }
+}
+interface A {
+    fn b_c() -> Int { 2 }
+}
+class Both: A_b, A {}
+
+fn main() {
+    if true {
+        var feeds: [Feed] = []
+        feeds.append(Ticker())
+        feeds.append([Ticker()])
+        var nested: [[Feed]] = []
+        nested.append([Ticker()])
+        print("{feeds.size()} {nested.size()}")
+    }
+    print("--")
+    listen(Ticker())
+    let f: Feed = Ticker()
+    listen(f)
+    print("{Both().c()} {Both().b_c()}")
+}
