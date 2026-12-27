@@ -31,7 +31,8 @@ Open: crash dumps in commit fa5292f hold environment variables; purge them befor
 - Fields that `init` must set are tracked as hidden variables of the same flow analysis.
 - Every connection of an object goes through its `cute_links` member, destroyed first.
 - All object references are checked at run time; only lists and generics rely on prediction.
-- Known limit: a field cannot hold a list of owned or borrowed objects.
+- A field cannot hold a list of borrowed objects; `[owned T]` and `[child T]` (and the map forms) are
+  in `runtime/cute/collections.h` and `lower/owned.rs`.
 
 ## Environment Notes
 - Qt 6.10.2. `moc` on PATH is Qt 5; Qt 6 moc is /usr/lib/qt6/libexec/moc.
