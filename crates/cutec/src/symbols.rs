@@ -1151,7 +1151,7 @@ impl Symbols {
             self.resolve_reported(&plain, params)
         };
         let is_object = ty.object().is_some() && !matches!(ty, Ty::Owned(_));
-        let mut ty = ty;
+        let mut ty = if t.is_extern { ty } else { self.weak_elements(&ty) };
         if !t.is_extern && !is_object && ty.holds_object() {
             let message = "a field cannot keep borrowed or owned objects in a container; use `weak` elements";
             self.stored.push((ty.clone(), Diagnostic::new(message, f.ty.span)));
@@ -1986,6 +1986,25 @@ impl Symbols {
             self.stored.push((ty.clone(), Diagnostic::new(message, tr.span)));
         }
         ty
+    }
+
+    /// In a field, `[T?]` of QObjects is `[weak T?]`, and set elements and
+    /// map keys and values are read the same way.
+    fn weak_elements(&self, ty: &Ty) -> Ty {
+        let element = |t: &Ty| match t {
+            Ty::Optional(o) => match &**o {
+                Ty::Object(n) if self.is_qobject(n) => Ty::Weak(n.clone()),
+                _ => t.clone(),
+            },
+            _ => self.weak_elements(t),
+        };
+        match ty {
+            Ty::List(t) => Ty::List(Box::new(element(t))),
+            Ty::Set(t) => Ty::Set(Box::new(element(t))),
+            Ty::Map(k, v) => Ty::Map(Box::new(element(k)), Box::new(element(v))),
+            Ty::Optional(t) => Ty::Optional(Box::new(self.weak_elements(t))),
+            _ => ty.clone(),
+        }
     }
 
     /// Reports the stored types that keep an object. A generic class keeps what

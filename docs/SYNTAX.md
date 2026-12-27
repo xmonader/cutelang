@@ -76,7 +76,7 @@ elements and map keys and values follow the same rules. `first()`, `last()`
 and `takeFirst()` give null for a deleted element. `size`, `contains`,
 `indexOf`, `==` and the removing methods never stop, and `removeAll(null)`
 drops the deleted elements of a weak list. A list that borrows objects cannot
-be a field; one of `weak T?` can. A generic class with an object as type
+be a field; one of `weak T?` can, and `[T?]` written for a field is one. A generic class with an object as type
 argument can be a field where no field of the class, at any depth, has a value
 of that parameter's type: `[fn(V)]` only names `V`. A list cannot own objects:
 give them a parent. A list can hold function values, not local closures.
