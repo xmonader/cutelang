@@ -155,8 +155,16 @@ shop.self_deleted_test.a_default_method_of_an_interface Passed
 shop.self_deleted_test.an_instance_of_a_class Passed
 shop.self_deleted_test.a_handler_that_outlives_its_object Passed
 shop.self_deleted_test.leaving_is_fine_when_nothing_is_used_afterwards Passed
+shop.argument_deletes_test.an_instance_of_a_class_lives_until_the_call_returns Passed
+shop.argument_deletes_test.an_owned_object_that_an_argument_deletes Passed
+shop.argument_deletes_test.a_weak_reference_to_it Passed
+shop.argument_deletes_test.a_local_that_borrows_it Passed
+shop.argument_deletes_test.a_nullable_list_that_an_argument_takes_away Passed
+shop.argument_deletes_test.a_list_of_an_object_that_an_argument_deletes Passed
+shop.argument_deletes_test.arguments_that_delete_nothing_change_nothing Passed
+shop.argument_deletes_test.one_owner_for_two_owned_parameters Passed
 
-47% tests passed, 23 tests failed out of 43
+55% tests passed, 23 tests failed out of 51
 
 
 The following tests FAILED:

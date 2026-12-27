@@ -5271,7 +5271,7 @@ impl<'a> Lowerer<'a> {
                     if recv.ty == Ty::Error {
                         return recv;
                     }
-                    return self.optional_chain(recv, obj, |s, inner| s.method_call(inner, obj, name, args, span));
+                    return self.optional_method(recv, obj, name, args, span);
                 }
                 self.value_call(obj, name, args, span)
             }
@@ -5761,7 +5761,11 @@ impl<'a> Lowerer<'a> {
                     _ => true,
                 };
                 let recv = Val::place(code, ty);
+                // The arguments run before the value is reached, which they
+                // may delete along with its owner.
+                self.hold_args = args.iter().any(|a| may_have_effects(&a.value));
                 let result = self.method_call(recv, obj, name, args, span);
+                self.hold_args = false;
                 if is_own && !is_place(obj) && result.ty == Ty::Unit {
                     return self.fail("this changes a temporary copy; keep it in a `var` first", obj.span);
                 }
@@ -5824,6 +5828,46 @@ impl<'a> Lowerer<'a> {
             self.still_valid(&borrow, since, obj.span);
         }
         val
+    }
+
+    /// `a?.b(args)`. The arguments run after `a` was found not to be null, and
+    /// may delete what it refers to or clear the field that holds it.
+    fn optional_method(&mut self, mut recv: Val, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
+        let inner = recv.ty.non_null();
+        let acts = inner.is_some() && args.iter().any(|a| may_have_effects(&a.value));
+        // A copy refers to the same object, or keeps the same instance alive.
+        let refers = inner.is_some_and(|t| matches!(t, Ty::Object(_) | Ty::Class(..) | Ty::Interface(_)))
+            || matches!(&recv.ty, Ty::Owned(_));
+        if acts && refers {
+            if let Ty::Owned(t) = recv.ty.clone() {
+                recv = self.coerce(recv, &t, obj.span);
+            }
+            match recv.ty.non_null() {
+                // Checked at the call: a nullable object would be read as a
+                // pointer before the arguments run.
+                Some(object @ Ty::Object(_)) if self.is_guarded(&recv.ty) => {
+                    let (tmp, cpp) = (self.fresh(), self.cpp_local(&object));
+                    self.emit(format!("{cpp} {tmp} = {};", recv.code));
+                    recv.code = tmp;
+                }
+                _ => self.spill(&mut recv),
+            }
+        }
+        // A value may be changed by the method, so it is reached again after
+        // the arguments, and checked.
+        let again = (acts && !refers && recv.lvalue).then(|| {
+            let what = self.null_message(obj, obj.span);
+            format!("cute::unwrap({}, {what})", recv.code)
+        });
+        let out = self.optional_chain(recv, obj, |s, mut inner| {
+            if let Some(again) = again {
+                inner.code = again;
+            }
+            s.hold_args = acts;
+            s.method_call(inner, obj, name, args, span)
+        });
+        self.hold_args = false;
+        out
     }
 
     /// Whether the method itself is what may replace fields.

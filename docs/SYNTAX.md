@@ -141,7 +141,9 @@ stops the program: use `removeLater` when it has more to do.
 
 The same holds for every method: after it has deleted the object it runs on,
 directly or through a handler or closure that it ran, using `self`, a field or
-a method of it stops the program.
+a method of it stops the program. The same goes for a call whose arguments
+delete the object it is made on, as in `item?.show(clearAll())`; an instance of
+a `class` is kept alive until such a call returns.
 
 When an object is deleted, its `deinit` runs, then what its lists and `owned`
 fields hold is deleted, all while every field is still there, also those of a

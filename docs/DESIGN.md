@@ -355,6 +355,18 @@ A handler connected in a method is such a body of its own. One that Qt does not
 disconnect when `self` dies, because neither its sender nor its context is
 `self`, holds `self` as a checked reference.
 
+### Arguments that delete what the call works on
+
+C++ evaluates what is left of the `->` before the arguments, so in
+`a.b?.f(x.drop())` a plain translation reaches `a` and `b` first and calls on
+whatever `drop` left there. When an argument can have an effect, the arguments
+of a call through `?.` or of a method that changes a value in a field are
+stored first. A nullable object is held as a checked reference meanwhile, a
+class instance as a second reference that keeps it alive, and a nullable value
+that the method changes is read again, stopping the program when it is now
+null. `f(n, n)` with two `owned` parameters moves `n` once and passes null for
+the other, which stops at its first use.
+
 ### Objects that a Qt call takes over
 
 A function can pass an object it only borrows to a parameter marked
