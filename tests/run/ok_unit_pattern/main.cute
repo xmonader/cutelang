@@ -1,0 +1,15 @@
+// `Ok(_)` of a `Result<Unit, E>` means `Ok()`.
+fn save(fine: Bool) -> Result<Unit, String> {
+    if fine { Ok() } else { Err("full") }
+}
+
+fn report(fine: Bool) -> String {
+    match save(fine) {
+        Ok(_) => "saved"
+        Err(problem) => problem
+    }
+}
+
+fn main() {
+    print("{report(true)} {report(false)}")
+}

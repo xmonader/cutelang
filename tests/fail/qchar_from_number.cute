@@ -1,0 +1,3 @@
+fn main() {
+    let c = QChar(233)   // error: `QChar` is not made from one number: write `QChar(cell, row)`
+}

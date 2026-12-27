@@ -118,6 +118,13 @@ pub struct Method {
     pub def: Span,
 }
 
+impl Method {
+    /// Whether a call with `args` arguments fills the parameters.
+    pub fn takes(&self, args: usize) -> bool {
+        args <= self.params.len() && self.params[args..].iter().all(|p| p.default.is_some() || p.optional)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Field {
     pub name: String,
@@ -305,6 +312,48 @@ pub fn capitalize(s: &str) -> String {
         Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
         None => String::new(),
     }
+}
+
+/// The closest of `names` to `word`: one that differs in case only, adds a
+/// short ending (`trim`, `trimmed`), or is a typing mistake away.
+fn nearest<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let allowed = (word.len() / 4).max(1);
+    let score = |name: &str| {
+        if name.eq_ignore_ascii_case(word) {
+            return Some(0);
+        }
+        if word.len() < 3 {
+            return None;
+        }
+        let distance = edit_distance(word, name);
+        let longer = name.len().saturating_sub(word.len());
+        (distance <= allowed || name.starts_with(word) && longer <= 3).then_some(distance)
+    };
+    names
+        .filter_map(|name| score(name).map(|score| (score, name)))
+        .min()
+        .map(|(_, name)| name)
+}
+
+/// Letters to add, remove, replace or swap to turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    rows[0] = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let replaced = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = replaced.min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
+        }
+    }
+    rows[a.len()][b.len()]
 }
 
 /// C++ keywords and macros a Cute name could collide with.
@@ -1036,8 +1085,12 @@ impl Symbols {
                         self.functions.insert(f.name.text.clone(), Rc::new(m));
                     }
                 }
+                // The members of a second declaration would replace those of the
+                // first, and every use would then be reported too.
+                Item::Type(t) if !t.is_extern && self.def_of(&t.name.text).is_some_and(|d| d != t.name.span) => {}
                 Item::Type(t) => self.declare_type_members(t),
                 Item::Test(_) => {}
+                Item::Enum(e) if !e.is_extern && self.def_of(&e.name.text).is_some_and(|d| d != e.name.span) => {}
                 Item::Enum(e) => {
                     let mut cases: Vec<Case> = Vec::new();
                     for c in &e.cases {
@@ -1065,6 +1118,12 @@ impl Symbols {
                 }
             }
         }
+    }
+
+    /// Where the type or enum of this name was declared.
+    fn def_of(&self, name: &str) -> Option<Span> {
+        let of_type = self.types.get(name).map(|t| t.def);
+        of_type.or_else(|| self.enums.get(name).map(|e| e.def))
     }
 
     fn declare_type_members(&mut self, t: &TypeDecl) {
@@ -1819,11 +1878,8 @@ impl Symbols {
     pub fn changes_receiver(&self, class: &str, method: &str, args: usize) -> bool {
         let methods = self.methods_of(class, method);
         let members = || methods.iter().filter(|m| !m.is_static);
-        let fits = |m: &&Rc<Method>| {
-            args <= m.params.len() && m.params[args..].iter().all(|p| p.default.is_some() || p.optional)
-        };
-        let any_fits = members().any(|m| fits(&m));
-        let mut chosen = members().filter(|m| !any_fits || fits(m)).peekable();
+        let any_fits = members().any(|m| m.takes(args));
+        let mut chosen = members().filter(|m| !any_fits || m.takes(args)).peekable();
         chosen.peek().is_some() && chosen.all(|m| !m.is_const)
     }
 
@@ -2334,6 +2390,16 @@ impl Symbols {
             .iter()
             .find_map(|t| t.methods.get(name).cloned())
             .unwrap_or_default()
+    }
+
+    /// The member of `ty` that `word` was probably meant to be, as a
+    /// `; did you mean ..` to put after a message, or nothing.
+    pub fn did_you_mean(&self, ty: &str, word: &str, methods_only: bool) -> String {
+        let names = self.ancestors(ty).into_iter().flat_map(|t| {
+            let fields = t.fields.iter().filter(move |_| !methods_only).map(|f| f.name.as_str());
+            t.methods.keys().map(String::as_str).chain(fields)
+        });
+        nearest(word, names).map_or_else(String::new, |name| format!("; did you mean `{name}`?"))
     }
 
     pub fn signals_of(&self, ty: &str, name: &str) -> Vec<Rc<Signal>> {

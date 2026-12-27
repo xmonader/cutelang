@@ -1777,7 +1777,11 @@ impl<'a> Lowerer<'a> {
                     return self.fail(message, span);
                 }
             }
-            return self.fail(format!("expected `{to}`, found `{found}`"), span);
+            let hint = match (&want, &have) {
+                (to, Ty::Float | Ty::Float32) if to.is_int() => "; `Int(x)` converts it",
+                _ => "",
+            };
+            return self.fail(format!("expected `{to}`, found `{found}`{hint}"), span);
         }
         if matches!(val.ty, Ty::Error | Ty::Never) || *to == Ty::Error {
             return Val { ty: to.clone(), ..val };
@@ -2764,7 +2768,8 @@ impl<'a> Lowerer<'a> {
             self.pop_scope();
             after = join(after, (!ends).then(|| self.flow()));
             self.set_flow(Some(before.clone()));
-            if !last && tests.is_empty() {
+            // A pattern that was refused has no tests, and says nothing here.
+            if !last && tests.is_empty() && !matches!(pat, Pat::Invalid) {
                 self.error("this arm is never reached", arms[i + 1].pattern.span);
                 break;
             }
@@ -2902,7 +2907,11 @@ impl<'a> Lowerer<'a> {
                 return Pat::Invalid;
             }
         };
-        let args = args.unwrap_or(&[]);
+        let mut args = args.unwrap_or(&[]);
+        // `Ok(_)` of a `Result<Unit, E>` says the same as `Ok()`.
+        if fields.is_empty() && case == "Ok" && matches!(args, [p] if matches!(p.kind, PatternKind::Wildcard)) {
+            args = &[];
+        }
         if args.len() != fields.len() {
             self.error(
                 format!(
@@ -4251,7 +4260,8 @@ impl<'a> Lowerer<'a> {
                 return self.fail(message, name.span);
             }
         }
-        self.fail(format!("`{}` has no member `{}`", recv.ty, name.text), name.span)
+        let meant = class.map_or_else(String::new, |c| self.sym.did_you_mean(&c, &name.text, false));
+        self.fail(format!("`{}` has no member `{}`{meant}", recv.ty, name.text), name.span)
     }
 
     /// `a?.b`: runs `then` on the non-null value and yields null otherwise.
@@ -5280,6 +5290,16 @@ impl<'a> Lowerer<'a> {
                 if self.deps.is_some() {
                     return self.untracked_call(name, at);
                 }
+                // The method hides the function; say so where only the
+                // function would take these arguments.
+                let fits = methods.iter().any(|m| m.takes(args.len()));
+                if !fits && self.sym.functions.get(name).is_some_and(|f| f.takes(args.len())) {
+                    let message = format!(
+                        "`{owner}.{name}` does not take {} arguments, and it hides the function `{name}`; rename one of them",
+                        args.len()
+                    );
+                    return self.fail(message, at);
+                }
                 if !self.ctx.type_params.is_empty() {
                     let types = self.ctx.type_params.iter().cloned().map(Ty::Param).collect();
                     self.record_use(Body::member(&owner, name), types, at);
@@ -5547,7 +5567,8 @@ impl<'a> Lowerer<'a> {
         }
         let methods = self.sym.methods_of(&base, &name.text);
         if methods.is_empty() {
-            return self.fail(format!("`{base}` has no method `{}`", name.text), name.span);
+            let meant = self.sym.did_you_mean(&base, &name.text, true);
+            return self.fail(format!("`{base}` has no method `{}`{meant}", name.text), name.span);
         }
         let this = self.this();
         let class = self.use_type(&base);
@@ -5864,8 +5885,11 @@ impl<'a> Lowerer<'a> {
             }
             let message = if self.sym.field_of(&class, &name.text).is_some() {
                 format!("`{}` is a property, not a method", name.text)
+            } else if let (Ty::Float | Ty::Float32, "toInt") = (&recv.ty, name.text.as_str()) {
+                format!("`{}` has no method `toInt`; write `Int(x)`", recv.ty)
             } else {
-                format!("`{}` has no method `{}`", recv.ty, name.text)
+                let meant = self.sym.did_you_mean(&class, &name.text, true);
+                format!("`{}` has no method `{}`{meant}", recv.ty, name.text)
             };
             return self.fail(message, name.span);
         }
@@ -6680,7 +6704,23 @@ impl<'a> Lowerer<'a> {
             TypeKind::Struct => {
                 let candidates: Vec<Vec<ParamInfo>> = info.inits.iter().map(|i| i.params.clone()).collect();
                 if candidates.is_empty() {
-                    return self.fail(format!("`{name}` cannot be constructed"), at);
+                    let mut message = format!("`{name}` cannot be constructed");
+                    if name == "Set" {
+                        let element = type_args
+                            .first()
+                            .and_then(|t| self.sym.resolve(t, &self.ctx.type_params).ok());
+                        let element = element.map_or_else(|| "T".to_string(), |t| t.to_string());
+                        message = format!("`Set` cannot be constructed: write `var s: Set<{element}> = []`");
+                    }
+                    return self.fail(message, at);
+                }
+                // Qt's constructors from a number are ambiguous, so none is bound.
+                if let ("QChar", [Arg { name: None, value }]) = (name, args) {
+                    if self.probe(value).is_int() {
+                        let message = "`QChar` is not made from one number: write `QChar(cell, row)`, as in \
+                                       `QChar(233, 0)`, or use a string such as `\"\\u{E9}\"`";
+                        return self.fail(message, at);
+                    }
                 }
                 let Some((index, mut vals)) = self.choose(&candidates, args, name, true, at) else {
                     return Val::error();

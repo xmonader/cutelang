@@ -1,0 +1,4 @@
+fn main() {
+    let f = 1.5
+    print("{f.toInt()}")   // error: `Float` has no method `toInt`; write `Int(x)`
+}

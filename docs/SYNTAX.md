@@ -16,7 +16,9 @@ rules they follow so the parser and checker have one place to look.
   sides of the point: `1.0`, `2.5e3`.
 - Strings: `"..."` with escapes `\n \t \\ \" \{ \} \u{1F600}`. `{expr}` inside a
   string interpolates; `\{` and `\}` are literal braces. An interpolated expression may
-  contain string literals: `"{m["a"] ?? 1}"`.
+  contain string literals: `"{m["a"] ?? 1}"`. There are no character literals:
+  a one-letter string does where Qt takes a string, and `QChar(97, 0)` (the low
+  byte, then the high byte) makes a `QChar`.
 - Reserved words: `fn let var if else for in while break continue return match
   struct enum class object import extern async await true false null self
   super`. The words that introduce members (`prop signal on tree init deinit
@@ -545,7 +547,8 @@ object that a value takes over and that holds that value again.
   when null). `?.` covers the one member or call after it, so a longer chain
   writes it at every step: `a?.name?.size()`.
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
-  `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
+  `Result<Unit, E>` is made with `Ok()` or `Err(e)`, and matched with `Ok()` or
+  `Ok(_)`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
   type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
   one side takes its type from the other, as in `r == Ok(6)`, and so does a list
@@ -565,6 +568,8 @@ object that a value takes over and that holds that value again.
   changes a field through a method, or calls such a method of its own. Only the
   other methods can be called on a `let`.
 - `Int` arithmetic wraps around on overflow.
+- `Float` does not turn into `Int` by itself: `Int(x)` cuts off the fraction,
+  and `Float(n)` goes the other way.
 - `a!.b = v` and `m[k]!.b = v` change the value in place.
 - Operands and arguments are evaluated left to right. The generated C++ stores
   intermediate values where C++ would leave the order open.

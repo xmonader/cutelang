@@ -1,0 +1,4 @@
+fn main() {
+    let s = " a "
+    print(s.trim())   // error: `String` has no method `trim`; did you mean `trimmed`?
+}
