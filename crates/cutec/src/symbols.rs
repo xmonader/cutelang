@@ -615,6 +615,17 @@ impl Symbols {
         if !self.ctx.open() {
             return;
         }
+        for item in programs.iter().flat_map(|p| &p.items) {
+            if let Item::Type(t) = item {
+                if t.is_private && attr(&t.attrs, "qml").is_some() {
+                    let message = format!(
+                        "`{}` cannot be private: QML sees it under its name",
+                        resolve::local(&t.name.text)
+                    );
+                    self.errors.push(Diagnostic::new(message, t.name.span));
+                }
+            }
+        }
         let private: HashSet<String> = programs
             .iter()
             .flat_map(|p| &p.items)

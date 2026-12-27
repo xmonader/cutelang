@@ -1,0 +1,27 @@
+// A library whose objects and structs an application gives to QML.
+import Qt.Qml
+
+enum Color { Red, Green }
+
+struct Point {
+    x: Int = 1
+    y: Int = 2
+}
+
+object Item: QObject {
+    prop name: String = "item"
+    prop at: Point = Point()
+    signal moved(to: Point)
+
+    @virtual @invokable fn label(extra: Int?) -> String { "{name} {extra ?? 0}" }
+    @invokable fn color() -> Color { Color.Green }
+    @invokable fn move(p: Point) {
+        at = p
+        moved(p)
+    }
+}
+
+@qml
+object Clock: QObject {
+    prop hour: Int = 7
+}
