@@ -1,0 +1,76 @@
+// A task runner: functions kept in fields, lists and maps.
+
+enum TaskError { Failed(reason: String) }
+
+struct Task {
+    name: String
+    run: fn(String) -> Result<String, TaskError>
+}
+
+class Runner {
+    var tasks: [Task] = []
+    var onDone: (fn(String))? = null
+
+    fn add(name: String, @stored run: fn(String) -> Result<String, TaskError>) {
+        tasks.append(Task(name, run))
+    }
+
+    // `keep` is only called, so it may use and change the caller's variables.
+    fn names(keep: fn(String) -> Bool) -> [String] {
+        tasks.map(|t| t.name).filter(|n| keep(n))
+    }
+
+    fn run(input: String) -> Result<String, TaskError> {
+        var value = input
+        for task in tasks {
+            value = task.run(value)?
+            if let report = onDone {
+                report(task.name)
+            }
+        }
+        Ok(value)
+    }
+}
+
+fn required(text: String) -> Result<String, TaskError> {
+    if text.trimmed() == "" {
+        return Err(TaskError.Failed("nothing to work on"))
+    }
+    Ok(text.trimmed())
+}
+
+// The closure keeps its own copy of `by`.
+fn suffix(by: String) -> fn(String) -> Result<String, TaskError> {
+    |text| Ok(text + by)
+}
+
+// Ways to print a result, chosen by name.
+fn styles() -> [String: fn(String) -> String] {
+    ["plain": |s| s, "loud": |s| s.toUpper() + "!", "quoted": quoted]
+}
+
+fn quoted(text: String) -> String { "'{text}'" }
+
+/// Text with a history: each change keeps a closure that takes it back.
+class Editor {
+    var text: String = ""
+    var undos: [fn()] = []
+
+    fn append(more: String) {
+        let before = text
+        // Weak, because the editor keeps the closure.
+        let me: weak Editor? = self
+        undos.append(|| me?.restore(before))
+        text += more
+    }
+
+    fn restore(old: String) { text = old }
+
+    fn undo() -> Bool {
+        if let last = undos.takeLast() {
+            last()
+            return true
+        }
+        false
+    }
+}
