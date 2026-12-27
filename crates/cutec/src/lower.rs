@@ -2959,6 +2959,9 @@ impl<'a> Lowerer<'a> {
                 let ty = self.probe(obj);
                 match ty {
                     t if t.owns_elements() => {
+                        if self.moved_away(obj) {
+                            return None;
+                        }
                         let (list, _, _) = self.place(obj)?;
                         let key = match &t {
                             Ty::Map(k, _) => (**k).clone(),

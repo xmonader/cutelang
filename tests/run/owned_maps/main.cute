@@ -1,0 +1,121 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+    deinit { print("free {name}") }
+}
+
+fn plan() {
+    var m: [String: owned N] = [:]
+    m.insert("a", N("a1"))
+    m["a"] = N("a2")
+    print(m["a"]?.name ?? "-")
+    let t = m.take("a")
+    print("{t!.name} {m.size()} {m["a"]?.name ?? "-"}")
+}
+
+fn show(m: [String: N]) -> String {
+    var keys = m.keys()
+    keys.sort(|a, b| a < b)
+    keys.map(|k| "{k}={m[k]?.name ?? "-"}").join(" ")
+}
+
+fn build() -> [String: owned N] { ["k1": N("one"), "k2": N("two")] }
+
+fn take_all(m: [String: owned N]) { print("got {show(m)}") }
+
+fn reads() {
+    var m = build()
+    let one = m["k1"]
+    m.insert("k3", N("three"))
+    print("{show(m)} / {m.size()} {m.contains("k2")} {m.values().size()} {one?.name ?? "-"}")
+    print("{m.remove("k2")} {m.remove("k2")} {show(m)}")
+    let other: [String: owned N] = m
+    take_all(other)
+    print("after")
+}
+
+object Value: QObject {
+    let name: String
+    let store: weak Store?
+    var on: String = ""
+    init(name: String, store: Store) {
+        self.name = name
+        self.store = store
+    }
+    deinit {
+        if let s = store {
+            print("{name} goes while the map has {s.items.size()}")
+            s.react(on)
+        }
+    }
+}
+
+object Store: QObject {
+    var items: [String: owned Value] = [:]
+    fn put(key: String, name: String, on: String = "") {
+        let v = Value(name, self)
+        v.on = on
+        items.insert(key, v)
+    }
+    fn react(what: String) {
+        if what == "clear" {
+            items.clear()
+        } else if what == "put" {
+            put("x", "born")
+        }
+    }
+    fn show() -> String {
+        var keys = items.keys()
+        keys.sort(|a, b| a < b)
+        keys.join(" ")
+    }
+}
+
+fn reentrant() {
+    var holder: owned Store? = Store()
+    if let s = holder {
+        s.put("a", "a", "clear")
+        s.put("b", "b")
+        s.put("a", "a2")
+        print("after clear while replacing: [{s.show()}]")
+        s.put("c", "c", "put")
+        s.put("d", "d")
+        s.items.remove("c")
+        print("after put while removing: [{s.show()}]")
+        s.items.clear()
+        s.put("e", "e", "put")
+    }
+    holder = null
+    print("store gone")
+}
+
+object Hub: QObject {
+    var named: [String: child N] = [:]
+    fn add(key: String) { named.insert(key, N(key, parent: self)) }
+    fn set(key: String) { named[key] = N("{key}2", parent: self) }
+}
+
+fn children() {
+    if true {
+        let h = Hub()
+        h.add("p")
+        h.add("q")
+        h.set("p")
+        print("{show(h.named)} {h.children().size()}")
+        h.named.remove("p")
+        print("{show(h.named)} {h.children().size()}")
+        h.named.clear()
+        print("{h.named.size()} {h.children().size()}")
+    }
+    print("end")
+}
+
+fn main() {
+    plan()
+    print("-- reads")
+    reads()
+    print("-- reentrant")
+    reentrant()
+    print("-- children")
+    children()
+}

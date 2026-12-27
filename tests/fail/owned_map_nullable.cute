@@ -1,0 +1,9 @@
+object N: QObject {
+    let name: String
+    init(name: String, @parent parent: QObject? = null) { self.name = name }
+}
+object Hub: QObject {
+    var named: [String: owned N] = [:]
+}
+
+fn keep(m: [String: owned N]?) {} // error: `[K: owned T]?` is not allowed; an empty map says the same
