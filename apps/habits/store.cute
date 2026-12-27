@@ -151,7 +151,10 @@ fn encodeHabits(habits: [Habit]) -> QByteArray {
 
 fn decodeHabits(bytes: QByteArray) -> Result<[Habit], String> {
     let doc = QJsonDocument.fromJson(bytes)
-    if doc.isNull() || !doc.isObject() {
+    if doc.isNull() {
+        return Err("the file is not valid JSON")
+    }
+    if !doc.isObject() {
         return Err("the file is not a JSON object")
     }
     let root = doc.object()

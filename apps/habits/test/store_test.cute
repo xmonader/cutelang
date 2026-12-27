@@ -66,7 +66,7 @@ test "a damaged file is kept under another name and the list starts empty" {
             assert kept.startsWith("{path}.damaged-"), "the kept name is next to the original"
             assert readText(kept) == "\{\"format\": 1, \"habits\": ["
             assert !QFile.exists(path), "the damaged file was moved, not copied"
-            assert reason == "the file is not a JSON object"
+            assert reason == "the file is not valid JSON"
         }
         _ => assert false, "a truncated file is reported as damaged"
     }
@@ -111,6 +111,16 @@ test "a tick that is not a date makes the file damaged" {
     match JsonFileStore(path, SystemClock()).load() {
         Err(Damaged(_, _, reason)) => assert reason == "a tick is not a date"
         _ => assert false, "an impossible date is damage"
+    }
+}
+
+test "a file that is JSON but not an object is damaged" {
+    let dir = Test.tempDir()
+    let path = "{dir}/habits.json"
+    writeText(path, "[1, 2]")
+    match JsonFileStore(path, SystemClock()).load() {
+        Err(Damaged(_, _, reason)) => assert reason == "the file is not a JSON object"
+        _ => assert false, "a list at the top is damage"
     }
 }
 

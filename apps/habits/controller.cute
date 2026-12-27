@@ -99,6 +99,14 @@ object HabitController: QAbstractListModel {
         QVariant()
     }
 
+    // A field of one habit by role, for the form that edits it.
+    @invokable fn valueOf(row: Int, role: Int) -> QVariant {
+        if !validRow(row) {
+            return QVariant()
+        }
+        data(index(row, 0), role)
+    }
+
     fn validRow(row: Int) -> Bool {
         row >= 0 && row < habits.size()
     }
