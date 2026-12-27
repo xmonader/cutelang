@@ -777,6 +777,14 @@ public:
         return Call{object_, keep_};
     }
 
+    /// The same object, without keeping it alive: what a connection holds of
+    /// its own sender.
+    Any borrowed() const {
+        Any out = *this;
+        out.keep_.reset();
+        return out;
+    }
+
     /// Null when nothing was put in, or the object is gone.
     I *data() const { return watch_.gone() ? nullptr : object_; }
     explicit operator bool() const { return data() != nullptr; }
@@ -792,6 +800,15 @@ private:
     std::shared_ptr<void> keep_;
     Watch watch_;
 };
+
+/// A callable that passes only the first `N` arguments on to `f`, for a
+/// handler that takes fewer than its signal sends.
+template <std::size_t N, class F> auto first_args(F f) {
+    return [f = std::move(f)](auto &&...args) mutable {
+        [[maybe_unused]] auto all = std::forward_as_tuple(args...);
+        [&]<std::size_t... I>(std::index_sequence<I...>) { f(std::get<I>(all)...); }(std::make_index_sequence<N>{});
+    };
+}
 
 template <class I> Any<I> unwrap(Any<I> v, const char *what) {
     if (!v) fail(what);

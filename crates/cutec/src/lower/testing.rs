@@ -120,6 +120,9 @@ impl Lowerer<'_> {
         let Some((sender, signal)) = signal else {
             return self.fail("`Test.spy` takes a signal, as in `Test.spy(button.clicked)`", span);
         };
+        if self.sym.is_interface(&signal.owner) {
+            return self.fail("`Test.spy` cannot watch a signal through an interface", span);
+        }
         self.use_type("Test");
         let class = self.use_type(&signal.owner);
         let reference = self.signal_ref(&signal.owner, &signal.name, &class);

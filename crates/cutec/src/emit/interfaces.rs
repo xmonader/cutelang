@@ -26,6 +26,18 @@ impl<'a> Emitter<'a> {
         (methods, fields)
     }
 
+    fn required_signals(&self, interface: &str) -> Vec<Signal> {
+        let signals = self.sym.types[interface].signals.values().flatten();
+        let mut signals: Vec<Signal> = signals.map(|s| (**s).clone()).collect();
+        signals.sort_by_key(|s| s.def.start);
+        signals
+    }
+
+    fn slot_type(&mut self, signal: &Signal) -> String {
+        let params: Vec<String> = signal.params.iter().map(|p| self.lw.cpp(&p.ty)).collect();
+        format!("std::function<void({})>", params.join(", "))
+    }
+
     pub(super) fn interface_decl(&mut self, t: &TypeDecl) {
         let name = cpp_name(&t.name.text);
         let (methods, fields) = self.requirements(&t.name.text);
@@ -40,6 +52,17 @@ impl<'a> Emitter<'a> {
             lines.push(format!(
                 "static constexpr const char *{member} = \"{what} `{}`\";",
                 t.name.text
+            ));
+        }
+        let signals = self.required_signals(&t.name.text);
+        if !signals.is_empty() {
+            lines.push("virtual QObject *cute_object() = 0;".into());
+        }
+        for s in &signals {
+            let slot = self.slot_type(s);
+            lines.push(format!(
+                "virtual QMetaObject::Connection cute_on_{}(const QObject *context, {slot} f) = 0;",
+                s.name
             ));
         }
         let mut defaults = Vec::new();
@@ -147,6 +170,31 @@ impl<'a> Emitter<'a> {
                     name: f.getter.clone(),
                     params: Vec::new(),
                     body: format!("return {read};"),
+                });
+            }
+            for required in self.required_signals(interface) {
+                if !out.iter().any(|o| o.name == "cute_object") {
+                    out.push(Forward {
+                        ret: "QObject *".into(),
+                        name: "cute_object".into(),
+                        params: Vec::new(),
+                        body: "return this;".into(),
+                    });
+                }
+                let method = format!("cute_on_{}", required.name);
+                if out.iter().any(|o| o.name == method) {
+                    continue;
+                }
+                let found = self.sym.signals_of(name, &required.name);
+                let Some(own) = found.first() else { continue };
+                let class = self.lw.use_type(&own.owner);
+                let reference = self.lw.signal_ref(&own.owner, &own.name, &class);
+                let slot = self.slot_type(&required);
+                out.push(Forward {
+                    ret: "QMetaObject::Connection".into(),
+                    name: method,
+                    params: vec!["const QObject *context".into(), format!("{slot} f")],
+                    body: format!("return QObject::connect(this, {reference}, context, std::move(f));"),
                 });
             }
             for required in methods {

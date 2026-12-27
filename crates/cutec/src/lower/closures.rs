@@ -909,9 +909,12 @@ impl Lowerer<'_> {
         if own_destroyed && self.is_object_method() {
             self.error("`destroyed` is emitted after the fields are gone; use `deinit`", span);
         }
+        let interface = self.sym.is_interface(&signal.owner);
         let (receiver, links) = if self.is_object_method() {
             let this = self.this();
             (this.to_string(), Some(format!("{this}->cute_links")))
+        } else if interface {
+            (format!("{sender}->cute_object()"), None)
         } else {
             (sender.to_string(), None)
         };
@@ -927,14 +930,21 @@ impl Lowerer<'_> {
             passed.push(self.coerce(given, want, arg.span).code);
         }
         let held = self.fresh();
-        let class = self.use_type(&signal.owner);
-        let reference = self.signal_ref(&signal.owner, &signal.name, &class);
         let call = format!("static_cast<void>({held}({}));", passed.join(", "));
-        let connect = format!(
-            "QObject::connect({sender}, {reference}, {receiver}, [{held} = {}]({}) {{ {call} }})",
-            val.code,
-            params.join(", ")
-        );
+        // What a `std::function` is given is taken in full, used or not.
+        if interface {
+            for ty in types.iter().skip(sig.params.len()) {
+                params.push(self.cpp(ty));
+            }
+        }
+        let lambda = format!("[{held} = {}]({}) {{ {call} }}", val.code, params.join(", "));
+        let connect = if interface {
+            format!("{sender}->cute_on_{}({receiver}, {lambda})", signal.name)
+        } else {
+            let class = self.use_type(&signal.owner);
+            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            format!("QObject::connect({sender}, {reference}, {receiver}, {lambda})")
+        };
         let code = match links {
             Some(links) => format!("{links}.add({connect})"),
             None => connect,

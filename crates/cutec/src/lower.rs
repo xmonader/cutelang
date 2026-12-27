@@ -1450,6 +1450,9 @@ impl<'a> Lowerer<'a> {
                 );
                 return Some(Val::error());
             }
+            // The sender or context must not be kept alive by its own
+            // connection.
+            let own_end = allowed.contains(&var.cname) && is_interface(&ty);
             // What a function's `T` is only the caller knows. A class is left
             // alone: its members were never asked this.
             if ty.has_param() && self.ctx.self_ty.is_none() {
@@ -1460,6 +1463,8 @@ impl<'a> Lowerer<'a> {
                 let init = format!("{} = {}.get()", var.cname, var.cname);
                 ty = (**inner).clone();
                 init
+            } else if own_end {
+                format!("{0} = {0}.borrowed()", var.cname)
             } else {
                 var.cname.clone()
             };
@@ -4542,6 +4547,10 @@ impl<'a> Lowerer<'a> {
         // What an awaited signal of Qt or QML carries holds plain pointers.
         let mut raw = false;
         let (code, ty) = if let Some((sender, signal)) = self.signal_operand(inner) {
+            if self.sym.is_interface(&signal.owner) {
+                let message = "`await` of a signal of an interface is not supported; connect to it";
+                return self.fail(message, span);
+            }
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
             let ty = match signal.params.as_slice() {
@@ -4613,12 +4622,21 @@ impl<'a> Lowerer<'a> {
                     return None;
                 }
                 let ty = self.probe(obj);
-                let signal = self.sym.signals_of(ty.object()?, &name.text).first().cloned()?;
-                if self.sym.field_of(ty.object()?, &name.text).is_some() {
+                let interface = match ty.non_null().as_ref().unwrap_or(&ty) {
+                    Ty::Interface(n) => Some(n.clone()),
+                    _ => None,
+                };
+                let owner = interface.clone().or_else(|| ty.object().map(str::to_string))?;
+                let signal = self.sym.signals_of(&owner, &name.text).first().cloned()?;
+                if self.sym.field_of(&owner, &name.text).is_some() {
                     return None;
                 }
                 let sender = self.expr(obj, None);
-                let sender = self.require_non_null(sender, obj);
+                let mut sender = self.require_non_null(sender, obj);
+                // The connection is made through the value, which is read twice.
+                if interface.is_some() && !matches!(obj.kind, ExprKind::Ident(..)) {
+                    self.spill(&mut sender);
+                }
                 self.refs.push((name.span, signal.def));
                 let code = if matches!(sender.ty, Ty::Owned(_)) {
                     format!("{}.get()", sender.op())
@@ -4793,14 +4811,25 @@ impl<'a> Lowerer<'a> {
                 links = Some(format!("{}->cute_links", self.this()));
                 self.this().to_string()
             }
+            None if self.sym.is_interface(&signal.owner) => format!("{sender}->cute_object()"),
             None => sender.to_string(),
         };
         let types: Vec<Ty> = signal.params.iter().map(|p| p.ty.clone()).collect();
         self.raw_handler = self.raw_signal(signal);
         let lambda = self.closure(params, body, Some(&types), Some(allowed), None);
-        let class = self.use_type(&signal.owner);
-        let reference = self.signal_ref(&signal.owner, &signal.name, &class);
-        let connect = format!("QObject::connect({sender}, {reference}, {receiver}, {})", lambda.code);
+        let connect = if self.sym.is_interface(&signal.owner) {
+            // Qt lets a handler take fewer arguments; `std::function` does not.
+            let code = if params.len() < types.len() {
+                format!("cute::first_args<{}>({})", params.len(), lambda.code)
+            } else {
+                lambda.code
+            };
+            format!("{sender}->cute_on_{}({receiver}, {code})", signal.name)
+        } else {
+            let class = self.use_type(&signal.owner);
+            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            format!("QObject::connect({sender}, {reference}, {receiver}, {})", lambda.code)
+        };
         Some(match links {
             Some(links) => format!("{links}.add({connect})"),
             None => connect,
@@ -5087,6 +5116,13 @@ impl<'a> Lowerer<'a> {
     }
 
     fn emit_signal(&mut self, recv: String, signals: &[Rc<Signal>], args: &[Arg], at: Span) -> Val {
+        if let Some(signal) = signals.first().filter(|s| self.sym.is_interface(&s.owner)) {
+            let message = format!(
+                "only the object that implements `{}` emits `{}`",
+                signal.owner, signal.name
+            );
+            return self.fail(message, at);
+        }
         let signal = signals
             .iter()
             .find(|s| s.params.len() == args.len())

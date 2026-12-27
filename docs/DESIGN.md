@@ -420,6 +420,11 @@ does not declare itself: the defaults, the `prop` getters, and methods that a
 base of an object declares, which C++ does not count for another base. A method
 that QML calls has another C++ name, so it gets such a member too.
 
+A signal requirement is `cute_on_<signal>(context, std::function)`, which the
+object answers with `QObject::connect`, and the interface then also has
+`cute_object()`. A connection holds a `borrowed()` copy of its own sender or
+context, one that does not keep a taken-over object alive.
+
 `<T: Store>` uses no virtual call: the body reaches the object through
 `cute::via`, which works for a struct value and for every kind of reference.
 

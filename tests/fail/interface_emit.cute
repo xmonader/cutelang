@@ -1,0 +1,7 @@
+interface Feed { signal updated(n: Int) }
+
+fn fire(f: Feed) {
+    f.updated(1) // error: only the object that implements `Feed` emits `updated`
+}
+
+fn main() {}

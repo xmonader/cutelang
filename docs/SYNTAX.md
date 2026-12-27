@@ -406,6 +406,17 @@ dies with the current scope. A call through the value keeps what it works on
 alive until it returns, also when the last copy goes away meanwhile. A stored
 closure and a connected one may capture an interface value; they get a copy.
 
+**Signals.** Only an `object` can conform to an interface with a `signal`.
+`on feed.updated(n) { }`, `on feed.updated in context`, and `.connect` with a
+closure or function work through the value; the context is `self` in a method of
+an object and the sender elsewhere, and the connection ends when either is
+destroyed. A handler that uses the value it is connected to does not keep the
+object alive. A function value made from it (`feed.poke` passed to `connect`)
+does, as any stored closure keeps what it holds. Only the object emits: neither
+a holder of the value nor a default method can, and `await` and `Test.spy` do
+not take a signal through an interface. A signal of an interface cannot carry
+objects in a container.
+
 `==` compares identity, also between an interface value and an object or
 instance. Interface values have no hash and no order, there is no downcast, and
 `weak Store?` cannot be written. Class instances can form a cycle through

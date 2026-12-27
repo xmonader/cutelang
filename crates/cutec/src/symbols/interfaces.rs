@@ -164,6 +164,18 @@ impl Symbols {
                 fail("a method of an interface takes no attributes");
             }
         }
+        for s in &t.signals {
+            let info = self.types.get(&t.name.text);
+            let params = info
+                .and_then(|i| i.signals.get(&s.name.text))
+                .and_then(|s| s.first().cloned());
+            let contained =
+                |ty: &Ty| ty.holds_object() && !matches!(ty.non_null().as_ref().unwrap_or(ty), Ty::Object(_));
+            if params.is_some_and(|s| s.params.iter().any(|p| contained(&p.ty))) {
+                let message = "a signal of an interface cannot carry objects in a container";
+                self.errors.push(Diagnostic::new(message, s.name.span));
+            }
+        }
         let fields = self.types.get(&t.name.text).map(|i| i.fields.clone());
         for f in fields.into_iter().flatten() {
             if f.ty.holds_object() {

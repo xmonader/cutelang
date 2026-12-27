@@ -1,0 +1,16 @@
+got 7
+--
+own 7
+again
+ticker gone
+--
+got 8
+panel saw it
+told 8
+no args
+8 true
+got 9
+panel saw it
+no args
+in context 9
+ticker gone
