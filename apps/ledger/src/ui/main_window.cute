@@ -333,7 +333,16 @@ object MainWindow: QMainWindow {
         if let s = session {
             var template = made
             template.id = 0
-            let rule = Recurrence(if id == 0 { s.ledger.takeId() } else { id }, frequency, made.date, 0, template)
+            var rule = Recurrence(if id == 0 { s.ledger.takeId() } else { id }, frequency, made.date, 0, template)
+            // Unless its dates were changed, a rule goes on counting from its
+            // first one; counting from the next one would turn a rule of the
+            // 31st into one of the 28th after February.
+            for old in s.ledger.rules {
+                if old.id == id && old.frequency == frequency && old.nextDate() == made.date {
+                    rule.start = old.start
+                    rule.created = old.created
+                }
+            }
             var rules = s.ledger.rules.filter(|r| r.id != id)
             rules.append(rule)
             s.history.run(SetRules(if id == 0 { "Add recurring rule" } else { "Edit recurring rule" }, rules))
@@ -346,7 +355,7 @@ object MainWindow: QMainWindow {
         if let s = session {
             let due = s.createRecurring()
             if due.truncated {
-                prompts.showError(self, "A recurring rule starts very long ago. {due.entries.size()} transactions were entered; open the file again to enter more, or change the rule's first date.")
+                prompts.showError(self, "A recurring rule starts very long ago. {due.entries.size()} transactions were entered; save and open the file again to enter more, or change the rule's first date.")
             } else if !due.entries.isEmpty() {
                 statusBar().showMessage("Entered {due.entries.size()} recurring transactions.", 8000)
             }

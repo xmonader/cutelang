@@ -491,3 +491,21 @@ test "pictures of the window" {
     grab(w.importDialog!, "import_error", fallback)
     w.importDialog!.reject()
 }
+
+test "editing a rule of the 31st keeps the 31st" {
+    let r = sample()
+    let w = r.window!
+    let rent = Entry(account: 1, payee: "Rent", amount: Money(-100))
+    r.session.history.run(SetRules("Add rule", [Recurrence(9, Frequency.Monthly, QDate(2026, 1, 31), 1, rent)]))
+    // The next date is 28 February. Only the payee is changed.
+    w.editRule(9)
+    let dialog = w.entryDialog!
+    assert dialog.date.date == QDate(2026, 2, 28)
+    dialog.payee.text = "New rent"
+    press(dialog.buttons)
+    assert !dialog.isVisible(), dialog.problem.text
+    let rule = r.session.ledger.rules[0]
+    assert rule.template.payee == "New rent"
+    // February was due on 15 March and has been entered; March comes next.
+    assert rule.nextDate() == QDate(2026, 3, 31)
+}
