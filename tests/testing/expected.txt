@@ -173,8 +173,10 @@ shop.dropped_items_test.what_stays_in_a_model_can_still_be_used Passed
 shop.dropped_items_test.a_widget_leaves_a_layout Passed
 shop.dropped_items_test.a_row_of_a_form Passed
 shop.client_test.a_store_creates_a_page_once Passed
+shop.client_test.a_spy_on_a_signal_through_an_interface Passed
+shop.client_test.a_spy_in_a_generic_function Passed
 
-62% tests passed, 23 tests failed out of 61
+63% tests passed, 23 tests failed out of 63
 
 
 The following tests FAILED:

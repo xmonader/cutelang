@@ -37,3 +37,33 @@ async test "a store creates a page once" {
     assert fake.log == ["get a", "put a", "get a"]
     assert fake.pages["a"] == "new"
 }
+
+interface Socket {
+    signal received(text: String)
+    fn send(text: String)
+}
+
+object Echo: QObject, Socket {
+    signal received(text: String)
+    fn send(text: String) { received("echo {text}") }
+}
+
+test "a spy on a signal through an interface" {
+    let echo = Echo()
+    let socket: Socket = echo
+    let spy = Test.spy(socket.received)
+    socket.send("hello")
+    assert spy.count == 1
+    assert spy.arg(0, 0).toString() == "echo hello"
+}
+
+fn watch<T: Socket>(socket: T) -> Int {
+    let spy = Test.spy(socket.received)
+    socket.send("a")
+    socket.send("b")
+    spy.count
+}
+
+test "a spy in a generic function" {
+    assert watch(Echo()) == 2
+}

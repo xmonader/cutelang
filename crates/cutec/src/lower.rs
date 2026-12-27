@@ -4933,18 +4933,12 @@ impl<'a> Lowerer<'a> {
         // What an awaited signal of Qt or QML carries holds plain pointers.
         let mut raw = false;
         let (code, ty) = if let Some((sender, signal)) = self.signal_operand(inner) {
-            if self.sym.is_interface(&signal.owner) {
-                let message = "`await` of a signal of an interface is not supported; connect to it";
-                return self.fail(message, span);
-            }
-            let class = self.use_type(&signal.owner);
-            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
             let ty = match signal.params.as_slice() {
                 [only] => only.ty.clone(),
                 _ => Ty::Unit,
             };
             raw = self.raw_signal(&signal);
-            (format!("cute::wait({sender}, {reference})"), ty)
+            (self.wait_for(&sender, &signal, &ty), ty)
         } else {
             // The awaited call gives what is expected here, so a generic one
             // can infer from it.
@@ -4992,6 +4986,26 @@ impl<'a> Lowerer<'a> {
         } else {
             Val::new(tmp, ty)
         }
+    }
+
+    /// What `co_await` is given for one emission of a signal of `sender`.
+    fn wait_for(&mut self, sender: &str, signal: &Signal, ty: &Ty) -> String {
+        if !self.sym.is_interface(&signal.owner) {
+            let class = self.use_type(&signal.owner);
+            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            return format!("cute::wait({sender}, {reference})");
+        }
+        // Through an interface the object connects the slot itself. The copy
+        // keeps an object that the value took over until it has emitted.
+        let cpp = match ty {
+            Ty::Unit => "void".to_string(),
+            ty => self.cpp(ty),
+        };
+        let name = &signal.name;
+        format!(
+            "cute::emission<{cpp}>([cute_s = {sender}](auto cute_slot) \
+             {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }})"
+        )
     }
 
     /// The result of the task in `task`, or null when there is none.

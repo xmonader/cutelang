@@ -120,14 +120,16 @@ impl Lowerer<'_> {
         let Some((sender, signal)) = signal else {
             return self.fail("`Test.spy` takes a signal, as in `Test.spy(button.clicked)`", span);
         };
-        if self.sym.is_interface(&signal.owner) {
-            return self.fail("`Test.spy` cannot watch a signal through an interface", span);
-        }
         self.use_type("Test");
-        let class = self.use_type(&signal.owner);
-        let reference = self.signal_ref(&signal.owner, &signal.name, &class);
         self.effects += 1;
-        let code = format!("cute::test::Test::spy({sender}, {reference})");
+        let code = if self.sym.is_interface(&signal.owner) {
+            let name = &signal.name;
+            format!("cute::test::Test::spy({sender}->cute_object(), {sender}->cute_signal_{name}())")
+        } else {
+            let class = self.use_type(&signal.owner);
+            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            format!("cute::test::Test::spy({sender}, {reference})")
+        };
         Val::new(code, Ty::Struct("SignalSpy".into()))
     }
 }

@@ -579,7 +579,11 @@ object, like any other `async` method.
 
 A signal requirement is `cute_on_<signal>(context, std::function)`, which the
 object answers with `QObject::connect`, and the interface then also has
-`cute_object()`. A connection holds a `borrowed()` copy of its own sender or
+`cute_object()`. `Test.spy` through an interface asks for the `QMetaMethod`
+(`cute_signal_<signal>`). QCoro needs the signal as a C++ member pointer, which
+the caller does not have there, so `await` uses `cute::Emission`, which
+connects through `cute_on_<signal>` and disconnects at the first emission. A
+connection holds a `borrowed()` copy of its own sender or
 context, one that does not keep a taken-over object alive.
 
 `<T: Store>` uses no virtual call: the body reaches the object through

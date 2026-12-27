@@ -13,6 +13,8 @@
 #include <chrono>
 #include <coroutine>
 #include <initializer_list>
+#include <optional>
+#include <variant>
 #include <memory>
 
 #include "cute/runtime.h"
@@ -112,6 +114,28 @@ template <class T> const QObject *watched_self(T *object) {
         return nullptr;
     }
 }
+
+/// Awaits one emission of a signal that only `connect` can reach, as through an
+/// interface. `T` is what the signal sends, or `void`.
+template <class T, class Connect> struct Emission {
+    Connect connect;
+    std::optional<std::conditional_t<std::is_void_v<T>, std::monostate, T>> value{};
+
+    bool await_ready() const noexcept { return false; }
+    void await_suspend(std::coroutine_handle<> waiting) {
+        const auto link = std::make_shared<QMetaObject::Connection>();
+        *link = connect([this, waiting, link](auto &&...args) {
+            static_cast<void>(this); // unused when `T` is void
+            QObject::disconnect(*link);
+            if constexpr (!std::is_void_v<T>) value.emplace(std::forward<decltype(args)>(args)...);
+            waiting.resume();
+        });
+    }
+    T await_resume() {
+        if constexpr (!std::is_void_v<T>) return std::move(*value);
+    }
+};
+template <class T, class Connect> Emission<T, Connect> emission(Connect connect) { return {std::move(connect)}; }
 
 /// Awaits one emission of a signal.
 template <class T, class Signal> auto wait(T *sender, Signal signal) { return qCoro(sender, signal); }

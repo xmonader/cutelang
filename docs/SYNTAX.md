@@ -528,9 +528,12 @@ treated so: a handler that reaches the same object by another one (a copy of the
 value, or the struct that holds it) keeps it as any closure would, so an object
 taken over by that value is then never deleted. A function value made from it (`feed.poke` passed to `connect`)
 does, as any stored closure keeps what it holds. Only the object emits: neither
-a holder of the value nor a default method can, and `await` and `Test.spy` do
-not take a signal through an interface. A signal of an interface cannot carry
-objects in a container.
+a holder of the value nor a default method can. `await value.updated` and
+`Test.spy(value.updated)` work as on the object. The wait keeps an object that
+the value took over until it emits, and if that was the last copy the object is
+deleted as soon as the waiting code lets go, which is inside its `emit`: it
+must not use `self` afterwards, or it stops with a message. A signal of an
+interface cannot carry objects in a container.
 
 **Qt and QML.** An object that derives from a Qt class cannot have a required
 member of the same name as one of that class (`Panel.update` with

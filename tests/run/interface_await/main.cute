@@ -1,0 +1,77 @@
+// `await` of a signal through an interface value and through `T: Iface`.
+
+interface Feed {
+    signal updated(n: Int)
+    signal done()
+    signal named(name: String, n: Int)
+    fn poke(n: Int)
+    async fn next() -> Int { await updated }
+}
+
+object Timed: QObject, Feed {
+    signal updated(n: Int)
+    signal done()
+    signal named(name: String, n: Int)
+    fn poke(n: Int) {
+        later(n)
+    }
+    async fn later(n: Int) {
+        await sleep(2)
+        updated(n)
+        named("timed", n)
+        done()
+    }
+}
+
+async fn through(feed: Feed) -> Int {
+    feed.poke(1)
+    let first = await feed.updated
+    await feed.done
+    feed.poke(2)
+    await feed.named
+    await feed.done
+    feed.poke(3)
+    first * 100 + await feed.next()
+}
+
+async fn generic<T: Feed>(feed: T) -> Int {
+    feed.poke(4)
+    await feed.updated
+}
+
+/// Emits once, as the last thing it does: the waiter may then delete it.
+object Once: QObject, Feed {
+    signal updated(n: Int)
+    signal done()
+    signal named(name: String, n: Int)
+    fn poke(n: Int) {
+        later(n)
+    }
+    async fn later(n: Int) {
+        await sleep(2)
+        updated(n)
+    }
+}
+
+class Holder {
+    var feed: Feed
+    init(feed: Feed) { self.feed = feed }
+    async fn wait() -> Int {
+        feed.poke(5)
+        await feed.updated
+    }
+}
+
+async fn main() {
+    let timed = Timed()
+    print("{await through(timed)}")
+    print("{await generic(timed)}")
+    let value: Feed = timed
+    value.poke(6)
+    print("{await value.updated}")
+    // Taken over by the value, and the only copy is replaced while it waits.
+    let holder = Holder(Once())
+    let waiting = holder.wait()
+    holder.feed = timed
+    print("{await waiting}")
+}

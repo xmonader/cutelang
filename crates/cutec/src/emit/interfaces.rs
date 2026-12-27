@@ -73,6 +73,7 @@ impl<'a> Emitter<'a> {
                 "virtual QMetaObject::Connection cute_on_{}(const QObject *context, {slot} f) = 0;",
                 s.name
             ));
+            lines.push(format!("virtual QMetaMethod cute_signal_{}() const = 0;", s.name));
         }
         let mut defaults = Vec::new();
         for f in &fields {
@@ -199,6 +200,20 @@ impl<'a> Emitter<'a> {
                         body: "return this;".into(),
                         own: false,
                     });
+                }
+                let which = format!("cute_signal_{}", required.name);
+                if !out.iter().any(|o| o.name == which) {
+                    if let Some(own) = self.sym.signals_of(name, &required.name).first().cloned() {
+                        let class = self.lw.use_type(&own.owner);
+                        let reference = self.lw.signal_ref(&own.owner, &own.name, &class);
+                        out.push(Forward {
+                            ret: "QMetaMethod".into(),
+                            name: which,
+                            params: Vec::new(),
+                            body: format!("return QMetaMethod::fromSignal({reference});"),
+                            own: false,
+                        });
+                    }
                 }
                 let method = format!("cute_on_{}", required.name);
                 if out.iter().any(|o| o.name == method) {
@@ -350,6 +365,11 @@ impl<'a> Emitter<'a> {
                 true => ("virtual ", ""),
                 false => ("", suffix),
             };
+            let suffix = if f.ret == "QMetaMethod" {
+                " const override"
+            } else {
+                suffix
+            };
             out.push(format!(
                 "{prefix}{} {}({}){suffix};",
                 f.ret,
@@ -365,6 +385,7 @@ impl<'a> Emitter<'a> {
         let class = qualified(t);
         let suffix = if t.kind == TypeKind::Struct { " const" } else { "" };
         for f in self.forwards(t) {
+            let suffix = if f.ret == "QMetaMethod" { " const" } else { suffix };
             let head = format!("{} {class}::{}({}){suffix} {{", f.ret, f.name, f.params.join(", "));
             self.define(t, head, vec![f.body]);
         }
