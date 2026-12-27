@@ -1,0 +1,225 @@
+// One tab: a plain text editor with line numbers, the current line marked and
+// syntax colours, together with the document it edits.
+
+import Qt.Widgets
+
+/// The column of line numbers. The editor paints it, because only the editor
+/// knows where its lines are.
+object Gutter: QWidget {
+    weak var editor: CodeEditor? = null
+
+    override fn paintEvent(e: QPaintEvent) {
+        editor?.paintNumbers(e.rect())
+    }
+}
+
+object CodeEditor: QPlainTextEdit {
+    child var gutter: Gutter
+    var doc: Document
+    var theme: Theme
+    weak var colours: Highlighter? = null
+    /// The revision of the text in the last backup, so it is not written twice.
+    var backedUp: Int = -1
+    var hasBackup: Bool = false
+
+    init(doc: Document, theme: Theme, @parent parent: QWidget? = null) {
+        self.doc = doc
+        self.theme = theme
+        colours = Highlighter(document(), theme)
+        gutter = Gutter(parent: self)
+        gutter.editor = self
+        setFrameShape(QFrame.NoFrame)
+        on blockCountChanged(count) { placeGutter() }
+        on updateRequest(rect, dy) { scrollGutter(rect, dy) }
+        on cursorPositionChanged { markCurrentLine() }
+        placeGutter()
+    }
+
+    // ----- appearance -----
+
+    fn apply(settings: Settings, theme: Theme, all: [Language]) {
+        self.theme = theme
+        var f = QFont(settings.fontFamily, settings.fontSize)
+        f.setStyleHint(QFont.TypeWriter)
+        setFont(f)
+        gutter.setFont(f)
+        setTabStopDistance(QFontMetricsF(f).horizontalAdvance(" ") * settings.tabWidth)
+        if settings.wrap {
+            setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        } else {
+            setLineWrapMode(QPlainTextEdit.NoWrap)
+        }
+        colours?.use(languageFor(all, doc.path), theme)
+        placeGutter()
+        markCurrentLine()
+        gutter.update()
+    }
+
+    fn languageName() -> String {
+        if let language = colours?.language {
+            return language.name
+        }
+        "Plain text"
+    }
+
+    fn gutterWidth() -> Int32 {
+        var digits = 2
+        var lines = blockCount
+        while lines >= 100 {
+            lines /= 10
+            digits += 1
+        }
+        fontMetrics().horizontalAdvance("9") * digits + 14
+    }
+
+    fn placeGutter() {
+        let width = gutterWidth()
+        setViewportMargins(width, 0, 0, 0)
+        let area = contentsRect()
+        gutter.setGeometry(area.left(), area.top(), width, area.height())
+    }
+
+    fn scrollGutter(rect: QRect, dy: Int32) {
+        if dy != 0 {
+            gutter.scroll(0, dy)
+        } else {
+            gutter.update(0, rect.y(), gutter.width(), rect.height())
+        }
+    }
+
+    override fn resizeEvent(e: QResizeEvent) {
+        super.resizeEvent(e)
+        placeGutter()
+    }
+
+    fn paintNumbers(area: QRect) {
+        let painter = QPainter(gutter)
+        painter.fillRect(area, theme.gutter)
+        var block = firstVisibleBlock()
+        var number = block.blockNumber()
+        var top = blockBoundingGeometry(block).translated(contentOffset()).top()
+        let current = textCursor().blockNumber()
+        let height = fontMetrics().height()
+        while block.isValid() && top <= area.bottom() {
+            let bottom = top + blockBoundingRect(block).height()
+            if block.isVisible() && bottom >= area.top() {
+                if number == current {
+                    painter.setPen(theme.text)
+                } else {
+                    painter.setPen(theme.gutterText)
+                }
+                painter.drawText(QRectF(0.0, top, gutter.width() - 7, height), Qt.AlignRight, "{number + 1}")
+            }
+            block = block.next()
+            top = bottom
+            number += 1
+        }
+    }
+
+    fn markCurrentLine() {
+        viewport().update()
+        gutter.update()
+    }
+
+    fn paintCurrentLine() {
+        let painter = QPainter(viewport())
+        let cursor = cursorRect()
+        painter.fillRect(0, cursor.top(), viewport().width(), cursor.height(), theme.currentLine)
+    }
+
+    // The text is drawn over the mark. `setExtraSelections` would be the usual
+    // way, but Cute cannot create a QTextEdit.ExtraSelection.
+    override fn paintEvent(e: QPaintEvent) {
+        paintCurrentLine()
+        super.paintEvent(e)
+    }
+
+    // ----- text -----
+
+    /// The text as it is, line breaks as "\n". `toPlainText` would turn
+    /// non-breaking spaces into ordinary ones, which changes the file.
+    fn contents() -> String {
+        var text = document().toRawText()
+        text.replace("\u{2029}", "\n")
+        text
+    }
+
+    fn setContents(text: String) {
+        setPlainText(text)
+        document().setModified(false)
+        backedUp = -1
+    }
+
+    fn modified() -> Bool { document().isModified() }
+
+    fn line() -> Int { textCursor().blockNumber() + 1 }
+
+    fn column() -> Int { textCursor().positionInBlock() + 1 }
+
+    fn cursorPosition() -> Int { textCursor().position() }
+
+    fn select(start: Int, length: Int) {
+        let size = document().characterCount() - 1
+        var cursor = textCursor()
+        cursor.setPosition(clamped(start, 0, size))
+        cursor.setPosition(clamped(start + length, 0, size), QTextCursor.KeepAnchor)
+        setTextCursor(cursor)
+        ensureCursorVisible()
+    }
+
+    fn goToLine(number: Int, column: Int = 0, length: Int = 0) {
+        let block = document().findBlockByNumber(clamped(number, 1, blockCount) - 1)
+        let offset = clamped(column, 0, block.length() - 1)
+        select(block.position() + offset, clamped(length, 0, block.length() - 1 - offset))
+        centerCursor()
+    }
+
+    // ----- find and replace -----
+
+    /// Selects the next or previous match and says which one it is.
+    fn find(query: SearchQuery, backwards: Bool) -> Result<String, String> {
+        let re = compileQuery(query)?
+        let matches = findMatches(re, contents(), 100000)
+        let cursor = textCursor()
+        if let i = nextMatch(matches, cursor.selectionStart(), cursor.selectionEnd(), backwards) {
+            select(matches[i].start, matches[i].length)
+            return Ok("Match {i + 1} of {matches.size()}")
+        }
+        Ok("No matches")
+    }
+
+    /// Replaces the selection when it is a match, then goes to the next one.
+    fn replaceOne(query: SearchQuery, replacement: String) -> Result<String, String> {
+        let cursor = textCursor()
+        let selected = TextMatch(cursor.selectionStart(), cursor.selectionEnd() - cursor.selectionStart())
+        let edits = replacements(query, contents(), replacement, selected)?
+        applyToDocument(edits)
+        find(query, false)
+    }
+
+    fn replaceAll(query: SearchQuery, replacement: String) -> Result<String, String> {
+        let edits = replacements(query, contents(), replacement)?
+        applyToDocument(edits)
+        if edits.size() == 1 {
+            return Ok("Replaced 1 match")
+        }
+        Ok("Replaced {edits.size()} matches")
+    }
+
+    /// All edits as one undo step, last first so that the offsets stay true.
+    fn applyToDocument(edits: [TextEdit]) {
+        if edits.isEmpty() || isReadOnly() {
+            return
+        }
+        var cursor = textCursor()
+        cursor.beginEditBlock()
+        var i = edits.size() - 1
+        while i >= 0 {
+            cursor.setPosition(edits[i].start)
+            cursor.setPosition(edits[i].start + edits[i].length, QTextCursor.KeepAnchor)
+            cursor.insertText(edits[i].text)
+            i -= 1
+        }
+        cursor.endEditBlock()
+    }
+}

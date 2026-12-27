@@ -1,0 +1,41 @@
+import Qt.Widgets
+
+/// Applies the rules of one language to a text document.
+object Highlighter: QSyntaxHighlighter {
+    var language: Language? = null
+    var theme: Theme
+
+    init(@parent document: QTextDocument, theme: Theme) {
+        super.init(document)
+        self.theme = theme
+    }
+
+    fn use(language: Language?, theme: Theme) {
+        self.language = language
+        self.theme = theme
+        rehighlight()
+    }
+
+    override fn highlightBlock(text: String) {
+        if let rules = language {
+            var before = previousBlockState()
+            if before < 0 {
+                before = 0
+            }
+            let styles = highlightLine(rules, text, before)
+            for span in styles.spans {
+                var format = QTextCharFormat()
+                format.setForeground(theme.colour(span.style))
+                match span.style {
+                    Style.Heading => format.setFontWeight(QFont.Bold)
+                    Style.Strong => format.setFontWeight(QFont.Bold)
+                    Style.Emphasis => format.setFontItalic(true)
+                    Style.Comment => format.setFontItalic(true)
+                    _ => {}
+                }
+                setFormat(span.start, span.length, format)
+            }
+            setCurrentBlockState(styles.state)
+        }
+    }
+}

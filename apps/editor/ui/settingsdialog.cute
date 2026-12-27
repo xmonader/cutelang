@@ -1,0 +1,74 @@
+import Qt.Widgets
+
+/// Every change is reported at once; there is nothing to confirm.
+object SettingsDialog: QDialog {
+    signal changed()
+
+    child var family: QFontComboBox
+    child var size: QSpinBox
+    child var tabWidth: QSpinBox
+    child var wrap: QCheckBox
+    child var theme: QComboBox
+    var chosenFamily: String = ""
+    var loading: Bool = false
+
+    init(@parent parent: QWidget? = null) {
+        family = QFontComboBox(parent: self)
+        family.setFontFilters(QFontComboBox.MonospacedFonts)
+        size = QSpinBox(parent: self)
+        size.setRange(smallestFont(), largestFont())
+        size.suffix = " pt"
+        tabWidth = QSpinBox(parent: self)
+        tabWidth.setRange(1, widestTab())
+        tabWidth.suffix = " columns"
+        wrap = QCheckBox("Wrap long lines", parent: self)
+        theme = QComboBox(parent: self)
+        theme.addItems(["Light", "Dark"])
+        let done = QPushButton("Close", parent: self)
+
+        let form = QFormLayout()
+        form.addRow("Font:", family)
+        form.addRow("Size:", size)
+        form.addRow("Tab width:", tabWidth)
+        form.addRow("", wrap)
+        form.addRow("Theme:", theme)
+        let layout = QVBoxLayout()
+        layout.addLayout(form)
+        layout.addWidget(done, 0, Qt.AlignRight)
+        setLayout(layout)
+        windowTitle = "Settings"
+
+        on family.currentFontChanged(f) {
+            if !loading {
+                chosenFamily = f.family()
+                changed()
+            }
+        }
+        on size.valueChanged(v) { report() }
+        on tabWidth.valueChanged(v) { report() }
+        on wrap.toggled(v) { report() }
+        on theme.currentIndexChanged(i) { report() }
+        on done.clicked { close() }
+    }
+
+    fn report() {
+        if !loading {
+            changed()
+        }
+    }
+
+    fn load(s: Settings) {
+        loading = true
+        chosenFamily = s.fontFamily
+        family.setCurrentFont(QFont(s.fontFamily))
+        size.value = s.fontSize
+        tabWidth.value = s.tabWidth
+        wrap.checked = s.wrap
+        theme.currentIndex = if s.dark { 1 } else { 0 }
+        loading = false
+    }
+
+    fn values() -> Settings {
+        Settings(chosenFamily, size.value, tabWidth.value, wrap.checked, theme.currentIndex == 1)
+    }
+}

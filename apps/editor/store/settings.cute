@@ -1,0 +1,24 @@
+struct Settings {
+    fontFamily: String = "monospace"
+    fontSize: Int = 11
+    tabWidth: Int = 4
+    wrap: Bool = false
+    dark: Bool = false
+}
+
+fn smallestFont() -> Int { 6 }
+fn largestFont() -> Int { 48 }
+fn widestTab() -> Int { 16 }
+
+fn clamped(value: Int, low: Int, high: Int) -> Int { max(low, min(high, value)) }
+
+/// Keeps values from a damaged or hand-edited file within what the editor can show.
+fn validSettings(s: Settings) -> Settings {
+    var out = s
+    if out.fontFamily.trimmed().isEmpty() {
+        out.fontFamily = "monospace"
+    }
+    out.fontSize = clamped(out.fontSize, smallestFont(), largestFont())
+    out.tabWidth = clamped(out.tabWidth, 1, widestTab())
+    out
+}

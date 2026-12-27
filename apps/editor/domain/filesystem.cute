@@ -1,0 +1,86 @@
+// Everything the program does with the disk goes through this interface, so
+// that tests can make reading and writing fail.
+
+struct FileStamp {
+    exists: Bool = false
+    size: Int = 0
+    modified: Int = 0
+}
+
+struct DirListing {
+    dirs: [String]
+    files: [String]
+}
+
+interface FileSystem {
+    fn read(path: String) -> Result<QByteArray, String>
+    /// Replaces the file in one step: a failure leaves the old contents.
+    fn write(path: String, data: QByteArray) -> Result<Unit, String>
+    fn stamp(path: String) -> FileStamp
+    /// Names (not paths) inside a directory. Links to directories are left out.
+    fn list(path: String) -> Result<DirListing, String>
+    fn remove(path: String) -> Bool
+    fn makeDir(path: String) -> Bool
+}
+
+class DiskFileSystem: FileSystem {
+    fn read(path: String) -> Result<QByteArray, String> {
+        let info = QFileInfo(path)
+        if !info.exists() {
+            return Err("The file does not exist.")
+        }
+        if !info.isFile() {
+            return Err("It is not a regular file.")
+        }
+        let file = QFile(path)
+        if !file.open(QIODevice.ReadOnly) {
+            return Err(file.errorString())
+        }
+        let data = file.readAll()
+        if file.error() != QFileDevice.NoError {
+            return Err(file.errorString())
+        }
+        Ok(data)
+    }
+
+    fn write(path: String, data: QByteArray) -> Result<Unit, String> {
+        let file = QSaveFile(path)
+        if !file.open(QIODevice.WriteOnly) {
+            return Err(file.errorString())
+        }
+        if file.write(data) != data.size() {
+            let why = file.errorString()
+            file.cancelWriting()
+            return Err(why)
+        }
+        if !file.commit() {
+            return Err(file.errorString())
+        }
+        Ok()
+    }
+
+    fn stamp(path: String) -> FileStamp {
+        let info = QFileInfo(path)
+        if !info.exists() {
+            return FileStamp()
+        }
+        FileStamp(true, info.size(), info.lastModified().toMSecsSinceEpoch())
+    }
+
+    fn list(path: String) -> Result<DirListing, String> {
+        let dir = QDir(path)
+        if !dir.exists() {
+            return Err("The folder does not exist.")
+        }
+        if !QFileInfo(path).isReadable() {
+            return Err("The folder cannot be read.")
+        }
+        let dirs = dir.entryList(QDir.Dirs | QDir.NoDotAndDotDot | QDir.NoSymLinks, QDir.Name)
+        let files = dir.entryList(QDir.Files, QDir.Name)
+        Ok(DirListing(dirs, files))
+    }
+
+    fn remove(path: String) -> Bool { QFile.remove(path) }
+
+    fn makeDir(path: String) -> Bool { QDir().mkpath(path) }
+}

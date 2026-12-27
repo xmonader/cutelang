@@ -1,0 +1,122 @@
+// A document and its relation to a file on disk. The text itself lives in the
+// editor widget; this keeps what is needed to write it back and to notice that
+// somebody else changed the file.
+
+fn largestOpenedFile() -> Int { 16 * 1024 * 1024 }
+
+enum DiskState {
+    Same
+    Changed
+    Gone
+}
+
+fn fingerprint(data: QByteArray) -> String {
+    String.fromUtf8(QCryptographicHash.hash(data, QCryptographicHash.Sha1).toHex())
+}
+
+class Document {
+    let id: String
+    /// Empty until the document is saved for the first time.
+    var path: String = ""
+    var format: TextFormat = TextFormat()
+    /// Fingerprint of the file as last read or written; empty without a file.
+    var base: String = ""
+    var seen: FileStamp = FileStamp()
+    /// The number shown for a document without a file.
+    var number: Int = 0
+
+    init(id: String) { self.id = id }
+
+    fn title() -> String {
+        if path.isEmpty() {
+            return "Untitled {number}"
+        }
+        QFileInfo(path).fileName()
+    }
+
+    /// Reads `from` and returns the text to edit.
+    fn load(fs: FileSystem, from: String) -> Result<String, String> {
+        let stamp = fs.stamp(from)
+        if stamp.size > largestOpenedFile() {
+            return Err("Could not open {from}: it is larger than {largestOpenedFile() / 1024 / 1024} MiB.")
+        }
+        match fs.read(from) {
+            Ok(data) => match decodeText(data) {
+                Ok(decoded) => {
+                    path = from
+                    format = decoded.format
+                    base = fingerprint(data)
+                    seen = stamp
+                    Ok(decoded.text)
+                }
+                Err(why) => Err("Could not open {from}: {refusal(why)}.")
+            }
+            Err(why) => Err("Could not open {from}: {why}")
+        }
+    }
+
+    fn save(fs: FileSystem, to: String, text: String) -> Result<Unit, String> {
+        let data = encodeText(text, format)
+        match fs.write(to, data) {
+            Ok() => {
+                path = to
+                base = fingerprint(data)
+                seen = fs.stamp(to)
+                // What was written is what later saves compare against.
+                if !format.mixed.isEmpty() {
+                    let written = decodeText(data)
+                    match written {
+                        Ok(decoded) => format = decoded.format
+                        Err(why) => format = TextFormat()
+                    }
+                }
+                Ok()
+            }
+            Err(why) => Err("Could not save {to}: {why}")
+        }
+    }
+
+    fn diskState(fs: FileSystem) -> DiskState {
+        if path.isEmpty() || base.isEmpty() {
+            return DiskState.Same
+        }
+        let now = fs.stamp(path)
+        if !now.exists {
+            return DiskState.Gone
+        }
+        if now.size == seen.size && now.modified == seen.modified {
+            return DiskState.Same
+        }
+        match fs.read(path) {
+            Ok(data) => {
+                if fingerprint(data) != base {
+                    return DiskState.Changed
+                }
+                // Touched, or written again with the same contents.
+                seen = now
+                DiskState.Same
+            }
+            Err(why) => DiskState.Changed
+        }
+    }
+
+    /// Accepts the file as it is on disk now as known, without loading it, so
+    /// that the same change is not reported twice.
+    fn acknowledge(fs: FileSystem) {
+        let now = fs.stamp(path)
+        if !now.exists {
+            base = ""
+            seen = FileStamp()
+            return
+        }
+        seen = now
+        match fs.read(path) {
+            Ok(data) => base = fingerprint(data)
+            Err(why) => base = "unreadable"
+        }
+    }
+
+    fn backup(text: String) -> Backup {
+        Backup(id, path, title(), text, format.bom, format.ending, base)
+    }
+}

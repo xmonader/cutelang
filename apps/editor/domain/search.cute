@@ -1,0 +1,154 @@
+// Find and replace over plain text. Offsets count UTF-16 units, which is also
+// how a QTextDocument counts positions.
+
+struct SearchQuery {
+    pattern: String
+    caseSensitive: Bool = false
+    wholeWord: Bool = false
+    regex: Bool = false
+}
+
+struct TextMatch {
+    start: Int
+    length: Int
+
+    fn end() -> Int { start + length }
+}
+
+/// One replacement: `length` units at `start` become `text`.
+struct TextEdit {
+    start: Int
+    length: Int
+    text: String
+}
+
+fn compileQuery(query: SearchQuery) -> Result<QRegularExpression, String> {
+    if query.pattern.isEmpty() {
+        return Err("Type something to search for.")
+    }
+    var pattern = query.pattern
+    if !query.regex {
+        pattern = QRegularExpression.escape(query.pattern)
+    } else {
+        // Checked as typed, so that the offset in the message is the user's.
+        let typed = QRegularExpression(query.pattern)
+        if !typed.isValid() {
+            return Err("Invalid regular expression: {typed.errorString()} at position {typed.patternErrorOffset() + 1}.")
+        }
+    }
+    if query.wholeWord {
+        pattern = "(?<!\\w)(?:" + pattern + ")(?!\\w)"
+    }
+    var options = QRegularExpression.MultilineOption | QRegularExpression.UseUnicodePropertiesOption
+    if !query.caseSensitive {
+        options = options | QRegularExpression.CaseInsensitiveOption
+    }
+    let re = QRegularExpression(pattern, options)
+    if !re.isValid() {
+        return Err("Invalid regular expression: {re.errorString()}.")
+    }
+    Ok(re)
+}
+
+/// Every match in order. Matches of length zero are reported only for a regular
+/// expression such as `^`, which can be used to insert text.
+fn findMatches(re: QRegularExpression, text: String, limit: Int) -> [TextMatch] {
+    var found: [TextMatch] = []
+    var walk = re.globalMatch(text)
+    while walk.hasNext() && found.size() < limit {
+        let m = walk.next()
+        found.append(TextMatch(m.capturedStart(), m.capturedLength()))
+    }
+    found
+}
+
+/// The match to go to from a selection, wrapping around the ends.
+fn nextMatch(matches: [TextMatch], selectionStart: Int, selectionEnd: Int, backwards: Bool) -> Int? {
+    if matches.isEmpty() {
+        return null
+    }
+    if backwards {
+        var i = matches.size() - 1
+        while i >= 0 {
+            if matches[i].start < selectionStart {
+                return i
+            }
+            i -= 1
+        }
+        return matches.size() - 1
+    }
+    for i in 0..matches.size() {
+        let m = matches[i]
+        // An empty match at the cursor would be found again and again.
+        let same = m.length == 0 && m.start == selectionEnd && selectionStart == selectionEnd
+        if m.start >= selectionEnd && !same {
+            return i
+        }
+    }
+    0
+}
+
+/// Expands `\0` to `\9`, `\n`, `\t` and `\\` in the replacement of a regular
+/// expression. Anything else after a backslash stays as typed.
+fn expandReplacement(replacement: String, groups: [String]) -> String {
+    var out = ""
+    var i = 0
+    while i < replacement.size() {
+        let here = replacement.mid(i, 1)
+        if here != "\\" || i + 1 == replacement.size() {
+            out += here
+            i += 1
+            continue
+        }
+        let next = replacement.mid(i + 1, 1)
+        if let n = next.toInt() {
+            out += groups.value(n) ?? ""
+        } else if next == "n" {
+            out += "\n"
+        } else if next == "t" {
+            out += "\t"
+        } else if next == "\\" {
+            out += "\\"
+        } else {
+            out += here + next
+        }
+        i += 2
+    }
+    out
+}
+
+/// The edits of "replace all", from the start of the text to its end. `only`
+/// limits them to the match that starts and ends exactly there.
+fn replacements(query: SearchQuery, text: String, replacement: String, only: TextMatch? = null) -> Result<[TextEdit], String> {
+    let re = compileQuery(query)?
+    var edits: [TextEdit] = []
+    var walk = re.globalMatch(text)
+    while walk.hasNext() {
+        let m = walk.next()
+        let start = m.capturedStart()
+        let length = m.capturedLength()
+        if let wanted = only {
+            if wanted.start != start || wanted.length != length {
+                continue
+            }
+        }
+        var inserted = replacement
+        if query.regex {
+            inserted = expandReplacement(replacement, m.capturedTexts())
+        }
+        edits.append(TextEdit(start, length, inserted))
+    }
+    Ok(edits)
+}
+
+fn applyEdits(text: String, edits: [TextEdit]) -> String {
+    var parts: [String] = []
+    var done = 0
+    for edit in edits {
+        parts.append(text.mid(done, edit.start - done))
+        parts.append(edit.text)
+        done = edit.start + edit.length
+    }
+    parts.append(text.mid(done))
+    parts.join("")
+}

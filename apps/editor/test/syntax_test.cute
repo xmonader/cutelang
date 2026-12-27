@@ -1,0 +1,81 @@
+test fn language(path: String) -> Language {
+    let found = languageFor(languages(), path)
+    assert found != null, path
+    found!
+}
+
+/// The coloured pieces of a line as "Style:text".
+fn pieces(l: Language, line: String, state: Int = 0) -> [String] {
+    highlightLine(l, line, state).spans.map(|s| "{styleName(s.style)}:{line.mid(s.start, s.length)}")
+}
+
+fn styleName(style: Style) -> String {
+    match style {
+        Style.Heading => "heading"
+        Style.Emphasis => "emphasis"
+        Style.Strong => "strong"
+        Style.Code => "code"
+        Style.Link => "link"
+        Style.Marker => "marker"
+        Style.Quote => "quote"
+        Style.Keyword => "keyword"
+        Style.Type => "type"
+        Style.Text => "text"
+        Style.Number => "number"
+        Style.Comment => "comment"
+        Style.Key => "key"
+        Style.Constant => "constant"
+    }
+}
+
+test "the language follows the file name" {
+    assert language("/a/b.MD").name == "Markdown"
+    assert language("x.json").name == "JSON"
+    assert language("main.cute").name == "Cute"
+    assert languageFor(languages(), "notes.txt") == null
+    assert languageFor(languages(), "") == null
+}
+
+test "JSON keys, strings, numbers and constants" {
+    let l = language("a.json")
+    assert pieces(l, "\{\"a\": \"b\\\"c\", \"n\": -1.5e3, \"t\": true\}") == ["key:\"a\"", "text:\"b\\\"c\"", "key:\"n\"", "number:-1.5e3", "key:\"t\"", "constant:true"]
+    // An unfinished string, as while typing.
+    assert pieces(l, "\"abc 12") == ["text:\"abc 12"]
+}
+
+test "Markdown lines" {
+    let l = language("a.md")
+    assert pieces(l, "## Title") == ["heading:## Title"]
+    assert pieces(l, "- a `b` **c** *d* [e](f)") == ["marker:-", "code:`b`", "strong:**c**", "emphasis:*d*", "link:[e](f)"]
+    assert pieces(l, "snake_case_name 2*3*4") == []
+}
+
+test "a fenced block spans lines" {
+    let l = language("a.md")
+    let open = highlightLine(l, "```", 0)
+    assert open.state != 0
+    let inside = highlightLine(l, "# not a heading", open.state)
+    assert inside.state == open.state
+    assert pieces(l, "# not a heading", open.state) == ["code:# not a heading"]
+    assert highlightLine(l, "```", open.state).state == 0
+}
+
+test "comments in Cute nest and do not start inside strings" {
+    let l = language("a.cute")
+    assert highlightLine(l, "let a = \"/*\"", 0).state == 0
+    assert highlightLine(l, "// /* not open", 0).state == 0
+    let one = highlightLine(l, "x /* a /* b */", 0)
+    assert one.state != 0
+    assert highlightLine(l, "still", one.state).state == one.state
+    let after = highlightLine(l, "c */ let n = 1", one.state)
+    assert after.state == 0
+    assert pieces(l, "c */ let n = 1", one.state) == ["comment:c */", "keyword:let", "number:1"]
+    assert pieces(l, "/**/fn") == ["comment:/**/", "keyword:fn"]
+}
+
+test "a very long line is left plain and keeps the state" {
+    let l = language("a.cute")
+    let long = "let ".repeated(10000)
+    assert highlightLine(l, long, 1001).spans.isEmpty()
+    assert highlightLine(l, long, 1001).state == 1001
+}

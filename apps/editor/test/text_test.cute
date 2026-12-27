@@ -1,0 +1,128 @@
+// Bytes to text and back, and find and replace.
+
+test fn bytes(text: String) -> QByteArray { text.toUtf8() }
+
+test fn decoded(text: String) -> Decoded {
+    match decodeText(bytes(text)) {
+        Ok(d) => d
+        Err(why) => {
+            assert false, refusal(why)
+            Decoded("", TextFormat())
+        }
+    }
+}
+
+test fn unchanged(text: String) {
+    let d = decoded(text)
+    assert encodeText(d.text, d.format) == bytes(text)
+}
+
+test "keeps endings, byte order mark and final newline" {
+    for text in ["", "a", "a\n", "a\n\n", "a\r\nb\r\n", "a\r\nb", "a\rb\r", "\u{FEFF}a\r\n", "\u{FEFF}", "a\n\u{A0}b\u{2028}c\n", "a\r\n\nb\rc"] {
+        unchanged(text)
+    }
+    let d = decoded("\u{FEFF}one\r\ntwo\r\n")
+    assert d.text == "one\ntwo\n"
+    assert d.format.bom
+    assert d.format.name() == "CRLF"
+}
+
+test "new lines get the ending of the file" {
+    let d = decoded("one\r\ntwo\r\n")
+    assert encodeText("one\nextra\ntwo\n", d.format) == bytes("one\r\nextra\r\ntwo\r\n")
+    let classic = decoded("one\rtwo")
+    assert encodeText("one\ntwo\nthree", classic.format) == bytes("one\rtwo\rthree")
+}
+
+test "an edit in a file with mixed endings leaves the other lines alone" {
+    let d = decoded("a\r\nb\nc\r\nd\n")
+    assert d.format.name() == "Mixed endings"
+    assert encodeText("a\nB\nc\nd\n", d.format) == bytes("a\r\nB\nc\r\nd\n")
+    // A new line in the middle gets the usual ending, the rest keep theirs.
+    assert encodeText("a\nb\nnew\nc\nd\n", d.format) == bytes("a\r\nb\nnew\nc\r\nd\n")
+    assert encodeText("c\nd\n", d.format) == bytes("c\r\nd\n")
+    assert encodeText("", d.format) == bytes("")
+}
+
+test "binary and other encodings are refused" {
+    var zero = bytes("abc")
+    zero = bytes("a\u{0}b")
+    match decodeText(zero) {
+        Ok(d) => assert false, "a zero byte was accepted"
+        Err(why) => assert refusal(why).contains("binary")
+    }
+    match decodeText(QByteArray.fromHex(bytes("636166e9"))) {
+        Ok(d) => assert false, "Latin-1 was accepted"
+        Err(why) => assert refusal(why).contains("UTF-8")
+    }
+    match decodeText(bytes("a\u{2029}b")) {
+        Ok(d) => assert false, "U+2029 was accepted"
+        Err(why) => assert refusal(why).contains("2029")
+    }
+}
+
+test "counts lines and words" {
+    assert countText("").lines == 1
+    assert countText("").words == 0
+    assert countText("  one two\nthree\n").words == 3
+    assert countText("  one two\nthree\n").lines == 3
+    assert countText("héllo wörld").words == 2
+}
+
+fn query(pattern: String, caseSensitive: Bool = false, wholeWord: Bool = false, regex: Bool = false) -> SearchQuery {
+    SearchQuery(pattern, caseSensitive, wholeWord, regex)
+}
+
+test fn replaced(q: SearchQuery, text: String, with: String) -> String {
+    match replacements(q, text, with) {
+        Ok(edits) => applyEdits(text, edits)
+        Err(why) => why
+    }
+}
+
+test "case and whole word options" {
+    let text = "Cat cat concat cat_1 CAT"
+    assert replaced(query("cat"), text, "x") == "x x conx x_1 x"
+    assert replaced(query("cat", caseSensitive: true), text, "x") == "Cat x conx x_1 CAT"
+    assert replaced(query("cat", wholeWord: true), text, "x") == "x x concat cat_1 x"
+    // A word may end in something that is not a letter.
+    assert replaced(query("a.b", wholeWord: true), "a.b a.bc axb", "x") == "x a.bc axb"
+    // Letters with accents are letters.
+    assert replaced(query("caf", wholeWord: true), "café caf", "x") == "café x"
+}
+
+test "plain text is not a pattern and keeps backslashes" {
+    assert replaced(query("a.c*"), "abc a.c*", "\\1") == "abc \\1"
+}
+
+test "regular expressions with groups and anchors" {
+    assert replaced(query("(\\w+)=(\\w+)", regex: true), "a=1 b=2", "\\2:\\1") == "1:a 2:b"
+    assert replaced(query("^", regex: true), "a\nb", "> ") == "> a\n> b"
+    assert replaced(query("x$", regex: true), "ax\nbx", "") == "a\nb"
+    assert replaced(query(",", regex: true), "a,b", "\\n\\t\\\\\\q\\7") == "a\n\t\\\\qb"
+}
+
+test "an invalid expression is explained" {
+    match compileQuery(query("a(b", regex: true)) {
+        Ok(re) => assert false
+        Err(why) => {
+            assert why.startsWith("Invalid regular expression: ")
+            assert why.contains("position 4")
+        }
+    }
+    assert compileQuery(query("")) == Err("Type something to search for.")
+    // The same characters are fine as plain text.
+    assert replaced(query("a(b"), "a(b", "ok") == "ok"
+}
+
+test "next and previous wrap around" {
+    let matches = [TextMatch(0, 2), TextMatch(5, 2), TextMatch(9, 2)]
+    assert nextMatch(matches, 0, 0, false) == 0
+    assert nextMatch(matches, 0, 2, false) == 1
+    assert nextMatch(matches, 9, 11, false) == 0
+    assert nextMatch(matches, 9, 11, true) == 1
+    assert nextMatch(matches, 0, 2, true) == 2
+    assert nextMatch([], 0, 0, false) == null
+    // An empty match at the cursor is passed over.
+    assert nextMatch([TextMatch(0, 0), TextMatch(3, 0)], 0, 0, false) == 1
+}

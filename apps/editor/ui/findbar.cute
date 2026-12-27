@@ -1,0 +1,119 @@
+import Qt.Widgets
+
+/// The find and replace strip under the tabs. It only collects what to look
+/// for; the window does the work and hands back the message.
+object FindBar: QWidget {
+    signal findRequested(backwards: Bool)
+    signal replaceRequested()
+    signal replaceAllRequested()
+    signal closed()
+
+    tree {
+        QGridLayout as grid {
+        }
+    }
+
+    child var needle: QLineEdit
+    child var replacement: QLineEdit
+    child var matchCase: QCheckBox
+    child var wholeWord: QCheckBox
+    child var regex: QCheckBox
+    child var message: QLabel
+    child var replaceButton: QPushButton
+    child var replaceAllButton: QPushButton
+    child var replaceLabel: QLabel
+
+    init(@parent parent: QWidget? = null) {
+        needle = QLineEdit(parent: self)
+        needle.placeholderText = "Find"
+        replacement = QLineEdit(parent: self)
+        replacement.placeholderText = "Replace with"
+        matchCase = QCheckBox("Match &case", parent: self)
+        wholeWord = QCheckBox("Whole &word", parent: self)
+        regex = QCheckBox("Regular e&xpression", parent: self)
+        regex.toolTip = "Use \\1 in the replacement for the first group, \\n for a new line"
+        message = QLabel(parent: self)
+        message.setTextFormat(Qt.PlainText)
+        message.wordWrap = true
+        let previous = QPushButton("Previous", parent: self)
+        previous.toolTip = "Previous match (Shift+F3)"
+        let next = QPushButton("Next", parent: self)
+        next.toolTip = "Next match (F3 or Enter)"
+        replaceButton = QPushButton("Replace", parent: self)
+        replaceAllButton = QPushButton("Replace all", parent: self)
+        replaceAllButton.toolTip = "One undo step takes all of it back"
+        let close = QPushButton("Close", parent: self)
+        close.toolTip = "Close (Esc)"
+        replaceLabel = QLabel("Replace:", parent: self)
+
+        grid.addWidget(QLabel("Find:", parent: self), 0, 0)
+        grid.addWidget(needle, 0, 1)
+        grid.addWidget(previous, 0, 2)
+        grid.addWidget(next, 0, 3)
+        grid.addWidget(close, 0, 4)
+        grid.addWidget(replaceLabel, 1, 0)
+        grid.addWidget(replacement, 1, 1)
+        grid.addWidget(replaceButton, 1, 2)
+        grid.addWidget(replaceAllButton, 1, 3)
+        let options = QHBoxLayout()
+        options.addWidget(matchCase)
+        options.addWidget(wholeWord)
+        options.addWidget(regex)
+        options.addWidget(message, 1)
+        grid.addLayout(options, 2, 1, 1, 4)
+
+        on needle.returnPressed { findRequested(false) }
+        on replacement.returnPressed { replaceRequested() }
+        on next.clicked { findRequested(false) }
+        on previous.clicked { findRequested(true) }
+        on replaceButton.clicked { replaceRequested() }
+        on replaceAllButton.clicked { replaceAllRequested() }
+        on close.clicked { dismiss() }
+        visible = false
+    }
+
+    /// Escape reaches the bar from whichever of its fields has the focus.
+    override fn keyPressEvent(e: QKeyEvent) {
+        if e.key() == Qt.Key_Escape {
+            dismiss()
+        } else {
+            super.keyPressEvent(e)
+        }
+    }
+
+    fn open(withReplace: Bool, selection: String) {
+        replaceLabel.visible = withReplace
+        replacement.visible = withReplace
+        replaceButton.visible = withReplace
+        replaceAllButton.visible = withReplace
+        message.text = ""
+        visible = true
+        if !selection.isEmpty() && !selection.contains("\u{2029}") {
+            needle.text = selection
+        }
+        needle.setFocus()
+        needle.selectAll()
+    }
+
+    fn dismiss() {
+        visible = false
+        closed()
+    }
+
+    fn query() -> SearchQuery {
+        SearchQuery(needle.text, matchCase.checked, wholeWord.checked, regex.checked)
+    }
+
+    fn show(result: Result<String, String>) {
+        match result {
+            Ok(text) => {
+                message.text = text
+                message.setStyleSheet("")
+            }
+            Err(text) => {
+                message.text = text
+                message.setStyleSheet("color: #d0342c; font-weight: bold")
+            }
+        }
+    }
+}

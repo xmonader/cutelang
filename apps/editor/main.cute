@@ -1,0 +1,51 @@
+import Qt.Widgets
+
+/// The folder for settings, the session and recovery copies. `--state` names
+/// another one, which also keeps a test run away from the real session.
+fn stateFolder(args: [String]) -> String {
+    let i = args.indexOf("--state")
+    if i >= 0 && i + 1 < args.size() {
+        return QDir.current().absoluteFilePath(args[i + 1])
+    }
+    QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+}
+
+/// The arguments that are files to open.
+fn filesNamed(args: [String]) -> [String] {
+    var files: [String] = []
+    var i = 1
+    while i < args.size() {
+        if args[i] == "--state" {
+            i += 2
+            continue
+        }
+        files.append(args[i])
+        i += 1
+    }
+    files
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    QCoreApplication.setApplicationName("cute-editor")
+    let fs = DiskFileSystem()
+    let folder = stateFolder(args)
+    let prompts = DialogPrompts()
+    // Only one running editor may own the session and the recovery copies.
+    let made = fs.makeDir(folder)
+    let lock = QLockFile(folder + "/lock")
+    lock.setStaleLockTime(0)
+    var noSession = ""
+    if !made {
+        noSession = "the folder {folder} cannot be created."
+    } else if !lock.tryLock(100) {
+        noSession = if lock.error() == QLockFile.LockFailedError { "another copy of the editor is running." } else { "no lock file can be written in {folder}." }
+    }
+    let window = EditorWindow(fs, StateStore(fs, folder), prompts, noSession: noSession)
+    window.restore()
+    for path in filesNamed(args) {
+        window.openPath(path)
+    }
+    window.show()
+    app.exec()
+}
