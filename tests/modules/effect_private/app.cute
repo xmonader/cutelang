@@ -1,0 +1,8 @@
+import Models
+
+fn main() {
+    let box = Box()
+    let n = box.item()
+    box.reset()
+    print("{n.isEmpty()}") // error: `n` refers to an object that `reset` of module `Models` may have replaced
+}

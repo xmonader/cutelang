@@ -11,6 +11,7 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::borrow::{join, Borrow, Flow, Owner, State, TEMPORARY};
 use crate::diag::Diagnostic;
+use crate::resolve;
 use crate::symbols::*;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
@@ -1235,6 +1236,22 @@ impl<'a> Lowerer<'a> {
         self.replace_fields(&fields, name, at);
     }
 
+    /// The module of the function or method called `name`, when this one has
+    /// none of that name: what it replaces is not to be seen here.
+    fn foreign_callee(&self, name: &str) -> Option<String> {
+        if name.contains('.') {
+            return self.sym.module_of(name).map(str::to_string);
+        }
+        let has = |own: bool| {
+            let types = self.sym.types.values().filter(move |t| !t.is_extern && self.sym.is_own(t.def) == own);
+            types.filter(|t| t.methods.contains_key(name)).map(|t| t.def).next()
+        };
+        match has(true) {
+            Some(_) => None,
+            None => has(false).and_then(|def| self.sym.file_module(def.file).map(str::to_string)),
+        }
+    }
+
     fn replace_fields(&mut self, fields: &[String], name: &str, at: Span) {
         for field in fields {
             let key = format!("field:{field}");
@@ -1244,7 +1261,17 @@ impl<'a> Lowerer<'a> {
                     at,
                 );
             }
-            self.invalidate(&key, field, None);
+            let stale = match self.foreign_callee(name) {
+                Some(module) => {
+                    // A private field of another module is not named.
+                    let mut fields = self.sym.types.values().flat_map(|t| &t.fields);
+                    let public = fields.any(|f| f.name == *field && !f.is_private);
+                    let shown = if public { field.as_str() } else { "" };
+                    format!("\u{2}{shown}\u{2}{name}\u{2}{module}")
+                }
+                None => field.clone(),
+            };
+            self.invalidate(&key, &stale, None);
         }
     }
 
@@ -1472,7 +1499,24 @@ impl<'a> Lowerer<'a> {
                 Some((list, method)) => {
                     format!("`{name}` refers to an element of `{list}`, which `{method}` may have removed")
                 }
-                None => format!("`{name}` refers to an object of `{owner}`, which has been replaced or moved"),
+                None => match owner.strip_prefix('\u{2}') {
+                    Some(call) => {
+                        let mut parts = call.split('\u{2}');
+                        let mut part = || parts.next().unwrap_or_default();
+                        let (field, callee, module) = (part(), part(), part());
+                        let of = if field.is_empty() {
+                            "an object".to_string()
+                        } else {
+                            format!("an object of `{field}`, which")
+                        };
+                        let that = if field.is_empty() { " that" } else { "" };
+                        format!(
+                            "`{name}` refers to {of}{that} `{}` of module `{module}` may have replaced",
+                            resolve::local(callee)
+                        )
+                    }
+                    None => format!("`{name}` refers to an object of `{owner}`, which has been replaced or moved"),
+                },
             };
             self.error(message, span);
         }
