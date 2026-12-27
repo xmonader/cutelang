@@ -5699,8 +5699,7 @@ impl<'a> Lowerer<'a> {
         let is_value = matches!(ty, Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_));
         if is_value && !matches!(obj.kind, ExprKind::SelfExpr) {
             let (class, _) = self.member_owner(&ty);
-            let methods = class.map(|c| self.sym.methods_of(&c, &name.text)).unwrap_or_default();
-            if !methods.is_empty() && methods.iter().all(|m| !m.is_const && !m.is_static) {
+            if class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len())) {
                 self.roll_back(before);
                 let Some((code, ty, after)) = self.place(obj) else {
                     return Val::error();

@@ -1725,13 +1725,13 @@ impl Symbols {
                             changes |= match node {
                                 Node::Assign(target) => self.root_is_field(target, t),
                                 Node::Expr(Expr {
-                                    kind: ExprKind::Call(callee, _),
+                                    kind: ExprKind::Call(callee, args),
                                     ..
                                 }) => match &callee.kind {
                                     ExprKind::Ident(name, _) => changing.contains(&(t.name.text.clone(), name.clone())),
-                                    ExprKind::Member { obj, name, .. } if self.root_is_field(obj, t) => {
-                                        self.may_change(&name.text, &changing)
-                                    }
+                                    ExprKind::Member { obj, name, .. } if self.root_is_field(obj, t) => self
+                                        .field_ty(obj, t)
+                                        .is_some_and(|ty| self.call_changes(&ty, &name.text, args.len(), &changing)),
                                     _ => false,
                                 },
                                 _ => false,
@@ -1764,21 +1764,67 @@ impl Symbols {
         match &e.kind {
             ExprKind::SelfExpr => true,
             ExprKind::Ident(name, _) => t.fields.iter().any(|f| f.name.text == *name),
-            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) => self.root_is_field(obj, t),
+            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.root_is_field(obj, t),
             _ => false,
         }
     }
 
-    fn may_change(&self, method: &str, changing: &HashSet<(String, String)>) -> bool {
-        changing.iter().any(|(_, m)| m == method)
-            || self
-                .types
-                .values()
-                .filter(|t| t.is_extern && t.kind == TypeKind::Struct)
-                .any(|t| {
-                    let overloads = t.methods.get(method);
-                    overloads.is_some_and(|ms| ms.iter().all(|m| !m.is_const && !m.is_static))
-                })
+    /// The declared type of a place inside the struct `t`: `self`, a field, or
+    /// an element or field of one.
+    fn field_ty(&self, e: &Expr, t: &TypeDecl) -> Option<Ty> {
+        let field = |owner: &str, name: &str| {
+            let fields = &self.types.get(owner)?.fields;
+            fields.iter().find(|f| f.name == name).map(|f| f.ty.clone())
+        };
+        let mut ty = match &e.kind {
+            ExprKind::SelfExpr => Ty::Struct(t.name.text.clone()),
+            ExprKind::Ident(name, _) => field(&t.name.text, name)?,
+            ExprKind::Member { obj, name, .. } => match self.field_ty(obj, t)? {
+                Ty::Struct(owner) => field(&owner, &name.text)?,
+                _ => return None,
+            },
+            ExprKind::Index(obj, _) => match self.field_ty(obj, t)? {
+                Ty::List(element) => *element,
+                Ty::Map(_, value) => *value,
+                _ => return None,
+            },
+            ExprKind::Force(obj) => self.field_ty(obj, t)?,
+            _ => return None,
+        };
+        while let Ty::Optional(inner) = ty {
+            ty = *inner;
+        }
+        Some(ty)
+    }
+
+    /// Whether `value.method(..)` changes a value of type `ty` held in a struct.
+    /// An object or an instance of a class is only pointed to.
+    fn call_changes(&self, ty: &Ty, method: &str, args: usize, changing: &HashSet<(String, String)>) -> bool {
+        let class = match ty {
+            Ty::Struct(n) if self.types.get(n).is_some_and(|t| !t.is_extern) => {
+                return changing.contains(&(n.clone(), method.to_string()));
+            }
+            Ty::Struct(n) => n.as_str(),
+            Ty::String => "String",
+            Ty::List(_) => "List",
+            Ty::Set(_) => "Set",
+            Ty::Map(..) => "Map",
+            _ => return false,
+        };
+        self.changes_receiver(class, method, args)
+    }
+
+    /// Whether the bound method changes the value it is called on: every member
+    /// overload that takes `args` arguments is non-const in C++.
+    pub fn changes_receiver(&self, class: &str, method: &str, args: usize) -> bool {
+        let methods = self.methods_of(class, method);
+        let members = || methods.iter().filter(|m| !m.is_static);
+        let fits = |m: &&Rc<Method>| {
+            args <= m.params.len() && m.params[args..].iter().all(|p| p.default.is_some() || p.optional)
+        };
+        let any_fits = members().any(|m| fits(&m));
+        let mut chosen = members().filter(|m| !any_fits || fits(m)).peekable();
+        chosen.peek().is_some() && chosen.all(|m| !m.is_const)
     }
 
     /// Every base exists, is an object, and there are no cycles.
