@@ -1,0 +1,171 @@
+// How the bytes of a file become editor text and back. The editor works with
+// "\n" only; everything needed to restore the original bytes is kept in a
+// TextFormat.
+
+struct TextFormat {
+    bom: Bool = false
+    /// The ending that new lines get.
+    ending: String = "\n"
+    /// Set only when the file mixes endings: the ending of each line as read.
+    mixed: [String] = []
+    /// The text as read, kept with `mixed` to match lines again when saving.
+    original: String = ""
+
+    fn name() -> String {
+        // `size()` and not `isEmpty()`: cutec takes `isEmpty()` on a list field
+        // to change the struct, and then refuses the call on a `let`.
+        if mixed.size() > 0 {
+            return "Mixed endings"
+        }
+        if ending == "\r\n" {
+            return "CRLF"
+        }
+        if ending == "\r" {
+            return "CR"
+        }
+        "LF"
+    }
+}
+
+struct Decoded {
+    text: String
+    format: TextFormat
+}
+
+enum DecodeError {
+    Binary
+    NotUtf8
+    ParagraphSeparator
+}
+
+fn refusal(error: DecodeError) -> String {
+    match error {
+        DecodeError.Binary => "it is a binary file (it contains zero bytes)"
+        DecodeError.NotUtf8 => "it is not UTF-8 text"
+        DecodeError.ParagraphSeparator => "it contains the Unicode paragraph separator U+2029, which this editor cannot keep"
+    }
+}
+
+fn utf8Bom() -> String { "\u{FEFF}" }
+
+fn decodeText(data: QByteArray) -> Result<Decoded, DecodeError> {
+    // `fromUtf8` drops a byte order mark by itself, so it is taken off first.
+    let mark = utf8Bom().toUtf8()
+    let bom = data.startsWith(mark)
+    var body = data
+    if bom {
+        body = data.mid(mark.size())
+    }
+    var all = String.fromUtf8(body)
+    if all.contains("\u{0}") {
+        return Err(DecodeError.Binary)
+    }
+    // Invalid bytes are replaced while decoding, so the way back differs.
+    if all.toUtf8() != body {
+        return Err(DecodeError.NotUtf8)
+    }
+    if all.contains("\u{2029}") {
+        return Err(DecodeError.ParagraphSeparator)
+    }
+    let crlf = all.count("\r\n")
+    let cr = all.count("\r") - crlf
+    let lf = all.count("\n") - crlf
+    var ending = "\n"
+    if crlf > lf && crlf >= cr {
+        ending = "\r\n"
+    } else if cr > lf && cr > crlf {
+        ending = "\r"
+    }
+    var kinds = 0
+    for n in [crlf, cr, lf] {
+        if n > 0 {
+            kinds += 1
+        }
+    }
+    var text = all
+    text.replace("\r\n", "\n")
+    text.replace("\r", "\n")
+    var format = TextFormat(bom: bom, ending: ending)
+    if kinds > 1 {
+        format.mixed = lineEndings(all)
+        format.original = text
+    }
+    Ok(Decoded(text, format))
+}
+
+/// The ending of every line that has one, in order.
+fn lineEndings(all: String) -> [String] {
+    var found: [String] = []
+    let matches = QRegularExpression("\r\n|\r|\n").globalMatch(all)
+    var walk = matches
+    while walk.hasNext() {
+        found.append(walk.next().captured())
+    }
+    found
+}
+
+fn encodeText(text: String, format: TextFormat) -> QByteArray {
+    var body = text
+    if !format.mixed.isEmpty() {
+        body = restoreMixed(text, format)
+    } else if format.ending != "\n" {
+        body.replace("\n", format.ending)
+    }
+    if format.bom {
+        body = utf8Bom() + body
+    }
+    body.toUtf8()
+}
+
+/// Lines that were not edited, at the start and at the end of the file, keep
+/// the ending they had. The lines in between get the usual ending.
+fn restoreMixed(text: String, format: TextFormat) -> String {
+    let before = format.original.split("\n")
+    let after = text.split("\n")
+    var head = 0
+    while head < before.size() && head < after.size() && before[head] == after[head] {
+        head += 1
+    }
+    var tail = 0
+    while tail < before.size() - head && tail < after.size() - head && before[before.size() - 1 - tail] == after[after.size() - 1 - tail] {
+        tail += 1
+    }
+    var parts: [String] = []
+    for i in 0..after.size() {
+        parts.append(after[i])
+        if i == after.size() - 1 {
+            continue
+        }
+        var old = -1
+        if i < head {
+            old = i
+        } else if i >= after.size() - tail {
+            old = i - (after.size() - before.size())
+        }
+        parts.append(format.mixed.value(old) ?? format.ending)
+    }
+    parts.join("")
+}
+
+/// "1 line", "2 lines".
+fn plural(n: Int, one: String, many: String) -> String {
+    if n == 1 {
+        return "1 {one}"
+    }
+    "{n} {many}"
+}
+
+struct Counts {
+    lines: Int
+    words: Int
+}
+
+fn countText(text: String) -> Counts {
+    var walk = QRegularExpression("\\S+", QRegularExpression.UseUnicodePropertiesOption).globalMatch(text)
+    var words = 0
+    while walk.hasNext() {
+        walk.next()
+        words += 1
+    }
+    Counts(text.count("\n") + 1, words)
+}

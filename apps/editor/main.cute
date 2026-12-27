@@ -1,0 +1,25 @@
+// Until there is a window: says for each file whether it can be edited.
+
+fn main(args: [String]) -> Int {
+    let fs = DiskFileSystem()
+    var failed = 0
+    for i in 1..args.size() {
+        match fs.read(args[i]) {
+            Ok(data) => match decodeText(data) {
+                Ok(decoded) => {
+                    let counts = countText(decoded.text)
+                    print("{args[i]}: {counts.lines} lines, {counts.words} words, {decoded.format.name()}")
+                }
+                Err(why) => {
+                    print("{args[i]}: {refusal(why)}")
+                    failed += 1
+                }
+            }
+            Err(why) => {
+                print("{args[i]}: {why}")
+                failed += 1
+            }
+        }
+    }
+    if failed > 0 { 1 } else { 0 }
+}

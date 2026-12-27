@@ -1,0 +1,124 @@
+// Searching a folder a few files at a time, so that the caller can stay
+// responsive and stop whenever it likes.
+
+struct FileHit {
+    path: String
+    line: Int
+    column: Int
+    length: Int
+    preview: String
+}
+
+struct SearchTotals {
+    files: Int = 0
+    hits: Int = 0
+    /// Binary, too large or unreadable files and folders.
+    skipped: Int = 0
+    /// Set when the search stopped at the limit of hits.
+    truncated: Bool = false
+}
+
+fn largestSearchedFile() -> Int { 4 * 1024 * 1024 }
+fn mostHits() -> Int { 5000 }
+
+class FolderSearch {
+    let fs: FileSystem
+    let re: QRegularExpression
+    var dirs: [String] = []
+    var files: [String] = []
+    var totals: SearchTotals = SearchTotals()
+
+    init(fs: FileSystem, re: QRegularExpression, folder: String) {
+        self.fs = fs
+        self.re = re
+        dirs.append(folder)
+    }
+
+    fn done() -> Bool {
+        totals.truncated || (dirs.isEmpty() && files.isEmpty())
+    }
+
+    /// Lists one folder or searches one file, and returns what it found.
+    fn step() -> [FileHit] {
+        if done() {
+            return []
+        }
+        if let path = files.takeLast() {
+            return searchFile(path)
+        }
+        if let dir = dirs.takeLast() {
+            listDir(dir)
+        }
+        []
+    }
+
+    fn listDir(dir: String) {
+        match fs.list(dir) {
+            Ok(listing) => {
+                // Pushed backwards so that they are taken in order.
+                var i = listing.dirs.size() - 1
+                while i >= 0 {
+                    let name = listing.dirs[i]
+                    if name != ".git" && name != "node_modules" {
+                        dirs.append(QDir(dir).filePath(name))
+                    }
+                    i -= 1
+                }
+                var j = listing.files.size() - 1
+                while j >= 0 {
+                    files.append(QDir(dir).filePath(listing.files[j]))
+                    j -= 1
+                }
+            }
+            Err(why) => totals.skipped += 1
+        }
+    }
+
+    fn searchFile(path: String) -> [FileHit] {
+        let stamp = fs.stamp(path)
+        if stamp.size > largestSearchedFile() {
+            totals.skipped += 1
+            return []
+        }
+        match fs.read(path) {
+            Ok(data) => match decodeText(data) {
+                Ok(decoded) => {
+                    totals.files += 1
+                    hitsIn(path, decoded.text)
+                }
+                Err(why) => {
+                    totals.skipped += 1
+                    []
+                }
+            }
+            Err(why) => {
+                totals.skipped += 1
+                []
+            }
+        }
+    }
+
+    /// One hit for each line that matches.
+    fn hitsIn(path: String, text: String) -> [FileHit] {
+        var hits: [FileHit] = []
+        let lines = text.split("\n")
+        for i in 0..lines.size() {
+            if totals.hits >= mostHits() {
+                totals.truncated = true
+                break
+            }
+            let line = lines[i]
+            let m = re.match(line)
+            if m.hasMatch() && m.capturedLength() > 0 {
+                let start = m.capturedStart()
+                var from = 0
+                if start > 60 {
+                    from = start - 40
+                }
+                hits.append(FileHit(path, i + 1, start, m.capturedLength(), line.mid(from, 200).trimmed()))
+                totals.hits += 1
+            }
+        }
+        hits
+    }
+}

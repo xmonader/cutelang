@@ -1,0 +1,229 @@
+// Syntax highlighting as data: a language is a list of rules for one line and a
+// list of regions that can span lines. To add a language, add a function that
+// returns a Language and list it in `languages`.
+
+enum Style {
+    Heading
+    Emphasis
+    Strong
+    Code
+    Link
+    Marker
+    Quote
+    Keyword
+    Type
+    Text
+    Number
+    Comment
+    Key
+    Constant
+}
+
+struct Rule {
+    pattern: QRegularExpression
+    style: Style
+    /// The capture group that is coloured.
+    group: Int32 = 0
+}
+
+/// Text between `open` and `close`, possibly over several lines.
+struct Region {
+    open: QRegularExpression
+    close: QRegularExpression
+    style: Style
+    nests: Bool = false
+}
+
+struct Language {
+    name: String
+    suffixes: [String]
+    rules: [Rule]
+    regions: [Region]
+}
+
+struct Span {
+    start: Int
+    length: Int
+    style: Style
+}
+
+/// `state` is what the next line needs to know: 0 outside any region.
+struct LineStyles {
+    spans: [Span]
+    state: Int
+}
+
+fn rule(pattern: String, style: Style, group: Int32 = 0) -> Rule {
+    Rule(QRegularExpression(pattern), style, group)
+}
+
+fn markdownLanguage() -> Language {
+    Language(
+        "Markdown",
+        ["md", "markdown"],
+        [
+            rule("^#\{1,6\}\\s.*$", Style.Heading),
+            rule("^\\s*>.*$", Style.Quote),
+            rule("^\\s*([-*+]|\\d+[.)])\\s", Style.Marker, 1),
+            rule("`[^`]+`", Style.Code),
+            rule("\\*\\*[^*]+\\*\\*|__[^_]+__", Style.Strong),
+            rule("(?<![*\\w])\\*[^*\\s][^*]*\\*(?![*\\w])|(?<!\\w)_[^_\\s][^_]*_(?!\\w)", Style.Emphasis),
+            rule("!?\\[[^\\]]*\\]\\([^)]*\\)|<https?://[^>]+>|https?://\\S+", Style.Link)
+        ],
+        [
+            Region(QRegularExpression("^\\s*```"), QRegularExpression("^\\s*```\\s*$"), Style.Code),
+            Region(QRegularExpression("<!--"), QRegularExpression("-->"), Style.Comment)
+        ]
+    )
+}
+
+fn jsonLanguage() -> Language {
+    Language(
+        "JSON",
+        ["json"],
+        [
+            rule("(\"(?:[^\"\\\\]|\\\\.)*\")\\s*:", Style.Key, 1),
+            rule("\"(?:[^\"\\\\]|\\\\.)*\"?", Style.Text),
+            rule("-?\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b", Style.Number),
+            rule("\\b(?:true|false|null)\\b", Style.Constant)
+        ],
+        []
+    )
+}
+
+fn cuteLanguage() -> Language {
+    Language(
+        "Cute",
+        ["cute", "qapi"],
+        [
+            rule("//.*$", Style.Comment),
+            rule("\"(?:[^\"\\\\]|\\\\.)*\"?", Style.Text),
+            rule("'(?:[^'\\\\]|\\\\.)*'", Style.Text),
+            rule("@\\w+", Style.Marker),
+            rule("\\b(?:fn|let|var|if|else|for|in|while|break|continue|return|match|struct|enum|class|object|import|extern|async|await|self|super|prop|signal|on|tree|init|deinit|slot|override|owned|child|weak|private|as|interface|test|assert|setup|cleanup)\\b", Style.Keyword),
+            rule("\\b(?:true|false|null)\\b", Style.Constant),
+            rule("\\b[A-Z][A-Za-z0-9_]*\\b", Style.Type),
+            rule("\\b(?:0x[0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b", Style.Number)
+        ],
+        [Region(QRegularExpression("/\\*"), QRegularExpression("\\*/"), Style.Comment, nests: true)]
+    )
+}
+
+fn languages() -> [Language] {
+    [markdownLanguage(), jsonLanguage(), cuteLanguage()]
+}
+
+/// The language for a file name, or null for plain text.
+fn languageFor(all: [Language], path: String) -> Language? {
+    let suffix = QFileInfo(path).suffix().toLower()
+    for language in all {
+        if language.suffixes.contains(suffix) {
+            return language
+        }
+    }
+    null
+}
+
+/// Longer lines are left plain: matching them would stall typing.
+fn longestColouredLine() -> Int { 20000 }
+
+/// The place where a pattern matches next, at or after `from`.
+struct Found {
+    start: Int
+    length: Int
+    end: Int
+}
+
+fn findFrom(pattern: QRegularExpression, group: Int32, line: String, from: Int) -> Found {
+    let m = pattern.match(line, from)
+    if !m.hasMatch() {
+        return Found(line.size(), 0, line.size())
+    }
+    let start = m.capturedStart(group)
+    Found(start, m.capturedLength(group), m.capturedEnd())
+}
+
+/// A region state is `(index + 1) * 1000 + depth`.
+fn highlightLine(language: Language, line: String, state: Int) -> LineStyles {
+    var spans: [Span] = []
+    if line.size() > longestColouredLine() {
+        return LineStyles(spans, state)
+    }
+    var current = state
+    var at = 0
+    // The next match of each rule and region, searched again only when passed.
+    var ruleNext: [Found] = []
+    var regionNext: [Found] = []
+    for r in language.rules {
+        ruleNext.append(findFrom(r.pattern, r.group, line, 0))
+    }
+    for r in language.regions {
+        regionNext.append(findFrom(r.open, 0, line, 0))
+    }
+    var regionStart = 0
+    while at <= line.size() {
+        if current != 0 {
+            let index = current / 1000 - 1
+            let region = language.regions[index]
+            let closing = findFrom(region.close, 0, line, at)
+            var opening = Found(line.size(), 0, line.size())
+            if region.nests {
+                opening = findFrom(region.open, 0, line, at)
+            }
+            if opening.start < closing.start {
+                current += 1
+                at = opening.end
+                continue
+            }
+            if closing.start == line.size() && closing.length == 0 {
+                spans.append(Span(regionStart, line.size() - regionStart, region.style))
+                break
+            }
+            current -= 1
+            at = closing.end
+            if current % 1000 == 0 {
+                current = 0
+                spans.append(Span(regionStart, at - regionStart, region.style))
+            }
+            continue
+        }
+        var best: Found? = null
+        var bestRule = -1
+        var bestRegion = -1
+        for i in 0..regionNext.size() {
+            if regionNext[i].start < at {
+                regionNext.replace(i, findFrom(language.regions[i].open, 0, line, at))
+            }
+            let found = regionNext[i]
+            if found.length > 0 && (best == null || found.start < best!.start) {
+                best = found
+                bestRegion = i
+            }
+        }
+        for i in 0..ruleNext.size() {
+            if ruleNext[i].start < at {
+                let r = language.rules[i]
+                ruleNext.replace(i, findFrom(r.pattern, r.group, line, at))
+            }
+            let found = ruleNext[i]
+            if found.length > 0 && (best == null || found.start < best!.start) {
+                best = found
+                bestRule = i
+                bestRegion = -1
+            }
+        }
+        if let found = best {
+            if bestRegion >= 0 {
+                current = (bestRegion + 1) * 1000 + 1
+                regionStart = found.start
+                at = found.end
+            } else {
+                spans.append(Span(found.start, found.length, language.rules[bestRule].style))
+                at = found.start + found.length
+            }
+        } else {
+            break
+        }
+    }
+    LineStyles(spans, current)
+}
