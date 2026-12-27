@@ -203,7 +203,11 @@ class StateStore {
                     out.append(Backup(name.chopped(5), o.value("path").toString(), o.value("title").toString(), o.value("text").toString(), o.value("bom").toBool(), o.value("ending").toString("\n"), o.value("base").toString()))
                 }
             }
-            Err(why) => {}
+            Err(why) => {
+                if fs.stamp(backupFolder()).exists {
+                    problems.append("Recovery copies in {backupFolder()} could not be read: {why}")
+                }
+            }
         }
         out
     }
