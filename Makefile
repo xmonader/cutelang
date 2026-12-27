@@ -24,6 +24,7 @@ examples: build
 # `cute_add_test` end to end, with tests that are meant to fail.
 testing: build
 	$(ROOT)/scripts/test_testing.sh
+	$(ROOT)/scripts/test_modules_build.sh
 
 # Regenerate the Qt bindings from the installed Qt 6 headers (needs libclang).
 bindings: build
