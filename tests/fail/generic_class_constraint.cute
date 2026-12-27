@@ -1,0 +1,3 @@
+class Cache<K: Hashable, V> {} // error: a class parameter cannot have a constraint
+
+fn main() {}

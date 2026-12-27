@@ -1,0 +1,8 @@
+// A generic body that needs a Qt header; `main.cute` instantiates it too.
+
+import Qt.Gui
+
+fn colorName<T: Printable>(x: T) -> String {
+    let c = QColor("red")
+    "{x} is {c.name()}"
+}

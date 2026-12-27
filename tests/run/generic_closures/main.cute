@@ -1,0 +1,50 @@
+struct P { x: Int }
+enum Color { Red, Green }
+object Node: QObject { prop name: String = "n" }
+class Cache<T> {
+    var items: [String: T] = [:]
+    var onAdd: (fn(String))? = null
+    fn put(k: String, v: T) {
+        items[k] = v
+        if let f = onAdd { f(k) }
+    }
+    fn get(k: String) -> T? { items[k] }
+}
+fn keep<T>(xs: [T], f: fn(T) -> Bool) -> [T] { xs.filter(|x| f(x)) }
+fn fold<T>(xs: [T], start: T, f: fn(T, T) -> T) -> T {
+    var acc = start
+    for x in xs { acc = f(acc, x) }
+    acc
+}
+fn largest<T: Comparable>(xs: [T]) -> T? {
+    var best: T? = null
+    for x in xs { if best == null || best! < x { best = x } }
+    best
+}
+fn show<T: Printable>(label: String, x: T) -> String { "{label}={x}" }
+fn index<K: Hashable, V>(xs: [V], key: fn(V) -> K) -> [K: V] {
+    var out: [K: V] = [:]
+    for x in xs { out[key(x)] = x }
+    out
+}
+fn later<T>(x: T) -> fn() -> T { || x }
+fn main() {
+    print("{keep([1, 2, 3], |x| x > 1).size()}")
+    print("{fold<Int>([1, 2, 3], 0, |a, b| a + b)}")
+    print("{largest([1.5, 9.5, 2.0])!} {largest<Int>([]) == null}")
+    print(show("a", 3) + show("b", "s"))
+    let m = index<String, P>([P(1), P(2)], |p| "k{p.x}")
+    print("{m["k2"]!.x}")
+    let f = later<Int>(7)
+    print("{f()}")
+    let c = Cache<P>()
+    c.onAdd = |k| print("added {k}")
+    c.put("a", P(4))
+    print("{c.get("a")!.x} {c.get("b") == null}")
+    let n = Node()
+    let ns = keep<Node>([n, n], |x| x.name == "n")
+    print("{ns.size()} {ns[0].name}")
+    print("{keep<Color>([Color.Red, Color.Green], |c| c == Color.Red).size()}")
+    let fs = keep<fn(Int) -> Int>([|x| x + 1, |x| x * 2], |f| f(3) > 5)
+    print("{fs.size()} {fs[0](5)}")
+}

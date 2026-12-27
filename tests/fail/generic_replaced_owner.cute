@@ -1,0 +1,14 @@
+object Item: QObject {
+    prop name: String = "a"
+}
+
+fn second<T>(x: T, y: T) -> T { y }
+
+fn main() {
+    let a = Item()
+    var b: owned Item? = Item(name: "b")
+    let r = second(a, b!)
+    print(r.name)
+    b = null
+    print(r.name) // error: `r` refers to an object of `b`, which has been replaced or moved
+}

@@ -138,8 +138,15 @@ FAIL!  : CuteTests::prints_deleted() assert xs == [a]
    Loc: [deleted_test.cute(11)]
 
 shop.deleted_test.stops_in_a_loop Passed
+shop.generic_test.generic_helpers_pass Passed
+shop.generic_test.a_generic_helper_fails ***Failed
+FAIL!  : CuteTests::a_generic_helper_fails() assert got == want: got 2, wanted 3
+   left:  2
+   right: 3
+   Loc: [generic_test.cute(10)]
 
-29% tests passed, 22 tests failed out of 31
+
+30% tests passed, 23 tests failed out of 33
 
 
 The following tests FAILED:
@@ -165,3 +172,4 @@ The following tests FAILED:
   - shop.result_test.an_Err_with_the_expected_side_first (Failed)
   - shop.result_test.nothing_in_the_Ok (Failed)
   - shop.deleted_test.prints_deleted (Failed)
+  - shop.generic_test.a_generic_helper_fails (Failed)

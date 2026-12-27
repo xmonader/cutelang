@@ -14,14 +14,6 @@ class Holder {
     var name: String = "a"
 }
 
-class Box<T> {
-    var v: T
-
-    init(v: T) { self.v = v }
-
-    fn same(other: T) -> Bool { v == other }
-}
-
 fn grow(f: fn() -> Int, h: Holder) -> Int {
     for i in 0..100 { h.cbs.append(|| 2) }
     f()
@@ -69,10 +61,6 @@ fn main() {
     h.peer = other
     h.peer!.greet = || h.name
     print(other.greet!())
-
-    let f: fn() = || print("x")
-    let box = Box(f)
-    print("{box.same(f)} {box.same(|| print("y"))}")
 
     let s = Source()
     s.fired()

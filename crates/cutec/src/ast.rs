@@ -107,10 +107,18 @@ pub struct FnDecl {
     /// `test fn`: a helper that may `assert`, callable from test code only.
     pub is_test: bool,
     pub attrs: Vec<Attr>,
+    /// `<T: Comparable + Printable, U>`.
+    pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeRef>,
     /// Absent only in `extern` declarations.
     pub body: Option<Block>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TypeParam {
+    pub name: Name,
+    pub constraints: Vec<Name>,
 }
 
 #[derive(Clone, Debug)]

@@ -374,6 +374,38 @@ connection is looking at. The QML signal therefore has a last argument,
 `cute::Origin`, which names the object when its Cute code emits. It has a
 default, so QML emits without it.
 
+## Generics
+
+A generic function lowers to a C++ template in the generated header, after the
+declarations of all files, where the member functions of generic classes are.
+Every call writes the template arguments, so C++ deduces nothing. They are the
+types that lists and generic classes hold: `cute::Checked<X>` for an object,
+`cute::Weak<X>` for a nullable one. Parameters and locals of type `T` are
+therefore checked references without further code in the body, and a result of
+type `T` is read back as a plain pointer and checked at the call. An `async`
+function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
+bare `T` parameter into its `cute::Guard` through `cute::watched`.
+
+`cutec` checks a generic body once, with `T` unknown, and records what it needs
+of each parameter (`generics.rs`). A function must name these as constraints.
+A generic class names nothing, so the records are kept per member, because C++
+compiles a member of a class template only when it is used. Uses of generic
+declarations inside generic ones pass the records on until nothing changes;
+every use with concrete types is then checked. The C++ compiler is left with
+nothing to reject. Constraints are not repeated as C++20 concepts, since a
+second statement of a rule could disagree with the first.
+
+Two things `async` and connected closures need are recorded the same way, also
+for functions, because no constraint names them: that `T` holds no object, or
+only a QObject that can be watched.
+
+A declaration that reaches itself with a larger type argument is refused: C++
+would instantiate it without end.
+
+A generic function never owns a `T`. The result of a call depends on every
+object passed to it (rule 5 above), and a generic class among the arguments
+counts as keeping the others.
+
 ## Errors
 
 Qt documents that throwing an exception out of a slot invoked by a signal is

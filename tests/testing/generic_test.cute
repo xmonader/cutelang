@@ -1,0 +1,33 @@
+// A generic helper: its assertion names the line in the helper.
+
+object Keeper: QObject {
+    owned var till: Till? = null
+    init(@parent parent: QObject? = null) { till = Till() }
+    fn drop() { till = null }
+}
+
+test fn expectSame<T: Equatable + Printable>(got: T, want: T) {
+    assert got == want, "got {got}, wanted {want}"
+}
+
+test fn expectFirst<T>(xs: [T], want: T?) -> T? {
+    assert xs.size() > 0
+    want
+}
+
+test "generic helpers pass" {
+    expectSame(total([Item(name: "nail", price: 2)]), 2)
+    expectSame<String>("saw", "saw")
+    assert expectFirst([1, 2], 3) == 3
+    assert stops("already deleted") {
+        let keeper = Keeper()
+        let list = [keeper.till!]
+        keeper.drop()
+        expectFirst(list, null)
+        print("{list[0].open}")
+    }
+}
+
+test "a generic helper fails" {
+    expectSame(total([Item(name: "nail", price: 2)]), 3)
+}

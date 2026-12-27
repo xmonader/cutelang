@@ -1,0 +1,14 @@
+object Item: QObject {}
+
+async fn later<T>(x: T) {
+    await sleep(1)
+}
+
+fn start<U>(x: [U]) {
+    let task = later(x)
+}
+
+async fn main() {
+    let a = Item()
+    start([a]) // error: `start` is `async` and cannot be given `Item`
+}

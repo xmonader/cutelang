@@ -84,6 +84,7 @@ Program {
                         is_private: false,
                         is_test: false,
                         attrs: [],
+                        type_params: [],
                         params: [],
                         ret: Some(
                             TypeRef {

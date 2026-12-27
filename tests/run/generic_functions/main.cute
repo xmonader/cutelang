@@ -1,0 +1,220 @@
+import Qt.Gui
+
+struct Point {
+    var x: Int
+    var y: Int
+}
+
+enum Color { Red, Green }
+
+enum Shape { Dot, Named(name: String) }
+
+class Box<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn get() -> T { v }
+    fn set(x: T) { v = x }
+}
+
+object Item: QObject {
+    prop name: String = "a"
+}
+
+class Plain {
+    var n: Int = 0
+}
+
+fn id<T>(x: T) -> T { x }
+
+fn pick<T>(x: T, y: T, first: Bool) -> T {
+    if first { x } else { y }
+}
+
+fn twice<T>(x: T) -> [T] { [x, x] }
+
+fn opt<T>(x: T, give: Bool) -> T? {
+    let none: T? = null
+    if give { return x }
+    none
+}
+
+fn roundTrip<T>(x: T) -> T {
+    var list: [T] = []
+    list.append(x)
+    list.append(twice(x))
+    list.insert(0, x)
+    let byName: [String: T] = ["k": list[0]]
+    let found: T? = byName["k"]
+    let maybe: T? = null
+    var back = maybe ?? found ?? x
+    if let v = byName["k"] { back = v }
+    for item in list { back = item }
+    let first = list.first()
+    let last = list.last()
+    var rest = list.mid(1)
+    let taken = rest.takeFirst()
+    let at = rest.takeAt(0)
+    let reversed = list.reversed()
+    let kept = list.filter(|i| true).map(|i| i)
+    let ordered = kept.sorted(|p, q| false)
+    let box = Box(back)
+    box.set(at)
+    var result: Result<T, String> = Ok(box.get())
+    if list.size() > 100 { result = Err("no") }
+    var other: Result<String, T> = Err(x)
+    if list.size() > 100 { other = Ok("no") }
+    let unpacked = match result {
+        Ok(v) => v
+        Err(_) => x
+    }
+    let again = result else { x }
+    match other {
+        Ok(_) => print("unexpected")
+        Err(e) => list.append(e)
+    }
+    let chosen = if ordered.isEmpty() { x } else { ordered[0] }
+    let all = [unpacked, again, chosen, first ?? x, last ?? x, taken ?? x, reversed[0], id<T>(x), pick(x, back, false)]
+    let none = opt(x, false)
+    if none != null { print("unexpected") }
+    opt(all[0], true) ?? x
+}
+
+fn count<T>(x: T, n: Int) -> Int {
+    if n == 0 { 0 } else { 1 + other(x, n - 1) }
+}
+
+fn other<U>(y: U, n: Int) -> Int { count(y, n) }
+
+fn defaults<T>(x: T, extra: [T] = [], fallback: T? = null) -> Int {
+    extra.size() + 1
+}
+
+fn eq<T: Equatable>(a: T, b: T) -> String {
+    let xs = [a]
+    var ys = [a, b]
+    ys.removeAll(b)
+    ys.removeOne(a)
+    let oa: T? = a
+    let none: T? = null
+    "{a == b} {a != b} {a == a} {xs.contains(b)} {xs.indexOf(b)} {xs.lastIndexOf(a)} {xs.startsWith(a)} {xs.endsWith(b)} {ys.size()} {oa == a} {oa == none} {xs == ys} {twice(a) == twice(b)}"
+}
+
+fn order<T: Comparable>(a: T, b: T) -> String {
+    let xs = [b, a].sorted()
+    let low = min(a, b)
+    let high = max(a, b)
+    "{a < b} {a <= b} {a > b} {a >= b} {xs[0] == low} {high == xs[1]} {a == b}"
+}
+
+fn key<T: Hashable>(a: T, b: T) -> String {
+    let seen: Set<T> = [a, b]
+    let index: [T: Int] = [a: 1, b: 2]
+    var counts: [T: Int] = [:]
+    counts.insert(a, 3)
+    var more: Set<T> = []
+    more.insert(b)
+    "{seen.size()} {index[a]!} {counts.contains(b)} {more.contains(a)} {index.keys().size()} {a == b}"
+}
+
+fn show<T: Printable>(x: T) -> String { "<{x}>" }
+
+fn all<T: Comparable + Hashable + Printable>(a: T, b: T) -> String {
+    "{show(min(a, b))} {key(a, b)} {order(a, b)} {eq(a, b)}"
+}
+
+fn run<T>(x: T) {
+    let r = roundTrip(x)
+    let c = count(r, 3)
+    let d = defaults(r)
+    let e = defaults(r, [r, r], r)
+    print("run {c} {d} {e}")
+}
+
+fn main() {
+    run(1)
+    run<Int32>(2)
+    run(1.5)
+    run("s")
+    run(true)
+    run(Point(x: 1, y: 2))
+    run(Color.Green)
+    run(Shape.Named("n"))
+    run(Plain())
+    run(Box(1))
+    let item = Item()
+    run(item)
+    let si = QStandardItem()
+    run<QStandardItem>(si)
+    var n: Int? = 3
+    run(n)
+    n = null
+    run(n)
+    var s: String? = null
+    run(s)
+    var oi: Item? = item
+    run(oi)
+    oi = null
+    run(oi)
+    var op: Plain? = null
+    run(op)
+    run([1, 2])
+    run([item])
+    let weak: [weak Item?] = [item]
+    run(weak)
+    run(["a": 1])
+    run(["a": item])
+    let set: Set<Int> = [1]
+    run(set)
+    let ok: Result<Int, String> = Ok(1)
+    run(ok)
+    let okItem: Result<Item, String> = Ok(item)
+    run(okItem)
+    run(QPoint(1, 2))
+    run(Qt.AlignLeft)
+    run(0..3)
+
+    print(eq(1, 2))
+    print(eq("a", "a"))
+    print(eq(true, false))
+    print(eq(1.5, 2.5))
+    print(eq(Point(x: 1, y: 2), Point(x: 1, y: 2)))
+    print(eq(Color.Red, Color.Green))
+    print(eq(Shape.Dot, Shape.Named("x")))
+    print(eq(item, item))
+    print(eq<QStandardItem>(si, si))
+    print(eq(Plain(), Plain()))
+    print(eq(Box(1), Box(1)))
+    n = 4
+    print(eq(n, null))
+    print(eq(oi, item))
+    print(eq(oi, null))
+    print(eq([1], [2]))
+    print(eq([item], [item]))
+    print(eq(["a": 1], ["a": 1]))
+    print(eq(set, set))
+    print(eq(ok, ok))
+    print(eq(okItem, okItem))
+    print(eq(QPoint(1, 2), QPoint(1, 2)))
+    print(eq(Qt.AlignLeft, Qt.AlignRight))
+
+    print(all(2, 1))
+    print(all("b", "a"))
+    print(all<Int32>(2, 1))
+    print(order(1.5, 2.5))
+    print(order(QDate(2020, 1, 1), QDate(2021, 1, 1)))
+
+    print(key(true, false))
+    print(key(Point(x: 1, y: 2), Point(x: 3, y: 2)))
+    print(key(Color.Red, Color.Green))
+    print(key(Shape.Dot, Shape.Named("x")))
+    print(key(item, item))
+    print(key<QStandardItem>(si, si))
+    print(key([1], [2]))
+    print(key(Qt.AlignLeft, Qt.AlignRight))
+
+    print(show(1))
+    print(show(1.5))
+    print(show(true))
+    print(show("x"))
+    print(show<Int32>(7))
+}

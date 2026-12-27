@@ -3,6 +3,7 @@ mod borrow;
 mod diag;
 mod emit;
 mod fmt;
+mod generics;
 #[cfg(test)]
 mod golden;
 mod lexer;

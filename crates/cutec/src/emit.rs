@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
+use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
 use crate::qml::{self, Interface, View};
 use crate::symbols::*;
@@ -73,6 +74,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     out.errors.extend(interface.errors.iter().cloned());
     let mut key_uses = HashSet::new();
     let mut instances = Vec::new();
+    let mut needs = Vec::new();
+    let mut uses = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -102,6 +105,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         out.refs.append(&mut em.lw.refs);
         key_uses.extend(em.lw.key_uses.drain());
         instances.append(&mut em.lw.instances);
+        needs.append(&mut em.lw.needs);
+        uses.append(&mut em.lw.uses);
         out.outputs.push(render_file(
             sym,
             programs,
@@ -123,6 +128,22 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             }
         }
     }
+    // A generic class that hashes a parameter does so for every instance.
+    for (class, info) in &sym.types {
+        let keys = sym.key_params(class);
+        let used = |(i, p): &(usize, &String)| keys.contains(i) || key_uses.contains(&(class.clone(), (*p).clone()));
+        for (_, param) in info.type_params.iter().enumerate().filter(used) {
+            needs.push(Need {
+                owner: Body::member(class, "init"),
+                param: param.clone(),
+                kind: Kind::Hashable,
+                span: info.def,
+                what: format!("using `{param}` as a key"),
+                why: format!("uses `{param}` as a key"),
+            });
+        }
+    }
+    out.errors.extend(generics::check(sym, &needs, &uses, &out.errors));
     // One mistake can be reported by the symbol table and by a body.
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
     out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
@@ -434,6 +455,9 @@ fn render_file(
             "#if defined(CUTE_TEMPLATE_BODIES) && !defined(CUTE_GEN_{guard}_BODIES)"
         ));
         h.push(format!("#define CUTE_GEN_{guard}_BODIES"));
+        // Other files of the module instantiate these too.
+        let bodies = em.lw.headers.iter().filter(|h| !decl_headers.contains(*h));
+        h.extend(bodies.map(|p| format!("#include <{p}>")));
         h.extend(em.templates);
         h.push("#endif".into());
     }
@@ -453,9 +477,11 @@ fn render_file(
         .iter()
         .zip(stems)
         .filter(|(p, _)| {
-            p.items
-                .iter()
-                .any(|i| matches!(i, Item::Type(t) if !t.type_params.is_empty()))
+            p.items.iter().any(|i| match i {
+                Item::Type(t) => !t.type_params.is_empty(),
+                Item::Fn(f) => !f.type_params.is_empty(),
+                _ => false,
+            })
         })
         .map(|(_, s)| s)
         .collect();
@@ -874,6 +900,14 @@ impl<'a> Emitter<'a> {
     fn enter(&mut self, t: &TypeDecl) {
         self.lw.ctx.self_ty = Some(t.name.text.clone());
         self.lw.ctx.type_params = t.type_params.iter().map(|p| p.text.clone()).collect();
+        let defs = t.type_params.iter().map(|p| (p.text.clone(), p.span));
+        self.lw.ctx.param_defs = defs.collect();
+    }
+
+    /// Says whose body is lowered next, when it is a generic one.
+    fn owned_by(&mut self, t: &TypeDecl, member: &str) {
+        let generic = !t.type_params.is_empty();
+        self.lw.ctx.owner = generic.then(|| Body::member(&t.name.text, member));
     }
 
     fn leave(&mut self) {
@@ -1136,6 +1170,7 @@ impl<'a> Emitter<'a> {
             self.lw.error(format!("`{}` needs a body", m.name.text), m.name.span);
             return;
         };
+        self.owned_by(t, &m.name.text);
         let mut params = info.params.clone();
         let mut ret = info.ret.clone();
         let mut suffix = if info.is_const { " const" } else { "" };
@@ -1310,6 +1345,19 @@ impl<'a> Emitter<'a> {
         }
         for (p, info) in params.iter().zip(infos) {
             let is_owned = matches!(&info.ty, Ty::Owned(_));
+            let param = |t: &Ty| matches!(t, Ty::Param(_));
+            let bare = param(&info.ty) || matches!(&info.ty, Ty::Optional(t) if param(t));
+            // In a generic function; a call has made sure that `T` is a
+            // QObject or holds no object.
+            if bare && kind.is_none() {
+                watched.push(format!("cute::watched({})", self.lw.use_var(&p.name.text)));
+                continue;
+            }
+            if kind.is_none() && info.ty.has_param() {
+                let why = format!("keeps `{}` while it waits", p.name.text);
+                self.lw
+                    .require(Kind::Plain, &info.ty, p.name.span, "an `async fn`", &why);
+            }
             match info.ty.object() {
                 _ if is_owned => {}
                 Some(object) if self.sym.is_qobject(object) => watched.push(self.lw.use_var(&p.name.text)),
@@ -1337,13 +1385,62 @@ impl<'a> Emitter<'a> {
         if info.is_async {
             self.lw.uses_async = true;
         }
+        self.enter_function(f, &info);
         let sig = self.signature(&info);
+        let ret = self.generic_return(&info, sig.ret);
         let name = cpp_name(&f.name.text);
+        let head = if info.generics.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{} ",
+                template_head(&f.type_params.iter().map(|p| p.name.clone()).collect::<Vec<_>>())
+            )
+        };
         self.decls.push(format!(
-            "namespace {FUNCTIONS} {{ {} {name}({}); }}",
-            sig.ret,
+            "namespace {FUNCTIONS} {{ {head}{ret} {name}({}); }}",
             sig.params.join(", ")
         ));
+        self.leave();
+    }
+
+    /// Makes the type parameters of a function visible to what is lowered next.
+    fn enter_function(&mut self, f: &FnDecl, info: &Method) {
+        self.lw.ctx.type_params = info.generics.iter().map(|g| g.name.clone()).collect();
+        self.lw.ctx.param_defs = info.generics.iter().map(|g| (g.name.clone(), g.def)).collect();
+        let generic = !info.generics.is_empty();
+        self.lw.ctx.owner = generic.then(|| Body::function(&f.name.text));
+    }
+
+    /// The `async` body of a generic function names its result as other code
+    /// does: an object as a plain pointer.
+    fn generic_return(&mut self, info: &Method, ret: String) -> String {
+        let param = |t: &Ty| matches!(t, Ty::Param(_));
+        let bare = param(&info.ret) || matches!(&info.ret, Ty::Optional(t) if param(t));
+        if !info.is_async || !bare {
+            return ret;
+        }
+        let inner = self.lw.cpp_return(&info.ret, info.raw_return);
+        format!("QCoro::Task<cute::plain_t<{inner}>>")
+    }
+
+    /// A default is written at every call, but it has to fit the declared
+    /// type, whatever that type turns out to be.
+    fn check_generic_defaults(&mut self, f: &FnDecl, info: &Method) {
+        if info.generics.is_empty() {
+            return;
+        }
+        for (param, p) in f.params.iter().zip(&info.params) {
+            self.lw.require_keys(&p.ty, param.name.span);
+            self.lw.refer_to_params(&param.ty);
+            if let Some(default) = &param.default {
+                let _ = self.lw.capture(|s| s.default_value(default, &p.ty));
+            }
+        }
+        self.lw.require_keys(&info.ret, f.name.span);
+        if let Some(ret) = &f.ret {
+            self.lw.refer_to_params(ret);
+        }
     }
 
     fn free_function_body(&mut self, f: &FnDecl) {
@@ -1354,6 +1451,8 @@ impl<'a> Emitter<'a> {
             self.lw.error(format!("`{}` needs a body", f.name.text), f.name.span);
             return;
         };
+        self.enter_function(f, &info);
+        self.check_generic_defaults(f, &info);
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.in_test = f.is_test;
         self.lw.ctx.may_assert = f.is_test;
@@ -1362,16 +1461,24 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.in_test = false;
         self.lw.ctx.may_assert = false;
         let sig = self.signature(&info);
-        self.defs.push(format!(
-            "{} {FUNCTIONS}::{}({}) {{",
-            sig.ret,
+        let ret = self.generic_return(&info, sig.ret);
+        let out = if info.generics.is_empty() {
+            &mut self.defs
+        } else {
+            let names: Vec<Name> = f.type_params.iter().map(|p| p.name.clone()).collect();
+            self.templates.push(template_head(&names));
+            &mut self.templates
+        };
+        out.push(format!(
+            "{ret} {FUNCTIONS}::{}({}) {{",
             cpp_name(&f.name.text),
             params.join(", ")
         ));
-        self.defs.extend(lines);
-        self.defs.push(LINE_RESET.into());
-        self.defs.push("}".into());
-        self.defs.push(String::new());
+        out.extend(lines);
+        out.push(LINE_RESET.into());
+        out.push("}".into());
+        out.push(String::new());
+        self.leave();
     }
 
     fn main_function(&mut self, f: &FnDecl) {
@@ -1626,6 +1733,7 @@ impl<'a> Emitter<'a> {
         self.enter(t);
         let fields = self.sym.types[&t.name.text].fields.clone();
         self.lw.track_fields(&fields);
+        self.owned_by(t, "init");
         let mut lines = self.field_defaults(t);
         let (body, params) = self.init_body(t);
         lines.extend(body);
@@ -1639,6 +1747,7 @@ impl<'a> Emitter<'a> {
 
     fn deinit(&mut self, t: &TypeDecl) {
         if let Some(block) = &t.deinit {
+            self.owned_by(t, "deinit");
             self.lw.ctx.in_deinit = true;
             let (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;

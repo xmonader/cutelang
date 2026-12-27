@@ -1,0 +1,9 @@
+fn first<T>(xs: [T]) -> T? { xs.first() }
+
+fn index<K: Hashable, V: Printable + Equatable>(m: [K: V], v: V) -> K? { null }
+
+fn main() {
+    let a = empty<String>()
+    let b = f(x < y, y > (z))
+    let c = pair<[Int], Box<String?>>(1)
+}

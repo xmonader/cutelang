@@ -4,6 +4,7 @@
 //! to the current buffer first, so `return` and `co_await` never end up inside
 //! a helper lambda.
 
+use crate::generics::{Body, Kind};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -14,6 +15,7 @@ use crate::symbols::*;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
 mod closures;
+mod generics;
 mod testing;
 
 use closures::{Expected, Stored, Want};
@@ -198,6 +200,11 @@ pub struct Ctx {
     pub in_stored: bool,
     /// `init` or `deinit`, where a stored closure cannot use `self` of a class.
     pub self_forbidden: Option<&'static str>,
+    /// Where each of them is declared.
+    pub param_defs: Vec<(String, Span)>,
+    /// The generic declaration whose body is lowered, which records what it
+    /// needs of its type parameters.
+    pub owner: Option<crate::generics::Body>,
     /// `None` while the return type of a closure is still being inferred.
     pub ret: Option<Ty>,
     /// The C++ function returns the owned object as a plain pointer.
@@ -243,6 +250,8 @@ struct Checkpoint {
     scopes: Vec<Scope>,
     effects: usize,
     borrow: Borrow,
+    needs: usize,
+    uses: usize,
 }
 
 /// Fills type arguments into a member's type.
@@ -273,6 +282,13 @@ pub struct Lowerer<'a> {
     pub key_uses: HashSet<(String, String)>,
     /// The generic classes created, with their type arguments.
     pub instances: Vec<(String, Vec<Ty>, Span)>,
+    /// What generic bodies do with their type parameters.
+    pub needs: Vec<crate::generics::Need>,
+    /// The types of the arguments of generic calls, by where they are. Without
+    /// this, every level of nested calls lowers its arguments twice.
+    probed: HashMap<(usize, usize, usize), Ty>,
+    /// The generic functions and members of generic classes that are used.
+    pub uses: Vec<crate::generics::Use>,
     /// `cpp` spells containers with plain pointers.
     raw_types: bool,
     /// The next closure is connected to a signal that passes plain pointers.
@@ -452,6 +468,9 @@ impl<'a> Lowerer<'a> {
             checked,
             key_uses: HashSet::new(),
             instances: Vec::new(),
+            needs: Vec::new(),
+            uses: Vec::new(),
+            probed: HashMap::new(),
             raw_types: false,
             raw_handler: false,
             hold_index: false,
@@ -529,6 +548,8 @@ impl<'a> Lowerer<'a> {
             scopes: self.scopes.clone(),
             effects: self.effects,
             borrow: self.borrow.clone(),
+            needs: self.needs.len(),
+            uses: self.uses.len(),
         }
     }
 
@@ -540,6 +561,8 @@ impl<'a> Lowerer<'a> {
         self.scopes = to.scopes;
         self.effects = to.effects;
         self.borrow = to.borrow;
+        self.needs.truncate(to.needs);
+        self.uses.truncate(to.uses);
     }
 
     // ----- C++ names -----
@@ -805,6 +828,8 @@ impl<'a> Lowerer<'a> {
                 || self.sym.functions.contains_key(candidate)
                 || self.sym.types.contains_key(candidate)
                 || self.sym.enums.contains_key(candidate)
+                // A local may not hide a template parameter.
+                || self.ctx.type_params.iter().any(|p| p == candidate)
                 || self.ctx.self_ty.as_ref().is_some_and(|t| {
                     self.sym.field_of(t, candidate).is_some()
                         || !self.sym.methods_of(t, candidate).is_empty()
@@ -1405,6 +1430,12 @@ impl<'a> Lowerer<'a> {
                 );
                 return Some(Val::error());
             }
+            // What a function's `T` is only the caller knows. A class is left
+            // alone: its members were never asked this.
+            if ty.has_param() && self.ctx.self_ty.is_none() {
+                let why = format!("keeps `{name}` in a handler, which may run after an object is gone");
+                self.require(Kind::Guardable, &ty, span, "a handler", &why);
+            }
             let init = if let Ty::Owned(inner) = &ty {
                 let init = format!("{} = {}.get()", var.cname, var.cname);
                 ty = (**inner).clone();
@@ -1804,8 +1835,14 @@ impl<'a> Lowerer<'a> {
     }
 
     fn let_stmt(&mut self, mutable: bool, name: &Name, ty: Option<&TypeRef>, init: &Expr) -> bool {
+        if let Some(t) = ty {
+            self.refer_to_params(t);
+        }
         let declared = ty.map(|t| match self.sym.resolve(t, &self.ctx.type_params) {
-            Ok(t) => t,
+            Ok(t) => {
+                self.require_keys(&t, name.span);
+                t
+            }
             Err(d) => {
                 self.errors.push(d);
                 Ty::Error
@@ -3417,6 +3454,9 @@ impl<'a> Lowerer<'a> {
             // Includes its header: a member call needs the complete class.
             self.cpp(&val.ty);
         }
+        if val.ty.has_param() {
+            self.require_keys(&val.ty.clone(), e.span);
+        }
         if matches!(val.ty, Ty::Owned(_)) && !val.lvalue {
             val.borrow = Borrow::temporary();
         } else if val.ty.borrows() {
@@ -3528,6 +3568,10 @@ impl<'a> Lowerer<'a> {
                 match &val.ty {
                     Ty::String | Ty::Error => val,
                     Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Param(_) => {
+                        let text = expr_text(e);
+                        let what = format!("putting `{text}` into a string");
+                        let why = format!("puts `{text}` into a string");
+                        s.require(Kind::Printable, &val.ty, e.span, &what, &why);
                         Val::new(format!("cute::str({})", val.code), Ty::String)
                     }
                     Ty::Optional(_) => s.fail(format!("`{}` may be null", expr_text(e)), e.span),
@@ -3985,7 +4029,15 @@ impl<'a> Lowerer<'a> {
                 let (mut left, mut right) = (self.widen(left), self.widen(right));
                 let numeric = |t: &Ty| matches!(t, Ty::Int | Ty::Float);
                 let extern_value = matches!(&left.ty, Ty::Struct(n) if self.sym.types[n].ops.ordered);
+                // What a type parameter needs for it, the caller provides.
+                let of_param = left.ty == right.ty && matches!(left.ty, Ty::Param(_)) && self.ctx.owner.is_some();
+                if of_param {
+                    let what = format!("`{op}`");
+                    let why = format!("orders values with `{op}`");
+                    self.require(Kind::Comparable, &left.ty, span, &what, &why);
+                }
                 if numeric(&left.ty) && numeric(&right.ty)
+                    || of_param
                     || left.ty == right.ty && (left.ty == Ty::String || extern_value)
                 {
                     self.show(show, Some(&mut left), Some(&mut right));
@@ -4090,6 +4142,11 @@ impl<'a> Lowerer<'a> {
                 }
                 return self.fail(message, span);
             }
+        }
+        for t in [&l, &r] {
+            let what = format!("`{op}`");
+            let why = format!("compares values with `{op}`");
+            self.require(Kind::Equatable, t, span, &what, &why);
         }
         if left.code == right.code {
             self.show(show, Some(&mut left), Some(&mut right));
@@ -4718,6 +4775,17 @@ impl<'a> Lowerer<'a> {
         at: Span,
         span: Span,
     ) -> Val {
+        let generic = self.sym.functions.get(name).is_some_and(|f| !f.generics.is_empty());
+        let takes_types = !self.is_local(name) && (generic || self.sym.types.contains_key(name));
+        if !type_args.is_empty() && !takes_types {
+            for a in args {
+                self.expr(&a.value, None);
+            }
+            return self.fail(
+                format!("`{name}` takes no type arguments; put spaces around `<` to compare"),
+                at,
+            );
+        }
         if self.is_local(name) {
             let Some(val) = self.lookup(name, at) else {
                 return Val::error();
@@ -4734,6 +4802,10 @@ impl<'a> Lowerer<'a> {
                 let this = self.this();
                 if self.deps.is_some() {
                     return self.untracked_call(name, at);
+                }
+                if !self.ctx.type_params.is_empty() {
+                    let types = self.ctx.type_params.iter().cloned().map(Ty::Param).collect();
+                    self.record_use(Body::member(&owner, name), types, at);
                 }
                 return self.invoke(format!("{this}->"), &methods, name, args, &Ty::clone, at, span);
             }
@@ -4765,6 +4837,9 @@ impl<'a> Lowerer<'a> {
                 self.error(format!("`{name}` is a test helper; {why}"), at);
             }
             self.refs.push((at, f.def));
+            if !f.generics.is_empty() {
+                return self.generic_call(name, &f, type_args, args, expected, at);
+            }
             self.effects += 1;
             let Some(vals) = self.arguments(&f.params, args, name, false, at) else {
                 return Val::error();
@@ -4830,6 +4905,12 @@ impl<'a> Lowerer<'a> {
                     (Ty::Int, Ty::Int) => Ty::Int,
                     (Ty::Int | Ty::Float, Ty::Int | Ty::Float) => Ty::Float,
                     (Ty::String, Ty::String) => Ty::String,
+                    (l @ Ty::Param(_), r) if l == r && self.ctx.owner.is_some() => {
+                        let what = format!("`{name}`");
+                        let why = format!("calls `{name}` on its values");
+                        self.require(Kind::Comparable, l, span, &what, &why);
+                        l.clone()
+                    }
                     (l, r) => {
                         let message = format!("`{name}` does not work on `{l}` and `{r}`");
                         return self.fail(message, span);
@@ -5210,6 +5291,22 @@ impl<'a> Lowerer<'a> {
         if recv.ty == Ty::Error {
             return recv;
         }
+        if let Ty::List(elem) = &recv.ty {
+            let compares = [
+                "contains",
+                "indexOf",
+                "lastIndexOf",
+                "startsWith",
+                "endsWith",
+                "removeAll",
+                "removeOne",
+            ];
+            if compares.contains(&name.text.as_str()) {
+                let what = format!("`{}`", name.text);
+                let why = format!("calls `{}`", name.text);
+                self.require(Kind::Equatable, elem, name.span, &what, &why);
+            }
+        }
         if matches!(name.text.as_str(), "map" | "filter" | "sorted") {
             self.elements = self.source_of(obj, &recv.ty);
         }
@@ -5270,6 +5367,11 @@ impl<'a> Lowerer<'a> {
         }
         if is_reference && self.deps.is_some() {
             return self.untracked_call(&name.text, name.span);
+        }
+        if let Ty::Class(n, types) = &recv.ty {
+            if !types.is_empty() {
+                self.record_use(Body::member(n, &name.text), types.clone(), name.span);
+            }
         }
         let protected = methods.iter().all(|m| m.is_protected);
         if protected && !matches!(obj.kind, ExprKind::SelfExpr) {
@@ -5410,6 +5512,10 @@ impl<'a> Lowerer<'a> {
                 None => Val::error(),
             },
             "sorted" if is_list && args.is_empty() => match elem {
+                Ty::Param(_) if self.ctx.owner.is_some() => {
+                    self.require(Kind::Comparable, &elem, name.span, "`sorted`", "sorts its values");
+                    Val::new(format!("cute::sorted({})", recv.code), recv.ty.clone())
+                }
                 Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::String | Ty::Error => {
                     Val::new(format!("cute::sorted({})", recv.code), recv.ty.clone())
                 }
@@ -6037,6 +6143,7 @@ impl<'a> Lowerer<'a> {
         let mut known: HashMap<String, Ty> = HashMap::new();
         if type_args.len() == params.len() {
             for (p, t) in params.iter().zip(type_args) {
+                self.refer_to_params(t);
                 let ty = self.sym.resolve(t, &self.ctx.type_params).unwrap_or_else(|d| {
                     self.errors.push(d);
                     Ty::Error
@@ -6098,6 +6205,11 @@ impl<'a> Lowerer<'a> {
         };
         let args: Vec<Ty> = params.iter().map(|p| known[p].clone()).collect();
         self.instances.push((name.to_string(), args.clone(), at));
+        if !args.is_empty() {
+            for member in ["init", "deinit"] {
+                self.record_use(Body::member(name, member), args.clone(), at);
+            }
+        }
         let cpp = self.cpp_class(name, &args);
         Val::new(
             format!("std::make_shared<{cpp}>({})", join_codes(&vals)),

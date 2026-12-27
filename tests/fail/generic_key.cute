@@ -1,0 +1,6 @@
+fn once<T>(a: T) -> Int {
+    let seen: Set<T> = [a] // error: using `T` as a key needs `T: Hashable`
+    seen.size()
+}
+
+fn main() {}

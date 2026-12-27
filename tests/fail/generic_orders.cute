@@ -1,0 +1,5 @@
+fn less<T: Equatable>(a: T, b: T) -> Bool {
+    a < b // error: `<` needs `T: Comparable`
+}
+
+fn main() {}

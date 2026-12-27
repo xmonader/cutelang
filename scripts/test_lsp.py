@@ -83,6 +83,15 @@ expect("nothing at a comment", definition_of(source, "//", 1, 5), None)
 change(source.replace("prop count: Int = 0", "prop  count:Int=0"), 5)
 send("textDocument/formatting", {"textDocument": {"uri": URI}, "options": {}}, 6)
 expect("formatting", receive()["result"][0]["newText"], source)
+generic = source + "\nfn twice<Elem>(x: Elem) -> [Elem] {\n    let both: [Elem] = [x, x]\n    both\n}\n"
+expect("generic function", change(generic, 7), [])
+declared = (URI, "fn twice<Elem>(x: Elem) -> [Elem] {")
+for what, needle, offset, id in [
+    ("in a parameter", "x: Elem", 3, 20),
+    ("in a result", "-> [Elem]", 4, 21),
+    ("in a local", "both: [Elem]", 7, 22),
+]:
+    expect(f"definition of a type parameter {what}", definition_of(generic, needle, offset, id, generic), declared)
 # A test file, listed in `cute_add_test`, is checked with the app's sources.
 APP = ROOT / "examples/07-todo/main.cute"
 TEST = ROOT / "examples/07-todo/test/todo_test.cute"

@@ -1,0 +1,9 @@
+fn nest<T>(x: T, n: Int) {
+    if n > 0 {
+        nest([x], n - 1) // error: `nest` calls itself with a larger type, which would never end
+    }
+}
+
+fn main() {
+    nest(1, 2)
+}

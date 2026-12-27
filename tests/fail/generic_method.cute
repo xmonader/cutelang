@@ -1,0 +1,6 @@
+class Box {
+    var n: Int = 0
+    fn put<T>(x: T) {} // error: a method cannot have type parameters; write a function outside the type
+}
+
+fn main() {}

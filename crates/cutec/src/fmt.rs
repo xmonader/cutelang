@@ -225,11 +225,17 @@ impl Printer {
         }
     }
 
-    /// `Set<T>` and `Stack<Int>(...)`, not `a < b`.
+    /// `Set<T>`, `Stack<Int>(...)`, `fn first<T>` and `empty<Int>()`, not
+    /// `a < b`: the `<` sits on the name, and a lower-case name is being
+    /// declared or its type arguments are followed by `(`.
     fn opens_generics(&self, pieces: &[Piece], i: usize) -> bool {
         let Some(b) = pieces[..i].last() else { return false };
-        let upper = matches!(&b.tok, Some(Tok::Ident(n)) if n.starts_with(|c: char| c.is_ascii_uppercase()));
-        upper && b.span.end == pieces[i].span.start
+        let Some(Tok::Ident(name)) = &b.tok else { return false };
+        if b.span.end != pieces[i].span.start {
+            return false;
+        }
+        let declared = i >= 2 && matches!(&pieces[i - 2].tok, Some(Tok::Ident(w)) if w == "fn");
+        declared || name.starts_with(|c: char| c.is_ascii_uppercase()) || closes_before_call(&pieces[i..])
     }
 
     /// Whether a space goes before `pieces[i]`, which follows another token.
@@ -281,6 +287,26 @@ impl Printer {
     }
 }
 
+/// Whether the `<` that starts `pieces` is matched by a `>` that a `(`
+/// follows, with nothing but types between them.
+fn closes_before_call(pieces: &[Piece]) -> bool {
+    let mut depth = 0usize;
+    for (i, piece) in pieces.iter().enumerate() {
+        match &piece.tok {
+            Some(Tok::Punct("<")) => depth += 1,
+            Some(Tok::Punct(">")) => {
+                depth -= 1;
+                if depth == 0 {
+                    return matches!(pieces.get(i + 1).map(|p| &p.tok), Some(Some(Tok::Punct("("))));
+                }
+            }
+            Some(Tok::Ident(_) | Tok::Punct("," | "." | "?" | "[" | "]" | ":" | "(" | ")" | "->")) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::format;
@@ -298,6 +324,10 @@ mod tests {
             "fn f(a: Int, b: [String] = []) -> Int {\n    let x = -a * 2 + b[0].length()\n    return x\n}\n",
         );
         check(
+            "fn first<T>( x:T )->T{x}\nfn f<K:Hashable,V:Printable+Equatable>(){}\nlet a=empty<[Int],Box<String?>>( )\nlet b=f(x < y,y > (z))",
+            "fn first<T>(x: T) -> T { x }\nfn f<K: Hashable, V: Printable + Equatable>() {}\nlet a = empty<[Int], Box<String?>>()\nlet b = f(x < y, y > (z))\n",
+        );
+        check(
             "let s=Stack<Int>( )\nlet t=a<b",
             "let s = Stack<Int>()\nlet t = a < b\n",
         );
@@ -312,6 +342,10 @@ mod tests {
         check("if !a&&b!=null{x!.y( )}", "if !a && b != null { x!.y() }\n");
         check("for i in 0 .. 4{ }\nlet r=g()?", "for i in 0..4 {}\nlet r = g()?\n");
         check("a.child ( 0 )\nb?.object [1]", "a.child(0)\nb?.object[1]\n");
+        check(
+            "let a = keep<fn(Int)->Int>(xs)\nlet b = keep<(fn())?>(xs)",
+            "let a = keep<fn(Int) -> Int>(xs)\nlet b = keep<(fn())?>(xs)\n",
+        );
     }
 
     #[test]

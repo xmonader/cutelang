@@ -1,0 +1,9 @@
+class Last<T> {
+    var value: T? = null
+    fn is(x: T) -> Bool { value == x }
+}
+
+fn main() {
+    let tasks: Last<Range> = Last() // error: `Last<Range>` needs `Range` to be `Equatable`
+    print("{tasks.is(0..1)}")
+}

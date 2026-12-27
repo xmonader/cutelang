@@ -1,0 +1,91 @@
+import Qt.Core
+
+object Item: QObject { prop name: String = "a" }
+object Special: Item {}
+
+struct Point { x: Int }
+
+class Box<T> {
+    var v: T
+    var maybe: T? = null
+    init(v: T) { self.v = v }
+    fn get() -> T { v }
+    fn set(x: T) { v = x }
+    fn keep(x: T?) { maybe = x }
+    fn kept() -> T? { maybe }
+    fn forced() -> T { maybe ?? v }
+    fn isSet() -> Bool { maybe != null }
+    fn all() -> [T] { let l = [v]
+        l }
+    fn mapped() -> [String] { all().map(|x| "{x}") }
+}
+
+fn wrap<T>(x: T) -> Box<T> { Box(x) }
+fn unwrapIt<T>(b: Box<T>) -> T { b.get() }
+fn boxes<T>(x: T) -> [Box<T>] { [wrap(x), Box<T>(x)] }
+fn store<T>(b: Box<T>, x: T) { b.set(x)
+    b.keep(x) }
+
+fn values<T>(m: [String: T], x: T) -> [T] {
+    var out = m.values()
+    out.append(m.value("none", x))
+    out
+}
+fn padded<T>(x: T) -> [T?] { [x, null] }
+fn cond<T>(x: T, c: Bool) -> T? {
+    let y: T? = if c { x } else { null }
+    y
+}
+fn early<T>(xs: [T]) -> T? {
+    for x in xs { return x }
+    null
+}
+fn tried<T>(r: Result<T, String>) -> Result<T, String> {
+    let v = r?
+    Ok(v)
+}
+fn matched<T>(x: T?) -> String {
+    match x {
+        null => "none"
+        _ => "some"
+    }
+}
+fn bound<T>(x: T?, d: T) -> T {
+    if let v = x { v } else { d }
+}
+fn where<T: Equatable>(xs: [T], wanted: T) -> [T] { xs.filter(|x| x == wanted) }
+fn down<T: Comparable>(xs: [T]) -> [T] { xs.sorted(|a, b| a > b) }
+fn texts<T: Printable>(xs: [T]) -> String { xs.map(|x| "{x}").join(",") }
+fn pick<T>(x: T, y: T) -> T { y }
+fn pass<T>(x: T) -> T { x }
+
+fn main() {
+    let item = Item(name: "i")
+    let special = Special()
+    let button = QTimer()
+    let label = QObject()
+    print(pick(item, special).name)
+    print(pick(special, item).name)
+    print("{pick<QObject>(button, label).objectName == ""}")
+    let n: Int? = null
+    print("{pick(n, 1)!} {pick(1, n) == null} {pick<Float>(1, 2)} {pick(1.0, 2.0)}")
+    let b = wrap(item)
+    store(b, special)
+    print("{unwrapIt(b).name} {b.kept()!.name} {b.isSet()} {b.forced().name} {b.all().size()}")
+    print("{boxes(3).size()} {boxes(item)[0].get().name} {wrap(5).mapped()[0]}")
+    let bn = wrap(n)
+    store(bn, 4)
+    print("{bn.kept()!} {bn.forced()!} {bn.all().size()}")
+    print("{values(["a": item], item).size()} {values(["a": 1], 2)[1]}")
+    print("{padded(item)[1] == null} {padded("s")[0]!} {padded(n).size()}")
+    print("{cond(item, true)!.name} {cond(item, false) == null} {cond(1, true)!}")
+    print("{early([item])!.name} {early<Int>([]) == null} {early([Point(1)])!.x}")
+    let t = tried<Item>(Ok(item)) else { special }
+    print(t.name)
+    print("{matched(item)} {matched<Int>(null)} {bound(null, 2)} {bound("a", "b")}")
+    print("{where([1, 2, 1], 1).size()} {down([1, 3, 2])[0]} {texts([1.5, 2.0])}")
+    print("{pass(button).objectName == ""} {pass([button, button]).size()}")
+    print(early<Item>([item])?.name ?? "?")
+    pass(item).name = "changed"
+    print(item.name)
+}

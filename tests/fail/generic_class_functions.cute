@@ -1,0 +1,13 @@
+class Box<T> {
+    var v: T
+
+    init(v: T) { self.v = v }
+
+    fn same(other: T) -> Bool { v == other }
+}
+
+fn main() {
+    let f: fn() = || print("x")
+    let box = Box(f) // error: `Box<fn()>` needs `fn()` to be `Equatable`
+    print("{box.same(f)}")
+}

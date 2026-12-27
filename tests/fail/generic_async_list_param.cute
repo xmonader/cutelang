@@ -1,0 +1,11 @@
+object Item: QObject {}
+
+async fn count<T>(xs: [T]) -> Int {
+    await sleep(1)
+    xs.size()
+}
+
+async fn main() {
+    let item = Item()
+    let n = await count([item]) // error: `count` cannot be given `Item`, because `count` keeps `xs` while it waits
+}
