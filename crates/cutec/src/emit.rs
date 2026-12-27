@@ -1608,7 +1608,7 @@ impl<'a> Emitter<'a> {
         if !signals.is_empty() {
             lines.push("Q_SIGNALS:".into());
             for s in signals {
-                let (typed, facing) = self.signal_params(&s);
+                let (typed, facing) = self.signal_params(t, &s);
                 let cpp = cpp_name(&s.name);
                 if self.adapted_signal(t, &s.name) {
                     lines.push(format!("void {cpp}({});", facing.join(", ")));
@@ -1641,19 +1641,28 @@ impl<'a> Emitter<'a> {
 
     fn adapted_signal(&self, t: &TypeDecl, signal: &str) -> bool {
         let key = (t.name.text.clone(), signal.to_string());
-        self.qml.signals.contains(&key)
+        self.qml.signals.contains_key(&key)
+    }
+
+    /// Which arguments of an adapted signal the form QML emits takes as a
+    /// `QVariant`.
+    fn converted_args(&self, t: &TypeDecl, s: &Signal) -> Vec<bool> {
+        let key = (t.name.text.clone(), s.name.clone());
+        let converted = self.qml.signals.get(&key).cloned();
+        converted.unwrap_or_else(|| vec![false; s.params.len()])
     }
 
     /// The parameters of a signal for Cute code, and as QML reads them.
-    fn signal_params(&mut self, s: &Signal) -> (Vec<String>, Vec<String>) {
+    fn signal_params(&mut self, t: &TypeDecl, s: &Signal) -> (Vec<String>, Vec<String>) {
         let mut typed = Vec::new();
         let mut facing = Vec::new();
-        for p in &s.params {
+        for (p, converted) in s.params.iter().zip(self.converted_args(t, s)) {
             let name = cpp_name(&p.name);
             let ty = format!("{} {name}", self.lw.cpp(&p.ty));
-            facing.push(match qml::stored_view(&p.ty) {
-                Some(view) => format!("{} {name}", view_type(view)),
-                None => ty.clone(),
+            facing.push(if converted {
+                format!("QVariant {name}")
+            } else {
+                ty.clone()
             });
             typed.push(ty);
         }
@@ -1675,7 +1684,7 @@ impl<'a> Emitter<'a> {
         let class = cpp_name(&t.name.text);
         let mut connections = Vec::new();
         for s in signals {
-            let (typed, facing) = self.signal_params(&s);
+            let (typed, facing) = self.signal_params(t, &s);
             let names: Vec<String> = s.params.iter().map(|p| cpp_name(&p.name)).collect();
             let member = Name {
                 text: s.name.clone(),
@@ -1716,9 +1725,9 @@ impl<'a> Emitter<'a> {
             ];
             let mut args = Vec::new();
             let mut views = Vec::new();
-            for p in &s.params {
+            for (p, converted) in s.params.iter().zip(self.converted_args(t, &s)) {
                 let name = cpp_name(&p.name);
-                if qml::stored_view(&p.ty).is_some() {
+                if converted {
                     let what = format!("{}.{}: parameter `{}`", t.name.text, s.name, p.name);
                     body.extend(self.convert(&p.ty, &name, &what, "this", "return;"));
                     args.push(format!("std::move(cute_in_{name})"));

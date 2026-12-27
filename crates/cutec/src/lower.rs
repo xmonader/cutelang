@@ -3946,7 +3946,7 @@ impl<'a> Lowerer<'a> {
 
     fn is_adapted_signal(&self, owner: &str, name: &str) -> bool {
         let key = (owner.to_string(), name.to_string());
-        self.qml.is_some_and(|q| q.signals.contains(&key))
+        self.qml.is_some_and(|q| q.signals.contains_key(&key))
     }
 
     /// Lowers an `on` block to a `connect` call.

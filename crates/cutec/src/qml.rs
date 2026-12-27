@@ -46,8 +46,9 @@ pub struct Interface {
     /// `method_name`, because QML gets a method that converts its values. The
     /// value is there when the declaring type also declares that method.
     pub methods: HashMap<(String, String), Option<Adapter>>,
-    /// Signals that have a second, typed form for Cute code.
-    pub signals: HashSet<(String, String)>,
+    /// Signals that have a second, typed form for Cute code. The value says
+    /// which arguments of the form QML emits are a `QVariant` to convert.
+    pub signals: HashMap<(String, String), Vec<bool>>,
     /// Properties, `(type, name)`, that keep their C++ type because QML cannot
     /// use them, in a type that is only here as a subclass.
     pub hidden: HashSet<(String, String)>,
@@ -279,7 +280,14 @@ impl Walk<'_> {
                 }
             });
             if adapted && usable {
-                self.out.signals.insert((name.to_string(), s.name.clone()));
+                // In the form QML emits, what it would convert without
+                // checking is converted by the interface.
+                let converted = s
+                    .params
+                    .iter()
+                    .map(|p| stored_view(&p.ty).is_some() || matches!(p.ty, Ty::List(_)) || self.unchecked(&p.ty))
+                    .collect();
+                self.out.signals.insert((name.to_string(), s.name.clone()), converted);
             }
         }
         let mut methods: Vec<_> = info.methods.values().flatten().collect();
@@ -339,19 +347,24 @@ impl Walk<'_> {
         first.map_or_else(|| name.to_string(), |t| t.name.clone())
     }
 
-    /// Whether the QML-facing method takes this parameter as a `QVariant`.
-    fn converts(&mut self, ty: &Ty, invokable: bool) -> bool {
-        // QML converts no value into these without checking it. A plain slot
-        // keeps its scalar types, which C++ signals may be connected to.
-        let unchecked = match ty {
+    /// QML converts any value into one of this type, without saying that it
+    /// does not fit.
+    fn unchecked(&self, ty: &Ty) -> bool {
+        match ty {
             Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool | Ty::String => true,
             Ty::Enum(_) | Ty::QtEnum(_) | Ty::Flags(_) => true,
             Ty::Struct(n) => self.sym.types.get(n).is_some_and(|t| !t.is_extern),
             _ => false,
-        };
+        }
+    }
+
+    /// Whether the QML-facing method takes this parameter as a `QVariant`.
+    fn converts(&mut self, ty: &Ty, invokable: bool) -> bool {
+        // A plain slot keeps its scalar types, which C++ signals may be
+        // connected to.
         if view(ty).is_some() {
             self.usable(ty, Place::Converted)
-        } else if matches!(ty, Ty::List(_)) || has_enum(ty) || unchecked && invokable {
+        } else if matches!(ty, Ty::List(_)) || has_enum(ty) || self.unchecked(ty) && invokable {
             self.usable(ty, Place::In)
         } else {
             false

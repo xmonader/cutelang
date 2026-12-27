@@ -185,10 +185,14 @@ For a method that needs converting, the Cute code is the C++ method
 `cute_do_name`, and `name` is a method that takes `QVariant`s, converts them
 and calls it. A signal with a nullable, map or enum argument is two signals:
 `cute_sig_name` with the typed values, which `on`, `.connect` and `await` use,
-and `name` with `QVariant` and `QVariantMap`, which QML handles. Emitting it
-from Cute emits both, Cute handlers first. QML can emit it too: the values are
-converted and passed on to the Cute handlers. When one does not fit, the Cute
-handlers do not run, but QML handlers, which get what was emitted, do. Objects
+and `name`, which QML handles. It takes a `QVariant` for each argument that
+QML would otherwise convert without checking: numbers, `Bool`, `String`,
+enums, structs, lists, maps and nullable values. Emitting it from Cute emits
+both. QML can emit it too: every such value is checked as for a method,
+converted and passed on to the Cute handlers. When one does not fit, that is a
+JavaScript error, the Cute handlers do not run, and QML handlers, which get
+what was emitted, do. A signal without a nullable, map or enum argument has one
+form, and QML converts what it emits as JavaScript does. Objects
 that QML cannot reach are not changed.
 
 A `@qml` object can be created from QML when its `init` can be called without

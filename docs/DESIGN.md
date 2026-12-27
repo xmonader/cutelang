@@ -269,8 +269,9 @@ full, and then the subclasses of those, because C++ can hand QML one where the
 base is declared. In a subclass that only came along, a member that QML cannot
 use is left as it is, so that such a class stays valid.
 
-A signal cannot be converted on the way, so one with such arguments exists
-twice, and `cute_emit_name` emits the typed one and then the QML one. So that
+A signal cannot be converted on the way, so one with a nullable, map or enum
+argument exists twice (the QML one takes a `QVariant` for every argument that
+needs checking), and `cute_emit_name` emits the typed one and then the QML one. So that
 an emission by QML reaches Cute handlers, the constructor first connects the
 QML signal back to the typed one; a flag makes that connection skip the
 emissions that come from Cute.
