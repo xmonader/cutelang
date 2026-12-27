@@ -583,6 +583,26 @@ handler (`on ... { }`) or slot cannot return a `Result`: errors must be handled
 before control returns to the event loop, and the checker enforces that.
 An unused `Result` is a compile error.
 
+## Constants
+
+`let name: T = value` at the top level becomes a function in the namespace
+`cute_const` that returns a reference:
+
+```cpp
+const QString &cute_const::title() {
+    static const QString *const value = new QString([]() -> QString { ... }());
+    return *value;
+}
+```
+
+The value is made on first use, so there is no order of initialisation between
+files to get wrong, and `QFont` or `QColor` are made after the application. The
+object is never destroyed, so no destructor runs after the application is gone.
+A `static` local that needs itself would be undefined behaviour, so the compiler
+refuses every way from a constant back to itself, over the names used by
+initialisers, functions, methods and field defaults. Constants hold no objects,
+which keeps them out of the ownership rules: a read is a value like any other.
+
 ## Bindings: how Cute sees the Qt API
 
 Qt has no introspection data covering its whole API, so bindings come from two sources, merged by a tool called `cute-bindgen`:

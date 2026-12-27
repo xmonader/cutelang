@@ -1,0 +1,3 @@
+let none: QObject? = null   // error: a constant cannot be `QObject?`
+
+fn main() {}

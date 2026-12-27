@@ -11,6 +11,7 @@ use crate::generics::Kind;
 use crate::parser;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
+mod constants;
 mod interfaces;
 
 /// Importable modules: name, binding file, modules it re-exports.
@@ -202,6 +203,15 @@ pub struct TypeInfo {
     pub def: Span,
 }
 
+#[derive(Debug)]
+pub struct ConstInfo {
+    pub name: String,
+    pub ty: Ty,
+    pub def: Span,
+    /// Only the file that declares it can name it.
+    pub is_private: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Case {
     pub name: String,
@@ -242,6 +252,8 @@ pub struct Symbols {
     /// Every first half of a key in `constants`.
     scopes: HashSet<String>,
     pub functions: HashMap<String, Rc<Method>>,
+    /// The constants of the module, `let name: T = value`.
+    pub consts: HashMap<String, Rc<ConstInfo>>,
     /// Methods of interfaces that have a body, as `(interface, method)`.
     pub defaults: HashSet<(String, String)>,
     /// Names that mean something else inside some class: nested Qt types and
@@ -550,7 +562,7 @@ impl Symbols {
     fn declare_names(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Fn(_) | Item::Test(_) => {}
+                Item::Fn(_) | Item::Const(_) | Item::Test(_) => {}
                 Item::Type(t) => {
                     if !t.is_extern {
                         self.check_type_name(&t.name);
@@ -902,7 +914,7 @@ impl Symbols {
                         bodies.extend(init.body.iter().map(|b| (t.name.text.as_str(), b, false, false)));
                     }
                 }
-                Item::Enum(_) | Item::Test(_) => {}
+                Item::Enum(_) | Item::Const(_) | Item::Test(_) => {}
             }
         }
         for f in functions {
@@ -968,7 +980,7 @@ impl Symbols {
                     bodies.extend(blocks.map(|b| ("", b)));
                 }
                 Item::Test(t) => bodies.push(("", &t.body)),
-                Item::Enum(_) => {}
+                Item::Enum(_) | Item::Const(_) => {}
             }
         }
         // A name that is not one of a function, method, type or case calls a value.
@@ -1076,7 +1088,10 @@ impl Symbols {
             match item {
                 Item::Fn(f) => {
                     const BUILTINS: &[&str] = &["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"];
-                    if self.functions.contains_key(&f.name.text) || self.types.contains_key(&f.name.text) {
+                    if self.functions.contains_key(&f.name.text)
+                        || self.types.contains_key(&f.name.text)
+                        || self.consts.contains_key(&f.name.text)
+                    {
                         self.duplicate(&f.name);
                     } else if BUILTINS.contains(&f.name.text.as_str()) {
                         let message = format!("`{}` is a built-in function", f.name.text);
@@ -1089,6 +1104,7 @@ impl Symbols {
                 // first, and every use would then be reported too.
                 Item::Type(t) if !t.is_extern && self.def_of(&t.name.text).is_some_and(|d| d != t.name.span) => {}
                 Item::Type(t) => self.declare_type_members(t),
+                Item::Const(c) => self.declare_constant(c),
                 Item::Test(_) => {}
                 Item::Enum(e) if !e.is_extern && self.def_of(&e.name.text).is_some_and(|d| d != e.name.span) => {}
                 Item::Enum(e) => {
@@ -1118,6 +1134,29 @@ impl Symbols {
                 }
             }
         }
+    }
+
+    fn declare_constant(&mut self, c: &ConstDecl) {
+        let name = &c.name.text;
+        let taken = self.functions.contains_key(name) || self.consts.contains_key(name);
+        if taken || self.def_of(name).is_some() {
+            return self.duplicate(&c.name);
+        }
+        if ["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"].contains(&name.as_str()) {
+            let message = format!("`{name}` is a built-in function");
+            return self.errors.push(Diagnostic::new(message, c.name.span));
+        }
+        let ty = self.resolve(&c.ty, &[]).unwrap_or_else(|d| {
+            self.errors.push(d);
+            Ty::Error
+        });
+        let info = ConstInfo {
+            name: name.clone(),
+            ty,
+            def: c.name.span,
+            is_private: c.is_private,
+        };
+        self.consts.insert(name.clone(), Rc::new(info));
     }
 
     /// Where the type or enum of this name was declared.

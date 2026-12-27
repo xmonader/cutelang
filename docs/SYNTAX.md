@@ -181,6 +181,8 @@ print("{first == null}")     // true
 ```
 import Qt.Widgets                       // makes bindings/qt6/QtWidgets.qapi visible
 
+let name: T = value                     // a constant; `private let` for this file only
+
 fn name(a: T, b: U = default) -> R { ... }
 async fn name() -> R { ... }
 
@@ -205,6 +207,26 @@ object Name: QBase {
     on child.sig(x) { ... }
     on list.selectionModel()!.currentRowChanged(now, before) { ... }
     tree { ... }
+}
+```
+
+A constant is a value without objects: numbers, strings, lists, maps, sets,
+structs, enums and Qt value types such as `QColor`. It cannot hold a QObject, a
+class instance or a function. Its type is always written. The value may call
+functions and name other constants, of this file or another, in any order; it
+is computed the first time the constant is read. A constant that needs itself,
+directly or through a function, is an error. The check follows names, so it can
+also refuse a function that only looks as if it led back. A constant cannot be
+assigned or changed (`var copy = names` makes a copy that can), and it cannot
+be a `match` pattern. There are no top-level variables.
+
+```cute
+let title: String = "Ledger"
+let columns: [String] = ["Date", "Payee", "Amount"]
+private let width: Int = columns.size() * 120
+
+fn main() {
+    print("{title} {width}")
 }
 ```
 

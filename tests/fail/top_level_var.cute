@@ -1,0 +1,3 @@
+var count: Int = 0   // error: a variable cannot be declared outside a function
+
+fn main() {}

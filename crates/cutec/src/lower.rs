@@ -5,7 +5,7 @@
 //! a helper lambda.
 
 use crate::generics::{Body, Kind};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -250,6 +250,8 @@ const GUARD_CHECK: &str = "co_await cute_guard.alive();";
 /// C++ namespace of the module's functions: `clock` or `tr` as a global name
 /// would clash with the C library or with members of QObject.
 pub const FUNCTIONS: &str = "cute_fn";
+/// The namespace of the functions that give the constants.
+pub const CONSTANTS: &str = "cute_const";
 
 struct Checkpoint {
     errors: usize,
@@ -293,6 +295,8 @@ pub struct Lowerer<'a> {
     pub buf: Vec<String>,
     pub ctx: Ctx,
     pub headers: BTreeSet<String>,
+    /// C++ declarations of the constants named so far, by C++ name.
+    pub constants: BTreeMap<String, String>,
     pub uses_async: bool,
     /// The application classes constructed in a program with `async fn main`,
     /// whose `main` creates the object.
@@ -491,6 +495,7 @@ impl<'a> Lowerer<'a> {
             buf: Vec::new(),
             ctx: Ctx::default(),
             headers: BTreeSet::new(),
+            constants: BTreeMap::new(),
             uses_async: false,
             applications: HashSet::new(),
             uses_qml_runtime: false,
@@ -2791,6 +2796,17 @@ impl<'a> Lowerer<'a> {
     }
 
     fn pattern(&mut self, p: &Pattern, ty: &Ty) -> Pat {
+        if let PatternKind::Path(path, None) = &p.kind {
+            // It would otherwise bind a new name that hides the constant.
+            if path.len() == 1 && self.sym.consts.contains_key(&path[0]) && self.is_binding(path, ty) {
+                let message = format!(
+                    "`{}` is a constant, which a pattern cannot compare with; use `if`",
+                    path[0]
+                );
+                self.error(message, p.span);
+                return Pat::Invalid;
+            }
+        }
         if *ty == Ty::Error {
             // Still declare the names so the arm body checks.
             if let PatternKind::Path(path, args) = &p.kind {
@@ -3100,6 +3116,11 @@ impl<'a> Lowerer<'a> {
     fn target(&mut self, e: &Expr) -> Option<Target> {
         match &e.kind {
             ExprKind::Ident(name, _) => {
+                let field = self.ctx.self_ty.as_ref().and_then(|t| self.sym.field_of(t, name));
+                if !self.is_local(name) && field.is_none() && self.sym.consts.contains_key(name) {
+                    self.error(format!("cannot change `{name}`: it is a constant"), e.span);
+                    return None;
+                }
                 if self.is_local(name) {
                     // Assigning is not reading: C++ warns about such variables.
                     let var = self.var_mut(name)?;
@@ -4016,6 +4037,9 @@ impl<'a> Lowerer<'a> {
                 return self.fail(format!("`{name}` is a signal; emit it with `{name}()`"), span);
             }
         }
+        if let Some(constant) = self.sym.consts.get(name).cloned() {
+            return self.read_constant(&constant, span);
+        }
         if self.sym.functions.contains_key(name) {
             return self.fail(format!("`{name}` is a function; call it with `{name}()`"), span);
         }
@@ -4023,6 +4047,24 @@ impl<'a> Lowerer<'a> {
             return self.fail(format!("`{name}` is a type, not a value"), span);
         }
         self.fail(format!("undefined name `{name}`"), span)
+    }
+
+    fn read_constant(&mut self, constant: &ConstInfo, span: Span) -> Val {
+        self.refs.push((span, constant.def));
+        if constant.is_private && span.file != constant.def.file {
+            let message = format!("`{}` is private to the file that declares it", constant.name);
+            self.error(message, span);
+        }
+        self.declare_constant(constant);
+        let code = format!("{CONSTANTS}::{}()", cpp_name(&constant.name));
+        Val::new(code, constant.ty.clone())
+    }
+
+    pub fn declare_constant(&mut self, constant: &ConstInfo) {
+        let ty = self.cpp(&constant.ty);
+        let name = cpp_name(&constant.name);
+        let decl = format!("namespace {CONSTANTS} {{ const {ty} &{name}(); }}");
+        self.constants.insert(name, decl);
     }
 
     /// `sender` is the C++ expression of the object when a binding may watch

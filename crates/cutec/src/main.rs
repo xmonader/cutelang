@@ -122,6 +122,7 @@ pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result
     sym.adapt_owned_params();
     sym.adapt_raw_returns();
     sym.check_conforming_signatures();
+    sym.check_constants(&programs);
     let checked = emit_module(&sym, &programs, checked);
     Ok((sym.files, checked))
 }

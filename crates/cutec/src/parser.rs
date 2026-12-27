@@ -286,6 +286,15 @@ impl<'a> Parser<'a> {
             _ => return self.fail("a declaration"),
         };
         match kind.as_str() {
+            "let" => self.constant(m),
+            "var" => Err(Diagnostic::new(
+                "a variable cannot be declared outside a function; a constant is `let name: T = value`",
+                self.span(),
+            )),
+            "const" => Err(Diagnostic::new(
+                "a constant is written `let name: T = value`",
+                self.span(),
+            )),
             "test" | "setup" | "cleanup" => self.test_item(&kind, m),
             "fn" => {
                 if m.is_override || m.is_slot || m.is_private {
@@ -299,8 +308,32 @@ impl<'a> Parser<'a> {
             "object" => self.type_decl(TypeKind::Object, m).map(|t| Item::Type(Box::new(t))),
             "enum" => self.enum_decl(m).map(Item::Enum),
             "interface" => self.type_decl(TypeKind::Interface, m).map(|t| Item::Type(Box::new(t))),
-            _ => self.fail("`fn`, `struct`, `class`, `object`, `interface`, `enum` or `import`"),
+            _ => self.fail("`fn`, `let`, `struct`, `class`, `object`, `interface`, `enum` or `import`"),
         }
+    }
+
+    /// `let name: T = value`.
+    fn constant(&mut self, m: Modifiers) -> PResult<Item> {
+        let start = self.bump().span;
+        if m.is_extern || m.is_override || m.is_slot || m.is_async || !m.attrs.is_empty() {
+            return Err(Diagnostic::new("a constant takes `private` and nothing else", start));
+        }
+        let name = self.name("a name")?;
+        if !self.at(":") {
+            let message = format!("a constant is declared with its type: `let {}: T = value`", name.text);
+            return Err(Diagnostic::new(message, self.span()));
+        }
+        self.bump();
+        let ty = self.type_ref()?;
+        self.expect("=")?;
+        let value = self.expr()?;
+        self.end_of_statement()?;
+        Ok(Item::Const(Box::new(ConstDecl {
+            name,
+            is_private: m.is_private,
+            ty,
+            value,
+        })))
     }
 
     /// `test "name" { }`, `test fn`, `test async fn`, `setup { }`, `cleanup { }`.

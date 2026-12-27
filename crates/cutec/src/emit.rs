@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::ast::*;
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
-use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
+use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, CONSTANTS, FUNCTIONS, LINE_MARK};
 use crate::qml::{self, Interface, View};
 use crate::symbols::*;
 use crate::types::Ty;
@@ -363,6 +363,7 @@ fn header_order(
                     }
                 }
                 Item::Test(_) => {}
+                Item::Const(c) => passed.extend(sym.consts.get(&c.name.text).map(|c| c.ty.clone())),
                 Item::Enum(e) => types.extend(stored_types(sym, &e.name.text)),
                 Item::Type(t) => {
                     // An interface only declares what mentions its types.
@@ -576,6 +577,27 @@ fn render_file(
     }
     if !ahead.is_empty() {
         h.push(String::new());
+    }
+    // Declarations of the constants this header names, its own among them.
+    let used = |name: &str| {
+        let call = format!("{CONSTANTS}::{name}(");
+        let own = sym
+            .consts
+            .values()
+            .any(|c| c.def.file == index && cpp_name(&c.name) == name);
+        own || em.decls.iter().any(|line| line.contains(&call))
+    };
+    let constants: Vec<String> = em
+        .lw
+        .constants
+        .iter()
+        .filter(|(name, _)| used(name))
+        .map(|(_, decl)| decl.clone())
+        .collect();
+    if !constants.is_empty() {
+        // Their types may be defined in a header that does not come first.
+        h.extend(value_names(sym, programs));
+        h.extend(constants);
     }
     h.extend(em.decls);
     h.push(format!("#endif // CUTE_GEN_{guard}_H"));
@@ -796,9 +818,11 @@ impl<'a> Emitter<'a> {
         let mut classes: Vec<&TypeDecl> = Vec::new();
         let mut functions: Vec<&FnDecl> = Vec::new();
         let mut interfaces: Vec<&TypeDecl> = Vec::new();
+        let mut constants: Vec<&ConstDecl> = Vec::new();
         for item in &program.items {
             match item {
                 Item::Fn(f) => functions.push(f),
+                Item::Const(c) => constants.push(c),
                 Item::Test(_) => {}
                 Item::Enum(e) => values.push((&e.name.text, item)),
                 Item::Type(t) => match t.kind {
@@ -825,6 +849,9 @@ impl<'a> Emitter<'a> {
         objects.sort_by_key(|t| (self.sym.ancestors(&t.name.text).len(), t.name.span.start));
         for t in &objects {
             self.object_decl(t);
+        }
+        for c in &constants {
+            self.constant_decl(c);
         }
         let mut main = None;
         for f in &functions {
@@ -853,6 +880,9 @@ impl<'a> Emitter<'a> {
         for t in &objects {
             self.object_bodies(t);
             self.forward_bodies(t);
+        }
+        for c in &constants {
+            self.constant_body(c);
         }
         for f in functions.iter().filter(|f| f.name.text != "main") {
             self.free_function_body(f);
@@ -1631,6 +1661,42 @@ impl<'a> Emitter<'a> {
             lines.push(format!("const cute::Guard cute_guard{{{}}};", watched.join(", ")));
         }
         lines
+    }
+
+    /// Notes the declaration that every header naming the constant starts with.
+    fn constant_decl(&mut self, c: &ConstDecl) {
+        let Some(info) = self.sym.consts.get(&c.name.text).cloned() else {
+            return;
+        };
+        self.lw.declare_constant(&info);
+    }
+
+    /// A constant is made when it is first read, so no order of initialisation
+    /// between files matters. It is never destroyed, so none at exit does.
+    fn constant_body(&mut self, c: &ConstDecl) {
+        let Some(info) = self.sym.consts.get(&c.name.text).cloned() else {
+            return;
+        };
+        let value = Stmt {
+            kind: StmtKind::Expr(c.value.clone()),
+            span: c.value.span,
+        };
+        let body = Block {
+            stmts: vec![value],
+            span: c.value.span,
+        };
+        let (lines, _) = self.function_body(&[], &[], &info.ty, false, &body, c.name.span);
+        let ty = self.lw.cpp(&info.ty);
+        self.defs
+            .push(format!("const {ty} &{CONSTANTS}::{}() {{", cpp_name(&c.name.text)));
+        self.defs
+            .push(format!("static const {ty} *const value = new {ty}([]() -> {ty} {{"));
+        self.defs.extend(lines);
+        self.defs.push(LINE_RESET.into());
+        self.defs.push("}());".into());
+        self.defs.push("return *value;".into());
+        self.defs.push("}".into());
+        self.defs.push(String::new());
     }
 
     fn free_function(&mut self, f: &FnDecl) {

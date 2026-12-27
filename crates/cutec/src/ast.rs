@@ -74,8 +74,18 @@ pub enum Item {
     Fn(FnDecl),
     Type(Box<TypeDecl>),
     Enum(EnumDecl),
+    /// `let name: T = value` at the top level.
+    Const(Box<ConstDecl>),
     /// `test "name" { }`, `setup { }` and `cleanup { }` of a test file.
     Test(Box<TestDecl>),
+}
+
+#[derive(Clone, Debug)]
+pub struct ConstDecl {
+    pub name: Name,
+    pub is_private: bool,
+    pub ty: TypeRef,
+    pub value: Expr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

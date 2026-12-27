@@ -1,0 +1,5 @@
+let names: [String] = []
+
+fn main() {
+    names.append("a")   // error: cannot change `names`: it is a constant
+}

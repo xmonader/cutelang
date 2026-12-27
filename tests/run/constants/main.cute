@@ -1,0 +1,27 @@
+// Constants of this file and of `limits.cute`, which use each other.
+let greeting: String = "{name} says {words.join(" ")}"
+let words: [String] = ["a", "b"]
+private let step: Int = 2
+
+struct Window {
+    width: Int = columns * step
+    title: String = greeting
+}
+
+fn grow(n: Int, by: Int = step) -> Int { n + by }
+
+fn main() {
+    print(greeting)
+    print("{columns} {total} {grow(1)} {Window().width} {Window().title}")
+    var copy = words
+    copy.append("c")
+    print("{words.size()} {copy.size()} {sizes["wide"] ?? 0} {origin.x} {origin.label()}")
+    for w in words {
+        print(w.toUpper())
+    }
+    let described = match shade {
+        Shade.Dark => "dark"
+        Shade.Light(level) => "light {level}"
+    }
+    print("{described} {doubled.size()} {doubled[1]} {columns > 3}")
+}

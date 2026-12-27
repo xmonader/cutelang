@@ -33,7 +33,7 @@ pub fn only_called(programs: &[Program]) -> HashSet<Span> {
                     }
                 }
             }
-            Item::Enum(_) | Item::Test(_) => {}
+            Item::Enum(_) | Item::Const(_) | Item::Test(_) => {}
         }
     }
     let stored = |p: &Param| p.attrs.iter().any(|a| a.name == "stored");

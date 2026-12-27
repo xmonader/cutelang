@@ -1,0 +1,7 @@
+let top: Int = 3
+
+fn main() {
+    match 1 {
+        top => print("x")   // error: `top` is a constant, which a pattern cannot compare with
+    }
+}
