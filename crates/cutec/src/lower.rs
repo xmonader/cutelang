@@ -5377,9 +5377,16 @@ impl<'a> Lowerer<'a> {
                         by_ref: false,
                     });
                 }
-                let Some(vals) = self.arguments(&params, args, name, false, at) else {
+                let Some(mut vals) = self.arguments(&params, args, name, false, at) else {
                     return Val::error();
                 };
+                // A borrowed parameter is a wrapper around the pointer, and
+                // C++ makes one conversion on the way into a `QPointer`, not two.
+                for (val, param) in vals.iter_mut().zip(&params) {
+                    if matches!(param.ty, Ty::Weak(_)) {
+                        val.code = format!("{}({})", self.cpp(&param.ty), val.code);
+                    }
+                }
                 let cpp = self.use_type(name);
                 Val::new(format!("{cpp}{{{}}}", join_codes(&vals)), Ty::Struct(name.to_string()))
             }

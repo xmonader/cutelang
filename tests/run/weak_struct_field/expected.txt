@@ -1,0 +1,4 @@
+item false true sword
+true false true false
+true
+false
