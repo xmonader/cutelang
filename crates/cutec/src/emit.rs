@@ -1709,10 +1709,14 @@ impl<'a> Emitter<'a> {
                 let (typed, facing) = self.signal_params(t, &s);
                 let cpp = cpp_name(&s.name);
                 if self.adapted_signal(t, &s.name) {
-                    lines.push(format!("void {cpp}({});", facing.join(", ")));
+                    // The last argument has a default, so QML emits without it.
+                    self.lw.uses_qml_runtime = true;
+                    lines.push(format!(
+                        "void {cpp}({}, cute::Origin cute_origin = {{}});",
+                        facing.join(", ")
+                    ));
                     lines.push(format!("void {}({});", qml::signal_name(&s.name), typed.join(", ")));
                     emitters.push(format!("void {}({});", qml::emit_name(&s.name), typed.join(", ")));
-                    private.push(format!("bool cute_own_{} = false;", s.name));
                 } else {
                     lines.push(format!("void {cpp}({});", typed.join(", ")));
                 }
@@ -1812,15 +1816,9 @@ impl<'a> Emitter<'a> {
                 connections.push("}, Qt::DirectConnection));".into());
                 continue;
             }
-            let (cpp, sig, own) = (
-                cpp_name(&s.name),
-                qml::signal_name(&s.name),
-                format!("cute_own_{}", s.name),
-            );
-            let mut body = vec![
-                // Connected first, so it runs before anything QML connects.
-                format!("if (std::exchange({own}, false)) return;"),
-            ];
+            let (cpp, sig) = (cpp_name(&s.name), qml::signal_name(&s.name));
+            // What `cute_emit_` emits reaches the typed signal from there.
+            let mut body = vec!["if (cute_origin.object == this) return;".to_string()];
             let mut args = Vec::new();
             let mut views = Vec::new();
             for (p, converted) in s.params.iter().zip(self.converted_args(t, &s)) {
@@ -1838,24 +1836,24 @@ impl<'a> Emitter<'a> {
             body.extend(null_checks);
             body.push(format!("Q_EMIT {sig}({});", args.join(", ")));
             connections.push(format!(
-                "this->cute_links.add(QObject::connect(this, &{class}::{cpp}, this, [this]({}) {{",
+                "this->cute_links.add(QObject::connect(this, &{class}::{cpp}, this, [this]({}, cute::Origin cute_origin) {{",
                 facing.join(", ")
             ));
             connections.extend(body);
-            // Direct, so that the flag is read during the emission it belongs to.
+            // Direct: Cute handlers run during the emission.
             connections.push("}, Qt::DirectConnection));".into());
             self.define(
                 t,
                 format!("void {class}::{}({}) {{", qml::emit_name(&s.name), typed.join(", ")),
                 vec![
-                    // A Cute handler may delete the object.
+                    // A handler may delete the object.
                     format!("const QPointer<{class}> cute_alive(this);"),
-                    format!("Q_EMIT this->{sig}({});", names.join(", ")),
+                    // QML first, as when QML emits: what a Cute handler then does
+                    // cannot keep the emission from QML. A parameter may have the
+                    // signal's name.
+                    format!("Q_EMIT this->{cpp}({}, cute::Origin{{this}});", views.join(", ")),
                     "if (!cute_alive) return;".into(),
-                    format!("{own} = true;"),
-                    // A parameter may have the signal's name.
-                    format!("Q_EMIT this->{cpp}({});", views.join(", ")),
-                    format!("if (cute_alive) {own} = false;"),
+                    format!("Q_EMIT this->{sig}({});", names.join(", ")),
                 ],
             );
         }

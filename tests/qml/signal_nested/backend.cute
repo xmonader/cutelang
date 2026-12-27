@@ -1,0 +1,49 @@
+// A handler may emit the signal it is handling: every emission reaches each
+// handler once, with its own values, whoever emits and however it is nested.
+import Qt.Qml
+
+@qml
+object Probe: QObject {
+    signal ping(n: Int?)
+    deinit { print("probe gone") }
+}
+
+@qml
+object Backend: QObject {
+    owned var probe: Probe? = null
+
+    signal got(n: Int?)
+    on got(n) {
+        let v = n ?? -1
+        print("cute got {v}")
+        // The argument 10 asks a Cute handler to emit again.
+        if v == 10 { got(11) }
+    }
+
+    // One form only: the order of Qt, which the two forms keep.
+    signal plain(n: Int)
+    on plain(n) { print("cute plain {n}") }
+
+    @invokable fn send(n: Int) { got(n) }
+    @invokable fn sendPlain(n: Int) { plain(n) }
+    @invokable fn say(line: String) { print(line) }
+
+    // Handlers connected from outside the sender; the first deletes it for 9.
+    @invokable fn make() -> Probe? {
+        let p = Probe()
+        p.ping.connect(|n| {
+            print("first {n ?? -1}")
+            if (n ?? -1) == 9 { self.probe = null }
+        })
+        p.ping.connect(|n| { print("second {n ?? -1}") })
+        self.probe = p
+        self.probe
+    }
+    @invokable fn ping(n: Int) {
+        if let p = probe {
+            p.ping(n)
+        } else {
+            print("no probe")
+        }
+    }
+}

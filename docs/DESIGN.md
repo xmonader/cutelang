@@ -271,10 +271,14 @@ use is left as it is, so that such a class stays valid.
 
 A signal cannot be converted on the way, so one with a nullable, map or enum
 argument exists twice (the QML one takes a `QVariant` for every argument that
-needs checking), and `cute_emit_name` emits the typed one and then the QML one. So that
+needs checking), and `cute_emit_name` emits the QML one and then the typed one. So that
 an emission by QML reaches Cute handlers, the constructor first connects the
-QML signal back to the typed one; a flag makes that connection skip the
-emissions that come from Cute.
+QML signal back to the typed one. That connection must skip the emissions that
+come from Cute. Qt runs QML handlers before C++ connections, and a handler can
+emit again, so nothing stored in the object can say which emission the
+connection is looking at. The QML signal therefore has a last argument,
+`cute::Origin`, which names the object when its Cute code emits. It has a
+default, so QML emits without it.
 
 ## Errors
 

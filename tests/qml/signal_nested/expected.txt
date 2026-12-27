@@ -1,0 +1,66 @@
+-- a signal with one form
+qml plain 0
+cute plain 0
+-- Cute emits, QML emits again
+qml got 1
+qml got 2
+cute got 2
+js got 2
+js got 1
+cute got 1
+-- QML emits, QML emits again
+qml got 1
+qml got 2
+cute got 2
+js got 2
+cute got 1
+js got 1
+-- Cute emits, Cute emits again
+qml got 10
+js got 10
+cute got 10
+qml got 11
+js got 11
+cute got 11
+-- QML emits, Cute emits again
+qml got 10
+cute got 10
+qml got 11
+js got 11
+cute got 11
+js got 10
+-- Cute emits, QML asks Cute to emit again
+qml got 20
+qml got 21
+js got 21
+cute got 21
+js got 20
+cute got 20
+-- QML emits, QML asks Cute to emit again
+qml got 20
+qml got 21
+js got 21
+cute got 21
+cute got 20
+js got 20
+-- one signal connected to another object's
+qml got 3
+js got 3
+other: qml got 3
+cute got 3
+cute got 3
+qml got 4
+cute got 4
+js got 4
+other: qml got 4
+cute got 4
+-- a Cute handler deletes the sender, Cute emits
+qml ping 9
+first 9
+probe gone
+no probe
+-- a Cute handler deletes the sender, QML emits
+qml ping 9
+first 9
+probe gone
+no probe

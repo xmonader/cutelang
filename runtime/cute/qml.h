@@ -22,6 +22,14 @@
 
 namespace cute {
 
+/// The last argument of the form of a signal that QML handles. It names the
+/// object when that object's Cute code emits, and travels with the emission, so
+/// emissions inside one another cannot be mistaken for each other. QML cannot
+/// make one that names an object.
+struct Origin {
+    const QObject *object = nullptr;
+};
+
 /// A borrowed object on its way to QML. QML would take a parentless object that
 /// a method returns as its own and collect it, so say that C++ owns it. An
 /// object that QML already owns stays QML's.

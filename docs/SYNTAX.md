@@ -190,12 +190,24 @@ and calls it. A signal with a nullable, map or enum argument is two signals:
 and `name`, which QML handles. It takes a `QVariant` for each argument that
 QML would otherwise convert without checking: numbers, `Bool`, `String`,
 enums, structs, lists, maps and nullable values. Emitting it from Cute emits
-both. QML can emit it too: every such value is checked as for a method,
-converted and passed on to the Cute handlers. When one does not fit, that is a
-JavaScript error, the Cute handlers do not run, and QML handlers, which get
-what was emitted, do. A signal without a nullable, map or enum argument has one
-form, and QML converts what it emits as JavaScript does. Objects
-that QML cannot reach are not changed.
+both, the one for QML first. QML can emit it too: every such value is checked
+as for a method, converted and passed on to the Cute handlers. When one does
+not fit, that is a JavaScript error, the Cute handlers do not run, and QML
+handlers, which get what was emitted, do. A signal without a nullable, map or
+enum argument has one form, and QML converts what it emits as JavaScript does.
+Objects that QML cannot reach are not changed.
+
+A handler may emit the signal it is handling, from Cute or from QML. Each
+emission reaches each handler once, with its own values, and the inner one is
+delivered in full before the outer one goes on. The handlers that QML declares
+(`onName:` and `Connections`) run first, as for every Qt signal, so they do not
+yet see what the Cute handlers of that emission change. So a Cute handler may delete the
+object that emits: they have run by then, and as with any Qt signal the
+handlers that have not run yet are not called. The one thing Qt does not allow
+is deleting an object while one of its declared QML handlers is running, which
+happens when such a handler emits again and a Cute handler of the inner
+emission deletes the object. Qt stops the program with "destroyed while one of
+its QML signal handlers is in progress".
 
 A `@qml` object can be created from QML when its `init` can be called without
 arguments, and gets the defaults then. Otherwise it is uncreatable there, and
