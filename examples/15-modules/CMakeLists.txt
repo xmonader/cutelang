@@ -19,3 +19,4 @@ cute_target_sources(modules main.cute USES catalog checkout)
 
 cute_add_test(catalog TARGET catalog FILES test/catalog_test.cute)
 cute_add_test(checkout TARGET checkout FILES test/basket_test.cute)
+cute_add_test(app TARGET modules FILES test/app_test.cute)
