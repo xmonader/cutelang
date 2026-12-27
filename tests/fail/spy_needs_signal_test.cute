@@ -1,0 +1,4 @@
+test "spy" {
+    let timer = QTimer()
+    let spy = Test.spy(timer)  // error: `Test.spy` takes a signal
+}

@@ -4676,6 +4676,10 @@ impl<'a> Lowerer<'a> {
             );
             return Val::new(code, Ty::Enum(scope.to_string()));
         }
+        // `Test` is the built-in one only where there are tests.
+        if scope == "Test" && name.text == "spy" && self.sym.types.get(scope).is_some_and(|t| t.is_extern) {
+            return self.spy_call(args, span);
+        }
         let methods: Vec<Rc<Method>> = self
             .sym
             .methods_of(scope, &name.text)

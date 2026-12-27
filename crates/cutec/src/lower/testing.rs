@@ -105,3 +105,21 @@ impl Lowerer<'_> {
         self.emit("}");
     }
 }
+impl Lowerer<'_> {
+    /// `Test.spy(obj.signal)`: takes a signal, which no declaration can say.
+    pub(super) fn spy_call(&mut self, args: &[Arg], span: Span) -> Val {
+        let signal = match args {
+            [Arg { name: None, value }] => self.signal_operand(value),
+            _ => None,
+        };
+        let Some((sender, signal)) = signal else {
+            return self.fail("`Test.spy` takes a signal, as in `Test.spy(button.clicked)`", span);
+        };
+        self.use_type("Test");
+        let class = self.use_type(&signal.owner);
+        let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+        self.effects += 1;
+        let code = format!("cute::test::Test::spy({sender}, {reference})");
+        Val::new(code, Ty::Struct("SignalSpy".into()))
+    }
+}

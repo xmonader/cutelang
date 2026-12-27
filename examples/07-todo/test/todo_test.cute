@@ -1,0 +1,49 @@
+// Tests of the todo window. They use the widgets the way a person would and
+// need no display: run them with `cmake --build <dir> --target check`.
+
+import Qt.Widgets
+
+test "adds an item" {
+    let w = TodoWindow()
+    Test.type(w.input, "milk")
+    Test.click(w.addButton)
+    assert w.list.count == 1
+    assert w.status.text == "1 left", "the status follows the list"
+}
+
+test "return adds and announces it once" {
+    let w = TodoWindow()
+    let changed = Test.spy(w.remainingChanged)
+    w.input.text = "milk"
+    Test.key(w.input, Qt.Key_Return)
+    assert changed.count == 1
+    assert w.input.text == ""
+}
+
+test "blank text adds nothing" {
+    let w = TodoWindow()
+    Test.type(w.input, "   ")
+    Test.key(w.input, Qt.Key_Return)
+    assert w.list.count == 0
+    assert w.remaining == 0
+}
+
+test "a double click completes an item" {
+    let w = filled(3)
+    let row = w.list.visualItemRect(w.list.item(1)!)
+    Test.click(w.list.viewport(), at: row.center())
+    Test.doubleClick(w.list.viewport(), at: row.center())
+    assert w.list.count == 2
+    assert w.status.text == "2 left"
+}
+
+// A helper may `assert`, and only tests can call it.
+test fn filled(n: Int) -> owned TodoWindow {
+    let w = TodoWindow()
+    for i in 0..n {
+        w.input.text = "item {i}"
+        w.add()
+    }
+    assert w.list.count == n
+    w
+}

@@ -51,7 +51,8 @@ run_one() { # name dir exe
   echo "$1 ok"
 }
 
-find_exe() { find "$1" -maxdepth 1 -type f -executable 2>/dev/null | head -1; }
+# Test executables are called `<name>.<file>`.
+find_exe() { find "$1" -maxdepth 1 -type f -executable ! -name '*.*' 2>/dev/null | head -1; }
 
 build "$ROOT/examples/01-hello" "$BUILD-standalone" 1 "$LOGS/standalone.log" >"$LOGS/standalone.msg" &
 standalone=$!
@@ -59,6 +60,14 @@ fail=0
 build "$ROOT/examples" "$BUILD" "$JOBS" "$LOGS/build.log" || fail=1
 if ! wait "$standalone"; then cat "$LOGS/standalone.msg"; fail=1; fi
 [ "$fail" = 0 ] || exit 1
+
+# The tests the examples come with.
+if ! (ulimit -c 0; ctest --test-dir "$BUILD" -j"$JOBS" --output-on-failure >"$LOGS/ctest.log" 2>&1); then
+  cat "$LOGS/ctest.log"
+  fail=1
+else
+  grep 'tests passed' "$LOGS/ctest.log"
+fi
 
 names=()
 start() { # name dir exe
