@@ -150,6 +150,8 @@ struct Life {
     bool lent = false;
     /// The object goes when `owner` does, which is all that tells.
     bool bound = false;
+    /// `owner->clear()` deletes it.
+    bool cleared = false;
     QPointer<const QObject> owner;
     bool gone() const { return !alive || (bound && owner.isNull()); }
 };
@@ -200,10 +202,10 @@ public:
     // them. All references to one object share its record, so what is said
     // about it later reaches those made before.
 
-    /// `object` lives no longer than `owner`.
-    void lend(const void *object, const QObject *owner) {
+    /// `object` lives no longer than `owner`, which `clear()` empties if `cleared`.
+    void lend(const void *object, const QObject *owner, bool cleared) {
         const std::lock_guard<std::mutex> lock(mutex_);
-        bind(object, owner);
+        bind(object, owner, cleared);
     }
     /// An item returned by an item belongs to whatever that one belongs to.
     void inherit(const void *from, const void *object) {
@@ -212,7 +214,7 @@ public:
         const auto it = current(address(from));
         if (it == entries_.end() || !it->second.life->bound) return;
         const Token life = it->second.life;
-        bind(object, life->owner.data());
+        bind(object, life->owner.data(), life->cleared);
     }
     /// The object has left its owner; who has it now is not known.
     void unbind(const void *object) {
@@ -227,6 +229,23 @@ public:
         for (auto &[at, entry] : entries_) {
             if (entry.life->bound && entry.life->owner == owner) entry.life->bound = false;
         }
+    }
+    /// Removes the records of what `owner->clear()` is about to delete. What
+    /// is lent during that call gets new ones.
+    std::vector<Token> take_cleared(const QObject *owner) {
+        std::vector<Token> taken;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            const Life &life = *it->second.life;
+            if (life.bound && life.cleared && life.owner == owner) {
+                taken.push_back(it->second.life);
+                it = entries_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        count_ = entries_.size();
+        return taken;
     }
     /// Forgets lent objects that nothing refers to, once there are many.
     void sweep() {
@@ -268,7 +287,7 @@ private:
         count_ = entries_.size();
         return it;
     }
-    void bind(const void *object, const QObject *owner) {
+    void bind(const void *object, const QObject *owner, bool cleared) {
         auto it = current(address(object));
         if (it == entries_.end()) {
             it = insert(address(object), 1);
@@ -278,6 +297,7 @@ private:
         if (life.tracked) return;
         if (!life.bound || life.owner != owner) life.owner = owner;
         life.bound = true;
+        life.cleared = cleared;
     }
     Entries::iterator drop(Entries::iterator it) {
         it->second.life->alive = false;
@@ -370,25 +390,25 @@ template <class T> auto pointer(const T &receiver) { return receiver.operator->(
 
 /// What `from`, the class that declares the method, returned: it is gone when
 /// `from` is, or, if `from` is an item itself, when the owner of `from` is.
-template <class From, class T> void bind_result(From *from, T *object) {
+template <class From, bool Cleared, class T> void bind_result(From *from, T *object) {
     if constexpr (!std::is_base_of_v<QObject, T>) {
         if (object == nullptr) return;
         if constexpr (std::is_base_of_v<QObject, From>) {
-            Registry::instance().lend(object, from);
+            Registry::instance().lend(object, from, Cleared);
         } else {
             Registry::instance().inherit(from, object);
         }
     }
 }
-template <class From, class T> T *lend(std::type_identity_t<From> *from, T *object) {
+template <class From, bool Cleared = true, class T> T *lend(std::type_identity_t<From> *from, T *object) {
     Registry::instance().sweep();
-    bind_result<From>(from, object);
+    bind_result<From, Cleared>(from, object);
     return object;
 }
-template <class From, class T>
+template <class From, bool Cleared = true, class T>
 QList<T *> lend(std::type_identity_t<From> *from, QList<T *> objects) {
     Registry::instance().sweep();
-    for (T *object : std::as_const(objects)) bind_result<From>(from, object);
+    for (T *object : std::as_const(objects)) bind_result<From, Cleared>(from, object);
     return objects;
 }
 
@@ -415,6 +435,20 @@ template <class T> QList<T *> release(const QList<T *> &items) {
     for (T *item : items) unbind_tree(item);
     return items;
 }
+
+/// Around a `clear()`: what the object lent is gone after it.
+class Clearing {
+public:
+    explicit Clearing(const QObject *owner) : taken_(Registry::instance().take_cleared(owner)) {}
+    ~Clearing() {
+        for (const Token &life : taken_) life->alive = false;
+    }
+    Clearing(const Clearing &) = delete;
+    Clearing &operator=(const Clearing &) = delete;
+
+private:
+    std::vector<Token> taken_;
+};
 
 // ----- object ownership -----
 

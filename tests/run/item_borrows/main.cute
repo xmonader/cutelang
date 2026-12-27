@@ -1,5 +1,5 @@
 // Items that Qt created are watched against the object that returned them: once
-// it is deleted, a nullable reference reads null.
+// it is deleted, or `clear()` has emptied it, a nullable reference reads null.
 import Qt.Widgets
 
 class Cell<T> {
@@ -57,6 +57,11 @@ fn drawn() {
     var rect: QGraphicsItem? = scene.items()[0]
     var added: QGraphicsRectItem? = scene.addRect(2.0, 2.0, 1.0, 1.0)
     var spacer: QLayoutItem? = box.layout()!.itemAt(0)
+    let child: QGraphicsItem? = rect
+    scene.clear()
+    print("{rect == null} {added == null} {child == null}")
+    rect = scene.addRect(0.0, 0.0, 1.0, 1.0)
+    added = scene.addRect(2.0, 2.0, 1.0, 1.0)
     print("{rect == null} {added == null} {spacer == null}")
     scene.deleteLater()
     box.deleteLater()
@@ -101,5 +106,23 @@ fn main(args: [String]) {
     print("{top == null} {leaf == null} {up == null} {header == null} {root == null}")
     print("{table == null} {head == null} {row == null}")
 
+    // `clear()` while the owner stays.
+    o.fill()
+    a = o.list!.item(0)
+    top = o.tree!.topLevelItem(0)
+    leaf = o.tree!.topLevelItem(0)!.child(0)
+    header = o.tree!.headerItem()
+    root = o.tree!.invisibleRootItem()
+    table = o.grid!.item(0, 0)
+    head = o.grid!.horizontalHeaderItem(0)
+    row = o.model!.item(0)
+    var base: QStandardItem? = o.model!.invisibleRootItem()
+    o.list!.clear()
+    o.tree!.clear()
+    o.grid!.clear()
+    o.model!.clear()
+    print("{a == null} {top == null} {leaf == null} {table == null} {head == null} {row == null} {base == null}")
+    // The header and the root of a tree stay.
+    print("{header!.text(0)} {root!.childCount()}")
     drawn()
 }

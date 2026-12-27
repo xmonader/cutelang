@@ -133,4 +133,19 @@ fn main(args: [String]) {
     other.b!.addItem(refused)
     other.drop_b()
     print(refused.text())
+
+    // What `clear()` emits may fill the widget again.
+    let again = Owner()
+    again.fill()
+    let w = again.a!
+    w.addItem("old")
+    let rows = w.model()!
+    on rows.modelReset in w {
+        w.addItem("new")
+        print(w.item(0)!.text())
+    }
+    w.clear()
+    print("{w.item(0)!.text()} {w.count}")
+    // `~QListWidget` resets the model once more.
+    rows.blockSignals(true)
 }

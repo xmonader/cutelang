@@ -1,0 +1,10 @@
+// `clear()` deletes what the widget returned.
+import Qt.Widgets
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = QListWidget()
+    w.addItem("a")
+    let i = w.item(0)!
+    w.clear()
+    print(i.text())
+}

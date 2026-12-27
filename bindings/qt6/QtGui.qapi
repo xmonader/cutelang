@@ -5815,7 +5815,7 @@ extern object QStandardItemModel: QAbstractItemModel {
     @virtual fn removeColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
     @const @virtual fn flags(@ref index: QModelIndex) -> Qt.ItemFlags
     @const @virtual fn supportedDropActions() -> Qt.DropActions
-    fn clear()
+    @clears fn clear()
     @const fn parent() -> QObject?
     @virtual fn sort(column: Int32, @optional order: Qt.SortOrder)
     @const @lends fn itemFromIndex(@ref index: QModelIndex) -> QStandardItem?

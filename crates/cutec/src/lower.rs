@@ -5393,7 +5393,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `recv->name(args)`, with what the bindings say about items: borrowed
-    /// from the receiver or taken from it. The lambdas evaluate
+    /// from the receiver, taken from it, or deleted by it. The lambdas evaluate
     /// the receiver once and before the arguments.
     fn extern_call(&mut self, recv: &str, name: &str, args: &str, method: &Method, ret: &Ty) -> String {
         let plain = format!("{recv}{name}({args})");
@@ -5402,10 +5402,11 @@ impl<'a> Lowerer<'a> {
         };
         let around = |body: String| format!("[&](auto &&cute_r) {{ {body} }}({receiver})");
         let mut code = match method.loan {
-            Loan::Lends if self.item_class(ret).is_some() => {
+            Loan::Lends | Loan::LendsKept if self.item_class(ret).is_some() => {
                 let from = self.use_type(&method.owner);
+                let kept = if method.loan == Loan::LendsKept { ", false" } else { "" };
                 around(format!(
-                    "return cute::lend<{from}>(cute::pointer(cute_r), cute_r->{name}({args}));"
+                    "return cute::lend<{from}{kept}>(cute::pointer(cute_r), cute_r->{name}({args}));"
                 ))
             }
             Loan::ReleasesSelf => {
@@ -5414,6 +5415,9 @@ impl<'a> Lowerer<'a> {
             }
             Loan::ReleasesAll => around(format!(
                 "cute::Registry::instance().unbind_all(cute::pointer(cute_r)); return cute_r->{name}({args});"
+            )),
+            Loan::Clears => around(format!(
+                "const cute::Clearing cute_clearing(cute::pointer(cute_r)); cute_r->{name}({args});"
             )),
             _ => plain,
         };

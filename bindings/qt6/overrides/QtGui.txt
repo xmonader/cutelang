@@ -43,6 +43,7 @@ QStandardItemModel.verticalHeaderItem @lends
 QStandardItemModel.findItems @lends
 QStandardItem.parent @lends
 QStandardItem.child @lends
+QStandardItemModel.clear @clears
 QStandardItem.takeRow @releases
 QStandardItem.takeColumn @releases
 QStandardItemModel.takeRow @releases

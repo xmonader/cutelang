@@ -43,14 +43,18 @@ pub struct ParamInfo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loan {
     None,
-    /// `@lends`: the result goes when the receiver does.
+    /// `@lends`: the result goes when the receiver does, or on `clear()`.
     Lends,
+    /// `@lends_kept`: the same, but `clear()` leaves the result alone.
+    LendsKept,
     /// `@releases`: the result no longer belongs to the receiver.
     Releases,
     /// `@releases_self`: the receiver moves.
     ReleasesSelf,
     /// `@releases_all`: items leave in a way the result type does not show.
     ReleasesAll,
+    /// `@clears`: deletes what `@lends` returned.
+    Clears,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1108,9 +1112,11 @@ impl Symbols {
         };
         let loans = [
             ("lends", Loan::Lends),
+            ("lends_kept", Loan::LendsKept),
             ("releases", Loan::Releases),
             ("releases_self", Loan::ReleasesSelf),
             ("releases_all", Loan::ReleasesAll),
+            ("clears", Loan::Clears),
         ];
         let loan = loans
             .into_iter()

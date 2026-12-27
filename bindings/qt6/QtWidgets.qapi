@@ -4372,7 +4372,7 @@ extern object QGraphicsScene: QObject {
     fn invalidate(@optional @ref rect: QRectF, @optional layers: QGraphicsScene.SceneLayers)
     fn advance()
     fn clearSelection()
-    fn clear()
+    @clears fn clear()
     @virtual @protected fn event(event: QEvent) -> Bool
     @virtual @protected fn eventFilter(watched: QObject?, event: QEvent) -> Bool
     @virtual @protected fn contextMenuEvent(event: QGraphicsSceneContextMenuEvent)
@@ -5565,7 +5565,7 @@ extern object QListWidget: QListView {
     fn setSupportedDragActions(actions: Qt.DropActions)
     @virtual @protected fn dropEvent(event: QDropEvent)
     fn scrollToItem(item: QListWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
-    fn clear()
+    @clears fn clear()
     @virtual @protected fn event(e: QEvent) -> Bool
     @const @virtual @protected fn mimeTypes() -> [String]
     @const @virtual @protected fn mimeData(@ref items: [QListWidgetItem]) -> QMimeData?
@@ -7354,7 +7354,7 @@ extern object QTableWidget: QTableView {
     fn insertColumn(column: Int32)
     fn removeRow(row: Int32)
     fn removeColumn(column: Int32)
-    fn clear()
+    @clears fn clear()
     fn clearContents()
     @virtual @protected fn event(e: QEvent) -> Bool
     @const @virtual @protected fn mimeTypes() -> [String]
@@ -7883,7 +7883,7 @@ extern object QTreeWidget: QTreeView {
     signal currentItemChanged(current: QTreeWidgetItem?, previous: QTreeWidgetItem?)
     signal itemSelectionChanged()
     fn setColumnCount(columns: Int32)
-    @const @lends fn invisibleRootItem() -> QTreeWidgetItem
+    @const @lends_kept fn invisibleRootItem() -> QTreeWidgetItem
     @const @lends fn topLevelItem(index: Int32) -> QTreeWidgetItem?
     fn insertTopLevelItem(index: Int32, @transfer @releases item: QTreeWidgetItem?)
     fn addTopLevelItem(@transfer @releases item: QTreeWidgetItem?)
@@ -7891,7 +7891,7 @@ extern object QTreeWidget: QTreeView {
     @const fn indexOfTopLevelItem(item: QTreeWidgetItem?) -> Int32
     fn insertTopLevelItems(index: Int32, @ref @transfer @releases items: [QTreeWidgetItem])
     fn addTopLevelItems(@ref @transfer @releases items: [QTreeWidgetItem])
-    @const @lends fn headerItem() -> QTreeWidgetItem?
+    @const @lends_kept fn headerItem() -> QTreeWidgetItem?
     fn setHeaderItem(@transfer @releases item: QTreeWidgetItem?)
     fn setHeaderLabels(@ref labels: [String])
     fn setHeaderLabel(@ref label: String)
@@ -7924,7 +7924,7 @@ extern object QTreeWidget: QTreeView {
     fn scrollToItem(item: QTreeWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
     fn expandItem(item: QTreeWidgetItem?)
     fn collapseItem(item: QTreeWidgetItem?)
-    fn clear()
+    @clears fn clear()
     @virtual @protected fn event(e: QEvent) -> Bool
     @const @virtual @protected fn mimeTypes() -> [String]
     @const @virtual @protected fn mimeData(@ref items: [QTreeWidgetItem]) -> QMimeData?
