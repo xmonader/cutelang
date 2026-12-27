@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, SourceFile};
+use crate::generics::Kind;
 use crate::parser;
 use crate::types::{Ty, SIZED_INTS};
 
@@ -43,11 +44,21 @@ pub enum Ownership {
     OwnedDeleteLater,
 }
 
+/// A type parameter of a function.
+#[derive(Clone, Debug)]
+pub struct Generic {
+    pub name: String,
+    pub constraints: Vec<Kind>,
+    pub def: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct Method {
     pub name: String,
     pub owner: String,
     pub is_extern: bool,
+    /// Type parameters; only functions of the module have them.
+    pub generics: Vec<Generic>,
     pub params: Vec<ParamInfo>,
     pub ret: Ty,
     pub ret_ownership: Ownership,
@@ -1068,6 +1079,12 @@ impl Symbols {
     }
 
     fn method(&mut self, f: &FnDecl, owner: &str, type_params: &[String], is_extern: bool) -> Option<Method> {
+        let generics = self.generics(f, owner, is_extern);
+        let own: Vec<String> = generics.iter().map(|g| g.name.clone()).collect();
+        // A method's own are refused above; resolving them avoids a second error.
+        let refused: Vec<String> = f.type_params.iter().map(|p| p.name.text.clone()).collect();
+        let with_refused = [type_params, &refused].concat();
+        let type_params = if owner.is_empty() { &own } else { &with_refused };
         let params = self.params(&f.params, type_params, is_extern)?;
         let ret = match &f.ret {
             None => Ty::Unit,
@@ -1091,6 +1108,7 @@ impl Symbols {
             name: f.name.text.clone(),
             owner: owner.to_string(),
             is_extern,
+            generics,
             params,
             ret,
             ret_ownership,
@@ -1113,6 +1131,59 @@ impl Symbols {
             call: attr_value(&f.attrs, "call", ""),
             def: f.name.span,
         })
+    }
+
+    fn generics(&mut self, f: &FnDecl, owner: &str, is_extern: bool) -> Vec<Generic> {
+        let Some(first) = f.type_params.first() else {
+            return Vec::new();
+        };
+        let refused = if is_extern {
+            Some("an `extern` function cannot be generic")
+        } else if !owner.is_empty() {
+            Some("a method cannot have type parameters; write a function outside the type")
+        } else if f.is_async {
+            Some("an `async fn` cannot be generic")
+        } else if f.name.text == "main" {
+            Some("`main` cannot be generic")
+        } else {
+            None
+        };
+        if let Some(message) = refused {
+            self.errors.push(Diagnostic::new(message, first.name.span));
+            return Vec::new();
+        }
+        let mut out: Vec<Generic> = Vec::new();
+        for p in &f.type_params {
+            let name = &p.name.text;
+            let taken = name == &f.name.text || self.types.contains_key(name) || self.enums.contains_key(name);
+            if out.iter().any(|g| &g.name == name) {
+                self.duplicate(&p.name);
+                continue;
+            } else if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let message = format!("the name of a type parameter starts with a capital letter: `{name}`");
+                self.errors.push(Diagnostic::new(message, p.name.span));
+            } else if taken {
+                self.duplicate(&p.name);
+            } else {
+                self.check_type_name(&p.name);
+            }
+            let mut constraints = Vec::new();
+            for c in &p.constraints {
+                match Kind::named(&c.text) {
+                    Some(kind) => constraints.push(kind),
+                    None => {
+                        let message = format!("`{}` is not a constraint or an interface", c.text);
+                        self.errors.push(Diagnostic::new(message, c.span));
+                    }
+                }
+            }
+            out.push(Generic {
+                name: name.clone(),
+                constraints,
+                def: p.name.span,
+            });
+        }
+        out
     }
 
     pub fn find_qml(&mut self, programs: &[Program]) {
@@ -1396,6 +1467,17 @@ impl Symbols {
                 _ => fail("only object types can be `owned`, `child` or `weak`".into()),
             },
             RefKind::Child => fail("`child` is only allowed on fields of an `object`".into()),
+            RefKind::Owned
+                if matches!(base, Ty::Param(_)) || matches!(&base, Ty::Optional(t) if matches!(**t, Ty::Param(_))) =>
+            {
+                let name = match &base {
+                    Ty::Optional(t) => t.to_string(),
+                    t => t.to_string(),
+                };
+                fail(format!(
+                    "`owned {name}` is not supported: `{name}` may not be an object"
+                ))
+            }
             RefKind::Owned => fail("only object types can be `owned`, `child` or `weak`".into()),
         }
     }

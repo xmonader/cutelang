@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
+use crate::generics::{self, Body};
 use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
 use crate::qml::{self, Interface, View};
 use crate::symbols::*;
@@ -73,6 +74,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     out.errors.extend(interface.errors.iter().cloned());
     let mut key_uses = HashSet::new();
     let mut instances = Vec::new();
+    let mut needs = Vec::new();
+    let mut uses = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -102,6 +105,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         out.refs.append(&mut em.lw.refs);
         key_uses.extend(em.lw.key_uses.drain());
         instances.append(&mut em.lw.instances);
+        needs.append(&mut em.lw.needs);
+        uses.append(&mut em.lw.uses);
         out.outputs.push(render_file(
             sym,
             programs,
@@ -123,6 +128,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             }
         }
     }
+    out.errors.extend(generics::check(sym, &needs, &uses, &out.errors));
     // One mistake can be reported by the symbol table and by a body.
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
     out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
@@ -442,9 +448,11 @@ fn render_file(
         .iter()
         .zip(stems)
         .filter(|(p, _)| {
-            p.items
-                .iter()
-                .any(|i| matches!(i, Item::Type(t) if !t.type_params.is_empty()))
+            p.items.iter().any(|i| match i {
+                Item::Type(t) => !t.type_params.is_empty(),
+                Item::Fn(f) => !f.type_params.is_empty(),
+                _ => false,
+            })
         })
         .map(|(_, s)| s)
         .collect();
@@ -863,6 +871,8 @@ impl<'a> Emitter<'a> {
     fn enter(&mut self, t: &TypeDecl) {
         self.lw.ctx.self_ty = Some(t.name.text.clone());
         self.lw.ctx.type_params = t.type_params.iter().map(|p| p.text.clone()).collect();
+        let defs = t.type_params.iter().map(|p| (p.text.clone(), p.span));
+        self.lw.ctx.param_defs = defs.collect();
     }
 
     fn leave(&mut self) {
@@ -1319,13 +1329,50 @@ impl<'a> Emitter<'a> {
         if info.is_async {
             self.lw.uses_async = true;
         }
+        self.enter_function(f, &info);
         let sig = self.signature(&info);
+        let ret = sig.ret;
         let name = cpp_name(&f.name.text);
+        let head = if info.generics.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{} ",
+                template_head(&f.type_params.iter().map(|p| p.name.clone()).collect::<Vec<_>>())
+            )
+        };
         self.decls.push(format!(
-            "namespace {FUNCTIONS} {{ {} {name}({}); }}",
-            sig.ret,
+            "namespace {FUNCTIONS} {{ {head}{ret} {name}({}); }}",
             sig.params.join(", ")
         ));
+        self.leave();
+    }
+
+    /// Makes the type parameters of a function visible to what is lowered next.
+    fn enter_function(&mut self, f: &FnDecl, info: &Method) {
+        self.lw.ctx.type_params = info.generics.iter().map(|g| g.name.clone()).collect();
+        self.lw.ctx.param_defs = info.generics.iter().map(|g| (g.name.clone(), g.def)).collect();
+        let generic = !info.generics.is_empty();
+        self.lw.ctx.owner = generic.then(|| Body::function(&f.name.text));
+    }
+
+    /// A default is written at every call, but it has to fit the declared
+    /// type, whatever that type turns out to be.
+    fn check_generic_defaults(&mut self, f: &FnDecl, info: &Method) {
+        if info.generics.is_empty() {
+            return;
+        }
+        for (param, p) in f.params.iter().zip(&info.params) {
+            self.lw.require_keys(&p.ty, param.name.span);
+            self.lw.refer_to_params(&param.ty);
+            if let Some(default) = &param.default {
+                let _ = self.lw.capture(|s| s.default_value(default, &p.ty));
+            }
+        }
+        self.lw.require_keys(&info.ret, f.name.span);
+        if let Some(ret) = &f.ret {
+            self.lw.refer_to_params(ret);
+        }
     }
 
     fn free_function_body(&mut self, f: &FnDecl) {
@@ -1336,6 +1383,8 @@ impl<'a> Emitter<'a> {
             self.lw.error(format!("`{}` needs a body", f.name.text), f.name.span);
             return;
         };
+        self.enter_function(f, &info);
+        self.check_generic_defaults(f, &info);
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.in_test = f.is_test;
         self.lw.ctx.may_assert = f.is_test;
@@ -1344,16 +1393,24 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.in_test = false;
         self.lw.ctx.may_assert = false;
         let sig = self.signature(&info);
-        self.defs.push(format!(
-            "{} {FUNCTIONS}::{}({}) {{",
-            sig.ret,
+        let ret = sig.ret;
+        let out = if info.generics.is_empty() {
+            &mut self.defs
+        } else {
+            let names: Vec<Name> = f.type_params.iter().map(|p| p.name.clone()).collect();
+            self.templates.push(template_head(&names));
+            &mut self.templates
+        };
+        out.push(format!(
+            "{ret} {FUNCTIONS}::{}({}) {{",
             cpp_name(&f.name.text),
             params.join(", ")
         ));
-        self.defs.extend(lines);
-        self.defs.push(LINE_RESET.into());
-        self.defs.push("}".into());
-        self.defs.push(String::new());
+        out.extend(lines);
+        out.push(LINE_RESET.into());
+        out.push("}".into());
+        out.push(String::new());
+        self.leave();
     }
 
     fn main_function(&mut self, f: &FnDecl) {

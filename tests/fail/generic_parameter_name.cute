@@ -1,0 +1,7 @@
+struct Point {
+    x: Int
+}
+
+fn f<Point>(p: Point) {} // error: `Point` is already declared
+
+fn main() {}

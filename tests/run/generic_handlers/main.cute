@@ -1,0 +1,49 @@
+import Qt.Gui
+
+object Item: QObject { prop name: String = "a" }
+
+object Bus: QObject {
+    signal ping()
+    signal said(text: String)
+}
+
+fn listen<T: Printable>(bus: Bus, x: T) {
+    bus.ping.connect(|| print("got {x}"))
+    on bus.said(t) { print("{t} {x}") }
+}
+
+fn hold<T>(bus: Bus, x: T, o: T) {
+    bus.ping.connect(|| print("{[x, o].size()}"))
+}
+
+class Counter<T> {
+    var items: [T] = defaultsOf()
+    var n: Int = 0
+    fn add(x: T) { items.append(x) }
+    fn size() -> Int { items.size() }
+}
+
+fn defaultsOf<T>() -> [T] { [] }
+
+class Holder<T> {
+    var v: T
+    init(v: T) { self.v = v }
+    fn get() -> T { v }
+}
+
+fn forget<T>(x: T) -> Holder<T> { Holder(x) }
+
+fn main() {
+    let bus = Bus()
+    listen(bus, 5)
+    let i = Item()
+    hold(bus, i, i)
+    emit_it(bus)
+    let c: Counter<Item> = Counter()
+    c.add(i)
+    print("{c.size()} {forget(i).get().name}")
+}
+fn emit_it(bus: Bus) {
+    bus.ping()
+    bus.said("s")
+}

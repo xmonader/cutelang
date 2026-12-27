@@ -1,0 +1,5 @@
+fn both<T>(a: T, b: T) {}
+
+fn main() {
+    both(1, "one") // error: `T` is `Int` from argument 1 and `String` from argument 2
+}

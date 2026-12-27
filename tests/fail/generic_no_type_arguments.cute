@@ -1,0 +1,5 @@
+fn id(x: Int) -> Int { x }
+
+fn main() {
+    let x = id<Int>(1) // error: `id` takes no type arguments
+}

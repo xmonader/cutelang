@@ -389,9 +389,11 @@ impl<'a> Parser<'a> {
 
     fn function(&mut self, m: Modifiers) -> PResult<FnDecl> {
         let name = self.member_name()?;
-        if self.at("<") {
-            return Err(Diagnostic::new("functions cannot be generic", self.span()));
-        }
+        let type_params = if self.eat("<") {
+            self.list(">", Self::type_param)?
+        } else {
+            Vec::new()
+        };
         let params = self.params()?;
         let ret = if self.eat("->") { Some(self.type_ref()?) } else { None };
         let body = if self.at("{") { Some(self.block()?) } else { None };
@@ -406,10 +408,23 @@ impl<'a> Parser<'a> {
             is_private: m.is_private,
             is_test: false,
             attrs: m.attrs,
+            type_params,
             params,
             ret,
             body,
         })
+    }
+
+    fn type_param(&mut self) -> PResult<TypeParam> {
+        let name = self.name("a type parameter")?;
+        let mut constraints = Vec::new();
+        if self.eat(":") {
+            constraints.push(self.name("a constraint")?);
+            while self.eat("+") {
+                constraints.push(self.name("a constraint")?);
+            }
+        }
+        Ok(TypeParam { name, constraints })
     }
 
     fn params(&mut self) -> PResult<Vec<Param>> {
@@ -531,7 +546,15 @@ impl<'a> Parser<'a> {
             self.name("a type name")?
         };
         let type_params = if self.eat("<") {
-            self.list(">", |p| p.name("a type parameter"))?
+            self.list(">", |p| {
+                let name = p.name("a type parameter")?;
+                if p.at(":") {
+                    let message = "a class parameter cannot have a constraint: what its members do with it is \
+                                   checked where an instance is made";
+                    return Err(Diagnostic::new(message, p.span()));
+                }
+                Ok(name)
+            })?
         } else {
             Vec::new()
         };
@@ -1023,8 +1046,11 @@ impl<'a> Parser<'a> {
     }
 
     /// `Stack<Int>(...)`: only a type argument list directly followed by `(`.
+    /// Before the name of a function, `<` must also sit on the name, so that
+    /// `a < b` stays a comparison.
     fn call_type_args(&mut self, name: &str) -> Vec<TypeRef> {
-        if !self.at("<") || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        let joined = self.prev_span().end == self.span().start;
+        if !self.at("<") || !joined && !name.starts_with(|c: char| c.is_ascii_uppercase()) {
             return Vec::new();
         }
         let start = self.pos;
