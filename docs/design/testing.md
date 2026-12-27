@@ -1,6 +1,6 @@
 # A test framework for Cute programs
 
-Written against commit 8339cd7. The C++, the support header and the CTest
+Written against commit 33fc96e. The C++, the support header and the CTest
 discovery shown here were hand-written and run in `exp-testing/` next to this
 file.
 

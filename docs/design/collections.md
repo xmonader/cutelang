@@ -1,6 +1,6 @@
 # Collections of objects in Cute: owned, child, weak and borrowed
 
-Design only. Based on commit 8339cd7 (run-time checks for non-QObjects are in:
+Design only. Based on commit 33fc96e (run-time checks for non-QObjects are in:
 `cute::Checked`, `cute::Weak`, `cute::Tracked`, `cute::Watch`). The C++ in this
 document was written by hand and run; the sources are next to this file.
 

@@ -1,6 +1,6 @@
 # User modules for Cute
 
-Written against commit 8339cd7. The C++ and CMake shown here were hand-written
+Written against commit 33fc96e. The C++ and CMake shown here were hand-written
 and built in `exp-modules/` and `exp-registry/` next to this file.
 
 ## The problem
@@ -268,7 +268,7 @@ attribute, so shared Cute modules are refused there in version 1.
    depending on who imports it. A method can be overridden from another module
    only if it is declared `@virtual`.
 2. **An override cannot change the base's C++ result type.** `raw_return`
-   (commit 8339cd7) spreads both ways between a method and its overrides. Across
+   (commit 33fc96e) spreads both ways between a method and its overrides. Across
    modules it only spreads downward. So an override of a non-`@invokable` method
    cannot be `@invokable`, a slot or `async`.
 3. **An override in another module cannot replace an `owned` field declared in
@@ -404,7 +404,7 @@ links it.
    module-aware touches most of `lower.rs`. This is the bulk of the work.
 2. A new whole-program analysis added later can break the invariant silently.
    Step 1 adds a test that catches it.
-3. Commit 8339cd7 and the ownership work are moving. The table of whole-program
+3. Commit 33fc96e and the ownership work are moving. The table of whole-program
    properties must be rechecked before step 6.
 4. Effects merged by field name can reject correct importer code. Keying by
    `(module, type, field)` fixes it if it happens.

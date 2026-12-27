@@ -294,7 +294,7 @@ a change to the language, and is not needed to ship.
 ## Depends on
 
 - The run-time check work (`cute::Checked`, `cute::Weak`, `cute::Watch`, commit
-  `a9b3386` in the worktree branch) being merged. C2 onward uses it.
+  `318c8b5` in the worktree branch) being merged. C2 onward uses it.
 - The module design: a function type in an exported signature needs nothing
   special, `@stored` is part of the signature.
 - The object-list design: a `[fn()]` field holds no objects, so it needs no rule
