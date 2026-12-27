@@ -1,0 +1,105 @@
+// Dependency injection with an interface: a journal that does not know where
+// its entries are kept. The program gives it a store on disk, and the tests in
+// test/ give it a fake.
+
+interface Store {
+    signal saved(total: Int)
+    fn save(entry: String) -> Bool
+    fn entries() -> [String]
+
+    /// What every store can do with what it must be able to do.
+    fn latest() -> String? {
+        let all = entries()
+        if all.isEmpty() {
+            return null
+        }
+        all[all.size() - 1]
+    }
+}
+
+/// One entry to a line.
+object FileStore: QObject, Store {
+    signal saved(total: Int)
+    let path: String
+
+    init(path: String) {
+        self.path = path
+    }
+
+    fn save(entry: String) -> Bool {
+        let file = QFile(path)
+        if !file.open(QIODevice.WriteOnly | QIODevice.Append | QIODevice.Text) {
+            return false
+        }
+        let line = (entry + "\n").toUtf8()
+        if file.write(line) != line.size() {
+            return false
+        }
+        file.close()
+        saved(entries().size())
+        true
+    }
+
+    fn entries() -> [String] {
+        let file = QFile(path)
+        if !file.open(QIODevice.ReadOnly | QIODevice.Text) {
+            return []
+        }
+        String.fromUtf8(file.readAll()).split("\n", Qt.SkipEmptyParts)
+    }
+}
+
+enum JournalError {
+    Blank
+    NotSaved(entry: String)
+}
+
+object Journal: QObject {
+    signal grew(total: Int)
+    let store: Store
+
+    init(store: Store) {
+        self.store = store
+        on store.saved(total) { grew(total) }
+    }
+
+    fn write(text: String) -> Result<String, JournalError> {
+        let entry = text.trimmed()
+        if entry.isEmpty() {
+            return Err(JournalError.Blank)
+        }
+        if !store.save(entry) {
+            return Err(JournalError.NotSaved(entry))
+        }
+        Ok(entry)
+    }
+
+    fn summary() -> String {
+        var last = "nothing yet"
+        if let found = store.latest() {
+            last = found
+        }
+        "{store.entries().size()} entries, latest: {last}"
+    }
+}
+
+fn explain(result: Result<String, JournalError>) -> String {
+    match result {
+        Ok(entry) => "wrote {entry}"
+        Err(JournalError.Blank) => "nothing to write"
+        Err(JournalError.NotSaved(entry)) => "could not save {entry}"
+    }
+}
+
+fn main() {
+    let path = QDir.tempPath() + "/cute-injection-{QCoreApplication.applicationPid()}.txt"
+    // The journal takes the new store over and deletes it with itself.
+    let journal = Journal(FileStore(path))
+    on journal.grew(total) { print("now {total}") }
+    print(journal.summary())
+    print(explain(journal.write("planted the beans")))
+    print(explain(journal.write("   ")))
+    print(explain(journal.write("watered them")))
+    print(journal.summary())
+    QFile.remove(path)
+}

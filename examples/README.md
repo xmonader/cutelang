@@ -27,6 +27,7 @@ How the example runner treats a directory:
 | `10-config` | M6 | `Result`, `?`, `expr else { fallback }`, exhaustive `match` on nested enum patterns |
 | `11-async` | M6 | `async fn`, `await` on a coroutine and on a signal, `async fn main`, owned reply with `deleteLater` |
 | `12-callbacks` | M2 | function types, stored closures and `@stored`, function names as values, closures in maps and structs, an undo stack with a `weak` reference |
+| `13-injection` | M2 | an `interface` with a signal and a default method, a service that takes over the store it is given, a fake store in tests with `cute_add_test` |
 | `fail/` | M3 | programs that must not compile; see below |
 
 ## Failure cases
