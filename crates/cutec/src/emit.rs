@@ -89,9 +89,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         let is_test = sym.files[i].is_test;
         em.check_test_file(program, is_test);
         if is_test {
-            let source_headers = em.lw.headers.clone();
             em.test_class(program, programs);
-            em.lw.headers.extend(source_headers);
             decl_headers.insert("cute/test.h".into());
             if program.items.iter().any(|i| matches!(i, Item::Test(t) if t.is_async)) {
                 decl_headers.insert("cute/test_async.h".into());

@@ -116,10 +116,9 @@ impl Emitter<'_> {
     /// The test class of one test file. `programs` is the whole module, whose
     /// structs and enums get printers for failure messages.
     pub(super) fn test_class(&mut self, program: &Program, programs: &[Program]) {
-        self.lw.headers.clear();
         self.printers(programs);
         self.defs
-            .push("[[maybe_unused]] static const bool cute_test_ready = cute::test::prepare();".into());
+            .push("[[maybe_unused]] static const bool cute_prepared = cute::test::prepare();".into());
         self.defs.push(String::new());
         let mut slots: Vec<(String, &str)> = Vec::new();
         let mut setup = None;
