@@ -4,7 +4,7 @@
 //! to the current buffer first, so `return` and `co_await` never end up inside
 //! a helper lambda.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -236,6 +236,11 @@ pub struct Lowerer<'a> {
     /// The methods and signals that have another name for Cute code.
     pub qml: Option<&'a crate::qml::Interface>,
     checked: bool,
+    /// Type parameters of generic classes that are used as keys somewhere in
+    /// the class, also in a method body.
+    pub key_uses: HashSet<(String, String)>,
+    /// The generic classes created, with their type arguments.
+    pub instances: Vec<(String, Vec<Ty>, Span)>,
     /// `cpp` spells containers with plain pointers.
     raw_types: bool,
     /// The next closure is connected to a signal that passes plain pointers.
@@ -400,6 +405,8 @@ impl<'a> Lowerer<'a> {
             uses_qml_runtime: false,
             qml: None,
             checked,
+            key_uses: HashSet::new(),
+            instances: Vec::new(),
             raw_types: false,
             raw_handler: false,
             hold_index: false,
@@ -516,6 +523,11 @@ impl<'a> Lowerer<'a> {
     }
 
     pub fn cpp(&mut self, ty: &Ty) -> String {
+        if let Ty::Set(key) | Ty::Map(key, _) = ty {
+            if let (Ty::Param(p), Some(class)) = (&**key, &self.ctx.self_ty) {
+                self.key_uses.insert((class.clone(), p.clone()));
+            }
+        }
         match ty {
             Ty::Error | Ty::Never | Ty::Null | Ty::EmptyList | Ty::EmptyMap => "int".into(),
             Ty::Unit => "void".into(),
@@ -5691,6 +5703,7 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         };
         let args: Vec<Ty> = params.iter().map(|p| known[p].clone()).collect();
+        self.instances.push((name.to_string(), args.clone(), at));
         let cpp = self.cpp_class(name, &args);
         Val::new(
             format!("std::make_shared<{cpp}>({})", join_codes(&vals)),

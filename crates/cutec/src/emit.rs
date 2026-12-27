@@ -66,6 +66,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     let includes = header_order(sym, programs, &mut out.errors);
     let interface = qml::interface(sym, programs);
     out.errors.extend(interface.errors.iter().cloned());
+    let mut key_uses = HashSet::new();
+    let mut instances = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -83,6 +85,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         let (decl_headers, has_qml) = em.program(program);
         out.errors.append(&mut em.lw.errors);
         out.refs.append(&mut em.lw.refs);
+        key_uses.extend(em.lw.key_uses.drain());
+        instances.append(&mut em.lw.instances);
         out.outputs.push(render_file(
             sym,
             programs,
@@ -93,6 +97,15 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             decl_headers,
             has_qml,
         ));
+    }
+    // A class may be created in one file and use its keys in another.
+    for (class, args, at) in instances {
+        let params = &sym.types[&class].type_params;
+        for (param, arg) in params.iter().zip(&args) {
+            if key_uses.contains(&(class.clone(), param.clone())) {
+                out.errors.extend(sym.check_key(arg, at).err());
+            }
+        }
     }
     // One mistake can be reported by the symbol table and by a body.
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
