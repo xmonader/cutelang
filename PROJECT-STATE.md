@@ -1,11 +1,11 @@
-## Current State (2026-12-22)
+## Current State (2026-12-27)
 Milestones M0 to M7 of docs/PLAN.md are implemented on `master`. `make verify` is the
 full check: unit, golden and diagnostics tests, LSP session, bindings comparison, all
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
 Four review rounds ran, the last one with QML; fixes have tests in tests/run, tests/qml, tests/fail.
 References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
-Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. Phases A (checked collections) and C (test framework) are merged; B (function values) is in progress.
+Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. Phases A (checked collections), B (function values) and C (test framework) are merged; D (generic functions, then interfaces) and E (owned collections) are in progress.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
 Open: crash dumps in commit fa5292f hold environment variables; purge them before any push.
 
