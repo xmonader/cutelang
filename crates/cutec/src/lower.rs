@@ -133,6 +133,8 @@ struct Frame {
     uses_this: bool,
     /// The body names a variable declared outside the closure.
     uses_outer: bool,
+    /// Uses a closure from outside that captures nothing.
+    uses_closure: bool,
     /// What the returned value depends on.
     returned: Borrow,
 }
@@ -1120,7 +1122,13 @@ impl<'a> Lowerer<'a> {
             let Some(frame) = &mut self.scopes[d].closure else {
                 continue;
             };
-            frame.uses_outer = true;
+            // A closure that refers to nothing can be copied, and using one is
+            // not referring to the variables around.
+            if var.ty.holds_closure() && var.captures_nothing {
+                frame.uses_closure = true;
+            } else {
+                frame.uses_outer = true;
+            }
             let Some(allowed) = &frame.allowed else { continue };
             // The connection gets a copy of the closure, not of what it refers to.
             if var.ty.holds_closure() && !var.captures_nothing {
@@ -4130,6 +4138,7 @@ impl<'a> Lowerer<'a> {
                 captures: Vec::new(),
                 uses_this: false,
                 uses_outer: false,
+                uses_closure: false,
                 returned: Borrow::default(),
             }),
         });
@@ -4198,6 +4207,9 @@ impl<'a> Lowerer<'a> {
                 list.extend(f.captures.into_iter().map(|(_, init)| init));
                 list.join(", ")
             }
+            // It may outlive the closures around it that it uses, so it takes
+            // copies of them.
+            Some(f) if captures_nothing && f.uses_closure => "=".into(),
             _ => "&".into(),
         };
         let arrow = if connection || ret == Ty::Unit {

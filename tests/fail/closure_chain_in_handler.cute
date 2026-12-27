@@ -1,0 +1,13 @@
+object N: QObject { prop v: Int = 1 }
+fn hook(n: N) {
+    let base = 40
+    let add = |x: Int| x + base
+    let twice = |x: Int| add(add(x))
+    let again = |x: Int| twice(x)
+    on n.vChanged { print("{again(1)}") }   // error: closure `again` refers to the variables around it
+}
+fn main() {
+    let n = N()
+    hook(n)
+    n.v = 2
+}

@@ -2,3 +2,4 @@ local 81
 map 41
 map 42
 handler 4 6
+chain 12 6
