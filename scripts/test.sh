@@ -4,6 +4,8 @@
 #   examples/fail, tests/fail  the first error must be on the `// error:` line
 #                              and contain its text
 #   tests/check                must be accepted
+#   tests/modules/<case>       `check --manifest main.manifest` there; the
+#                              `// error:` line in one of its files, if any
 # A file named `x_test.cute` is checked as a test file (`--test`).
 set -uo pipefail
 
@@ -39,7 +41,30 @@ check_one() {
 }
 export -f check_one
 
+check_case() {
+  local d="${1%/}" out rc at file line expected first
+  out="$(cd "$d" && "$CUTEC" check --manifest main.manifest --bindings "$BINDINGS" 2>&1)"
+  rc=$?
+  first="$(head -1 <<<"$out")"
+  at="$(cd "$d" && grep -Hn '// error: ' ./*.cute | head -1)"
+  if [ -z "$at" ]; then
+    if [ "$rc" -ne 0 ]; then echo "FAIL $d"; echo "$out"; return 1; fi
+  else
+    file="${at%%:*}" line="${at#*:}" expected="${at#*// error: }"
+    file="${file#./}" line="${line%%:*}"
+    if [ "$rc" -ne 1 ] || [[ "$first" != *"$file:$line:"* ]] || [[ "$first" != *"$expected"* ]]; then
+      echo "FAIL $d: exit code $rc, expected 1 at $file:$line containing: $expected"
+      echo "  got: $first"
+      return 1
+    fi
+  fi
+  echo "ok   $d"
+}
+export -f check_case
+
 shopt -s nullglob
 files=(examples/fail/*.cute tests/fail/*.cute tests/check/*.cute)
 printf '%s\0' "${files[@]}" | xargs -0 -P "${CUTE_JOBS:-8}" -I{} bash -c 'r="$(check_one "$1")"; rc=$?; printf "%s\n" "$r"; exit $rc' _ {}
-
+status=$?
+printf '%s\0' tests/modules/*/ | xargs -0 -P "${CUTE_JOBS:-8}" -I{} bash -c 'r="$(check_case "$1")"; rc=$?; printf "%s\n" "$r"; exit $rc' _ {} || status=1
+exit $status

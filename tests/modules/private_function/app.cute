@@ -1,0 +1,5 @@
+import Models
+
+fn main() {
+    print(normalize("a")) // error: `normalize` is private to module `Models`
+}

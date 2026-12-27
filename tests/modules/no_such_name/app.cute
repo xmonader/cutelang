@@ -1,0 +1,5 @@
+import Models
+
+fn main() {
+    let i = Models.Gadget() // error: module `Models` has no `Gadget`
+}

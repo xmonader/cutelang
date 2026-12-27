@@ -1,0 +1,2 @@
+import Widgets // error: unknown module `Widgets`; if it is one of yours, add its target to `USES`
+fn main() {}

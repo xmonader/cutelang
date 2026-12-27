@@ -1,0 +1,7 @@
+private struct Cache {
+    size: Int
+}
+
+struct Item {
+    cache: Cache? // error: public field `Item.cache` uses `Cache`, which is private to this module
+}

@@ -1,0 +1,5 @@
+private struct Cache {
+    size: Int
+}
+
+fn make() -> Cache { Cache(1) } // error: public function `make` uses `Cache`, which is private to this module

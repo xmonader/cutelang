@@ -1,0 +1,7 @@
+fn hello() -> String { "hello" }
+
+struct Item {
+    name: String = hello()
+}
+
+fn greet(word: String = hello()) -> String { word }
