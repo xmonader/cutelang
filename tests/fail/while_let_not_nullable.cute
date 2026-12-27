@@ -1,0 +1,6 @@
+fn main() {
+    let n = 1
+    while let x = n { // error: `if let` and `while let` need a nullable value, found `Int`
+        print("{x}")
+    }
+}

@@ -2407,7 +2407,7 @@ impl<'a> Lowerer<'a> {
                     Some(t) => t,
                     None if val.ty == Ty::Error => Ty::Error,
                     None => {
-                        let message = format!("`if let` needs a nullable value, found `{}`", val.ty);
+                        let message = format!("`if let` and `while let` need a nullable value, found `{}`", val.ty);
                         self.error(message, e.span);
                         Ty::Error
                     }

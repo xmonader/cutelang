@@ -878,6 +878,45 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `while c { }`, or `while let x = e { }`, which is
+    /// `while true { if let x = e { } else { break } }`.
+    fn while_loop(&mut self) -> PResult<StmtKind> {
+        self.bump();
+        if !self.eat_word("let") {
+            return Ok(StmtKind::While {
+                cond: self.expr()?,
+                body: self.block()?,
+            });
+        }
+        let name = self.name("a variable name")?;
+        self.expect("=")?;
+        let value = self.binary(0)?;
+        let span = value.span;
+        let then = self.block()?;
+        let block = |kind, span| Block {
+            stmts: vec![Stmt { kind, span }],
+            span,
+        };
+        let step = Expr {
+            span: span.to(then.span),
+            kind: ExprKind::If {
+                cond: Box::new(Cond::Let(name, value)),
+                then,
+                otherwise: Some(Box::new(Expr {
+                    kind: ExprKind::Block(block(StmtKind::Break, span)),
+                    span,
+                })),
+            },
+        };
+        Ok(StmtKind::While {
+            cond: Expr {
+                kind: ExprKind::Bool(true),
+                span,
+            },
+            body: block(StmtKind::Expr(step), span),
+        })
+    }
+
     fn stmt(&mut self) -> PResult<Stmt> {
         let start = self.span();
         let word = match self.tok() {
@@ -922,13 +961,7 @@ impl<'a> Parser<'a> {
                     body: self.block()?,
                 }
             }
-            "while" => {
-                self.bump();
-                StmtKind::While {
-                    cond: self.expr()?,
-                    body: self.block()?,
-                }
-            }
+            "while" => self.while_loop()?,
             "on" if matches!(self.peek(1), Tok::Ident(_)) => StmtKind::On(self.handler()?),
             "assert" if self.starts_assertion() => self.assertion()?,
             _ => {

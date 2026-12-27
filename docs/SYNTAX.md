@@ -346,6 +346,8 @@ call itself, directly or through others, with a larger type (`[T]` for `T`).
 - `if c { } else if c { } else { }`, `if let x = optional { }`.
 - `for x in iterable { }`, `for i in a..b` (exclusive), `a..=b` (inclusive),
   `while c { }`. A map is iterated through `.keys()` or `.values()`. `break`, `continue`, `return e`.
+- `while let x = optional { }` evaluates `optional` before every round, binds the
+  value to `x` and ends when it is `null`.
 - Blocks are expressions: the last expression without a trailing statement is
   the value. `if` and `match` are expressions.
 - `match e { ... }` with one `Pattern => expr` per line. Patterns: literals, enum cases
