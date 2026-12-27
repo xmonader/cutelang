@@ -1,0 +1,281 @@
+// Dates, parsing, OPML and the library, without files or network.
+
+fn at(iso: String) -> Int {
+    QDateTime.fromString(iso, Qt.ISODate).toMSecsSinceEpoch()
+}
+
+test fn parsed(xml: String) -> ParsedFeed {
+    match parseFeed(xml.toUtf8(), "http://site.test/dir/feed.xml") {
+        Ok(f) => f
+        Err(e) => {
+            assert false, e
+            ParsedFeed()
+        }
+    }
+}
+
+test fn refused(xml: String) -> String {
+    match parseFeed(xml.toUtf8(), "http://site.test/feed") {
+        Ok(_) => {
+            assert false, "accepted: {xml}"
+            ""
+        }
+        Err(e) => e
+    }
+}
+
+test fn newFeed(lib: Library) -> Feed {
+    match lib.subscribe("http://site.test/{lib.nextId}", "", "") {
+        Ok(f) => f
+        Err(e) => {
+            assert false, e
+            Feed()
+        }
+    }
+}
+
+fn article(id: String, published: Int) -> Article {
+    Article(id, "title of " + id, published: published)
+}
+
+test "dates in the shapes feeds use" {
+    let noon = at("2003-06-10T12:00:00Z")
+    for text in ["Tue, 10 Jun 2003 12:00:00 GMT", "10 Jun 2003 12:00 +0000", "Tue, 10 Jun 2003 14:00:00 +0200",
+        "Tuesday, 10 June 2003 08:00:00 EDT", "Tue, 10 Jun 03 12:00:00 Z", "2003-06-10T12:00:00Z",
+        "2003-06-10T13:00:00.250+01:00", "2003-06-10 12:00", "2003-06-10T07:00:00-0500"] {
+            assert parseFeedDate(text) == noon, text
+        }
+    assert parseFeedDate("2003-06-10") == at("2003-06-10T00:00:00Z")
+    assert parseFeedDate("June 10, 2003") == at("2003-06-10T00:00:00Z")
+    assert parseFeedDate("2024-02-29T00:00:00Z") == at("2024-02-29T00:00:00Z")
+}
+
+test "a wrong date is no date" {
+    for text in ["", "yesterday", "2023-02-29", "2023-13-01", "31 Apr 2023", "10 Foo 2023",
+        "Tue, 99 Jun 2003 12:00:00 GMT", "2023-01-01T25:00:00Z", "0000-00-00"] {
+            assert parseFeedDate(text) == 0, text
+        }
+}
+
+test "RSS 2.0" {
+    let f = parsed("<?xml version=\"1.0\"?>\n" +
+            "<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n" +
+            "<channel><title> A &amp; B </title><atom:link rel=\"self\" href=\"http://site.test/self\"/><link>http://site.test/</link>\n" +
+            "<item><title>One</title><link>/a/1</link><guid isPermaLink=\"false\">id-1</guid>\n" +
+            "<description>short</description><content:encoded><![CDATA[<p>long &amp; <b>bold</b></p>]]></content:encoded>\n" +
+            "<pubDate>Tue, 10 Jun 2003 12:00:00 GMT</pubDate><author>ann@site.test</author>\n" +
+            "<enclosure url=\"ep1.mp3\" length=\"1234\" type=\"audio/mpeg\"/><enclosure url=\"file:///etc/passwd\" length=\"1\" type=\"x\"/></item>\n" +
+            "<item><description>Only a description, no title at all</description></item>\n" +
+            "</channel></rss>")
+    assert f.title == "A & B"
+    assert f.link == "http://site.test/"
+    assert f.articles.size() == 2
+    let one = f.articles[0]
+    assert one.id == "id-1"
+    assert one.link == "http://site.test/a/1"
+    assert one.content == "<p>long &amp; <b>bold</b></p>"
+    assert one.author == "ann@site.test"
+    assert one.published == at("2003-06-10T12:00:00Z")
+    assert one.enclosures.size() == 1
+    assert one.enclosures[0].url == "http://site.test/dir/ep1.mp3"
+    assert one.enclosures[0].length == 1234
+    assert f.articles[1].title == "Only a description, no title at all"
+    assert !f.articles[1].id.isEmpty()
+    assert f.articles[1].published == 0
+}
+
+test "Atom" {
+    let f = parsed("<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>Atom</title>\n" +
+            "<link rel=\"self\" href=\"/self\"/><link href=\"/home\"/>\n" +
+            "<entry><id>urn:1</id><title type=\"html\">T &amp;lt;1&gt;</title><link rel=\"alternate\" href=\"post?a=1&amp;b=2\"/>\n" +
+            "<link rel='enclosure' href='http://cdn.test/a.zip' length='7'/><author><name>Bo</name><email>b@site.test</email></author>\n" +
+            "<updated>2003-06-10T12:00:00Z</updated><summary>plain &lt;text&gt;</summary></entry>\n" +
+            "<entry><id>urn:2</id><published>2004-01-01T00:00:00Z</published><updated>2005-01-01T00:00:00Z</updated>\n" +
+            "<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Hi <em>there</em></p></div></content></entry></feed>")
+    assert f.link == "http://site.test/home"
+    let one = f.articles[0]
+    assert one.link == "http://site.test/dir/post?a=1&b=2"
+    assert one.author == "Bo"
+    assert one.published == at("2003-06-10T12:00:00Z")
+    assert one.content == "plain &lt;text&gt;"
+    assert one.enclosures[0] == Enclosure("http://cdn.test/a.zip", "", 7)
+    assert f.articles[1].published == at("2004-01-01T00:00:00Z")
+    assert f.articles[1].content.contains("<em>there</em>")
+}
+
+test "RSS 1.0 keeps its items beside the channel" {
+    let f = parsed("<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns=\"http://purl.org/rss/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n" +
+            "<channel><title>Old</title></channel><item><title>x</title><link>http://site.test/x</link><dc:date>2003-06-10</dc:date><dc:creator>Cy</dc:creator></item></rdf:RDF>")
+    assert f.title == "Old"
+    assert f.articles[0].author == "Cy"
+    assert f.articles[0].published == at("2003-06-10T00:00:00Z")
+}
+
+test "common mistakes are repaired" {
+    let f = parsed("<rss><channel><title>A&nbsp;B & C</title><item><title>x</title><link>http://site.test/?a=1&b=2</link><description><![CDATA[a & b &nbsp;]]></description></item></channel></rss>")
+    assert f.title == "A B & C"
+    assert f.articles[0].link == "http://site.test/?a=1&b=2"
+    assert f.articles[0].content == "a & b &nbsp;"
+}
+
+test "a feed that breaks off keeps the articles before the break" {
+    let f = parsed("<rss><channel><title>Half</title><item><title>whole</title></item><item><title>cut")
+    assert f.articles.size() == 1
+    assert f.articles[0].title == "whole"
+}
+
+test "what is no feed is refused with a reason" {
+    assert refused("").contains("empty")
+    assert refused("<!DOCTYPE html><html></html>").contains("web page, not a feed")
+    assert refused("\{\"a\": 1\}").contains("not XML")
+    assert refused("<svg xmlns='x'></svg>").contains("<svg>")
+    assert refused("<rss><channel><item>").contains("damaged")
+    assert refused("<?xml version='1.0'?><").contains("http://site.test/feed")
+    // An empty feed is a feed.
+    assert parsed("<rss><channel></channel></rss>").articles.isEmpty()
+}
+
+test "other encodings" {
+    let latin = QByteArray.fromHex("3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d2249534f2d383835392d31223f3e3c7273733e3c6368616e6e656c3e3c7469746c653e636166e93c2f7469746c653e3c2f6368616e6e656c3e3c2f7273733e".toUtf8())
+    assert decodeDocument(latin).contains("café")
+    let windows = "<?xml version='1.0' encoding='windows-1252'?>".toUtf8() + QByteArray.fromHex("93".toUtf8())
+    assert decodeDocument(windows).endsWith("\u{201C}")
+    let wide = QByteArray.fromHex("fffe3c0061002f003e00".toUtf8())
+    assert decodeDocument(wide) == "<a/>"
+    let marked = QByteArray.fromHex("efbbbf".toUtf8()) + "<rss><channel><title>B</title></channel></rss>".toUtf8()
+    match parseFeed(marked, "http://site.test/f") {
+        Ok(f) => assert f.title == "B"
+        Err(e) => assert false, e
+    }
+}
+
+test "a large feed" {
+    var items: [String] = []
+    for i in 0..20000 {
+        items.append("<item><title>n{i}</title><guid>g{i}</guid><description>some text {i}</description></item>")
+    }
+    let f = parsed("<rss><channel>" + items.join("") + "</channel></rss>")
+    assert f.articles.size() == 20000
+    assert f.articles[19999].title == "n19999"
+    let lib = Library()
+    lib.articleLimit = 100
+    let feed = newFeed(lib)
+    assert lib.merge(feed, f, 1000) == 100
+    assert feed.articles[0].title == "n0"
+}
+
+test "addresses as people type them" {
+    assert normalizeAddress(" site.test/feed ") == Ok("https://site.test/feed")
+    assert normalizeAddress("feed://site.test/f") == Ok("http://site.test/f")
+    assert normalizeAddress("http://site.test:8080/f?x=1") == Ok("http://site.test:8080/f?x=1")
+    for bad in ["", "   ", "file:///etc/passwd", "ftp://site.test", "http://", "not a url"] {
+        match normalizeAddress(bad) {
+            Ok(a) => assert false, "{bad} became {a}"
+            Err(why) => assert why != ""     // `assert !x` here is broken by `cutec fmt`
+        }
+    }
+}
+
+test "merging keeps what was read and starred" {
+    let lib = Library()
+    let f = newFeed(lib)
+    assert lib.merge(f, ParsedFeed("Name", "", [article("a", 2000), article("b", 1000)]), 5000) == 2
+    assert f.title == "Name"
+    assert lib.setRead(f.id, "a", true)
+    assert !lib.setRead(f.id, "a", true)
+    assert lib.toggleStar(f.id, "b")
+    let changed = Article("a", "edited", published: 2000)
+    assert lib.merge(f, ParsedFeed("Other", "", [article("c", 3000), changed]), 6000) == 1
+    assert f.title == "Name"
+    assert f.articles.map(|a| a.id) == ["c", "a", "b"]
+    assert f.articles[1].title == "edited" && f.articles[1].read
+    assert f.articles[2].starred
+    assert f.unread() == 2
+}
+
+test "the limit drops the oldest but never a starred article" {
+    let lib = Library()
+    lib.articleLimit = 2
+    let f = newFeed(lib)
+    lib.merge(f, ParsedFeed("", "", [article("old", 1)]), 10)
+    lib.toggleStar(f.id, "old")
+    lib.merge(f, ParsedFeed("", "", [article("n1", 100), article("n2", 200), article("n3", 300)]), 10)
+    assert f.articles.map(|a| a.id) == ["n3", "n2", "old"]
+}
+
+test "articles without a date keep their order and do not come back as new" {
+    let lib = Library()
+    lib.articleLimit = 2
+    let f = newFeed(lib)
+    let doc = ParsedFeed("", "", [article("x", 0), article("y", 0), article("z", 0), article("x", 0)])
+    assert lib.merge(f, doc, 500) == 2
+    assert lib.merge(f, doc, 900) == 0
+    assert f.articles.map(|a| a.id) == ["x", "y"]
+    assert f.articles[0].published == 500
+}
+
+test "folders, scopes, search and counts" {
+    let lib = Library()
+    let a = newFeed(lib)
+    let b = newFeed(lib)
+    lib.move(a.id, " News // Linux ")
+    lib.move(b.id, "Newsletters")
+    assert a.folder == "News/Linux"
+    assert lib.folders == ["News", "News/Linux", "Newsletters"]
+    lib.merge(a, ParsedFeed("A", "", [Article("1", "Kernel news", content: "scheduler", published: 2)]), 9)
+    lib.merge(b, ParsedFeed("B", "", [Article("2", "Cooking", author: "Kernel Sanders", published: 3)]), 9)
+    assert lib.unreadIn(Scope.Folder("News")) == 1
+    assert lib.entries(Scope.Everything, "KERNEL").size() == 2
+    assert lib.entries(Scope.Everything, "kernel sched").size() == 1
+    assert lib.entries(Scope.Everything, "")[0].article.id == "2"
+    assert lib.entries(Scope.Starred, "").isEmpty()
+    assert lib.markAllRead(Scope.Folder("News")) == [a.id]
+    assert lib.unreadIn(Scope.Everything) == 1
+    lib.removeFolder("News")
+    assert a.folder == ""
+    assert lib.folders == ["Newsletters"]
+    assert lib.unsubscribe(a.id) && !lib.unsubscribe(a.id)
+}
+
+test "OPML goes out and comes back" {
+    let lib = Library()
+    let a = newFeed(lib)
+    let b = newFeed(lib)
+    a.title = "Q&A <\"x\">"
+    lib.move(a.id, "News/Linux")
+    lib.addFolder("Empty")
+    let text = writeOpml(lib)
+    let outline = match parseOpml(text.toUtf8(), "f.opml") {
+        Ok(o) => o
+        Err(e) => {
+            assert false, e
+            Outline()
+        }
+    }
+    assert outline.folders == ["Empty", "News", "News/Linux"]
+    let back = Library()
+    assert importOutline(back, outline).size() == 2
+    assert back.feeds.size() == 2
+    let first = back.feedByUrl(a.url)!
+    assert first.title == a.title && first.folder == "News/Linux"
+    assert back.feedByUrl(b.url)!.folder == ""
+    assert importOutline(back, outline).isEmpty()
+}
+
+test "OPML from elsewhere, and files that are not" {
+    let text = "<opml version=\"1.0\"><head><title>t</title></head><body>\n" +
+        "<outline text=\"Tech\"><outline text=\"A\" xmlUrl=\"http://a.test/f\"></outline><outline title=\"x/y\"><outline xmlUrl=\"b.test/f\"/></outline></outline>\n" +
+        "<outline text=\"C\" xmlUrl=\"http://c.test/f\"/><outline text=\"bad\" xmlUrl=\"javascript:alert(1)\"/></body></opml>"
+    let lib = Library()
+    match parseOpml(text.toUtf8(), "x.opml") {
+        Ok(o) => importOutline(lib, o)
+        Err(e) => assert false, e
+    }
+    assert lib.feeds.map(|f| f.folder) == ["Tech", "Tech/x-y", ""]
+    for bad in ["", "<rss/>", "<opml><body><outline"] {
+        match parseOpml(bad.toUtf8(), "bad.opml") {
+            Ok(_) => assert false, "accepted {bad}"
+            Err(why) => assert why.contains("bad.opml")
+        }
+    }
+}

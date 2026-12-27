@@ -1,0 +1,280 @@
+// RSS 2.0, RSS 1.0 (RDF) and Atom. Missing fields are left empty, a wrong date
+// is no date, and a document that breaks off keeps the articles before the
+// break. Anything else is refused with a reason.
+
+/// The largest document that is parsed.
+fn maxFeedBytes() -> Int {
+    16 * 1024 * 1024
+}
+
+/// Most feeds are UTF-8; the rest say what they are in the XML declaration or
+/// with a byte order mark.
+fn decodeDocument(bytes: QByteArray) -> String {
+    if bytes.startsWith(QByteArray.fromHex("fffe".toUtf8())) ||
+        bytes.startsWith(QByteArray.fromHex("feff".toUtf8())) {
+        return decodeUtf16(bytes)
+    }
+    let head = String.fromLatin1(bytes.left(200))
+    let m = QRegularExpression("encoding\\s*=\\s*[\"']([A-Za-z0-9_.:-]+)").match(head)
+    let encoding = m.captured(1).toLower()
+    if encoding.startsWith("iso-8859-1") || encoding == "latin1" || encoding == "us-ascii" {
+        String.fromLatin1(bytes)
+    } else if encoding == "windows-1252" || encoding == "cp1252" {
+        decodeWindows1252(bytes)
+    } else {
+        String.fromUtf8(bytes)
+    }
+}
+
+fn decodeUtf16(bytes: QByteArray) -> String {
+    let little = bytes.startsWith(QByteArray.fromHex("fffe".toUtf8()))
+    let hex = String.fromLatin1(bytes.toHex())
+    var text = ""
+    var i = 4
+    while i + 4 <= hex.size() {
+        let pair = if little { hex.mid(i + 2, 2) + hex.mid(i, 2) } else { hex.mid(i, 4) }
+        text.append(charOf(hexValue(pair)))
+        i += 4
+    }
+    text
+}
+
+/// The UTF-16 code unit `code`. The bindings have QChar's column and row
+/// constructor only.
+fn charOf(code: Int) -> QChar {
+    QChar(code % 256, code / 256)
+}
+
+/// A copy of `text` with every `before` replaced.
+fn swapText(text: String, before: String, after: String) -> String {
+    var copy = text
+    copy.replace(before, after)
+    copy
+}
+
+fn hexValue(digits: String) -> Int {
+    var value = 0
+    for i in 0..digits.size() {
+        value = value * 16 + "0123456789abcdef".indexOf(digits.mid(i, 1))
+    }
+    value
+}
+
+fn decodeWindows1252(bytes: QByteArray) -> String {
+    // 0x80..0x9F is where this encoding differs from Latin-1.
+    let high = [8364, 129, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 141, 381,
+        143, 144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 157, 382, 376]
+    var text = String.fromLatin1(bytes)
+    for i in 0..high.size() {
+        text.replace(charOf(128 + i), charOf(high[i]))
+    }
+    text
+}
+
+fn parseFeed(bytes: QByteArray, url: String) -> Result<ParsedFeed, String> {
+    if bytes.isEmpty() {
+        return Err("{url}: the server sent an empty document, not a feed.")
+    }
+    if bytes.size() > maxFeedBytes() {
+        return Err("{url}: the document is larger than {maxFeedBytes() / 1048576} MB.")
+    }
+    let text = swapText(decodeDocument(bytes), "\r\n", "\n").trimmed()
+    let start = text.left(2000).toLower()
+    if start.startsWith("<!doctype html") || start.startsWith("<html") {
+        return Err("{url} is a web page, not a feed. Look on the page for a link to its RSS or Atom feed.")
+    }
+    if !text.startsWith("<") {
+        return Err("{url} is not a feed: the document is not XML.")
+    }
+    FeedReader(repairEntities(text), url).read()
+}
+
+/// One pass over one document.
+class FeedReader {
+    var source: String = ""
+    var url: String = ""
+    owned var xml: QXmlStreamReader
+    var title: String = ""
+    var link: String = ""
+    var articles: [Article] = []
+    var atom: Bool = false
+
+    init(source: String, url: String) {
+        self.source = source
+        self.url = url
+        xml = QXmlStreamReader(source)
+    }
+
+    fn read() -> Result<ParsedFeed, String> {
+        if !xml.readNextStartElement() {
+            return Err("{url} is not a feed: {xml.errorString()} (line {xml.lineNumber()}).")
+        }
+        let root = startTag(source, xml).local()
+        if root == "rss" || root == "rdf" {
+            readRss()
+        } else if root == "feed" {
+            atom = true
+            readChannel()
+        } else {
+            return Err("{url} is not an RSS or Atom feed: it is an XML document of type <{root}>.")
+        }
+        if xml.hasError() && articles.isEmpty() && title.isEmpty() {
+            return Err("{url}: the feed is damaged: {xml.errorString()} (line {xml.lineNumber()}).")
+        }
+        Ok(ParsedFeed(title, link, articles))
+    }
+
+    fn readRss() {
+        while xml.readNextStartElement() {
+            let name = startTag(source, xml).local()
+            if name == "channel" {
+                readChannel()
+            } else if name == "item" {
+                readItem()          // RSS 1.0 puts items beside the channel
+            } else {
+                xml.skipCurrentElement()
+            }
+        }
+    }
+
+    fn readChannel() {
+        while xml.readNextStartElement() {
+            let tag = startTag(source, xml)
+            let name = tag.name.toLower()
+            let local = tag.local()
+            if local == "item" || local == "entry" {
+                readItem()
+            } else if local == "title" && title.isEmpty() {
+                title = plain()
+            } else if local == "link" && atom {
+                let rel = tag.attribute("rel")
+                if rel.isEmpty() || rel == "alternate" { link = absolute(tag.attribute("href")) }
+                xml.skipCurrentElement()
+            } else if name == "link" {
+                link = absolute(plain())
+            } else {
+                xml.skipCurrentElement()
+            }
+        }
+    }
+
+    fn readItem() {
+        var id = ""
+        var heading = ""
+        var target = ""
+        var author = ""
+        var summary = ""
+        var content = ""
+        var date = 0
+        var updated = 0
+        var enclosures: [Enclosure] = []
+        var permaLink = false
+        while xml.readNextStartElement() {
+            let tag = startTag(source, xml)
+            let name = tag.name.toLower()
+            let local = tag.local()
+            if name == "guid" || local == "id" {
+                permaLink = name == "guid" && tag.attribute("ispermalink") != "false"
+                id = plain()
+            } else if local == "title" && heading.isEmpty() {
+                heading = plain()
+            } else if name == "enclosure" || name == "media:content" {
+                if let e = enclosure(tag.attribute("url"), tag, enclosures) { enclosures.append(e) }
+                xml.skipCurrentElement()
+            } else if local == "link" && atom {
+                let rel = tag.attribute("rel")
+                if rel == "enclosure" {
+                    if let e = enclosure(tag.attribute("href"), tag, enclosures) { enclosures.append(e) }
+                } else if (rel.isEmpty() || rel == "alternate") && target.isEmpty() {
+                    target = absolute(tag.attribute("href"))
+                }
+                xml.skipCurrentElement()
+            } else if name == "link" {
+                target = absolute(plain())
+            } else if local == "author" && atom {
+                author = personName()
+            } else if name == "author" || name == "dc:creator" {
+                author = plain()
+            } else if name == "pubdate" || local == "published" || name == "dc:date" {
+                date = parseFeedDate(plain())
+            } else if local == "updated" {
+                updated = parseFeedDate(plain())
+            } else if name == "content:encoded" || (atom && local == "content") {
+                content = markup(tag)
+            } else if name == "description" || (atom && local == "summary") {
+                summary = markup(tag)
+            } else {
+                xml.skipCurrentElement()
+            }
+        }
+        // An item that was cut off by the end of a damaged document is dropped.
+        if xml.hasError() { return }
+        if target.isEmpty() && permaLink { target = absolute(id) }
+        let body = if content.isEmpty() { summary } else { content }
+        let when = if date != 0 { date } else { updated }
+        if heading.isEmpty() {
+            heading = firstWords(body)
+        }
+        if id.isEmpty() { id = target }
+        if id.isEmpty() { id = "{heading}\n{when}" }
+        articles.append(Article(id, heading, target, author, body, when, enclosures))
+    }
+
+    /// A file the item offers, unless its address is unusable or already listed.
+    fn enclosure(address: String, tag: Tag, listed: [Enclosure]) -> Enclosure? {
+        let full = absolute(address)
+        if !isWebScheme(QUrl(full).scheme()) { return null }
+        for e in listed {
+            if e.url == full { return null }
+        }
+        Enclosure(full, tag.attribute("type"), tag.attribute("length").trimmed().toInt() ?? 0)
+    }
+
+    /// The text of the current element, on one line.
+    fn plain() -> String {
+        xml.readElementText(QXmlStreamReader.IncludeChildElements).simplified()
+    }
+
+    /// The content of the current element as HTML.
+    fn markup(tag: Tag) -> String {
+        let kind = tag.attribute("type").toLower()
+        if atom && kind == "xhtml" {
+            return xml.readRawInnerData().trimmed()
+        }
+        let text = xml.readElementText(QXmlStreamReader.IncludeChildElements).trimmed()
+        if atom && (kind.isEmpty() || kind == "text") {
+            return swapText(escapeXml(text), "\n", "<br>")
+        }
+        text
+    }
+
+    fn personName() -> String {
+        var found = ""
+        while xml.readNextStartElement() {
+            if startTag(source, xml).local() == "name" {
+                found = plain()
+            } else {
+                xml.skipCurrentElement()
+            }
+        }
+        found
+    }
+
+    fn absolute(address: String) -> String {
+        if address.isEmpty() { return "" }
+        QUrl(url).resolved(QUrl(address.trimmed())).toString()
+    }
+}
+
+fn firstWords(html: String) -> String {
+    var text = html
+    text.replace(QRegularExpression("<[^>]*>"), " ")
+    let words = unescapeXml(text).simplified()
+    if words.isEmpty() {
+        "(no title)"
+    } else if words.size() > 80 {
+        words.left(80) + "..."
+    } else {
+        words
+    }
+}

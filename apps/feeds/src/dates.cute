@@ -1,0 +1,91 @@
+// Feed dates. RSS asks for RFC 822 and Atom for RFC 3339, and real feeds write
+// neither exactly, so both are read by one tolerant scan. 0 means "no date".
+
+fn parseFeedDate(text: String) -> Int {
+    let s = text.simplified()
+    if s.isEmpty() { return 0 }
+    let iso = QRegularExpression(
+        "^(\\d\{4\})-(\\d\{1,2\})-(\\d\{1,2\})(?:[T ](\\d\{1,2\}):(\\d\{2\})(?::(\\d\{2\})(?:\\.\\d+)?)?)?\\s*(Z|[+-]\\d\{2\}:?\\d\{2\}|[A-Za-z]\{1,4\})?$",
+        QRegularExpression.CaseInsensitiveOption).match(s)
+    if iso.hasMatch() {
+        return stamp(number(iso.captured(1)), number(iso.captured(2)), number(iso.captured(3)),
+            number(iso.captured(4)), number(iso.captured(5)), number(iso.captured(6)),
+            zoneSeconds(iso.captured(7)))
+    }
+    // [Tue,] 10 Jun 2003 [04:00[:00]] [GMT|+0200]
+    let rfc = QRegularExpression(
+        "^(?:[A-Za-z]+,? *)?(\\d\{1,2\})[ -]([A-Za-z]\{3,\})\\.?,?[ -](\\d\{2,4\})(?:,? (\\d\{1,2\}):(\\d\{2\})(?::(\\d\{2\}))?)?\\s*([+-]\\d\{2\}:?\\d\{2\}|[A-Za-z]\{1,5\})?").match(s)
+    if rfc.hasMatch() {
+        return stamp(fullYear(number(rfc.captured(3))), monthNumber(rfc.captured(2)),
+            number(rfc.captured(1)), number(rfc.captured(4)), number(rfc.captured(5)),
+            number(rfc.captured(6)), zoneSeconds(rfc.captured(7)))
+    }
+    // June 10, 2003
+    let us = QRegularExpression("^([A-Za-z]\{3,\})\\.? (\\d\{1,2\}),? (\\d\{4\})$").match(s)
+    if us.hasMatch() {
+        return stamp(number(us.captured(3)), monthNumber(us.captured(1)), number(us.captured(2)),
+            0, 0, 0, 0)
+    }
+    0
+}
+
+fn number(s: String) -> Int {
+    s.toInt() ?? 0
+}
+
+fn fullYear(y: Int) -> Int {
+    if y < 70 {
+        2000 + y
+    } else if y < 100 {
+        1900 + y
+    } else {
+        y
+    }
+}
+
+fn monthNumber(name: String) -> Int {
+    let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    months.indexOf(name.left(3).toLower()) + 1
+}
+
+/// Seconds east of UTC. A zone that is missing or unknown counts as UTC.
+fn zoneSeconds(zone: String) -> Int {
+    let z = zone.toUpper()
+    if z.startsWith("+") || z.startsWith("-") {
+        let digits = swapText(z.mid(1), ":", "")
+        let minutes = number(digits.left(2)) * 60 + number(digits.mid(2))
+        return if z.startsWith("-") { -minutes * 60 } else { minutes * 60 }
+    }
+    let named = ["EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8,
+        "PDT": -7, "BST": 1, "CET": 1, "CEST": 2, "EET": 2, "EEST": 3, "JST": 9]
+    (named[z] ?? 0) * 3600
+}
+
+/// Milliseconds since 1970, or 0 when the parts are not a real date and time.
+fn stamp(y: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, offset: Int) -> Int {
+    let valid = y >= 1970 && y <= 9999 && month >= 1 && month <= 12 && day >= 1 && hour <= 24 &&
+        minute <= 59 && second <= 60
+    if !valid || day > daysInMonth(y, month) { return 0 }
+    let seconds = daysSinceEpoch(y, month, day) * 86400 + hour * 3600 + minute * 60 + second - offset
+    seconds * 1000
+}
+
+fn isLeap(y: Int) -> Bool {
+    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+}
+
+fn daysInMonth(y: Int, month: Int) -> Int {
+    if month == 2 {
+        return if isLeap(y) { 29 } else { 28 }
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
+}
+
+fn daysSinceEpoch(y: Int, month: Int, day: Int) -> Int {
+    let before = y - 1
+    var days = before * 365 + before / 4 - before / 100 + before / 400 - 719162
+    for m in 1..month {
+        days += daysInMonth(y, m)
+    }
+    days + day - 1
+}
