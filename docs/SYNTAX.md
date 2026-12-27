@@ -355,7 +355,8 @@ call itself, directly or through others, with a larger type (`[T]` for `T`).
   `init`; other named arguments must name writable properties and are set
   after construction (`Node(name: "a", parent: root)`).
 - Optional access: `a?.b`, `a ?? b`, force unwrap `a!` (aborts with a message
-  when null).
+  when null). `?.` covers the one member or call after it, so a longer chain
+  writes it at every step: `a?.name?.size()`.
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`

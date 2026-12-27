@@ -1,0 +1,6 @@
+object Item: QObject { var name: String = "n" }
+fn main() {
+    let xs: [weak Item?] = [null]
+    let n = xs[0]?.name.size() ?? 0 // error: `?.` covers one step, so write `?.` again after it
+    print("{n}")
+}

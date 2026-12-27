@@ -3909,6 +3909,19 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The receiver of a member. `a?.b.c` is reported once: `?.` covers the one
+    /// member or call after it.
+    fn receiver_non_null(&mut self, val: Val, e: &Expr) -> Val {
+        if val.ty.non_null().is_none() || !ends_optionally(e) {
+            return self.require_non_null(val, e);
+        }
+        let message = format!(
+            "`{}` may be null: `?.` covers one step, so write `?.` again after it",
+            expr_text(e)
+        );
+        self.fail(message, e.span)
+    }
+
     /// `Qt`, `QIODevice`, `Shape`: a dotted path that names a type, not a value.
     fn scope_path(&self, e: &Expr) -> Option<String> {
         let path = match &e.kind {
@@ -3939,7 +3952,10 @@ impl<'a> Lowerer<'a> {
         if optional {
             return self.optional_chain(recv, obj, |s, inner| s.member_of(inner, obj, name, span));
         }
-        let recv = self.require_non_null(recv, obj);
+        let recv = self.receiver_non_null(recv, obj);
+        if recv.ty == Ty::Error {
+            return recv;
+        }
         self.member_of(recv, obj, name, span)
     }
 
@@ -5319,7 +5335,7 @@ impl<'a> Lowerer<'a> {
         let before = self.checkpoint();
         let effects = self.effects;
         self.member_of_self = matches!(obj.kind, ExprKind::SelfExpr);
-        let (setup, recv) = self.capture(|s| s.expr(obj, None));
+        let (setup, mut recv) = self.capture(|s| s.expr(obj, None));
         let ty = recv.ty.clone();
         let is_value = matches!(ty, Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_));
         if is_value && !matches!(obj.kind, ExprKind::SelfExpr) {
@@ -5356,6 +5372,9 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.buf.extend(setup);
+        if recv.ty != Ty::Error && ends_optionally(obj) && recv.ty.non_null().is_some() {
+            recv = self.receiver_non_null(recv, obj);
+        }
         if recv.ty == Ty::Error {
             for a in args {
                 if !matches!(a.value.kind, ExprKind::Closure(..)) {
@@ -6566,6 +6585,15 @@ fn unify(pattern: &Ty, found: &Ty, known: &mut HashMap<String, Ty>) {
             }
         }
         _ => {}
+    }
+}
+
+/// `a?.b` or `a?.b()`, whose value is null when `a` is.
+fn ends_optionally(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Member { optional, .. } => *optional,
+        ExprKind::Call(callee, _) => ends_optionally(callee),
+        _ => false,
     }
 }
 
