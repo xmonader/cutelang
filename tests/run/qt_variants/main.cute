@@ -1,0 +1,30 @@
+// Values of Qt Gui and Qt Widgets go into a `QVariant` and come out again, as
+// model roles need.
+
+import Qt.Widgets
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let font = QFont("Sans", 14)
+    print("{QVariant(font).toFont().pointSize()} {QVariant(font).typeName()}")
+    let colour = QVariant(QColor("#336699"))
+    print("{colour.toColor().name()} {colour.typeName()}")
+    let brush = QVariant(QBrush(QColor("#ff0000")))
+    print(brush.toBrush().color().name())
+    print(QVariant(QPen(QColor("#00ff00"))).toPen().color().name())
+    var pixmap = QPixmap(4, 3)
+    pixmap.fill(QColor("#123456"))
+    print("{QVariant(pixmap).toPixmap().width()} {QVariant(QIcon(pixmap)).toIcon().isNull()}")
+    print("{QVariant(pixmap.toImage()).toImage().height()}")
+    print(QVariant(QKeySequence("Ctrl+S")).toKeySequence().toString())
+    print("{QVariant(QSizePolicy()).toSizePolicy() == QSizePolicy()}")
+    // A variant that holds something else gives the empty value.
+    print("{QVariant(3).toFont() == QFont()} {QVariant("x").toColor().isValid()}")
+
+    let model = QStandardItemModel()
+    let item = QStandardItem("row")
+    item.setData(QVariant(QColor("#abcdef")), Qt.ForegroundRole)
+    model.appendRow(item)
+    print(model.data(model.index(0, 0), Qt.ForegroundRole).toColor().name())
+    0
+}

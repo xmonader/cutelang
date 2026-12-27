@@ -17,7 +17,10 @@ use std::process::{Command, ExitCode};
 use crate::extract::{Config, Properties};
 
 const USAGE: &str = "\
-usage: cute-bindgen --out-dir DIR [--overrides DIR] [--qt-headers DIR] [--metatypes DIR]
+usage: cute-bindgen --out-dir DIR [--overrides DIR] [--qt-headers DIR] [--metatypes DIR] [--report FILE]
+
+`--report` writes each public function left without a binding, one per line:
+module, reason and signature, separated by tabs.
 
 Paths default to what `qmake6` reports.";
 
@@ -73,6 +76,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut overrides_dir = None;
     let mut headers = None;
     let mut metatypes = None;
+    let mut report = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let slot = match arg.as_str() {
@@ -80,6 +84,7 @@ fn run(args: &[String]) -> Result<(), String> {
             "--overrides" => &mut overrides_dir,
             "--qt-headers" => &mut headers,
             "--metatypes" => &mut metatypes,
+            "--report" => &mut report,
             _ => return Err(format!("unknown option {arg}\n{USAGE}")),
         };
         *slot = Some(it.next().ok_or(format!("{arg} needs a value"))?.clone());
@@ -125,6 +130,14 @@ fn run(args: &[String]) -> Result<(), String> {
         let path = out_dir.join(format!("{module}.qapi"));
         std::fs::write(&path, render::render(&api, module, &version))
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    if let Some(path) = report {
+        let lines: String = api
+            .skipped
+            .iter()
+            .map(|((module, signature), why)| format!("{module}\t{why}\t{signature}\n"))
+            .collect();
+        std::fs::write(&path, lines).map_err(|e| format!("cannot write {path}: {e}"))?;
     }
     if stale.is_empty() {
         Ok(())

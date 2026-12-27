@@ -880,6 +880,7 @@ impl Lowerer<'_> {
                 parent: false,
                 by_ref: false,
                 only_called: false,
+                pass: Default::default(),
             })
             .collect();
         let what = expr_text(callee);

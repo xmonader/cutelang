@@ -1,5 +1,6 @@
 //! Walks the Qt headers and translates every public class and enum.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use clang_sys::*;
@@ -41,6 +42,31 @@ impl Bits {
     }
 }
 
+/// What a function is, for the parameters it may take.
+#[derive(Clone, Copy)]
+enum Use<'a> {
+    /// A method and its class.
+    Method(&'a str, &'a str),
+    Function(&'a str),
+    Constructor,
+    Signal,
+}
+
+fn is_const_char(t: Type) -> bool {
+    t.is_const() && t.canonical().kind() == CXType_Char_S
+}
+
+/// C++ types that Cute names by another type of the same or a larger size.
+fn converted(t: Type) -> bool {
+    let t = t.canonical();
+    let t = if t.kind() == CXType_LValueReference {
+        t.pointee().canonical()
+    } else {
+        t
+    };
+    matches!(t.kind(), CXType_Char16 | CXType_Char32 | CXType_Long | CXType_ULong)
+}
+
 pub struct Config {
     pub include_root: String,
     pub modules: Vec<String>,
@@ -53,6 +79,8 @@ struct Extractor<'a> {
     /// C++ name to definition.
     classes: BTreeMap<String, Cursor>,
     enums: BTreeMap<String, Cursor>,
+    /// Functions of the global namespace, overloads in header order.
+    functions: Vec<Cursor>,
     /// C++ enum name to its `QFlags` typedef.
     flags: HashMap<String, String>,
     kinds: HashMap<String, Kind>,
@@ -60,6 +88,8 @@ struct Extractor<'a> {
     /// this: Qt's templates fail outside of what `requires` checks.
     hashable: BTreeSet<String>,
     api: Api,
+    /// See `Api::skipped`.
+    skipped: RefCell<BTreeMap<(String, String), String>>,
 }
 
 pub fn dotted(cpp: &str) -> String {
@@ -81,10 +111,12 @@ pub fn extract(cfg: &Config, properties: &Properties) -> Result<Api, String> {
         cfg,
         classes: BTreeMap::new(),
         enums: BTreeMap::new(),
+        functions: Vec::new(),
         flags: HashMap::new(),
         kinds: HashMap::new(),
         hashable: BTreeSet::new(),
         api: Api::default(),
+        skipped: RefCell::default(),
     };
     ex.collect(unit.root());
     let traits = ex.probe()?;
@@ -100,8 +132,10 @@ pub fn extract(cfg: &Config, properties: &Properties) -> Result<Api, String> {
     for (cpp, cursor) in ex.classes.clone() {
         ex.class(&cpp, cursor, &traits[&cpp]);
     }
+    ex.free_functions();
     ex.properties(properties);
     ex.unmapped_pure_methods();
+    ex.api.skipped = ex.skipped.take();
     Ok(ex.api)
 }
 
@@ -165,6 +199,9 @@ impl Extractor<'_> {
             }
             if kind == CXCursor_FunctionDecl {
                 self.collect_hash(vec![c]);
+                if scope.kind() != CXCursor_ClassDecl && scope.kind() != CXCursor_StructDecl {
+                    self.functions.push(c);
+                }
                 continue;
             }
             if !c.is_public() || self.location(c).is_none() {
@@ -196,6 +233,144 @@ impl Extractor<'_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Remembers that `c` has no binding. What Cute is not meant to call does
+    /// not count.
+    fn skip(&self, c: Cursor, why: &str) {
+        let Some((module, _)) = self.location(c) else { return };
+        let name = c.name();
+        if c.is_deprecated()
+            || c.is_deleted()
+            || name.starts_with("operator")
+            || name.starts_with("qt_")
+            || name.starts_with('_')
+        {
+            return;
+        }
+        let signature = format!("{}::{}", c.parent().qualified(), c.signature());
+        self.skipped
+            .borrow_mut()
+            .entry((module, signature))
+            .or_insert_with(|| why.into());
+    }
+
+    /// `qEnvironmentVariable`, `qRed` and the other global functions of Qt. Cute
+    /// has one signature per name, so trailing parameters that only some
+    /// overloads take become optional; other overloads are left out.
+    fn free_functions(&mut self) {
+        let mut found: BTreeMap<String, Vec<(String, String, Func, Cursor)>> = BTreeMap::new();
+        for c in self.functions.clone() {
+            let name = c.name();
+            let parent = c.parent().kind();
+            let global = parent == CXCursor_TranslationUnit || parent == CXCursor_LinkageSpec;
+            let Some((module, header)) = self.location(c) else {
+                continue;
+            };
+            let wanted = name.len() > 1
+                && name.starts_with('q')
+                && !name.starts_with("qt_")
+                && !["qHash", "qSwap", "qRegisterNormalizedMetaType", "qRegisterResourceData"].contains(&name.as_str())
+                && !name.starts_with("qRegister")
+                // Casts, C string functions over buffers, and internals.
+                && !name.ends_with("_cast")
+                && !name.ends_with("_helper")
+                && !name.starts_with("qstr")
+                && name != "qBadAlloc"
+                && !name.starts_with("qUnregister");
+            if !global || c.is_deprecated() || c.is_deleted() || !c.is_public() {
+                continue;
+            }
+            if !wanted {
+                self.skip(c, "free function that is internal or has no `q` prefix");
+                continue;
+            }
+            let Some((mut f, shortened)) = self.callable(c, Use::Function(&name)) else {
+                continue;
+            };
+            let result = c.result().canonical();
+            if result.kind() != CXType_Void {
+                match self.map_result(result) {
+                    Some((ty, view)) => {
+                        f.ret = Some(ty);
+                        if view {
+                            f.attrs.push("view".into());
+                        }
+                    }
+                    None => {
+                        self.skip(c, self.unmapped(result));
+                        continue;
+                    }
+                }
+            }
+            if shortened {
+                f.params.retain(|p| !p.ty.is_empty());
+            }
+            let overloads = found.entry(name).or_default();
+            if !overloads.iter().any(|o| o.2.key() == f.key()) {
+                overloads.push((module, header, f, c));
+            }
+        }
+        for (name, mut overloads) in found {
+            // The longest first, so that shorter ones can fold into it.
+            overloads.sort_by_key(|o| {
+                (
+                    o.2.attrs.len() + o.2.params.iter().filter(|p| !p.attrs.is_empty()).count(),
+                    usize::MAX - o.2.params.len(),
+                )
+            });
+            let (module, header, mut chosen, _) = overloads.remove(0);
+            for (_, _, other, cursor) in overloads {
+                let prefix = other.params.len() <= chosen.params.len()
+                    && other.ret == chosen.ret
+                    && other.params.iter().zip(&chosen.params).all(|(a, b)| a.ty == b.ty);
+                if prefix {
+                    for p in chosen.params.iter_mut().skip(other.params.len()) {
+                        p.default.get_or_insert(None);
+                    }
+                } else {
+                    self.skip(cursor, "overload of a free function");
+                }
+            }
+            self.api.functions.insert(name, (module, header, chosen));
+        }
+    }
+
+    /// Why `ty` has no Cute spelling.
+    fn unmapped(&self, ty: Type) -> &'static str {
+        let t = ty.canonical();
+        match t.kind() {
+            CXType_Pointer => match t.pointee().canonical() {
+                p if p.kind() == CXType_Char_S && p.is_const() => "const char pointer",
+                p if matches!(p.kind(), CXType_Char_S | CXType_UChar | CXType_SChar | CXType_Void) => "raw memory",
+                p if matches!(p.kind(), CXType_FunctionProto | CXType_FunctionNoProto) => "function pointer",
+                p if p.is_const() => "const pointer",
+                p if p.kind() == CXType_Pointer => "pointer to a pointer",
+                p if p.kind() == CXType_Record
+                    && self.kinds.get(&p.declaration().qualified()) != Some(&Kind::Struct) =>
+                {
+                    "pointer to an unbound class"
+                }
+                _ => "out parameter (pointer)",
+            },
+            CXType_LValueReference if !t.pointee().is_const() => "non-const reference",
+            CXType_LValueReference => self.unmapped(t.pointee()),
+            CXType_RValueReference => "rvalue reference",
+            CXType_Char16 | CXType_Char32 | CXType_Char_S | CXType_WChar => "character type",
+            CXType_Long | CXType_ULong => "long or size_t",
+            CXType_ConstantArray | CXType_IncompleteArray => "array",
+            CXType_Record => {
+                let name = t.declaration().qualified();
+                match name.as_str() {
+                    "QStringView" | "QAnyStringView" | "QByteArrayView" | "QLatin1String" | "QLatin1StringView"
+                    | "QUtf8StringView" => "view result",
+                    n if n.starts_with("std::") => "standard library type",
+                    "QList" | "QSet" | "QHash" | "QMap" | "QFlags" => "container of an unbound type",
+                    _ => "unbound class",
+                }
+            }
+            _ => "other type",
         }
     }
 
@@ -265,6 +440,11 @@ impl Extractor<'_> {
             CXType_ULongLong => Some("UInt64".into()),
             CXType_Double => Some("Float".into()),
             CXType_Float => Some("Float32".into()),
+            // Cute has no type of its own for these: the value is converted.
+            CXType_Char16 => Some("UInt16".into()),
+            CXType_Char32 => Some("UInt32".into()),
+            CXType_Long => Some("Int".into()),
+            CXType_ULong => Some("UInt64".into()),
             CXType_LValueReference => {
                 let target = t.pointee();
                 target.is_const().then(|| self.map_type(target, is_param)).flatten()
@@ -291,7 +471,12 @@ impl Extractor<'_> {
         let args = t.template_args();
         // Elements of containers are never null in Qt's own API.
         let element = |i: usize| {
-            let ty = self.map_type(*args.get(i)?, false)?;
+            let ty = *args.get(i)?;
+            // A list of `long` is not the list of `long long` that Cute would make.
+            if converted(ty) {
+                return None;
+            }
+            let ty = self.map_type(ty, false)?;
             Some(ty.trim_end_matches('?').to_string())
         };
         match cpp.as_str() {
@@ -313,9 +498,109 @@ impl Extractor<'_> {
         (self.kinds.get(&cpp) == Some(&Kind::Struct)).then(|| dotted(&cpp))
     }
 
-    fn param(&self, c: Cursor, index: usize) -> Option<Param> {
+    /// A result, and whether it has to be copied: a view does not own what it
+    /// shows, so it is turned into a `String` or `QByteArray` at once.
+    fn map_result(&self, ty: Type) -> Option<(String, bool)> {
+        let t = ty.canonical();
+        if t.kind() == CXType_Pointer && is_const_char(t.pointee()) {
+            return Some(("String".into(), true));
+        }
+        match t.declaration().qualified().as_str() {
+            "QStringView" | "QAnyStringView" | "QLatin1String" | "QLatin1StringView" | "QUtf8StringView"
+                if t.kind() == CXType_Record =>
+            {
+                Some(("String".into(), true))
+            }
+            "QByteArrayView" if t.kind() == CXType_Record => Some(("QByteArray".into(), true)),
+            _ => Some((self.map_type(ty, false)?, false)),
+        }
+    }
+
+    /// Parameters that Cute passes as another C++ type than the one it names:
+    /// `const char *` text, and pointers and references to a value that the
+    /// function reads or fills in.
+    fn indirect(&self, c: Cursor, next: Option<Cursor>, used: Use) -> Option<(String, &'static str)> {
+        let name = match used {
+            Use::Method(name, _) | Use::Function(name) => name,
+            Use::Signal | Use::Constructor => return None,
+        };
+        let t = c.ty().canonical();
+        if t.kind() != CXType_Pointer && t.kind() != CXType_LValueReference {
+            return None;
+        }
+        // A pointer followed by a length is a buffer or an array.
+        let counted = next.is_some_and(|n| {
+            let kind = n.ty().canonical().kind();
+            let integer = [CXType_Int, CXType_UInt, CXType_Long, CXType_ULong, CXType_LongLong].contains(&kind);
+            let word = n.name().to_lowercase();
+            integer
+                && (["len", "size", "count", "num", "max"].iter().any(|w| word.contains(w))
+                    || ["n", "l"].contains(&word.as_str()))
+        });
+        let array = [
+            "data",
+            "values",
+            "points",
+            "buffer",
+            "array",
+            "begin",
+            "end",
+            "first",
+            "last",
+            "v",
+            "constData",
+        ];
+        if counted || array.contains(&c.name().as_str()) || name == "copyDataTo" {
+            return None;
+        }
+        let target = t.pointee();
+        if t.kind() == CXType_Pointer && is_const_char(target) {
+            // The name of a slot, as `SLOT()` writes it. Cute passes functions.
+            if ["member", "slot", "signal"].contains(&c.name().as_str()) {
+                return None;
+            }
+            return Some(("String".into(), "cstr"));
+        }
+        // What is stored for later cannot be the address of a variable.
+        let owner = match used {
+            Use::Method(_, owner) => owner,
+            _ => "",
+        };
+        if name.starts_with("set") || name == "swap" || name.starts_with("gl") || owner.starts_with("QOpenGL") {
+            return None;
+        }
+        let value = target.canonical();
+        let plain = matches!(
+            value.kind(),
+            CXType_Bool | CXType_Int | CXType_UInt | CXType_LongLong | CXType_Double | CXType_Float | CXType_Enum
+        );
+        let decl = value.declaration().qualified();
+        let record = value.kind() == CXType_Record
+            && (self.kinds.get(&decl) == Some(&Kind::Struct) || decl == "QList" || decl == "QString");
+        if !plain && !record {
+            return None;
+        }
+        let mapped = self.map_type(target, false)?;
+        // Cute's list of objects is not the list of pointers that Qt fills.
+        let element = value.template_args().first().map(|t| t.canonical().kind());
+        if decl == "QList" && element == Some(CXType_Pointer) {
+            return None;
+        }
+        let attr = match (t.kind(), target.is_const()) {
+            (CXType_Pointer, false) => "out",
+            (CXType_Pointer, true) if record && decl != "QList" => "cptr",
+            (CXType_LValueReference, false) => "outref",
+            _ => return None,
+        };
+        Some((mapped, attr))
+    }
+
+    fn param(&self, c: Cursor, index: usize, next: Option<Cursor>, used: Use) -> Option<Param> {
         let ty = c.ty();
-        let mut mapped = self.map_type(ty, true)?;
+        let (mut mapped, attr) = match self.indirect(c, next, used) {
+            Some((mapped, attr)) => (mapped, Some(attr)),
+            None => (self.map_type(ty, true)?, None),
+        };
         let canonical = ty.canonical();
         if canonical.kind() == CXType_Pointer {
             // Handlers always get an event and a painter.
@@ -331,12 +616,14 @@ impl Extractor<'_> {
             name.push('_');
         }
         let default = self.default_of(c, &mapped);
+        // The default of `bool *ok = nullptr` is not a `Bool`.
+        let default = default.map(|d| d.filter(|_| attr.is_none()));
         Some(Param {
             name,
-            by_ref: canonical.kind() == CXType_LValueReference,
+            by_ref: canonical.kind() == CXType_LValueReference && attr.is_none(),
             ty: mapped,
             default,
-            attrs: Vec::new(),
+            attrs: attr.into_iter().map(String::from).collect(),
         })
     }
 
@@ -375,23 +662,31 @@ impl Extractor<'_> {
 
     /// Parameters after the first one Cute cannot spell are left out when they
     /// have defaults, such as `bool *ok = nullptr`. The flag says so.
-    fn callable(&self, c: Cursor) -> Option<(Func, bool)> {
-        if c.is_deprecated() || c.is_deleted() || c.is_variadic() {
+    fn callable(&self, c: Cursor, used: Use) -> Option<(Func, bool)> {
+        if c.is_deprecated() || c.is_deleted() {
+            return None;
+        }
+        if c.is_variadic() {
+            self.skip(c, "variadic");
             return None;
         }
         let mut out = Func {
             name: c.name(),
             ..Func::default()
         };
-        for (i, p) in c.params().into_iter().enumerate() {
+        let params = c.params();
+        for (i, p) in params.iter().copied().enumerate() {
             if p.ty().spelling().contains("QPrivateSignal") {
                 out.attrs.push("private".into());
                 continue;
             }
-            match self.param(p, i) {
+            match self.param(p, i, params.get(i + 1).copied(), used) {
                 Some(param) => out.params.push(param),
                 None if self.unit.tokens(p).iter().any(|t| t == "=") => return Some((out, true)),
-                None => return None,
+                None => {
+                    self.skip(c, self.unmapped(p.ty()));
+                    return None;
+                }
             }
         }
         Some((out, false))
@@ -403,8 +698,10 @@ impl Extractor<'_> {
         if name.starts_with("operator") || name.starts_with("qt_") || INTERNAL.contains(&name.as_str()) {
             return None;
         }
-        let (mut out, shortened) = self.callable(c)?;
+        let owner_name = owner.name();
+        let (mut out, shortened) = self.callable(c, Use::Method(&name, &owner_name))?;
         if shortened && c.is_pure() {
+            self.skip(c, "pure virtual with an unbound parameter");
             return None;
         }
         out.attrs.clear();
@@ -413,7 +710,18 @@ impl Extractor<'_> {
             && !result.pointee().is_const()
             && result.pointee().declaration().qualified() == owner.qualified();
         if result.kind() != CXType_Void && !returns_self {
-            out.ret = Some(self.map_type(result, false)?);
+            match self.map_result(result) {
+                Some((ty, view)) => {
+                    out.ret = Some(ty);
+                    if view {
+                        out.attrs.push("view".into());
+                    }
+                }
+                None => {
+                    self.skip(c, self.unmapped(result));
+                    return None;
+                }
+            }
         }
         let children = c.children();
         let is_final = children.iter().any(|k| k.kind() == CXCursor_CXXFinalAttr);
@@ -422,11 +730,17 @@ impl Extractor<'_> {
             let t = p.ty().canonical();
             t.kind() == CXType_Pointer && t.pointee().is_const()
         });
+        // An override has to repeat the C++ types exactly.
+        let inexact = const_pointer
+            || out.attrs.iter().any(|a| a == "view")
+            || out.params.iter().any(|p| !p.attrs.is_empty())
+            || converted(c.result())
+            || c.params().iter().any(|p| converted(p.ty()));
         for (name, on) in [
             ("static", c.is_static()),
             ("const", c.is_const()),
-            ("virtual", c.is_virtual() && !is_final && !const_pointer && !shortened),
-            ("pure", c.is_pure() && !const_pointer),
+            ("virtual", c.is_virtual() && !is_final && !inexact && !shortened),
+            ("pure", c.is_pure() && !inexact),
             ("protected", c.is_protected()),
         ] {
             if on {
@@ -456,7 +770,7 @@ impl Extractor<'_> {
                 ret: None,
             });
         }
-        let (mut out, _) = self.callable(c)?;
+        let (mut out, _) = self.callable(c, Use::Constructor)?;
         out.name = "init".into();
         for p in &mut out.params {
             // An item class such as `QGraphicsRectItem` takes its own kind.
@@ -545,10 +859,17 @@ impl Extractor<'_> {
                     }
                 }
                 CXCursor_CXXMethod if m.has_annotation("qt_signal") => {
-                    if let Some((signal, false)) = self.callable(m) {
+                    if let Some((signal, false)) = self.callable(m, Use::Signal) {
                         if !out.signals.iter().any(|s| s.key() == signal.key()) {
                             out.signals.push(signal);
                         }
+                    }
+                }
+                CXCursor_FunctionTemplate => self.skip(m, "template"),
+                CXCursor_ConversionFunction if m.is_public() && !m.is_deleted() && !m.is_deprecated() => {
+                    let result = m.result().canonical().declaration().qualified();
+                    if result == "QVariant" && out.module != "QtCore" {
+                        self.api.variants.insert(out.name.clone(), out.module.clone());
                     }
                 }
                 CXCursor_CXXMethod => {
@@ -556,7 +877,11 @@ impl Extractor<'_> {
                     match seen.get(&method.key()) {
                         // `T *item()` and `const T *item() const`.
                         Some(at) => {
-                            if method.has("const") && !out.methods[*at].has("const") {
+                            // `const QString &` is the better of two that look alike.
+                            let text = |f: &Func| f.params.iter().any(|p| !p.attrs.is_empty());
+                            if text(&out.methods[*at]) && !text(&method) {
+                                out.methods[*at] = method;
+                            } else if method.has("const") && !out.methods[*at].has("const") {
                                 out.methods[*at].attrs.push("const".into());
                             }
                         }
@@ -621,7 +946,11 @@ impl Extractor<'_> {
                     chain.iter().find_map(|c| {
                         c.methods.iter().find(|m| {
                             let required = m.params.iter().filter(|p| p.default.is_none()).count();
-                            m.name == method && !m.has("protected") && required <= args && m.params.len() >= args
+                            m.name == method
+                                && !m.has("protected")
+                                && !m.has("view")
+                                && required <= args
+                                && m.params.len() >= args
                         })
                     })
                 };

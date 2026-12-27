@@ -153,13 +153,14 @@ extern object QJSEngine: QObject {
     @notify(uiLanguageChanged) prop uiLanguage: String
     signal uiLanguageChanged()
     @const fn globalObject() -> QJSValue
-    fn evaluate(@ref program: String, @ref fileName: String = "", lineNumber: Int32 = 1) -> QJSValue
+    fn evaluate(@ref program: String, @ref fileName: String = "", lineNumber: Int32 = 1, @optional @out exceptionStackTrace: [String]) -> QJSValue
     fn importModule(@ref fileName: String) -> QJSValue
     fn registerModule(@ref moduleName: String, @ref value: QJSValue) -> Bool
     fn newObject() -> QJSValue
     fn newSymbol(@ref name: String) -> QJSValue
     fn newArray(length: UInt32 = 0) -> QJSValue
     fn newQObject(object_: QObject?) -> QJSValue
+    fn newQMetaObject(@cptr metaObject: QMetaObject) -> QJSValue
     fn newErrorObject(errorType: QJSValue.ErrorType, @ref message: String = "") -> QJSValue
     fn collectGarbage()
     @static fn setObjectOwnership(arg1: QObject?, arg2: QJSEngine.ObjectOwnership)
@@ -492,11 +493,13 @@ extern object QQmlEngine: QJSEngine {
 
 @cpp(header: "QtQml/QQmlEngineExtensionInterface") @abstract @unmapped_pure("initializeEngine")
 extern object QQmlEngineExtensionInterface {
+    fn initializeEngine(engine: QQmlEngine?, @cstr uri: String)
 }
 
 @cpp(header: "QtQml/QQmlEngineExtensionPlugin") @also("QQmlEngineExtensionInterface")
 extern object QQmlEngineExtensionPlugin: QObject {
     init(@parent parent: QObject? = null)
+    fn initializeEngine(engine: QQmlEngine?, @cstr uri: String)
 }
 
 @cpp(header: "QtQml/QQmlError") @eq
@@ -538,17 +541,20 @@ extern object QQmlExpression: QObject {
     @const fn hasError() -> Bool
     fn clearError()
     @const fn error() -> QQmlError
-    fn evaluate() -> QVariant
+    fn evaluate(@optional @out valueIsUndefined: Bool) -> QVariant
 }
 
 @cpp(header: "QtQml/QQmlExtensionInterface") @abstract @unmapped_pure("initializeEngine") @unmapped_pure("registerTypes")
 extern object QQmlExtensionInterface: QQmlTypesExtensionInterface {
+    fn initializeEngine(engine: QQmlEngine?, @cstr uri: String)
 }
 
 @cpp(header: "QtQml/QQmlExtensionPlugin") @also("QQmlExtensionInterface") @abstract @unmapped_pure("registerTypes")
 extern object QQmlExtensionPlugin: QObject {
     init(@parent parent: QObject? = null)
+    fn registerTypes(@cstr uri: String)
     @virtual fn unregisterTypes()
+    fn initializeEngine(engine: QQmlEngine?, @cstr uri: String)
 }
 
 @cpp(header: "QtQml/QQmlFile")
@@ -564,12 +570,15 @@ extern object QQmlFile {
     @const fn status() -> QQmlFile.Status
     @const fn error() -> String
     @const fn size() -> Int
+    @view @const fn data() -> String
     @const fn dataByteArray() -> QByteArray
     fn load(arg1: QQmlEngine?, @ref arg2: QUrl)
     fn load(arg1: QQmlEngine?, @ref arg2: String)
     fn clear()
     fn clear(object_: QObject?)
+    fn connectFinished(arg1: QObject?, @cstr arg2: String) -> Bool
     fn connectFinished(arg1: QObject?, arg2: Int32) -> Bool
+    fn connectDownloadProgress(arg1: QObject?, @cstr arg2: String) -> Bool
     fn connectDownloadProgress(arg1: QObject?, arg2: Int32) -> Bool
     @static fn isSynchronous(@ref url: String) -> Bool
     @static fn isSynchronous(@ref url: QUrl) -> Bool
@@ -679,6 +688,7 @@ extern struct QQmlProperty {
     @const fn propertyType() -> Int32
     @const fn propertyMetaType() -> QMetaType
     @const fn propertyTypeCategory() -> QQmlProperty.PropertyTypeCategory
+    @view @const fn propertyTypeName() -> String
     @const fn read() -> QVariant
     @static fn read(arg1: QObject?, @ref arg2: String) -> QVariant
     @static fn read(arg1: QObject?, @ref arg2: String, arg3: QQmlContext?) -> QVariant
@@ -731,6 +741,8 @@ extern struct QQmlScriptString {
     @const fn isUndefinedLiteral() -> Bool
     @const fn isNullLiteral() -> Bool
     @const fn stringLiteral() -> String
+    @const fn numberLiteral(@out ok: Bool) -> Float
+    @const fn booleanLiteral(@out ok: Bool) -> Bool
 }
 
 @cpp(header: "QtQml/QQmlTypeNotAvailable")
@@ -740,4 +752,43 @@ extern object QQmlTypeNotAvailable: QObject {
 
 @cpp(header: "QtQml/QQmlTypesExtensionInterface") @abstract @unmapped_pure("registerTypes")
 extern object QQmlTypesExtensionInterface {
+    fn registerTypes(@cstr uri: String)
 }
+
+@cpp(header: "QtQml/qjsengine.h") extern fn qjsEngine(arg1: QObject?) -> QJSEngine?
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlClearTypeRegistrations()
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlContext(arg1: QObject?) -> QQmlContext?
+
+@cpp(header: "QtQml/qqmlinfo.h") extern fn qmlDebug(me: QObject?, @optional @ref error: QQmlError) -> QQmlInfo
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlEngine(arg1: QObject?) -> QQmlEngine?
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlExecuteDeferred(arg1: QObject?)
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlExtendedObject(arg1: QObject?) -> QObject?
+
+@cpp(header: "QtQml/qqmlinfo.h") extern fn qmlInfo(me: QObject?, @optional @ref error: QQmlError) -> QQmlInfo
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlProtectModule(@cstr uri: String, majVersion: Int32) -> Bool
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlRegisterModule(@cstr uri: String, versionMajor: Int32, versionMinor: Int32)
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlRegisterModuleImport(@cstr uri: String, moduleMajor: Int32, @cstr import_: String, @optional importMajor: Int32, @optional importMinor: Int32)
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlRegisterNamespaceAndRevisions(@cptr metaObject: QMetaObject, @cstr uri: String, versionMajor: Int32, @optional @out qmlTypeIds: [Int32], @optional @cptr classInfoMetaObject: QMetaObject)
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlRegisterSingletonType(@ref url: QUrl, @cstr uri: String, versionMajor: Int32, versionMinor: Int32, @cstr qmlName: String) -> Int32
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlRegisterType(@ref url: QUrl, @cstr uri: String, versionMajor: Int32, versionMinor: Int32, @cstr qmlName: String) -> Int32
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlRegisterTypeNotAvailable(@cstr uri: String, versionMajor: Int32, versionMinor: Int32, @cstr qmlName: String, @ref message: String) -> Int32
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlRegisterUncreatableMetaObject(@ref staticMetaObject: QMetaObject, @cstr uri: String, versionMajor: Int32, versionMinor: Int32, @cstr qmlName: String, @ref reason: String) -> Int32
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlTypeId(@cstr uri: String, versionMajor: Int32, versionMinor: Int32, @cstr qmlName: String) -> Int32
+
+@cpp(header: "QtQml/qqml.h") extern fn qmlUnregisterModuleImport(@cstr uri: String, moduleMajor: Int32, @cstr import_: String, @optional importMajor: Int32, @optional importMinor: Int32)
+
+@cpp(header: "QtQml/qqmlinfo.h") extern fn qmlWarning(me: QObject?, @optional @ref error: QQmlError) -> QQmlInfo

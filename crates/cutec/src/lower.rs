@@ -5318,13 +5318,23 @@ impl<'a> Lowerer<'a> {
                 return self.generic_call(name, &f, type_args, args, expected, at);
             }
             self.effects += 1;
-            let Some(vals) = self.arguments(&f.params, args, name, false, at) else {
+            let Some(vals) = self.arguments(&f.params, args, name, f.is_extern, at) else {
                 return Val::error();
             };
             self.after_call(name, at);
             self.may_take(&self.borrow.clone());
             self.returned_from(name, &f.ret, "");
-            let code = format!("{FUNCTIONS}::{}({})", cpp_name(name), join_codes(&vals));
+            let code = if f.is_extern {
+                self.headers.extend(f.header.clone());
+                let call = format!("::{name}({})", join_codes(&vals));
+                if f.view {
+                    format!("cute::owned_text({call})")
+                } else {
+                    call
+                }
+            } else {
+                format!("{FUNCTIONS}::{}({})", cpp_name(name), join_codes(&vals))
+            };
             let (code, ret) = if f.is_async {
                 (code, Ty::Task(Box::new(f.ret.clone())))
             } else if f.raw_return {
@@ -5641,6 +5651,7 @@ impl<'a> Lowerer<'a> {
                     parent: false,
                     by_ref: false,
                     only_called: false,
+                    pass: Default::default(),
                 })
                 .collect();
             let plain = info.is_plain();
@@ -5661,6 +5672,11 @@ impl<'a> Lowerer<'a> {
         // `Test` is the built-in one only where there are tests.
         if scope == "Test" && name.text == "spy" && self.sym.types.get(scope).is_some_and(|t| t.is_extern) {
             return self.spy_call(args, span);
+        }
+        // `QTextEdit.ExtraSelection()` makes a value of a nested type.
+        let nested = format!("{scope}.{}", name.text);
+        if self.sym.types.contains_key(&nested) {
+            return self.construct(&nested, &[], args, None, name.span, span);
         }
         let methods: Vec<Rc<Method>> = self
             .sym
@@ -6119,6 +6135,9 @@ impl<'a> Lowerer<'a> {
         };
         let ret = map(&method.ret);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
+        if method.view {
+            code = format!("cute::owned_text({code})");
+        }
         // `main` may already be running the loop, where `exec` returns at once.
         let application = ["QCoreApplication", "QGuiApplication", "QApplication"];
         if name == "exec" && method.is_extern && application.contains(&&*method.owner) && self.async_main() {
@@ -6370,6 +6389,10 @@ impl<'a> Lowerer<'a> {
                     } else {
                         None
                     };
+                    let mut taken = fitting.iter().map(|(c, slots)| &candidates[*c][slots[i]]);
+                    if let Some(param) = taken.clone().next().filter(|_| taken.all(|p| p.pass.writes())) {
+                        return s.out_argument(&a.value, param, what);
+                    }
                     s.expr(&a.value, list.map(|p| &p.ty).or(function).or(value))
                 });
                 self.keeper = keeper;
@@ -6428,6 +6451,9 @@ impl<'a> Lowerer<'a> {
         let keeper = self.keeper.take();
         let vals = self.sequence(args, span, |s, i, a| {
             let param = &params[slots[i]];
+            if param.pass.writes() {
+                return s.out_argument(&a.value, param, what);
+            }
             s.gives_elements = param.transfer && matches!(a.value.kind, ExprKind::Array(_));
             s.expr(&a.value, Some(&param.ty))
         });
@@ -6454,6 +6480,22 @@ impl<'a> Lowerer<'a> {
         if let Some(var) = self.var_mut(name) {
             var.state.borrow = keeper;
             var.state.kept = true;
+        }
+    }
+
+    /// The variable that a function of Qt fills in.
+    fn out_argument(&mut self, e: &Expr, param: &ParamInfo, what: &str) -> Val {
+        let refused = format!("`{what}` fills in `{}`: pass a `var`", param.name);
+        match self.target(e) {
+            Some(Target::Place { code, ty, after }) if after.is_empty() => {
+                if ty != param.ty {
+                    let message = format!("`{what}` fills in a `{}`, but this variable is a `{ty}`", param.ty);
+                    return self.fail(message, e.span);
+                }
+                Val::place(code, ty)
+            }
+            Some(_) => self.fail(refused, e.span),
+            None => Val::error(),
         }
     }
 
@@ -6525,7 +6567,9 @@ impl<'a> Lowerer<'a> {
                     self.kept_by_receiver(name, receiver.depth());
                 }
             }
-            let val = if param.transfer && matches!(val.ty, Ty::Owned(_)) {
+            // A refused variable has its message already.
+            let refused = val.ty == Ty::Error;
+            let mut val = if param.transfer && matches!(val.ty, Ty::Owned(_)) {
                 let ty = match &val.ty {
                     Ty::Owned(t) => (**t).clone(),
                     _ => Ty::Error,
@@ -6540,7 +6584,24 @@ impl<'a> Lowerer<'a> {
                 self.coerce(val, &param.ty, arg.value.span)
             };
             failed |= val.ty == Ty::Error;
+            if param.pass.writes() && !val.lvalue && !refused {
+                self.fail(
+                    format!("`{what}` fills in `{}`: pass a `var`", param.name),
+                    arg.value.span,
+                );
+                failed = true;
+            }
+            val.code = match param.pass {
+                Pass::Value | Pass::OutRef => val.code,
+                Pass::CStr => format!("({}).toUtf8().constData()", val.code),
+                Pass::Pointer => format!("cute::address({})", val.code),
+                Pass::Out => format!("&{}", val.code),
+            };
             out[*slot] = Some(val);
+        }
+        // What the call writes must not be read before it: it has an effect.
+        if slots.iter().any(|slot| params[*slot].pass.writes()) {
+            self.effects += 1;
         }
         self.borrow.add(&given);
         self.borrow.add(&anchors);
@@ -6618,6 +6679,7 @@ impl<'a> Lowerer<'a> {
                 parent: true,
                 by_ref: false,
                 only_called: false,
+                pass: Default::default(),
             }),
             _ => None,
         };
@@ -6663,6 +6725,7 @@ impl<'a> Lowerer<'a> {
                         parent: false,
                         by_ref: false,
                         only_called: false,
+                        pass: Default::default(),
                     });
                 }
                 let Some(mut vals) = self.arguments(&params, args, name, false, at) else {

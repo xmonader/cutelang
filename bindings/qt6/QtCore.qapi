@@ -4790,6 +4790,14 @@ extern struct QAnyStringView {
     init()
     @implicit init(@ref str: QByteArray)
     @implicit init(@ref str: String)
+    @view @const fn mid(pos: Int, n: Int = -1) -> String
+    @view @const fn left(n: Int) -> String
+    @view @const fn right(n: Int) -> String
+    @view @const fn sliced(pos: Int) -> String
+    @view @const fn sliced(pos: Int, n: Int) -> String
+    @view @const fn first(n: Int) -> String
+    @view @const fn last(n: Int) -> String
+    @view @const fn chopped(n: Int) -> String
     fn slice(pos: Int)
     fn slice(pos: Int, n: Int)
     fn truncate(n: Int)
@@ -4899,7 +4907,8 @@ extern struct QBitArray {
     fn fill(aval: Bool, asize: Int = -1) -> Bool
     fn fill(val: Bool, first: Int, last: Int)
     fn truncate(pos: Int)
-    @const fn toUInt32(endianness: QSysInfo.Endian) -> UInt32
+    @view @const fn bits() -> String
+    @const fn toUInt32(endianness: QSysInfo.Endian, @optional @out ok: Bool) -> UInt32
 }
 
 @cpp(header: "QtCore/QBitRef") @eq @ordered
@@ -4941,6 +4950,8 @@ extern struct QByteArray {
     @const fn capacity() -> Int
     fn reserve(size: Int)
     fn squeeze()
+    @view @const fn data() -> String
+    @view @const fn constData() -> String
     @const fn isSharedWith(@ref other: QByteArray) -> Bool
     fn clear()
     @const fn indexOf(bv: QByteArray, from: Int = 0) -> Int
@@ -4972,10 +4983,13 @@ extern struct QByteArray {
     @const fn simplified() -> QByteArray
     @const fn leftJustified(width: Int) -> QByteArray
     @const fn rightJustified(width: Int) -> QByteArray
+    fn prepend(@cstr s: String)
     fn prepend(@ref a: QByteArray)
+    fn append(@cstr s: String)
     fn append(@ref a: QByteArray)
     fn assign(v: QByteArray)
     fn insert(i: Int, data: QByteArray)
+    fn insert(i: Int, @cstr s: String)
     fn remove(index: Int, len: Int)
     fn removeAt(pos: Int)
     fn removeFirst()
@@ -4983,14 +4997,16 @@ extern struct QByteArray {
     fn replace(index: Int, len: Int, s: QByteArray)
     fn replace(before: QByteArray, after: QByteArray)
     @const fn repeated(times: Int) -> QByteArray
-    @const fn toShort() -> Int16
-    @const fn toUShort() -> UInt16
-    @const fn toInt() -> Int32
-    @const fn toUInt() -> UInt32
-    @const fn toLongLong() -> Int
-    @const fn toULongLong() -> UInt64
-    @const fn toFloat() -> Float32
-    @const fn toDouble() -> Float
+    @const fn toShort(@optional @out ok: Bool, base: Int32 = 10) -> Int16
+    @const fn toUShort(@optional @out ok: Bool, base: Int32 = 10) -> UInt16
+    @const fn toInt(@optional @out ok: Bool, base: Int32 = 10) -> Int32
+    @const fn toUInt(@optional @out ok: Bool, base: Int32 = 10) -> UInt32
+    @const fn toLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toLongLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULongLong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toFloat(@optional @out ok: Bool) -> Float32
+    @const fn toDouble(@optional @out ok: Bool) -> Float
     @const fn toBase64(@optional options: QByteArray.Base64Options) -> QByteArray
     @const fn toHex() -> QByteArray
     @const fn toPercentEncoding(@optional @ref exclude: QByteArray, @optional @ref include: QByteArray) -> QByteArray
@@ -5011,7 +5027,15 @@ extern struct QByteArray {
     @static fn fromBase64(@ref base64: QByteArray, @optional options: QByteArray.Base64Options) -> QByteArray
     @static fn fromHex(@ref hexEncoded: QByteArray) -> QByteArray
     @static fn fromPercentEncoding(@ref pctEncoded: QByteArray) -> QByteArray
+    @view @const fn begin() -> String
+    @view @const fn cbegin() -> String
+    @view @const fn constBegin() -> String
+    @view @const fn end() -> String
+    @view @const fn cend() -> String
+    @view @const fn constEnd() -> String
+    fn push_back(@cstr s: String)
     fn push_back(@ref a: QByteArray)
+    fn push_front(@cstr c: String)
     fn push_front(@ref a: QByteArray)
     fn shrink_to_fit()
     @const fn max_size() -> Int
@@ -5037,18 +5061,31 @@ extern struct QByteArrayView {
     init()
     @const fn toByteArray() -> QByteArray
     @const fn size() -> Int
+    @view @const fn data() -> String
+    @view @const fn constData() -> String
+    @view @const fn first(n: Int) -> QByteArray
+    @view @const fn last(n: Int) -> QByteArray
+    @view @const fn sliced(pos: Int) -> QByteArray
+    @view @const fn sliced(pos: Int, n: Int) -> QByteArray
     fn slice(pos: Int)
     fn slice(pos: Int, n: Int)
+    @view @const fn chopped(len: Int) -> QByteArray
+    @view @const fn left(n: Int) -> QByteArray
+    @view @const fn right(n: Int) -> QByteArray
+    @view @const fn mid(pos: Int, n: Int = -1) -> QByteArray
     fn truncate(n: Int)
     fn chop(n: Int)
-    @const fn toShort() -> Int16
-    @const fn toUShort() -> UInt16
-    @const fn toInt() -> Int32
-    @const fn toUInt() -> UInt32
-    @const fn toLongLong() -> Int
-    @const fn toULongLong() -> UInt64
-    @const fn toFloat() -> Float32
-    @const fn toDouble() -> Float
+    @view @const fn trimmed() -> QByteArray
+    @const fn toShort(@optional @out ok: Bool, base: Int32 = 10) -> Int16
+    @const fn toUShort(@optional @out ok: Bool, base: Int32 = 10) -> UInt16
+    @const fn toInt(@optional @out ok: Bool, base: Int32 = 10) -> Int32
+    @const fn toUInt(@optional @out ok: Bool, base: Int32 = 10) -> UInt32
+    @const fn toLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toLongLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULongLong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toFloat(@optional @out ok: Bool) -> Float32
+    @const fn toDouble(@optional @out ok: Bool) -> Float
     @const fn startsWith(other: QByteArray) -> Bool
     @const fn endsWith(other: QByteArray) -> Bool
     @const fn indexOf(a: QByteArray, from: Int = 0) -> Int
@@ -5058,6 +5095,10 @@ extern struct QByteArrayView {
     @const fn count(a: QByteArray) -> Int
     @const fn compare(a: QByteArray, @optional cs: Qt.CaseSensitivity) -> Int32
     @const fn isValidUtf8() -> Bool
+    @view @const fn begin() -> String
+    @view @const fn end() -> String
+    @view @const fn cbegin() -> String
+    @view @const fn cend() -> String
     @const fn empty() -> Bool
     @const fn max_size() -> Int
     @const fn isNull() -> Bool
@@ -5104,6 +5145,7 @@ extern struct QCalendar {
 @cpp(header: "QtCore/QCalendar")
 extern struct QCalendar.SystemId {
     init()
+    @const fn index() -> UInt64
     @const fn isValid() -> Bool
 }
 
@@ -5302,6 +5344,9 @@ extern object QCborStreamReader {
     @const fn isContainer() -> Bool
     fn enterContainer() -> Bool
     fn leaveContainer() -> Bool
+    fn readAndAppendToString(@outref dst: String) -> Bool
+    fn readAndAppendToUtf8String(@outref dst: QByteArray) -> Bool
+    fn readAndAppendToByteArray(@outref dst: QByteArray) -> Bool
     @const fn currentStringChunkSize() -> Int
     @const fn toBool() -> Bool
     @const fn toTag() -> QCborTag
@@ -5393,6 +5438,7 @@ extern struct QCborValue {
     @const fn taggedValue(@optional @ref defaultValue: QCborValue) -> QCborValue
     @const fn toByteArray(@optional @ref defaultValue: QByteArray) -> QByteArray
     @const fn toString(@ref defaultValue: String = "") -> String
+    @view @const fn toStringView(defaultValue: String = "") -> String
     @const fn toDateTime(@optional @ref defaultValue: QDateTime) -> QDateTime
     @const fn toUrl(@optional @ref defaultValue: QUrl) -> QUrl
     @const fn toRegularExpression(@optional @ref defaultValue: QRegularExpression) -> QRegularExpression
@@ -5406,7 +5452,7 @@ extern struct QCborValue {
     @const fn toVariant() -> QVariant
     @static fn fromJsonValue(@ref v: QJsonValue) -> QCborValue
     @const fn toJsonValue() -> QJsonValue
-    @static fn fromCbor(@ref ba: QByteArray) -> QCborValue
+    @static fn fromCbor(@ref ba: QByteArray, @optional @out error: QCborParserError) -> QCborValue
     @const fn toCbor(@optional opt: QCborValue.EncodingOptions) -> QByteArray
     @const fn toDiagnosticNotation(@optional opts: QCborValue.DiagnosticNotationOptions) -> String
 }
@@ -5443,6 +5489,7 @@ extern object QCborValueConstRef {
     @const fn toDouble(@optional defaultValue: Float) -> Float
     @const fn toByteArray(@optional @ref defaultValue: QByteArray) -> QByteArray
     @const fn toString(@ref defaultValue: String = "") -> String
+    @view @const fn toStringView(defaultValue: String = "") -> String
     @const fn toDateTime(@optional @ref defaultValue: QDateTime) -> QDateTime
     @const fn toUrl(@optional @ref defaultValue: QUrl) -> QUrl
     @const fn toRegularExpression(@optional @ref defaultValue: QRegularExpression) -> QRegularExpression
@@ -5509,6 +5556,7 @@ extern struct QCborValueRef {
 extern struct QChar {
     init()
     init(c: UInt8, r: UInt8)
+    @static fn fromUcs2(c: UInt16) -> QChar
     @const fn category() -> QChar.Category
     @const fn direction() -> QChar.Direction
     @const fn joiningType() -> QChar.JoiningType
@@ -5524,6 +5572,7 @@ extern struct QChar {
     @const fn toCaseFolded() -> QChar
     @const fn script() -> QChar.Script
     @const fn unicodeVersion() -> QChar.UnicodeVersion
+    @const fn unicode() -> UInt16
     @const fn isNull() -> Bool
     @const fn isPrint() -> Bool
     @const fn isSpace() -> Bool
@@ -5545,7 +5594,43 @@ extern struct QChar {
     @const fn row() -> UInt8
     fn setCell(acell: UInt8)
     fn setRow(arow: UInt8)
+    @static fn isNonCharacter(ucs4: UInt32) -> Bool
+    @static fn isHighSurrogate(ucs4: UInt32) -> Bool
+    @static fn isLowSurrogate(ucs4: UInt32) -> Bool
+    @static fn isSurrogate(ucs4: UInt32) -> Bool
+    @static fn requiresSurrogates(ucs4: UInt32) -> Bool
+    @static fn surrogateToUcs4(high: UInt16, low: UInt16) -> UInt32
+    @static fn surrogateToUcs4(high: QChar, low: QChar) -> UInt32
+    @static fn highSurrogate(ucs4: UInt32) -> UInt16
+    @static fn lowSurrogate(ucs4: UInt32) -> UInt16
+    @static fn category(ucs4: UInt32) -> QChar.Category
+    @static fn direction(ucs4: UInt32) -> QChar.Direction
+    @static fn joiningType(ucs4: UInt32) -> QChar.JoiningType
+    @static fn combiningClass(ucs4: UInt32) -> UInt8
+    @static fn mirroredChar(ucs4: UInt32) -> UInt32
+    @static fn hasMirrored(ucs4: UInt32) -> Bool
+    @static fn decomposition(ucs4: UInt32) -> String
+    @static fn decompositionTag(ucs4: UInt32) -> QChar.Decomposition
+    @static fn digitValue(ucs4: UInt32) -> Int32
+    @static fn toLower(ucs4: UInt32) -> UInt32
+    @static fn toUpper(ucs4: UInt32) -> UInt32
+    @static fn toTitleCase(ucs4: UInt32) -> UInt32
+    @static fn toCaseFolded(ucs4: UInt32) -> UInt32
+    @static fn script(ucs4: UInt32) -> QChar.Script
+    @static fn unicodeVersion(ucs4: UInt32) -> QChar.UnicodeVersion
     @static fn currentUnicodeVersion() -> QChar.UnicodeVersion
+    @static fn isPrint(ucs4: UInt32) -> Bool
+    @static fn isSpace(ucs4: UInt32) -> Bool
+    @static fn isMark(ucs4: UInt32) -> Bool
+    @static fn isPunct(ucs4: UInt32) -> Bool
+    @static fn isSymbol(ucs4: UInt32) -> Bool
+    @static fn isLetter(ucs4: UInt32) -> Bool
+    @static fn isNumber(ucs4: UInt32) -> Bool
+    @static fn isLetterOrNumber(ucs4: UInt32) -> Bool
+    @static fn isDigit(ucs4: UInt32) -> Bool
+    @static fn isLower(ucs4: UInt32) -> Bool
+    @static fn isUpper(ucs4: UInt32) -> Bool
+    @static fn isTitleCase(ucs4: UInt32) -> Bool
 }
 
 @cpp(header: "QtCore/QChildEvent")
@@ -5732,6 +5817,7 @@ extern object QCoreApplication: QObject {
     @static fn removeLibraryPath(@ref arg1: String)
     @static fn installTranslator(messageFile: QTranslator?) -> Bool
     @static fn removeTranslator(messageFile: QTranslator?) -> Bool
+    @static fn translate(@cstr context: String, @cstr key: String) -> String
     fn installNativeEventFilter(filterObj: QAbstractNativeEventFilter?)
     fn removeNativeEventFilter(filterObj: QAbstractNativeEventFilter?)
     @static fn isQuitLockEnabled() -> Bool
@@ -5749,6 +5835,7 @@ extern object QCryptographicHash {
     fn addData(data: QByteArray)
     fn addData(device: QIODevice?) -> Bool
     @const fn result() -> QByteArray
+    @view @const fn resultView() -> QByteArray
     @static fn hash(data: QByteArray, method: QCryptographicHash.Algorithm) -> QByteArray
     @static fn hashLength(method: QCryptographicHash.Algorithm) -> Int32
     @static fn supportsAlgorithm(method: QCryptographicHash.Algorithm) -> Bool
@@ -5793,7 +5880,7 @@ extern struct QDate {
     @const fn dayOfYear() -> Int32
     @const fn daysInMonth() -> Int32
     @const fn daysInYear() -> Int32
-    @const fn weekNumber() -> Int32
+    @const fn weekNumber(@optional @out yearNum: Int32) -> Int32
     @const fn year(cal: QCalendar) -> Int32
     @const fn month(cal: QCalendar) -> Int32
     @const fn day(cal: QCalendar) -> Int32
@@ -5810,6 +5897,7 @@ extern struct QDate {
     @const fn toString(@ref format: String, cal: QCalendar) -> String
     fn setDate(year: Int32, month: Int32, day: Int32) -> Bool
     fn setDate(year: Int32, month: Int32, day: Int32, cal: QCalendar) -> Bool
+    @const fn getDate(@out year: Int32, @out month: Int32, @out day: Int32)
     @const fn addDays(days: Int) -> QDate
     @const fn addMonths(months: Int32) -> QDate
     @const fn addYears(years: Int32) -> QDate
@@ -6158,6 +6246,7 @@ extern object QFile: QFileDevice {
     fn setFileName(@ref name: String)
     @static fn encodeName(@ref fileName: String) -> QByteArray
     @static fn decodeName(@ref localFileName: QByteArray) -> String
+    @static fn decodeName(@cstr localFileName: String) -> String
     @const fn exists() -> Bool
     @static fn exists(@ref fileName: String) -> Bool
     @const fn symLinkTarget() -> String
@@ -6166,7 +6255,7 @@ extern object QFile: QFileDevice {
     @static fn remove(@ref fileName: String) -> Bool
     @static fn supportsMoveToTrash() -> Bool
     fn moveToTrash() -> Bool
-    @static fn moveToTrash(@ref fileName: String) -> Bool
+    @static fn moveToTrash(@ref fileName: String, @optional @out pathInTrash: String) -> Bool
     fn rename(@ref newName: String) -> Bool
     @static fn rename(@ref oldName: String, @ref newName: String) -> Bool
     fn link(@ref newName: String) -> Bool
@@ -6405,6 +6494,7 @@ extern object QFutureWatcherBase: QObject {
 @cpp(header: "QtCore/QGenericArgument")
 extern struct QGenericArgument {
     init()
+    @view @const fn name() -> String
 }
 
 @cpp(header: "QtCore/QGenericReturnArgument")
@@ -6419,7 +6509,7 @@ extern struct QHashDummyValue {
 
 @cpp(header: "QtCore/QHashSeed") @eq @ordered @add @sub
 extern struct QHashSeed {
-    init()
+    @implicit init(@optional d: UInt64)
     @static fn globalSeed() -> QHashSeed
     @static fn setDeterministicGlobalSeed()
     @static fn resetRandomGlobalSeed()
@@ -6529,6 +6619,7 @@ extern struct QItemSelection {
     @const fn contains(@ref index: QModelIndex) -> Bool
     @const fn indexes() -> [QModelIndex]
     fn merge(@ref other: QItemSelection, command: QItemSelectionModel.SelectionFlags)
+    @static fn split(@ref range: QItemSelectionRange, @ref other: QItemSelectionRange, @out result: QItemSelection)
 }
 
 @cpp(header: "QtCore/QItemSelectionModel")
@@ -6640,7 +6731,7 @@ extern struct QJsonDocument {
     init(@ref array: QJsonArray)
     @static fn fromVariant(@ref variant: QVariant) -> QJsonDocument
     @const fn toVariant() -> QVariant
-    @static fn fromJson(@ref json: QByteArray) -> QJsonDocument
+    @static fn fromJson(@ref json: QByteArray, @optional @out error: QJsonParseError) -> QJsonDocument
     @const fn toJson(@optional format: QJsonDocument.JsonFormat) -> QByteArray
     @const fn isEmpty() -> Bool
     @const fn isArray() -> Bool
@@ -6682,12 +6773,14 @@ extern struct QJsonObject.const_iterator {
     init()
     @implicit init(@ref other: QJsonObject.iterator)
     @const fn key() -> String
+    @view @const fn keyView() -> String
 }
 
 @cpp(header: "QtCore/QJsonObject") @eq @ordered
 extern struct QJsonObject.iterator {
     init()
     @const fn key() -> String
+    @view @const fn keyView() -> String
     @const fn value() -> QJsonValueRef
 }
 
@@ -6711,7 +6804,7 @@ extern struct QJsonValue {
     @implicit init(@ref o: QJsonObject)
     @static fn fromVariant(@ref variant: QVariant) -> QJsonValue
     @const fn toVariant() -> QVariant
-    @static fn fromJson(json: QByteArray) -> QJsonValue
+    @static fn fromJson(json: QByteArray, @optional @out error: QJsonParseError) -> QJsonValue
     @const fn toJson(@optional format: QJsonDocument.JsonFormat) -> QByteArray
     @const fn type() -> QJsonValue.Type
     @const fn isNull() -> Bool
@@ -6727,6 +6820,7 @@ extern struct QJsonValue {
     @const fn toDouble(@optional defaultValue: Float) -> Float
     @const fn toString() -> String
     @const fn toString(@ref defaultValue: String) -> String
+    @view @const fn toStringView(defaultValue: String = "") -> String
     @const fn toArray() -> QJsonArray
     @const fn toArray(@ref defaultValue: QJsonArray) -> QJsonArray
     @const fn toObject() -> QJsonObject
@@ -6749,9 +6843,11 @@ extern object QJsonValueConstRef {
     @const fn toInteger(defaultValue: Int = 0) -> Int
     @const fn toDouble(@optional defaultValue: Float) -> Float
     @const fn toString(@ref defaultValue: String = "") -> String
+    @view @const fn toStringView(defaultValue: String = "") -> String
     @const fn toArray() -> QJsonArray
     @const fn toObject() -> QJsonObject
     @const @protected fn objectKey() -> String
+    @view @const @protected fn objectKeyView() -> String
 }
 
 @cpp(header: "QtCore/QJsonValueRef") @also("QJsonValueConstRef") @eq
@@ -6770,6 +6866,7 @@ extern struct QJsonValueRef {
     @const fn toInteger(defaultValue: Int = 0) -> Int
     @const fn toDouble(@optional defaultValue: Float) -> Float
     @const fn toString(@ref defaultValue: String = "") -> String
+    @view @const fn toStringView(defaultValue: String = "") -> String
     @const fn toArray() -> QJsonArray
     @const fn toObject() -> QJsonObject
 }
@@ -6787,6 +6884,7 @@ extern struct QKeyCombination {
 
 @cpp(header: "QtCore/QLatin1Char") @eq @ordered
 extern struct QLatin1Char {
+    @const fn unicode() -> UInt16
 }
 
 @cpp(header: "QtCore/QLatin1String") @eq @ordered @hash
@@ -6795,7 +6893,12 @@ extern struct QLatin1String {
     init(@ref s: QByteArray)
     @const fn toString() -> String
     @const fn toUtf8() -> QByteArray
+    @view @const fn latin1() -> String
     @const fn size() -> Int
+    @view @const fn data() -> String
+    @view @const fn constData() -> String
+    @view @const fn constBegin() -> String
+    @view @const fn constEnd() -> String
     @const fn first() -> QLatin1Char
     @const fn last() -> QLatin1Char
     @const fn length() -> Int
@@ -6824,25 +6927,41 @@ extern struct QLatin1String {
     @const fn lastIndexOf(c: QChar, from: Int, @optional cs: Qt.CaseSensitivity) -> Int
     @const fn count(str: String, @optional cs: Qt.CaseSensitivity) -> Int
     @const fn count(ch: QChar, @optional cs: Qt.CaseSensitivity) -> Int
-    @const fn toShort() -> Int16
-    @const fn toUShort() -> UInt16
-    @const fn toInt() -> Int32
-    @const fn toUInt() -> UInt32
-    @const fn toLongLong() -> Int
-    @const fn toULongLong() -> UInt64
-    @const fn toFloat() -> Float32
-    @const fn toDouble() -> Float
+    @const fn toShort(@optional @out ok: Bool, base: Int32 = 10) -> Int16
+    @const fn toUShort(@optional @out ok: Bool, base: Int32 = 10) -> UInt16
+    @const fn toInt(@optional @out ok: Bool, base: Int32 = 10) -> Int32
+    @const fn toUInt(@optional @out ok: Bool, base: Int32 = 10) -> UInt32
+    @const fn toLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toLongLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULongLong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toFloat(@optional @out ok: Bool) -> Float32
+    @const fn toDouble(@optional @out ok: Bool) -> Float
+    @view @const fn begin() -> String
+    @view @const fn cbegin() -> String
+    @view @const fn end() -> String
+    @view @const fn cend() -> String
     @const fn max_size() -> Int
     @static fn maxSize() -> Int
+    @view @const fn mid(pos: Int, n: Int = -1) -> String
+    @view @const fn left(n: Int) -> String
+    @view @const fn right(n: Int) -> String
+    @view @const fn sliced(pos: Int) -> String
+    @view @const fn sliced(pos: Int, n: Int) -> String
+    @view @const fn first(n: Int) -> String
+    @view @const fn last(n: Int) -> String
+    @view @const fn chopped(n: Int) -> String
     fn slice(pos: Int)
     fn slice(pos: Int, n: Int)
     fn chop(n: Int)
     fn truncate(n: Int)
+    @view @const fn trimmed() -> String
 }
 
 @cpp(header: "QtCore/QLatin1StringMatcher")
 extern struct QLatin1StringMatcher {
     init()
+    @view @const fn pattern() -> String
     fn setCaseSensitivity(cs: Qt.CaseSensitivity)
     @const fn caseSensitivity() -> Qt.CaseSensitivity
     @const fn indexIn(haystack: String, from: Int = 0) -> Int
@@ -6869,6 +6988,7 @@ extern object QLibrary: QObject {
 
 @cpp(header: "QtCore/QLibraryInfo")
 extern struct QLibraryInfo {
+    @view @static fn build() -> String
     @static fn isDebugBuild() -> Bool
     @static fn isSharedBuild() -> Bool
     @static fn version() -> QVersionNumber
@@ -6926,7 +7046,7 @@ extern struct QLineF {
     @const fn angleTo(@ref l: QLineF) -> Float
     @const fn unitVector() -> QLineF
     @const fn normalVector() -> QLineF
-    @const fn intersects(@ref l: QLineF) -> QLineF.IntersectionType
+    @const fn intersects(@ref l: QLineF, @optional @out intersectionPoint: QPointF) -> QLineF.IntersectionType
     @const fn pointAt(t: Float) -> QPointF
     fn translate(@ref p: QPointF)
     fn translate(dx: Float, dy: Float)
@@ -6953,20 +7073,28 @@ extern struct QLocale {
     @const fn bcp47Name(@optional separator: QLocale.TagSeparator) -> String
     @const fn nativeLanguageName() -> String
     @const fn nativeTerritoryName() -> String
-    @const fn toShort(@ref s: String) -> Int16
-    @const fn toUShort(@ref s: String) -> UInt16
-    @const fn toInt(@ref s: String) -> Int32
-    @const fn toUInt(@ref s: String) -> UInt32
-    @const fn toLongLong(@ref s: String) -> Int
-    @const fn toULongLong(@ref s: String) -> UInt64
-    @const fn toFloat(@ref s: String) -> Float32
-    @const fn toDouble(@ref s: String) -> Float
+    @const fn toShort(@ref s: String, @optional @out ok: Bool) -> Int16
+    @const fn toUShort(@ref s: String, @optional @out ok: Bool) -> UInt16
+    @const fn toInt(@ref s: String, @optional @out ok: Bool) -> Int32
+    @const fn toUInt(@ref s: String, @optional @out ok: Bool) -> UInt32
+    @const fn toLong(@ref s: String, @optional @out ok: Bool) -> Int
+    @const fn toULong(@ref s: String, @optional @out ok: Bool) -> UInt64
+    @const fn toLongLong(@ref s: String, @optional @out ok: Bool) -> Int
+    @const fn toULongLong(@ref s: String, @optional @out ok: Bool) -> UInt64
+    @const fn toFloat(@ref s: String, @optional @out ok: Bool) -> Float32
+    @const fn toDouble(@ref s: String, @optional @out ok: Bool) -> Float
     @const fn toString(i: Int) -> String
     @const fn toString(i: UInt64) -> String
     @const fn toString(i: Int16) -> String
     @const fn toString(i: UInt16) -> String
     @const fn toString(i: Int32) -> String
     @const fn toString(i: UInt32) -> String
+    @const fn toString(number: Int, fieldWidth: Int32, fillChar: UInt32) -> String
+    @const fn toString(number: UInt64, fieldWidth: Int32, fillChar: UInt32) -> String
+    @const fn toString(number: Int32, fieldWidth: Int32, fillChar: UInt32) -> String
+    @const fn toString(number: UInt32, fieldWidth: Int32, fillChar: UInt32) -> String
+    @const fn toString(number: Int16, fieldWidth: Int32, fillChar: UInt32) -> String
+    @const fn toString(number: UInt16, fieldWidth: Int32, fillChar: UInt32) -> String
     @const fn toString(f: Float) -> String
     @const fn toString(f: Float32) -> String
     @const fn toString(date: QDate, @ref format: String) -> String
@@ -7062,6 +7190,7 @@ extern object QLockFile {
     @const fn staleLockTime() -> Int32
     fn tryLock() -> Bool
     @const fn isLocked() -> Bool
+    @const fn getLockInfo(@out pid: Int, @out hostname: String, @out appname: String) -> Bool
     fn removeStaleLockFile() -> Bool
     @const fn error() -> QLockFile.LockError
 }
@@ -7074,6 +7203,7 @@ extern object QLoggingCategory {
     @const fn isInfoEnabled() -> Bool
     @const fn isWarningEnabled() -> Bool
     @const fn isCriticalEnabled() -> Bool
+    @view @const fn categoryName() -> String
     @static fn defaultCategory() -> QLoggingCategory?
     @static fn setFilterRules(@ref rules: String)
 }
@@ -7118,6 +7248,7 @@ extern object QMessageAuthenticationCode {
     fn setKey(key: QByteArray)
     fn addData(data: QByteArray)
     fn addData(device: QIODevice?) -> Bool
+    @view @const fn resultView() -> QByteArray
     @const fn result() -> QByteArray
     @static fn hash(message: QByteArray, key: QByteArray, method: QCryptographicHash.Algorithm) -> QByteArray
 }
@@ -7159,6 +7290,8 @@ extern struct QMetaAssociation: QMetaContainer {
 @cpp(header: "QtCore/QMetaClassInfo")
 extern struct QMetaClassInfo {
     init()
+    @view @const fn name() -> String
+    @view @const fn value() -> String
 }
 
 @cpp(header: "QtCore/QMetaContainer")
@@ -7177,13 +7310,22 @@ extern struct QMetaContainer {
 @cpp(header: "QtCore/QMetaEnum")
 extern struct QMetaEnum {
     init()
+    @view @const fn name() -> String
+    @view @const fn enumName() -> String
     @const fn metaType() -> QMetaType
     @const fn isFlag() -> Bool
     @const fn isScoped() -> Bool
     @const fn is64Bit() -> Bool
     @const fn keyCount() -> Int32
+    @view @const fn key(index: Int32) -> String
     @const fn value(index: Int32) -> Int32
     @const fn value64(index: Int32) -> UInt64?
+    @view @const fn scope() -> String
+    @const fn keyToValue(@cstr key: String, @optional @out ok: Bool) -> Int32
+    @const fn keysToValue(@cstr keys: String, @optional @out ok: Bool) -> Int32
+    @const fn keyToValue64(@cstr key: String) -> UInt64?
+    @const fn keysToValue64(@cstr keys: String) -> UInt64?
+    @view @const fn valueToKey(value: UInt64) -> String
     @const fn valueToKeys(value: UInt64) -> QByteArray
     @const fn isValid() -> Bool
 }
@@ -7193,14 +7335,18 @@ extern struct QMetaMethod {
     init()
     @const fn methodSignature() -> QByteArray
     @const fn name() -> QByteArray
+    @view @const fn nameView() -> QByteArray
+    @view @const fn typeName() -> String
     @const fn returnType() -> Int32
     @const fn returnMetaType() -> QMetaType
     @const fn parameterCount() -> Int32
     @const fn parameterType(index: Int32) -> Int32
     @const fn parameterMetaType(index: Int32) -> QMetaType
+    @const fn getParameterTypes(@out types: Int32)
     @const fn parameterTypes() -> [QByteArray]
     @const fn parameterTypeName(index: Int32) -> QByteArray
     @const fn parameterNames() -> [QByteArray]
+    @view @const fn tag() -> String
     @const fn access() -> QMetaMethod.Access
     @const fn methodType() -> QMetaMethod.MethodType
     @const fn attributes() -> Int32
@@ -7229,6 +7375,8 @@ extern struct QMetaMethodReturnArgument {
 extern struct QMetaObject {
     init()
     var d: QMetaObject.Data
+    @view @const fn className() -> String
+    @const fn inherits(@cptr metaObject: QMetaObject) -> Bool
     @const fn cast(obj: QObject?) -> QObject?
     @const fn metaType() -> QMetaType
     @const fn methodOffset() -> Int32
@@ -7240,6 +7388,11 @@ extern struct QMetaObject {
     @const fn enumeratorCount() -> Int32
     @const fn propertyCount() -> Int32
     @const fn classInfoCount() -> Int32
+    @const fn indexOfConstructor(@cstr constructor: String) -> Int32
+    @const fn indexOfMethod(@cstr method: String) -> Int32
+    @const fn indexOfEnumerator(@cstr name: String) -> Int32
+    @const fn indexOfProperty(@cstr name: String) -> Int32
+    @const fn indexOfClassInfo(@cstr name: String) -> Int32
     @const fn constructor(index: Int32) -> QMetaMethod
     @const fn method(index: Int32) -> QMetaMethod
     @const fn enumerator(index: Int32) -> QMetaEnum
@@ -7247,6 +7400,8 @@ extern struct QMetaObject {
     @const fn classInfo(index: Int32) -> QMetaClassInfo
     @const fn userProperty() -> QMetaProperty
     @static fn checkConnectArgs(@ref signal: QMetaMethod, @ref method: QMetaMethod) -> Bool
+    @static fn normalizedSignature(@cstr method: String) -> QByteArray
+    @static fn normalizedType(@cstr type: String) -> QByteArray
     @static fn disconnect(sender: QObject?, signal_index: Int32, receiver: QObject?, method_index: Int32) -> Bool
     @static fn disconnectOne(sender: QObject?, signal_index: Int32, receiver: QObject?, method_index: Int32) -> Bool
     @static fn connectSlotsByName(o: QObject?)
@@ -7267,6 +7422,8 @@ extern struct QMetaObject.SuperData {
 @cpp(header: "QtCore/QMetaProperty")
 extern struct QMetaProperty {
     init()
+    @view @const fn name() -> String
+    @view @const fn typeName() -> String
     @const fn userType() -> Int32
     @const fn typeId() -> Int32
     @const fn metaType() -> QMetaType
@@ -7333,6 +7490,7 @@ extern struct QMetaType {
     @const fn sizeOf() -> Int
     @const fn alignOf() -> Int
     @const fn flags() -> QMetaType.TypeFlags
+    @view @const fn name() -> String
     @const fn isDefaultConstructible() -> Bool
     @const fn isCopyConstructible() -> Bool
     @const fn isMoveConstructible() -> Bool
@@ -7518,8 +7676,11 @@ extern object QObject {
     fn removeEventFilter(obj: QObject?)
     @const fn dumpObjectTree()
     @const fn dumpObjectInfo()
+    fn setProperty(@cstr name: String, @ref value: QVariant) -> Bool
+    @const fn property(@cstr name: String) -> QVariant
     @const fn dynamicPropertyNames() -> [QByteArray]
     @const fn parent() -> QObject?
+    @const fn inherits(@cstr classname: String) -> Bool
     fn deleteLater()
     @const @protected fn sender() -> QObject?
     @const @protected fn senderSignalIndex() -> Int32
@@ -7647,6 +7808,7 @@ extern object QPluginLoader: QObject {
 @cpp(header: "QtCore/QPluginMetaData")
 extern struct QPluginMetaData {
     init()
+    var size: UInt64
     @static fn archRequirements() -> UInt8
 }
 
@@ -7717,7 +7879,7 @@ extern object QProcess: QIODevice {
     fn start(@ref program: String, @optional @ref arguments: [String], @optional mode: QIODeviceBase.OpenMode)
     fn start(@optional mode: QIODeviceBase.OpenMode)
     fn startCommand(@ref command: String, @optional mode: QIODeviceBase.OpenMode)
-    fn startDetached() -> Bool
+    fn startDetached(@optional @out pid: Int) -> Bool
     @virtual fn open(@optional mode: QIODeviceBase.OpenMode) -> Bool
     @const fn program() -> String
     fn setProgram(@ref program: String)
@@ -7735,6 +7897,7 @@ extern object QProcess: QIODevice {
     fn setStandardOutputFile(@ref fileName: String, @optional mode: QIODeviceBase.OpenMode)
     fn setStandardErrorFile(@ref fileName: String, @optional mode: QIODeviceBase.OpenMode)
     fn setStandardOutputProcess(destination: QProcess?)
+    fn failChildProcessModifier(@cstr description: String, error: Int32 = 0)
     @const fn unixProcessParameters() -> QProcess.UnixProcessParameters
     fn setUnixProcessParameters(@ref params: QProcess.UnixProcessParameters)
     fn setUnixProcessParameters(flagsOnly: QProcess.UnixProcessFlags)
@@ -7759,7 +7922,7 @@ extern object QProcess: QIODevice {
     @const @virtual fn isSequential() -> Bool
     @virtual fn close()
     @static fn execute(@ref program: String, @optional @ref arguments: [String]) -> Int32
-    @static fn startDetached(@ref program: String, @optional @ref arguments: [String], @ref workingDirectory: String = "") -> Bool
+    @static fn startDetached(@ref program: String, @optional @ref arguments: [String], @ref workingDirectory: String = "", @optional @out pid: Int) -> Bool
     @static fn systemEnvironment() -> [String]
     @static fn nullDevice() -> String
     @static fn splitCommand(command: String) -> [String]
@@ -8030,7 +8193,9 @@ extern struct QRect {
     fn moveTo(x: Int32, t: Int32)
     fn moveTo(@ref p: QPoint)
     fn setRect(x: Int32, y: Int32, w: Int32, h: Int32)
+    @const fn getRect(@out x: Int32, @out y: Int32, @out w: Int32, @out h: Int32)
     fn setCoords(x1: Int32, y1: Int32, x2: Int32, y2: Int32)
+    @const fn getCoords(@out x1: Int32, @out y1: Int32, @out x2: Int32, @out y2: Int32)
     fn adjust(x1: Int32, y1: Int32, x2: Int32, y2: Int32)
     @const fn adjusted(x1: Int32, y1: Int32, x2: Int32, y2: Int32) -> QRect
     @const fn size() -> QSize
@@ -8101,7 +8266,9 @@ extern struct QRectF {
     fn moveTo(x: Float, y: Float)
     fn moveTo(@ref p: QPointF)
     fn setRect(x: Float, y: Float, w: Float, h: Float)
+    @const fn getRect(@out x: Float, @out y: Float, @out w: Float, @out h: Float)
     fn setCoords(x1: Float, y1: Float, x2: Float, y2: Float)
+    @const fn getCoords(@out x1: Float, @out y1: Float, @out x2: Float, @out y2: Float)
     fn adjust(x1: Float, y1: Float, x2: Float, y2: Float)
     @const fn adjusted(x1: Float, y1: Float, x2: Float, y2: Float) -> QRectF
     @const fn size() -> QSizeF
@@ -8169,7 +8336,9 @@ extern struct QRegularExpressionMatch {
     @const fn hasCaptured(name: String) -> Bool
     @const fn hasCaptured(nth: Int32) -> Bool
     @const fn captured(nth: Int32 = 0) -> String
+    @view @const fn capturedView(nth: Int32 = 0) -> String
     @const fn captured(name: String) -> String
+    @view @const fn capturedView(name: String) -> String
     @const fn capturedTexts() -> [String]
     @const fn capturedStart(nth: Int32 = 0) -> Int
     @const fn capturedLength(nth: Int32 = 0) -> Int
@@ -8591,8 +8760,10 @@ extern object QStringConverter: QStringConverterBase {
     @const fn isValid() -> Bool
     fn resetState()
     @const fn hasError() -> Bool
+    @view @const fn name() -> String
     @static fn encodingForName(name: String) -> QStringConverter.Encoding?
-    @static fn encodingForData(data: QByteArray) -> QStringConverter.Encoding?
+    @view @static fn nameForEncoding(e: QStringConverter.Encoding) -> String
+    @static fn encodingForData(data: QByteArray, @optional expectedFirstCharacter: UInt16) -> QStringConverter.Encoding?
     @static fn encodingForHtml(data: QByteArray) -> QStringConverter.Encoding?
     @static fn availableCodecs() -> [String]
 }
@@ -8652,6 +8823,7 @@ extern struct QStringMatcher {
     fn setCaseSensitivity(cs: Qt.CaseSensitivity)
     @const fn indexIn(@ref str: String, from: Int = 0) -> Int
     @const fn pattern() -> String
+    @view @const fn patternView() -> String
     @const fn caseSensitivity() -> Qt.CaseSensitivity
 }
 
@@ -8670,8 +8842,17 @@ extern struct QStringView {
     @const fn toLocal8Bit() -> QByteArray
     @const fn toUcs4() -> [UInt32]
     @const fn at(n: Int) -> QChar
+    @view @const fn mid(pos: Int, n: Int = -1) -> String
+    @view @const fn left(n: Int) -> String
+    @view @const fn right(n: Int) -> String
+    @view @const fn first(n: Int) -> String
+    @view @const fn last(n: Int) -> String
+    @view @const fn sliced(pos: Int) -> String
+    @view @const fn sliced(pos: Int, n: Int) -> String
+    @view @const fn chopped(n: Int) -> String
     fn truncate(n: Int)
     fn chop(n: Int)
+    @view @const fn trimmed() -> String
     fn slice(pos: Int)
     fn slice(pos: Int, n: Int)
     @const fn compare(other: String, @optional cs: Qt.CaseSensitivity) -> Int32
@@ -8694,22 +8875,24 @@ extern struct QStringView {
     @const fn lastIndexOf(c: QChar, from: Int, @optional cs: Qt.CaseSensitivity) -> Int
     @const fn lastIndexOf(s: String, @optional cs: Qt.CaseSensitivity) -> Int
     @const fn lastIndexOf(s: String, from: Int, @optional cs: Qt.CaseSensitivity) -> Int
-    @const fn indexOf(@ref re: QRegularExpression, from: Int = 0) -> Int
-    @const fn lastIndexOf(@ref re: QRegularExpression, from: Int) -> Int
-    @const fn contains(@ref re: QRegularExpression) -> Bool
+    @const fn indexOf(@ref re: QRegularExpression, from: Int = 0, @optional @out rmatch: QRegularExpressionMatch) -> Int
+    @const fn lastIndexOf(@ref re: QRegularExpression, from: Int, @optional @out rmatch: QRegularExpressionMatch) -> Int
+    @const fn contains(@ref re: QRegularExpression, @optional @out rmatch: QRegularExpressionMatch) -> Bool
     @const fn count(@ref re: QRegularExpression) -> Int
     @const fn isRightToLeft() -> Bool
     @const fn isValidUtf16() -> Bool
     @const fn isUpper() -> Bool
     @const fn isLower() -> Bool
-    @const fn toShort() -> Int16
-    @const fn toUShort() -> UInt16
-    @const fn toInt() -> Int32
-    @const fn toUInt() -> UInt32
-    @const fn toLongLong() -> Int
-    @const fn toULongLong() -> UInt64
-    @const fn toFloat() -> Float32
-    @const fn toDouble() -> Float
+    @const fn toShort(@optional @out ok: Bool, base: Int32 = 10) -> Int16
+    @const fn toUShort(@optional @out ok: Bool, base: Int32 = 10) -> UInt16
+    @const fn toInt(@optional @out ok: Bool, base: Int32 = 10) -> Int32
+    @const fn toUInt(@optional @out ok: Bool, base: Int32 = 10) -> UInt32
+    @const fn toLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toLongLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULongLong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toFloat(@optional @out ok: Bool) -> Float32
+    @const fn toDouble(@optional @out ok: Bool) -> Float
     @const fn empty() -> Bool
     @const fn front() -> QChar
     @const fn back() -> QChar
@@ -8879,6 +9062,10 @@ extern object QThread: QObject {
     fn exit(retcode: Int32 = 0)
     fn quit()
     fn wait(@optional deadline: QDeadlineTimer) -> Bool
+    fn wait(time: UInt64) -> Bool
+    @static fn sleep(arg1: UInt64)
+    @static fn msleep(arg1: UInt64)
+    @static fn usleep(arg1: UInt64)
     @virtual @protected fn run()
     @protected fn exec() -> Int32
     @static @protected fn setTerminationEnabled(enabled: Bool = true)
@@ -9067,6 +9254,7 @@ extern object QTimerEvent: QEvent {
 @cpp(header: "QtCore/QTranslator")
 extern object QTranslator: QObject {
     init(@parent parent: QObject? = null)
+    @const fn translate(@cstr context: String, @cstr sourceText: String) -> String
     @const @virtual fn isEmpty() -> Bool
     @const fn language() -> String
     @const fn filePath() -> String
@@ -9216,6 +9404,8 @@ extern struct QUrlQuery {
     @const fn queryItemValue(@ref key: String, @optional encoding: QUrl.ComponentFormattingOptions) -> String
     @const fn allQueryItemValues(@ref key: String, @optional encoding: QUrl.ComponentFormattingOptions) -> [String]
     fn removeAllQueryItems(@ref key: String)
+    @static fn defaultQueryValueDelimiter() -> UInt16
+    @static fn defaultQueryPairDelimiter() -> UInt16
 }
 
 @cpp(header: "QtCore/QUuid") @eq @ordered @hash
@@ -9291,6 +9481,7 @@ extern struct QVariant {
     @implicit init(@ref modelIndex: QPersistentModelIndex)
     @const fn userType() -> Int32
     @const fn typeId() -> Int32
+    @view @const fn typeName() -> String
     @const fn metaType() -> QMetaType
     @const fn canConvert(targetType: QMetaType) -> Bool
     fn convert(type: QMetaType) -> Bool
@@ -9298,14 +9489,14 @@ extern struct QVariant {
     @const fn isValid() -> Bool
     @const fn isNull() -> Bool
     fn clear()
-    @const fn toInt() -> Int32
-    @const fn toUInt() -> UInt32
-    @const fn toLongLong() -> Int
-    @const fn toULongLong() -> UInt64
+    @const fn toInt(@optional @out ok: Bool) -> Int32
+    @const fn toUInt(@optional @out ok: Bool) -> UInt32
+    @const fn toLongLong(@optional @out ok: Bool) -> Int
+    @const fn toULongLong(@optional @out ok: Bool) -> UInt64
     @const fn toBool() -> Bool
-    @const fn toDouble() -> Float
-    @const fn toFloat() -> Float32
-    @const fn toReal() -> Float
+    @const fn toDouble(@optional @out ok: Bool) -> Float
+    @const fn toFloat(@optional @out ok: Bool) -> Float32
+    @const fn toReal(@optional @out ok: Bool) -> Float
     @const fn toByteArray() -> QByteArray
     @const fn toBitArray() -> QBitArray
     @const fn toString() -> String
@@ -9388,14 +9579,16 @@ extern struct QVersionNumber {
     @static fn compare(@ref v1: QVersionNumber, @ref v2: QVersionNumber) -> Int32
     @static fn commonPrefix(@ref v1: QVersionNumber, @ref v2: QVersionNumber) -> QVersionNumber
     @const fn toString() -> String
-    @static fn fromString(string: String) -> QVersionNumber
+    @static fn fromString(string: String, @optional @out suffixIndex: Int) -> QVersionNumber
 }
 
 @cpp(header: "QtCore/QWaitCondition")
 extern object QWaitCondition {
     init()
     fn wait(lockedMutex: QMutex?, @optional deadline: QDeadlineTimer) -> Bool
+    fn wait(lockedMutex: QMutex?, time: UInt64) -> Bool
     fn wait(lockedReadWriteLock: QReadWriteLock?, @optional deadline: QDeadlineTimer) -> Bool
+    fn wait(lockedReadWriteLock: QReadWriteLock?, time: UInt64) -> Bool
     fn wakeOne()
     fn wakeAll()
     fn notify_one()
@@ -9415,12 +9608,19 @@ extern struct QXmlStreamAttribute {
     init()
     init(@ref qualifiedName: String, @ref value: String)
     init(@ref namespaceUri: String, @ref name: String, @ref value: String)
+    @view @const fn namespaceUri() -> String
+    @view @const fn name() -> String
+    @view @const fn qualifiedName() -> String
+    @view @const fn prefix() -> String
+    @view @const fn value() -> String
     @const fn isDefault() -> Bool
 }
 
 @cpp(header: "QtCore/QXmlStreamAttributes") @eq
 extern struct QXmlStreamAttributes {
     init()
+    @view @const fn value(namespaceUri: String, name: String) -> String
+    @view @const fn value(qualifiedName: String) -> String
     fn append(@ref namespaceUri: String, @ref name: String, @ref value: String)
     fn append(@ref qualifiedName: String, @ref value: String)
     @const fn hasAttribute(qualifiedName: String) -> Bool
@@ -9432,6 +9632,11 @@ extern struct QXmlStreamAttributes {
 @cpp(header: "QtCore/QXmlStreamEntityDeclaration") @eq
 extern struct QXmlStreamEntityDeclaration {
     init()
+    @view @const fn name() -> String
+    @view @const fn notationName() -> String
+    @view @const fn systemId() -> String
+    @view @const fn publicId() -> String
+    @view @const fn value() -> String
 }
 
 @cpp(header: "QtCore/QXmlStreamEntityResolver")
@@ -9445,11 +9650,16 @@ extern object QXmlStreamEntityResolver {
 extern struct QXmlStreamNamespaceDeclaration {
     init()
     init(@ref prefix: String, @ref namespaceUri: String)
+    @view @const fn prefix() -> String
+    @view @const fn namespaceUri() -> String
 }
 
 @cpp(header: "QtCore/QXmlStreamNotationDeclaration") @eq
 extern struct QXmlStreamNotationDeclaration {
     init()
+    @view @const fn name() -> String
+    @view @const fn systemId() -> String
+    @view @const fn publicId() -> String
 }
 
 @cpp(header: "QtCore/QXmlStreamReader")
@@ -9483,16 +9693,28 @@ extern object QXmlStreamReader {
     @const fn isProcessingInstruction() -> Bool
     @const fn isStandaloneDocument() -> Bool
     @const fn hasStandaloneDeclaration() -> Bool
+    @view @const fn documentVersion() -> String
+    @view @const fn documentEncoding() -> String
     @const fn lineNumber() -> Int
     @const fn columnNumber() -> Int
     @const fn characterOffset() -> Int
     @const fn attributes() -> QXmlStreamAttributes
     fn readElementText(@optional behaviour: QXmlStreamReader.ReadElementTextBehaviour) -> String
+    @view @const fn name() -> String
+    @view @const fn namespaceUri() -> String
+    @view @const fn qualifiedName() -> String
+    @view @const fn prefix() -> String
+    @view @const fn processingInstructionTarget() -> String
+    @view @const fn processingInstructionData() -> String
+    @view @const fn text() -> String
     @const fn namespaceDeclarations() -> [QXmlStreamNamespaceDeclaration]
     fn addExtraNamespaceDeclaration(@ref extraNamespaceDeclaraction: QXmlStreamNamespaceDeclaration)
     fn addExtraNamespaceDeclarations(@ref extraNamespaceDeclaractions: [QXmlStreamNamespaceDeclaration])
     @const fn notationDeclarations() -> [QXmlStreamNotationDeclaration]
     @const fn entityDeclarations() -> [QXmlStreamEntityDeclaration]
+    @view @const fn dtdName() -> String
+    @view @const fn dtdPublicId() -> String
+    @view @const fn dtdSystemId() -> String
     @const fn entityExpansionLimit() -> Int32
     fn setEntityExpansionLimit(limit: Int32)
     fn raiseError(@ref message: String = "")
@@ -9613,9 +9835,9 @@ extern struct String {
     @const fn contains(@ref s: String, @optional cs: Qt.CaseSensitivity) -> Bool
     @const fn count(c: QChar, @optional cs: Qt.CaseSensitivity) -> Int
     @const fn count(@ref s: String, @optional cs: Qt.CaseSensitivity) -> Int
-    @const fn indexOf(@ref re: QRegularExpression, from: Int = 0) -> Int
-    @const fn lastIndexOf(@ref re: QRegularExpression, from: Int) -> Int
-    @const fn contains(@ref re: QRegularExpression) -> Bool
+    @const fn indexOf(@ref re: QRegularExpression, from: Int = 0, @optional @out rmatch: QRegularExpressionMatch) -> Int
+    @const fn lastIndexOf(@ref re: QRegularExpression, from: Int, @optional @out rmatch: QRegularExpressionMatch) -> Int
+    @const fn contains(@ref re: QRegularExpression, @optional @out rmatch: QRegularExpressionMatch) -> Bool
     @const fn count(@ref re: QRegularExpression) -> Int
     @const fn section(sep: QChar, start: Int, end: Int = -1, @optional flags: QString.SectionFlags) -> String
     @const fn section(@ref in_sep: String, start: Int, end: Int = -1, @optional flags: QString.SectionFlags) -> String
@@ -9682,14 +9904,16 @@ extern struct String {
     @static fn compare(@ref s1: String, @ref s2: String, @optional cs: Qt.CaseSensitivity) -> Int32
     @const fn localeAwareCompare(@ref s: String) -> Int32
     @static fn localeAwareCompare(@ref s1: String, @ref s2: String) -> Int32
-    @const fn toShort() -> Int16
-    @const fn toUShort() -> UInt16
-    @const fn toInt() -> Int32
-    @const fn toUInt() -> UInt32
-    @const fn toLongLong() -> Int
-    @const fn toULongLong() -> UInt64
-    @const fn toFloat() -> Float32
-    @const fn toDouble() -> Float
+    @const fn toShort(@optional @out ok: Bool, base: Int32 = 10) -> Int16
+    @const fn toUShort(@optional @out ok: Bool, base: Int32 = 10) -> UInt16
+    @const fn toInt(@optional @out ok: Bool, base: Int32 = 10) -> Int32
+    @const fn toUInt(@optional @out ok: Bool, base: Int32 = 10) -> UInt32
+    @const fn toLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toLongLong(@optional @out ok: Bool, base: Int32 = 10) -> Int
+    @const fn toULongLong(@optional @out ok: Bool, base: Int32 = 10) -> UInt64
+    @const fn toFloat(@optional @out ok: Bool) -> Float32
+    @const fn toDouble(@optional @out ok: Bool) -> Float
     fn setNum(arg1: Int16, base: Int32 = 10)
     fn setNum(arg1: UInt16, base: Int32 = 10)
     fn setNum(arg1: Int32, base: Int32 = 10)
@@ -9716,3 +9940,91 @@ extern struct String {
     @const fn isRightToLeft() -> Bool
     @const fn isValidUtf16() -> Bool
 }
+
+@cpp(header: "QtCore/qcoreapplication.h") extern fn qAppName() -> String
+
+@cpp(header: "QtCore/qbytearrayalgorithms.h") extern fn qChecksum(data: QByteArray, @optional standard: Qt.ChecksumType) -> UInt16
+
+@cpp(header: "QtCore/qbytearray.h") extern fn qCompress(@ref data: QByteArray, compressionLevel: Int32 = -1) -> QByteArray
+
+@cpp(header: "QtCore/qalgorithms.h") extern fn qCountLeadingZeroBits(v: UInt32) -> UInt32
+
+@cpp(header: "QtCore/qalgorithms.h") extern fn qCountTrailingZeroBits(v: UInt32) -> UInt32
+
+@cpp(header: "QtCore/qmath.h") extern fn qDegreesToRadians(degrees: Float32) -> Float32
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qEnvironmentVariable(@cstr varName: String, @optional @ref defaultValue: String) -> String
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qEnvironmentVariableIntValue(@cstr varName: String, @optional @out ok: Bool) -> Int32
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qEnvironmentVariableIntegerValue(@cstr varName: String) -> Int?
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qEnvironmentVariableIsEmpty(@cstr varName: String) -> Bool
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qEnvironmentVariableIsSet(@cstr varName: String) -> Bool
+
+@cpp(header: "QtCore/qmath.h") extern fn qFastCos(x: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") extern fn qFastSin(x: Float) -> Float
+
+@cpp(header: "QtCore/qobjectdefs.h") @view extern fn qFlagLocation(@cstr method: String) -> String
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qFloatDistance(a: Float32, b: Float32) -> UInt32
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qFpClassify(val: Float) -> Int32
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qFuzzyCompare(p1: Float, p2: Float) -> Bool
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qFuzzyIsNull(d: Float) -> Bool
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qInf() -> Float
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qIntCast(f: Float) -> Int32
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qIsFinite(d: Float) -> Bool
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qIsInf(d: Float) -> Bool
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qIsNaN(d: Float) -> Bool
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qIsNull(d: Float) -> Bool
+
+@cpp(header: "QtCore/qmath.h") extern fn qNextPowerOfTwo(v: UInt32) -> UInt32
+
+@cpp(header: "QtCore/qplugin.h") extern fn qPluginArchRequirements() -> UInt8
+
+@cpp(header: "QtCore/qalgorithms.h") extern fn qPopulationCount(v: UInt32) -> UInt32
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qQNaN() -> Float
+
+@cpp(header: "QtCore/qmath.h") extern fn qRadiansToDegrees(radians: Float32) -> Float32
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qRound(d: Float) -> Int32
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qRound64(d: Float) -> Int
+
+@cpp(header: "QtCore/qnumeric.h") extern fn qSNaN() -> Float
+
+@cpp(header: "QtCore/qtextstream.h") extern fn qSetFieldWidth(width: Int32) -> QTextStreamManipulator
+
+@cpp(header: "QtCore/qlogging.h") extern fn qSetMessagePattern(@ref messagePattern: String)
+
+@cpp(header: "QtCore/qtextstream.h") extern fn qSetPadChar(ch: QChar) -> QTextStreamManipulator
+
+@cpp(header: "QtCore/qtextstream.h") extern fn qSetRealNumberPrecision(precision: Int32) -> QTextStreamManipulator
+
+@cpp(header: "QtCore/qbytearray.h") extern fn qUncompress(@ref data: QByteArray) -> QByteArray
+
+@cpp(header: "QtCore/qtversion.h") @view extern fn qVersion() -> String
+
+@cpp(header: "QtCore/qyieldcpu.h") extern fn qYieldCpu()
+
+@cpp(header: "QtCore/qendian.h") extern fn qbswap(source: Float32) -> Float32
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qgetenv(@cstr varName: String) -> QByteArray
+
+@cpp(header: "QtCore/qfactoryinterface.h") @view extern fn qobject_interface_iid() -> String
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qputenv(@cstr varName: String, value: QByteArray) -> Bool
+
+@cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qunsetenv(@cstr varName: String) -> Bool

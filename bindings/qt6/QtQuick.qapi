@@ -458,6 +458,7 @@ extern object QQuickFramebufferObject: QQuickItem {
     @const @virtual fn textureProvider() -> QSGTextureProvider?
     @virtual fn releaseResources()
     @virtual @protected fn geometryChange(@ref newGeometry: QRectF, @ref oldGeometry: QRectF)
+    @protected fn updatePaintNode(arg1: QSGNode?, @out arg2: QQuickItem.UpdatePaintNodeData) -> QSGNode?
 }
 
 @cpp(header: "QtQuick/QQuickFramebufferObject") @abstract
@@ -505,6 +506,9 @@ extern object QQuickImageProvider: QQmlImageProviderBase {
     @implicit init(type: QQmlImageProviderBase.ImageType, @optional flags: QQmlImageProviderBase.Flags)
     @const @virtual fn imageType() -> QQmlImageProviderBase.ImageType
     @const @virtual fn flags() -> QQmlImageProviderBase.Flags
+    fn requestImage(@ref id: String, @out size: QSize, @ref requestedSize: QSize) -> QImage
+    fn requestPixmap(@ref id: String, @out size: QSize, @ref requestedSize: QSize) -> QPixmap
+    fn requestTexture(@ref id: String, @out size: QSize, @ref requestedSize: QSize) -> QQuickTextureFactory?
 }
 
 @cpp(header: "QtQuick/QQuickImageResponse") @abstract
@@ -648,6 +652,7 @@ extern object QQuickItem: QObject {
     fn grabToImage(@ref callback: QJSValue, @optional @ref targetSize: QSize) -> Bool
     @const @virtual fn contains(@ref point: QPointF) -> Bool
     fn setContainmentMask(mask: QObject?)
+    @const fn itemTransform(arg1: QQuickItem?, @out arg2: Bool) -> QTransform
     @const fn mapToScene(@ref point: QPointF) -> QPointF
     @const fn mapRectToItem(item: QQuickItem?, @ref rect: QRectF) -> QRectF
     @const fn mapRectToScene(@ref rect: QRectF) -> QRectF
@@ -707,6 +712,7 @@ extern object QQuickItem: QObject {
     @virtual @protected fn dragLeaveEvent(arg1: QDragLeaveEvent)
     @virtual @protected fn dropEvent(arg1: QDropEvent)
     @virtual @protected fn childMouseEventFilter(arg1: QQuickItem?, arg2: QEvent) -> Bool
+    @protected fn updatePaintNode(arg1: QSGNode?, @out arg2: QQuickItem.UpdatePaintNodeData) -> QSGNode?
     @virtual @protected fn releaseResources()
     @virtual @protected fn updatePolish()
 }
@@ -759,6 +765,7 @@ extern object QQuickPaintedItem: QQuickItem {
     @virtual @pure fn paint(painter: QPainter)
     @const @virtual fn isTextureProvider() -> Bool
     @const @virtual fn textureProvider() -> QSGTextureProvider?
+    @protected fn updatePaintNode(arg1: QSGNode?, @out arg2: QQuickItem.UpdatePaintNodeData) -> QSGNode?
     @virtual @protected fn releaseResources()
 }
 
@@ -777,7 +784,8 @@ extern object QQuickRenderControl: QObject {
     fn polishItems()
     fn sync() -> Bool
     fn render()
-    @static fn renderWindowFor(win: QQuickWindow?) -> QWindow?
+    @static fn renderWindowFor(win: QQuickWindow?, @optional @out offset: QPoint) -> QWindow?
+    fn renderWindow(@out offset: QPoint) -> QWindow?
     @const fn window() -> QQuickWindow?
 }
 
@@ -826,6 +834,7 @@ extern object QQuickRhiItem: QQuickItem {
     @virtual @pure @protected fn createRenderer() -> QQuickRhiItemRenderer?
     @const @protected fn isAutoRenderTargetEnabled() -> Bool
     @protected fn setAutoRenderTarget(enabled: Bool)
+    @protected fn updatePaintNode(arg1: QSGNode?, @out arg2: QQuickItem.UpdatePaintNodeData) -> QSGNode?
     @virtual @protected fn event(arg1: QEvent) -> Bool
     @virtual @protected fn geometryChange(@ref newGeometry: QRectF, @ref oldGeometry: QRectF)
     @virtual @protected fn releaseResources()
@@ -874,6 +883,7 @@ extern object QQuickTransform: QObject {
     init(@parent parent: QObject? = null)
     fn appendToItem(arg1: QQuickItem?)
     fn prependToItem(arg1: QQuickItem?)
+    @const fn applyTo(@out matrix: QMatrix4x4)
     @protected fn update()
 }
 
@@ -1158,6 +1168,8 @@ extern object QSGMaterial {
 @cpp(header: "QtQuick/QSGMaterialShader")
 extern object QSGMaterialShader {
     init()
+    fn updateUniformData(@outref state: QSGMaterialShader.RenderState, newMaterial: QSGMaterial?, oldMaterial: QSGMaterial?) -> Bool
+    fn updateGraphicsPipelineState(@outref state: QSGMaterialShader.RenderState, @out ps: QSGMaterialShader.GraphicsPipelineState, newMaterial: QSGMaterial?, oldMaterial: QSGMaterial?) -> Bool
     @const fn flags() -> QSGMaterialShader.Flags
     fn setFlag(flags: QSGMaterialShader.Flags, on: Bool = true)
     fn setFlags(flags: QSGMaterialShader.Flags)
@@ -1438,3 +1450,5 @@ extern object QSGVertexColorMaterial: QSGMaterial {
     @const fn compare(other: QSGMaterial?) -> Int32
     @const @virtual @protected fn createShader(renderMode: QSGRendererInterface.RenderMode) -> QSGMaterialShader?
 }
+
+@cpp(header: "QtQuick/qsgnode.h") extern fn qsgnode_set_description(node: QSGNode?, @ref description: String)

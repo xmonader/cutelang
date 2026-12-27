@@ -1,0 +1,14 @@
+1 #ff0000
+233 65
+true at 5: illegal value
+2 true
+true
+Go false
+false
+7 true
+here fallback
+4 true
+false true 9
+12 2.5 true
+2026-12-27
+true 1.5

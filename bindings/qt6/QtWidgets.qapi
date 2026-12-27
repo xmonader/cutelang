@@ -2394,6 +2394,7 @@ extern object QAbstractItemView: QAbstractScrollArea {
     @virtual @protected fn edit(@ref index: QModelIndex, trigger: QAbstractItemView.EditTrigger, event: QEvent) -> Bool
     @const @protected fn selectionCommand(@ref index: QModelIndex, @optional event: QEvent) -> QItemSelectionModel.SelectionFlags
     @virtual @protected fn startDrag(supportedActions: Qt.DropActions)
+    @const @protected fn initViewItemOption(@out option: QStyleOptionViewItem)
     @protected fn scheduleDelayedItemsLayout()
     @protected fn executeDelayedItemsLayout()
     @protected fn setDirtyRegion(@ref region: QRegion)
@@ -2550,6 +2551,8 @@ extern object QAbstractSpinBox: QWidget {
     fn interpretText()
     @virtual fn event(event: QEvent) -> Bool
     @const @virtual fn inputMethodQuery(arg1: Qt.InputMethodQuery) -> QVariant
+    @const fn validate(@outref input: String, @outref pos: Int32) -> QValidator.State
+    @const fn fixup(@outref input: String)
     @virtual fn stepBy(steps: Int32)
     fn stepUp()
     fn stepDown()
@@ -2571,6 +2574,7 @@ extern object QAbstractSpinBox: QWidget {
     @virtual @protected fn timerEvent(event: QTimerEvent)
     @virtual @protected fn paintEvent(event: QPaintEvent)
     @virtual @protected fn showEvent(event: QShowEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionSpinBox)
     @const @protected fn lineEdit() -> QLineEdit?
     @protected fn setLineEdit(edit: QLineEdit?)
     @const @virtual @protected fn stepEnabled() -> QAbstractSpinBox.StepEnabled
@@ -2626,10 +2630,12 @@ extern object QApplication: QGuiApplication {
     @static fn setStyle(@ref arg1: String) -> QStyle?
     @static fn palette() -> QPalette
     @static fn palette(arg1: QWidget?) -> QPalette
-    @static fn setPalette(@ref arg1: QPalette)
+    @static fn palette(@cstr className: String) -> QPalette
+    @static fn setPalette(@ref arg1: QPalette, @optional @cstr className: String)
     @static fn font() -> QFont
     @static fn font(arg1: QWidget?) -> QFont
-    @static fn setFont(@ref arg1: QFont)
+    @static fn font(@cstr className: String) -> QFont
+    @static fn setFont(@ref arg1: QFont, @optional @cstr className: String)
     @static fn allWidgets() -> [QWidget]
     @static fn topLevelWidgets() -> [QWidget]
     @static fn activePopupWidget() -> QWidget?
@@ -2802,6 +2808,7 @@ extern object QCheckBox: QAbstractButton {
     @virtual @protected fn nextCheckState()
     @virtual @protected fn paintEvent(arg1: QPaintEvent)
     @virtual @protected fn mouseMoveEvent(arg1: QMouseEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionButton)
 }
 
 @cpp(header: "QtWidgets/QColorDialog")
@@ -2969,6 +2976,7 @@ extern object QComboBox: QWidget {
     @virtual @protected fn wheelEvent(e: QWheelEvent)
     @virtual @protected fn contextMenuEvent(e: QContextMenuEvent)
     @virtual @protected fn inputMethodEvent(arg1: QInputMethodEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionComboBox)
 }
 
 @cpp(header: "QtWidgets/QCommandLinkButton")
@@ -2982,6 +2990,7 @@ extern object QCommandLinkButton: QPushButton {
     @const @virtual fn sizeHint() -> QSize
     @const @virtual fn heightForWidth(arg1: Int32) -> Int32
     @const @virtual fn minimumSizeHint() -> QSize
+    @const fn initStyleOption(@out option: QStyleOptionButton)
     @virtual @protected fn event(e: QEvent) -> Bool
     @virtual @protected fn paintEvent(arg1: QPaintEvent)
 }
@@ -2989,11 +2998,20 @@ extern object QCommandLinkButton: QPushButton {
 @cpp(header: "QtWidgets/QCommonStyle")
 extern object QCommonStyle: QStyle {
     init()
-    @const fn pixelMetric(m: QStyle.PixelMetric) -> Int32
-    @const fn styleHint(sh: QStyle.StyleHint) -> Int32
-    @const fn standardIcon(standardIcon: QStyle.StandardPixmap) -> QIcon
-    @const fn standardPixmap(sp: QStyle.StandardPixmap) -> QPixmap
-    @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation) -> Int32
+    @const fn drawPrimitive(pe: QStyle.PrimitiveElement, @cptr opt: QStyleOption, p: QPainter, w: QWidget? = null)
+    @const fn drawControl(element: QStyle.ControlElement, @cptr opt: QStyleOption, p: QPainter, w: QWidget? = null)
+    @const fn subElementRect(r: QStyle.SubElement, @cptr opt: QStyleOption, widget: QWidget? = null) -> QRect
+    @const fn drawComplexControl(cc: QStyle.ComplexControl, @cptr opt: QStyleOptionComplex, p: QPainter, w: QWidget? = null)
+    @const fn hitTestComplexControl(cc: QStyle.ComplexControl, @cptr opt: QStyleOptionComplex, @ref pt: QPoint, w: QWidget? = null) -> QStyle.SubControl
+    @const fn subControlRect(cc: QStyle.ComplexControl, @cptr opt: QStyleOptionComplex, sc: QStyle.SubControl, w: QWidget? = null) -> QRect
+    @const fn sizeFromContents(ct: QStyle.ContentsType, @cptr opt: QStyleOption, @ref contentsSize: QSize, widget: QWidget? = null) -> QSize
+    @const fn pixelMetric(m: QStyle.PixelMetric, @optional @cptr opt: QStyleOption, widget: QWidget? = null) -> Int32
+    @const fn styleHint(sh: QStyle.StyleHint, @optional @cptr opt: QStyleOption, w: QWidget? = null, @optional @out shret: QStyleHintReturn) -> Int32
+    @const fn standardIcon(standardIcon: QStyle.StandardPixmap, @optional @cptr opt: QStyleOption, widget: QWidget? = null) -> QIcon
+    @const fn standardPixmap(sp: QStyle.StandardPixmap, @optional @cptr opt: QStyleOption, widget: QWidget? = null) -> QPixmap
+    @const fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
+    @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> Int32
+    fn polish(@outref arg1: QPalette)
     @virtual fn polish(app: QApplication?)
     @virtual fn polish(widget: QWidget?)
     @virtual fn unpolish(widget: QWidget?)
@@ -3150,11 +3168,14 @@ extern object QDateTimeEdit: QAbstractSpinBox {
     @virtual @protected fn wheelEvent(event: QWheelEvent)
     @virtual @protected fn focusInEvent(event: QFocusEvent)
     @virtual @protected fn focusNextPrevChild(next: Bool) -> Bool
+    @const @protected fn validate(@outref input: String, @outref pos: Int32) -> QValidator.State
+    @const @protected fn fixup(@outref input: String)
     @const @virtual @protected fn dateTimeFromText(@ref text: String) -> QDateTime
     @const @virtual @protected fn textFromDateTime(@ref dt: QDateTime) -> String
     @const @virtual @protected fn stepEnabled() -> QAbstractSpinBox.StepEnabled
     @virtual @protected fn mousePressEvent(event: QMouseEvent)
     @virtual @protected fn paintEvent(event: QPaintEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionSpinBox)
 }
 
 @cpp(header: "QtWidgets/QDial")
@@ -3175,6 +3196,7 @@ extern object QDial: QAbstractSlider {
     @virtual @protected fn mousePressEvent(me: QMouseEvent)
     @virtual @protected fn mouseReleaseEvent(me: QMouseEvent)
     @virtual @protected fn mouseMoveEvent(me: QMouseEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionSlider)
 }
 
 @cpp(header: "QtWidgets/QDialog")
@@ -3265,6 +3287,7 @@ extern object QDockWidget: QWidget {
     @virtual @protected fn closeEvent(event: QCloseEvent)
     @virtual @protected fn paintEvent(event: QPaintEvent)
     @virtual @protected fn event(event: QEvent) -> Bool
+    @const @protected fn initStyleOption(@out option: QStyleOptionDockWidget)
 }
 
 @cpp(header: "QtWidgets/QDoubleSpinBox")
@@ -3289,8 +3312,10 @@ extern object QDoubleSpinBox: QAbstractSpinBox {
     fn setRange(min: Float, max: Float)
     fn setStepType(stepType: QAbstractSpinBox.StepType)
     fn setDecimals(prec: Int32)
+    @const fn validate(@outref input: String, @outref pos: Int32) -> QValidator.State
     @const @virtual fn valueFromText(@ref text: String) -> Float
     @const @virtual fn textFromValue(val: Float) -> String
+    @const fn fixup(@outref str: String)
     fn setValue(val: Float)
 }
 
@@ -3367,14 +3392,14 @@ extern object QFileDialog: QDialog {
     fn setOptions(options: QFileDialog.Options)
     @virtual fn open()
     @virtual fn setVisible(visible: Bool)
-    @static fn getOpenFileName(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "") -> String
-    @static fn getOpenFileUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "") -> QUrl
-    @static fn getSaveFileName(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "") -> String
-    @static fn getSaveFileUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "") -> QUrl
+    @static fn getOpenFileName(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "", @optional @out selectedFilter: String, @optional options: QFileDialog.Options) -> String
+    @static fn getOpenFileUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "", @optional @out selectedFilter: String, @optional options: QFileDialog.Options, @optional @ref supportedSchemes: [String]) -> QUrl
+    @static fn getSaveFileName(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "", @optional @out selectedFilter: String, @optional options: QFileDialog.Options) -> String
+    @static fn getSaveFileUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "", @optional @out selectedFilter: String, @optional options: QFileDialog.Options, @optional @ref supportedSchemes: [String]) -> QUrl
     @static fn getExistingDirectory(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @optional options: QFileDialog.Options) -> String
     @static fn getExistingDirectoryUrl(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @optional options: QFileDialog.Options, @optional @ref supportedSchemes: [String]) -> QUrl
-    @static fn getOpenFileNames(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "") -> [String]
-    @static fn getOpenFileUrls(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "") -> [QUrl]
+    @static fn getOpenFileNames(parent: QWidget? = null, @ref caption: String = "", @ref dir: String = "", @ref filter: String = "", @optional @out selectedFilter: String, @optional options: QFileDialog.Options) -> [String]
+    @static fn getOpenFileUrls(parent: QWidget? = null, @ref caption: String = "", @optional @ref dir: QUrl, @ref filter: String = "", @optional @out selectedFilter: String, @optional options: QFileDialog.Options, @optional @ref supportedSchemes: [String]) -> [QUrl]
     @static fn saveFileContent(@ref fileContent: QByteArray, @ref fileNameHint: String, parent: QWidget? = null)
     @virtual @protected fn done(result: Int32)
     @virtual @protected fn accept()
@@ -3396,6 +3421,7 @@ extern object QFocusFrame: QWidget {
     @virtual @protected fn event(e: QEvent) -> Bool
     @virtual @protected fn eventFilter(arg1: QObject?, arg2: QEvent) -> Bool
     @virtual @protected fn paintEvent(arg1: QPaintEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOption)
 }
 
 @cpp(header: "QtWidgets/QFontComboBox")
@@ -3433,6 +3459,8 @@ extern object QFontDialog: QDialog {
     fn setOptions(options: QFontDialog.FontDialogOptions)
     @virtual fn open()
     @virtual fn setVisible(visible: Bool)
+    @static fn getFont(@out ok: Bool, parent: QWidget? = null) -> QFont
+    @static fn getFont(@out ok: Bool, @ref initial: QFont, parent: QWidget? = null, @ref title: String = "", @optional options: QFontDialog.FontDialogOptions) -> QFont
     @virtual @protected fn changeEvent(event: QEvent)
     @virtual @protected fn done(result: Int32)
     @virtual @protected fn eventFilter(object_: QObject?, event: QEvent) -> Bool
@@ -3483,6 +3511,9 @@ extern object QFormLayout: QLayout {
     @const fn isRowVisible(widget: QWidget?) -> Bool
     @const fn isRowVisible(layout: QLayout?) -> Bool
     @const @lends fn itemAt(row: Int32, role: QFormLayout.ItemRole) -> QLayoutItem?
+    @const fn getItemPosition(index: Int32, @out rowPtr: Int32, @out rolePtr: QFormLayout.ItemRole)
+    @const fn getWidgetPosition(widget: QWidget?, @out rowPtr: Int32, @out rolePtr: QFormLayout.ItemRole)
+    @const fn getLayoutPosition(layout: QLayout?, @out rowPtr: Int32, @out rolePtr: QFormLayout.ItemRole)
     @const fn labelForField(field: QWidget?) -> QWidget?
     @const fn labelForField(field: QLayout?) -> QWidget?
     @virtual fn addItem(@transfer @releases item: QLayoutItem?)
@@ -3527,6 +3558,7 @@ extern object QFrame: QWidget {
     @virtual @protected fn paintEvent(arg1: QPaintEvent)
     @virtual @protected fn changeEvent(arg1: QEvent)
     @protected fn drawFrame(arg1: QPainter)
+    @const @protected fn initStyleOption(@out option: QStyleOptionFrame)
 }
 
 @cpp(header: "QtWidgets/QGesture")
@@ -3668,7 +3700,7 @@ extern object QGraphicsEffect: QObject {
     @const @protected fn sourceIsPixmap() -> Bool
     @const @protected fn sourceBoundingRect(@optional system: Qt.CoordinateSystem) -> QRectF
     @protected fn drawSource(painter: QPainter)
-    @const @protected fn sourcePixmap(@optional system: Qt.CoordinateSystem) -> QPixmap
+    @const @protected fn sourcePixmap(@optional system: Qt.CoordinateSystem, @optional @out offset: QPoint, @optional mode: QGraphicsEffect.PixmapPadMode) -> QPixmap
 }
 
 @cpp(header: "QtWidgets/QGraphicsEllipseItem")
@@ -3686,6 +3718,7 @@ extern object QGraphicsEllipseItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -3828,7 +3861,7 @@ extern object QGraphicsItem {
     @const fn transform() -> QTransform
     @const fn sceneTransform() -> QTransform
     @const fn deviceTransform(@ref viewportTransform: QTransform) -> QTransform
-    @const fn itemTransform(other: QGraphicsItem?) -> QTransform
+    @const fn itemTransform(other: QGraphicsItem?, @optional @out ok: Bool) -> QTransform
     fn setTransform(@ref matrix: QTransform, combine: Bool = false)
     fn resetTransform()
     fn setRotation(angle: Float)
@@ -3861,6 +3894,7 @@ extern object QGraphicsItem {
     @const fn boundingRegion(@ref itemToDeviceTransform: QTransform) -> QRegion
     @const fn boundingRegionGranularity() -> Float
     fn setBoundingRegionGranularity(granularity: Float)
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     fn update(@optional @ref rect: QRectF)
     fn update(x: Float, y: Float, width: Float, height: Float)
     fn scroll(dx: Float, dy: Float, @optional @ref rect: QRectF)
@@ -3984,6 +4018,7 @@ extern object QGraphicsItemGroup: QGraphicsItem {
     fn addToGroup(@transfer @releases item: QGraphicsItem?)
     fn removeFromGroup(item: QGraphicsItem?)
     @const @virtual fn boundingRect() -> QRectF
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -3993,6 +4028,7 @@ extern object QGraphicsItemGroup: QGraphicsItem {
 extern object QGraphicsLayout: QGraphicsLayoutItem {
     @implicit init(@parent parent: QGraphicsLayoutItem? = null)
     fn setContentsMargins(left: Float, top: Float, right: Float, bottom: Float)
+    @const fn getContentsMargins(@out left: Float, @out top: Float, @out right: Float, @out bottom: Float)
     fn activate()
     @const fn isActivated() -> Bool
     @virtual fn invalidate()
@@ -4035,6 +4071,7 @@ extern object QGraphicsLayoutItem {
     @const fn maximumHeight() -> Float
     @virtual fn setGeometry(@ref rect: QRectF)
     @const fn geometry() -> QRectF
+    @const fn getContentsMargins(@out left: Float, @out top: Float, @out right: Float, @out bottom: Float)
     @const fn contentsRect() -> QRectF
     @const fn effectiveSizeHint(which: Qt.SizeHint, @optional @ref constraint: QSizeF) -> QSizeF
     @virtual fn updateGeometry()
@@ -4062,6 +4099,7 @@ extern object QGraphicsLineItem: QGraphicsItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4151,6 +4189,7 @@ extern object QGraphicsPathItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4171,6 +4210,7 @@ extern object QGraphicsPixmapItem: QGraphicsItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4190,6 +4230,7 @@ extern object QGraphicsPolygonItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4203,6 +4244,7 @@ extern object QGraphicsProxyWidget: QGraphicsWidget {
     @const fn widget() -> QWidget?
     @const fn subWidgetRect(widget: QWidget?) -> QRectF
     @virtual fn setGeometry(@ref rect: QRectF)
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const @virtual fn type() -> Int32
     fn createProxyForChildWidget(child: QWidget?) -> QGraphicsProxyWidget?
     @virtual @protected fn itemChange(change: QGraphicsItem.GraphicsItemChange, @ref value: QVariant) -> QVariant
@@ -4248,6 +4290,7 @@ extern object QGraphicsRectItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4267,6 +4310,7 @@ extern object QGraphicsRotation: QGraphicsTransform {
     fn setAngle(arg1: Float)
     fn setAxis(@ref axis: QVector3D)
     fn setAxis(axis: Qt.Axis)
+    @const fn applyTo(@out matrix: QMatrix4x4)
 }
 
 @cpp(header: "QtWidgets/QGraphicsScale")
@@ -4285,6 +4329,7 @@ extern object QGraphicsScale: QGraphicsTransform {
     fn setXScale(arg1: Float)
     fn setYScale(arg1: Float)
     fn setZScale(arg1: Float)
+    @const fn applyTo(@out matrix: QMatrix4x4)
 }
 
 @cpp(header: "QtWidgets/QGraphicsScene")
@@ -4560,6 +4605,7 @@ extern object QGraphicsSimpleTextItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4583,6 +4629,7 @@ extern object QGraphicsTextItem: QGraphicsObject {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4624,6 +4671,7 @@ extern object QGraphicsTextItem: QGraphicsObject {
 @cpp(header: "QtWidgets/QGraphicsTransform") @abstract @unmapped_pure("applyTo")
 extern object QGraphicsTransform: QObject {
     @implicit init(@parent parent: QObject? = null)
+    @const fn applyTo(@out matrix: QMatrix4x4)
     @protected fn update()
 }
 
@@ -4773,8 +4821,10 @@ extern object QGraphicsWidget: QGraphicsObject {
     @const fn rect() -> QRectF
     fn setContentsMargins(left: Float, top: Float, right: Float, bottom: Float)
     fn setContentsMargins(margins: QMarginsF)
+    @const fn getContentsMargins(@out left: Float, @out top: Float, @out right: Float, @out bottom: Float)
     fn setWindowFrameMargins(left: Float, top: Float, right: Float, bottom: Float)
     fn setWindowFrameMargins(margins: QMarginsF)
+    @const fn getWindowFrameMargins(@out left: Float, @out top: Float, @out right: Float, @out bottom: Float)
     fn unsetWindowFrameMargins()
     @const fn windowFrameGeometry() -> QRectF
     @const fn windowFrameRect() -> QRectF
@@ -4798,10 +4848,13 @@ extern object QGraphicsWidget: QGraphicsObject {
     fn setAttribute(attribute: Qt.WidgetAttribute, on: Bool = true)
     @const fn testAttribute(attribute: Qt.WidgetAttribute) -> Bool
     @const @virtual fn type() -> Int32
+    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    fn paintWindowFrame(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const fn children() -> [QObject]
     fn close() -> Bool
+    @const @protected fn initStyleOption(@out option: QStyleOption)
     @const @virtual @protected fn sizeHint(which: Qt.SizeHint, @optional @ref constraint: QSizeF) -> QSizeF
     @virtual @protected fn updateGeometry()
     @virtual @protected fn itemChange(change: QGraphicsItem.GraphicsItemChange, @ref value: QVariant) -> QVariant
@@ -4870,6 +4923,7 @@ extern object QGridLayout: QLayout {
     @virtual fn setGeometry(@ref arg1: QRect)
     fn addItem(@transfer @releases item: QLayoutItem?, row: Int32, column: Int32, rowSpan: Int32 = 1, columnSpan: Int32 = 1, @optional arg6: Qt.Alignment)
     fn setDefaultPositioning(n: Int32, orient: Qt.Orientation)
+    @const fn getItemPosition(idx: Int32, @out row: Int32, @out column: Int32, @out rowSpan: Int32, @out columnSpan: Int32)
     @virtual @protected fn addItem(@transfer @releases arg1: QLayoutItem?)
 }
 
@@ -4902,6 +4956,7 @@ extern object QGroupBox: QWidget {
     @virtual @protected fn mousePressEvent(event: QMouseEvent)
     @virtual @protected fn mouseMoveEvent(event: QMouseEvent)
     @virtual @protected fn mouseReleaseEvent(event: QMouseEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionGroupBox)
 }
 
 @cpp(header: "QtWidgets/QHBoxLayout")
@@ -5026,6 +5081,8 @@ extern object QHeaderView: QAbstractItemView {
     @const @virtual @protected fn isIndexHidden(@ref index: QModelIndex) -> Bool
     @virtual @protected fn setSelection(@ref rect: QRect, flags: QItemSelectionModel.SelectionFlags)
     @const @virtual @protected fn visualRegionForSelection(@ref selection: QItemSelection) -> QRegion
+    @const @protected fn initStyleOptionForIndex(@out option: QStyleOptionHeader, logicalIndex: Int32)
+    @const @protected fn initStyleOption(@out option: QStyleOptionHeader)
 }
 
 @cpp(header: "QtWidgets/QInputDialog")
@@ -5079,11 +5136,11 @@ extern object QInputDialog: QDialog {
     @const @virtual fn minimumSizeHint() -> QSize
     @const @virtual fn sizeHint() -> QSize
     @virtual fn setVisible(visible: Bool)
-    @static fn getText(parent: QWidget?, @ref title: String, @ref label: String, @optional echo: QLineEdit.EchoMode, @ref text: String = "") -> String
-    @static fn getMultiLineText(parent: QWidget?, @ref title: String, @ref label: String, @ref text: String = "") -> String
-    @static fn getItem(parent: QWidget?, @ref title: String, @ref label: String, @ref items: [String], current: Int32 = 0, editable: Bool = true) -> String
-    @static fn getInt(parent: QWidget?, @ref title: String, @ref label: String, value: Int32 = 0, minValue: Int32 = -2147483647, maxValue: Int32 = 2147483647, step: Int32 = 1) -> Int32
-    @static fn getDouble(parent: QWidget?, @ref title: String, @ref label: String, @optional value: Float, @optional minValue: Float, @optional maxValue: Float, decimals: Int32 = 1) -> Float
+    @static fn getText(parent: QWidget?, @ref title: String, @ref label: String, @optional echo: QLineEdit.EchoMode, @ref text: String = "", @optional @out ok: Bool, @optional flags: Qt.WindowFlags, @optional inputMethodHints: Qt.InputMethodHints) -> String
+    @static fn getMultiLineText(parent: QWidget?, @ref title: String, @ref label: String, @ref text: String = "", @optional @out ok: Bool, @optional flags: Qt.WindowFlags, @optional inputMethodHints: Qt.InputMethodHints) -> String
+    @static fn getItem(parent: QWidget?, @ref title: String, @ref label: String, @ref items: [String], current: Int32 = 0, editable: Bool = true, @optional @out ok: Bool, @optional flags: Qt.WindowFlags, @optional inputMethodHints: Qt.InputMethodHints) -> String
+    @static fn getInt(parent: QWidget?, @ref title: String, @ref label: String, value: Int32 = 0, minValue: Int32 = -2147483647, maxValue: Int32 = 2147483647, step: Int32 = 1, @optional @out ok: Bool, @optional flags: Qt.WindowFlags) -> Int32
+    @static fn getDouble(parent: QWidget?, @ref title: String, @ref label: String, @optional value: Float, @optional minValue: Float, @optional maxValue: Float, decimals: Int32 = 1, @optional @out ok: Bool, @optional flags: Qt.WindowFlags, @optional step: Float) -> Float
     fn setDoubleStep(step: Float)
     @const fn doubleStep() -> Float
     @virtual fn done(result: Int32)
@@ -5108,6 +5165,7 @@ extern object QItemDelegate: QAbstractItemDelegate {
     @const @virtual @protected fn drawFocus(painter: QPainter, @ref option: QStyleOptionViewItem, @ref rect: QRect)
     @const @virtual @protected fn drawCheck(painter: QPainter, @ref option: QStyleOptionViewItem, @ref rect: QRect, state: Qt.CheckState)
     @const @protected fn drawBackground(painter: QPainter, @ref option: QStyleOptionViewItem, @ref index: QModelIndex)
+    @const @protected fn doLayout(@ref option: QStyleOptionViewItem, @out checkRect: QRect, @out iconRect: QRect, @out textRect: QRect, hint: Bool)
     @const @protected fn rect(@ref option: QStyleOptionViewItem, @ref index: QModelIndex, role: Int32) -> QRect
     @virtual @protected fn eventFilter(object_: QObject?, event: QEvent) -> Bool
     @virtual @protected fn editorEvent(event: QEvent, model: QAbstractItemModel?, @ref option: QStyleOptionViewItem, @ref index: QModelIndex) -> Bool
@@ -5257,6 +5315,7 @@ extern object QLayout: QObject {
     fn setContentsMargins(left: Int32, top: Int32, right: Int32, bottom: Int32)
     fn setContentsMargins(@ref margins: QMargins)
     fn unsetContentsMargins()
+    @const fn getContentsMargins(@out left: Int32, @out top: Int32, @out right: Int32, @out bottom: Int32)
     @const fn contentsRect() -> QRect
     fn setAlignment(w: QWidget?, alignment: Qt.Alignment) -> Bool
     fn setAlignment(l: QLayout?, alignment: Qt.Alignment) -> Bool
@@ -5431,6 +5490,7 @@ extern object QLineEdit: QWidget {
     @virtual @protected fn changeEvent(arg1: QEvent)
     @virtual @protected fn contextMenuEvent(arg1: QContextMenuEvent)
     @virtual @protected fn inputMethodEvent(arg1: QInputMethodEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionFrame)
     @const @virtual fn inputMethodQuery(arg1: Qt.InputMethodQuery) -> QVariant
     @const fn inputMethodQuery(property: Qt.InputMethodQuery, argument: QVariant) -> QVariant
     @virtual fn timerEvent(arg1: QTimerEvent)
@@ -5496,6 +5556,7 @@ extern object QListView: QAbstractItemView {
     @virtual @protected fn dragLeaveEvent(e: QDragLeaveEvent)
     @virtual @protected fn dropEvent(e: QDropEvent)
     @virtual @protected fn startDrag(supportedActions: Qt.DropActions)
+    @const @protected fn initViewItemOption(@out option: QStyleOptionViewItem)
     @virtual @protected fn paintEvent(e: QPaintEvent)
     @const @virtual @protected fn horizontalOffset() -> Int32
     @const @virtual @protected fn verticalOffset() -> Int32
@@ -5840,6 +5901,7 @@ extern object QMenu: QWidget {
     @virtual @protected fn timerEvent(arg1: QTimerEvent)
     @virtual @protected fn event(arg1: QEvent) -> Bool
     @virtual @protected fn focusNextPrevChild(next: Bool) -> Bool
+    @const @protected fn initStyleOption(@out option: QStyleOptionMenuItem, action: QAction?)
 }
 
 @cpp(header: "QtWidgets/QMenuBar")
@@ -5889,6 +5951,7 @@ extern object QMenuBar: QWidget {
     @virtual @protected fn timerEvent(arg1: QTimerEvent)
     @virtual @protected fn eventFilter(arg1: QObject?, arg2: QEvent) -> Bool
     @virtual @protected fn event(arg1: QEvent) -> Bool
+    @const @protected fn initStyleOption(@out option: QStyleOptionMenuItem, action: QAction?)
 }
 
 @cpp(header: "QtWidgets/QMessageBox")
@@ -6160,6 +6223,7 @@ extern object QProgressBar: QWidget {
     fn setOrientation(arg1: Qt.Orientation)
     @virtual @protected fn event(e: QEvent) -> Bool
     @virtual @protected fn paintEvent(arg1: QPaintEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionProgressBar)
 }
 
 @cpp(header: "QtWidgets/QProgressDialog")
@@ -6204,16 +6268,26 @@ extern object QProxyStyle: QCommonStyle {
     @implicit init(@ref key: String)
     @const fn baseStyle() -> QStyle?
     fn setBaseStyle(style: QStyle?)
+    @const fn drawPrimitive(element: QStyle.PrimitiveElement, @cptr option: QStyleOption, painter: QPainter, widget: QWidget? = null)
+    @const fn drawControl(element: QStyle.ControlElement, @cptr option: QStyleOption, painter: QPainter, widget: QWidget? = null)
+    @const fn drawComplexControl(control: QStyle.ComplexControl, @cptr option: QStyleOptionComplex, painter: QPainter, widget: QWidget? = null)
     @const @virtual fn drawItemText(painter: QPainter, @ref rect: QRect, flags: Int32, @ref pal: QPalette, enabled: Bool, @ref text: String, @optional textRole: QPalette.ColorRole)
     @const @virtual fn drawItemPixmap(painter: QPainter, @ref rect: QRect, alignment: Int32, @ref pixmap: QPixmap)
+    @const fn sizeFromContents(type: QStyle.ContentsType, @cptr option: QStyleOption, @ref size: QSize, widget: QWidget?) -> QSize
+    @const fn subElementRect(element: QStyle.SubElement, @cptr option: QStyleOption, widget: QWidget?) -> QRect
+    @const fn subControlRect(cc: QStyle.ComplexControl, @cptr opt: QStyleOptionComplex, sc: QStyle.SubControl, widget: QWidget?) -> QRect
     @const @virtual fn itemTextRect(@ref fm: QFontMetrics, @ref r: QRect, flags: Int32, enabled: Bool, @ref text: String) -> QRect
     @const @virtual fn itemPixmapRect(@ref r: QRect, flags: Int32, @ref pixmap: QPixmap) -> QRect
-    @const fn styleHint(hint: QStyle.StyleHint) -> Int32
-    @const fn pixelMetric(metric: QStyle.PixelMetric) -> Int32
-    @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation) -> Int32
-    @const fn standardIcon(standardIcon: QStyle.StandardPixmap) -> QIcon
+    @const fn hitTestComplexControl(control: QStyle.ComplexControl, @cptr option: QStyleOptionComplex, @ref pos: QPoint, widget: QWidget? = null) -> QStyle.SubControl
+    @const fn styleHint(hint: QStyle.StyleHint, @optional @cptr option: QStyleOption, widget: QWidget? = null, @optional @out returnData: QStyleHintReturn) -> Int32
+    @const fn pixelMetric(metric: QStyle.PixelMetric, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> Int32
+    @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> Int32
+    @const fn standardIcon(standardIcon: QStyle.StandardPixmap, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> QIcon
+    @const fn standardPixmap(standardPixmap: QStyle.StandardPixmap, @cptr opt: QStyleOption, widget: QWidget? = null) -> QPixmap
+    @const fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
     @const @virtual fn standardPalette() -> QPalette
     @virtual fn polish(widget: QWidget?)
+    fn polish(@outref pal: QPalette)
     @virtual fn polish(app: QApplication?)
     @virtual fn unpolish(widget: QWidget?)
     @virtual fn unpolish(app: QApplication?)
@@ -6244,6 +6318,7 @@ extern object QPushButton: QAbstractButton {
     @virtual @protected fn focusInEvent(arg1: QFocusEvent)
     @virtual @protected fn focusOutEvent(arg1: QFocusEvent)
     @virtual @protected fn mouseMoveEvent(arg1: QMouseEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionButton)
     @const @virtual @protected fn hitButton(@ref pos: QPoint) -> Bool
 }
 
@@ -6257,6 +6332,7 @@ extern object QRadioButton: QAbstractButton {
     @const @virtual @protected fn hitButton(@ref arg1: QPoint) -> Bool
     @virtual @protected fn paintEvent(arg1: QPaintEvent)
     @virtual @protected fn mouseMoveEvent(arg1: QMouseEvent)
+    @const @protected fn initStyleOption(@out button: QStyleOptionButton)
 }
 
 @cpp(header: "QtWidgets/QRhiWidget")
@@ -6307,6 +6383,7 @@ extern object QRubberBand: QWidget {
     @virtual @protected fn showEvent(arg1: QShowEvent)
     @virtual @protected fn resizeEvent(arg1: QResizeEvent)
     @virtual @protected fn moveEvent(arg1: QMoveEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionRubberBand)
 }
 
 @cpp(header: "QtWidgets/QScrollArea")
@@ -6344,6 +6421,7 @@ extern object QScrollBar: QAbstractSlider {
     @virtual @protected fn mouseMoveEvent(arg1: QMouseEvent)
     @virtual @protected fn hideEvent(arg1: QHideEvent)
     @virtual @protected fn contextMenuEvent(arg1: QContextMenuEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionSlider)
 }
 
 @cpp(header: "QtWidgets/QScroller") @abstract
@@ -6437,6 +6515,7 @@ extern object QSlider: QAbstractSlider {
     @virtual @protected fn mousePressEvent(ev: QMouseEvent)
     @virtual @protected fn mouseReleaseEvent(ev: QMouseEvent)
     @virtual @protected fn mouseMoveEvent(ev: QMouseEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionSlider)
 }
 
 @cpp(header: "QtWidgets/QSpacerItem")
@@ -6477,8 +6556,10 @@ extern object QSpinBox: QAbstractSpinBox {
     fn setStepType(stepType: QAbstractSpinBox.StepType)
     fn setDisplayIntegerBase(base: Int32)
     @virtual @protected fn event(event: QEvent) -> Bool
+    @const @protected fn validate(@outref input: String, @outref pos: Int32) -> QValidator.State
     @const @virtual @protected fn valueFromText(@ref text: String) -> Int32
     @const @virtual @protected fn textFromValue(val: Int32) -> String
+    @const @protected fn fixup(@outref str: String)
     fn setValue(val: Int32)
 }
 
@@ -6527,6 +6608,7 @@ extern object QSplitter: QFrame {
     @const fn indexOf(w: QWidget?) -> Int32
     @const fn widget(index: Int32) -> QWidget?
     @const fn count() -> Int32
+    @const fn getRange(index: Int32, @out arg2: Int32, @out arg3: Int32)
     @const fn handle(index: Int32) -> QSplitterHandle?
     fn setStretchFactor(index: Int32, stretch: Int32)
     @virtual @protected fn createHandle() -> QSplitterHandle?
@@ -6636,18 +6718,32 @@ extern object QStyle: QObject {
     @virtual fn unpolish(widget: QWidget?)
     @virtual fn polish(application: QApplication?)
     @virtual fn unpolish(application: QApplication?)
+    fn polish(@outref palette: QPalette)
     @const @virtual fn itemTextRect(@ref fm: QFontMetrics, @ref r: QRect, flags: Int32, enabled: Bool, @ref text: String) -> QRect
     @const @virtual fn itemPixmapRect(@ref r: QRect, flags: Int32, @ref pixmap: QPixmap) -> QRect
     @const @virtual fn drawItemText(painter: QPainter, @ref rect: QRect, flags: Int32, @ref pal: QPalette, enabled: Bool, @ref text: String, @optional textRole: QPalette.ColorRole)
     @const @virtual fn drawItemPixmap(painter: QPainter, @ref rect: QRect, alignment: Int32, @ref pixmap: QPixmap)
     @const @virtual fn standardPalette() -> QPalette
+    @const fn drawPrimitive(pe: QStyle.PrimitiveElement, @cptr opt: QStyleOption, p: QPainter, w: QWidget? = null)
+    @const fn drawControl(element: QStyle.ControlElement, @cptr opt: QStyleOption, p: QPainter, w: QWidget? = null)
+    @const fn subElementRect(subElement: QStyle.SubElement, @cptr option: QStyleOption, widget: QWidget? = null) -> QRect
+    @const fn drawComplexControl(cc: QStyle.ComplexControl, @cptr opt: QStyleOptionComplex, p: QPainter, widget: QWidget? = null)
+    @const fn hitTestComplexControl(cc: QStyle.ComplexControl, @cptr opt: QStyleOptionComplex, @ref pt: QPoint, widget: QWidget? = null) -> QStyle.SubControl
+    @const fn subControlRect(cc: QStyle.ComplexControl, @cptr opt: QStyleOptionComplex, sc: QStyle.SubControl, widget: QWidget? = null) -> QRect
+    @const fn pixelMetric(metric: QStyle.PixelMetric, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> Int32
+    @const fn sizeFromContents(ct: QStyle.ContentsType, @cptr opt: QStyleOption, @ref contentsSize: QSize, w: QWidget? = null) -> QSize
+    @const fn styleHint(stylehint: QStyle.StyleHint, @optional @cptr opt: QStyleOption, widget: QWidget? = null, @optional @out returnData: QStyleHintReturn) -> Int32
+    @const fn standardPixmap(standardPixmap: QStyle.StandardPixmap, @optional @cptr opt: QStyleOption, widget: QWidget? = null) -> QPixmap
+    @const fn standardIcon(standardIcon: QStyle.StandardPixmap, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> QIcon
+    @const fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
     @static fn visualRect(direction: Qt.LayoutDirection, @ref boundingRect: QRect, @ref logicalRect: QRect) -> QRect
     @static fn visualPos(direction: Qt.LayoutDirection, @ref boundingRect: QRect, @ref logicalPos: QPoint) -> QPoint
     @static fn sliderPositionFromValue(min: Int32, max: Int32, val: Int32, space: Int32, upsideDown: Bool = false) -> Int32
     @static fn sliderValueFromPosition(min: Int32, max: Int32, pos: Int32, space: Int32, upsideDown: Bool = false) -> Int32
     @static fn visualAlignment(direction: Qt.LayoutDirection, alignment: Qt.Alignment) -> Qt.Alignment
     @static fn alignedRect(direction: Qt.LayoutDirection, alignment: Qt.Alignment, @ref size: QSize, @ref rectangle: QRect) -> QRect
-    @const fn combinedLayoutSpacing(controls1: QSizePolicy.ControlTypes, controls2: QSizePolicy.ControlTypes, orientation: Qt.Orientation) -> Int32
+    @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> Int32
+    @const fn combinedLayoutSpacing(controls1: QSizePolicy.ControlTypes, controls2: QSizePolicy.ControlTypes, orientation: Qt.Orientation, @optional @out option: QStyleOption, widget: QWidget? = null) -> Int32
 }
 
 @cpp(header: "QtWidgets/QStyleFactory")
@@ -7008,6 +7104,7 @@ extern object QStyledItemDelegate: QAbstractItemDelegate {
     @const fn itemEditorFactory() -> QItemEditorFactory?
     fn setItemEditorFactory(factory: QItemEditorFactory?)
     @const @virtual fn displayText(@ref value: QVariant, @ref locale: QLocale) -> String
+    @const @protected fn initStyleOption(@out option: QStyleOptionViewItem, @ref index: QModelIndex)
     @virtual @protected fn eventFilter(object_: QObject?, event: QEvent) -> Bool
     @virtual @protected fn editorEvent(event: QEvent, model: QAbstractItemModel?, @ref option: QStyleOptionViewItem, @ref index: QModelIndex) -> Bool
 }
@@ -7130,6 +7227,7 @@ extern object QTabBar: QWidget {
     @virtual @protected fn keyPressEvent(arg1: QKeyEvent)
     @virtual @protected fn changeEvent(arg1: QEvent)
     @virtual @protected fn timerEvent(event: QTimerEvent)
+    @const @protected fn initStyleOption(@out option: QStyleOptionTab, tabIndex: Int32)
 }
 
 @cpp(header: "QtWidgets/QTabWidget")
@@ -7199,6 +7297,7 @@ extern object QTabWidget: QWidget {
     @protected fn setTabBar(arg1: QTabBar?)
     @virtual @protected fn changeEvent(arg1: QEvent)
     @virtual @protected fn event(arg1: QEvent) -> Bool
+    @const @protected fn initStyleOption(@out option: QStyleOptionTabWidgetFrame)
 }
 
 @cpp(header: "QtWidgets/QTableView")
@@ -7261,6 +7360,7 @@ extern object QTableView: QAbstractItemView {
     @protected fn rowCountChanged(oldCount: Int32, newCount: Int32)
     @protected fn columnCountChanged(oldCount: Int32, newCount: Int32)
     @virtual @protected fn scrollContentsBy(dx: Int32, dy: Int32)
+    @const @protected fn initViewItemOption(@out option: QStyleOptionViewItem)
     @virtual @protected fn paintEvent(e: QPaintEvent)
     @virtual @protected fn timerEvent(event: QTimerEvent)
     @virtual @protected fn dropEvent(event: QDropEvent)
@@ -7680,6 +7780,7 @@ extern object QToolBar: QWidget {
     @virtual @protected fn changeEvent(event: QEvent)
     @virtual @protected fn paintEvent(event: QPaintEvent)
     @virtual @protected fn event(event: QEvent) -> Bool
+    @const @protected fn initStyleOption(@out option: QStyleOptionToolBar)
 }
 
 @cpp(header: "QtWidgets/QToolBox")
@@ -7744,6 +7845,7 @@ extern object QToolButton: QAbstractButton {
     @const @virtual @protected fn hitButton(@ref pos: QPoint) -> Bool
     @virtual @protected fn checkStateSet()
     @virtual @protected fn nextCheckState()
+    @const @protected fn initStyleOption(@out option: QStyleOptionToolButton)
 }
 
 @cpp(header: "QtWidgets/QToolTip")
@@ -8341,6 +8443,7 @@ extern object QWidget: QObject {
     @virtual @protected fn changeEvent(arg1: QEvent)
     @const @virtual @protected fn metric(arg1: QPaintDevice.PaintDeviceMetric) -> Int32
     @const @virtual @protected fn initPainter(painter: QPainter)
+    @const @protected fn redirected(@out offset: QPoint) -> QPaintDevice?
     @const @virtual @protected fn sharedPainter() -> QPainter?
     @virtual @protected fn inputMethodEvent(arg1: QInputMethodEvent)
     @const @virtual fn inputMethodQuery(arg1: Qt.InputMethodQuery) -> QVariant
@@ -8458,6 +8561,7 @@ extern object QWizard: QDialog {
     @const fn pixmap(which: QWizard.WizardPixmap) -> QPixmap
     fn setSideWidget(@transfer widget: QWidget?)
     @const fn sideWidget() -> QWidget?
+    fn setDefaultProperty(@cstr className: String, @cstr property: String, @cstr changedSignal: String)
     @virtual fn setVisible(visible: Bool)
     @const @virtual fn sizeHint() -> QSize
     fn back()
@@ -8495,6 +8599,28 @@ extern object QWizardPage: QWidget {
     @const @virtual fn nextId() -> Int32
     @protected fn setField(@ref name: String, @ref value: QVariant)
     @const @protected fn field(@ref name: String) -> QVariant
-    @protected fn registerField(@ref name: String, widget: QWidget?)
+    @protected fn registerField(@ref name: String, widget: QWidget?, @optional @cstr property: String, @optional @cstr changedSignal: String)
     @const @protected fn wizard() -> QWizard?
 }
+
+@cpp(header: "QtCore/QVariant")
+extern struct QVariant {
+    init(value: QSizePolicy)
+    @call("qvariant_cast<QSizePolicy>") @const fn toSizePolicy() -> QSizePolicy
+}
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawBorderPixmap(painter: QPainter, @ref targetRect: QRect, @ref targetMargins: QMargins, @ref pixmap: QPixmap, @optional @ref sourceRect: QRect, @optional @ref sourceMargins: QMargins, @optional @ref rules: QTileRules, @optional hints: QDrawBorderPixmap.DrawingHints)
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawPlainRect(p: QPainter, x: Int32, y: Int32, w: Int32, h: Int32, @ref arg6: QColor, lineWidth: Int32 = 1, @optional @cptr fill: QBrush)
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawPlainRoundedRect(p: QPainter, x: Int32, y: Int32, w: Int32, h: Int32, rx: Float, ry: Float, @ref arg8: QColor, lineWidth: Int32 = 1, @optional @cptr fill: QBrush)
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawShadeLine(p: QPainter, x1: Int32, y1: Int32, x2: Int32, y2: Int32, @ref pal: QPalette, sunken: Bool = true, lineWidth: Int32 = 1, midLineWidth: Int32 = 0)
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawShadePanel(p: QPainter, x: Int32, y: Int32, w: Int32, h: Int32, @ref pal: QPalette, sunken: Bool = false, lineWidth: Int32 = 1, @optional @cptr fill: QBrush)
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawShadeRect(p: QPainter, x: Int32, y: Int32, w: Int32, h: Int32, @ref pal: QPalette, sunken: Bool = false, lineWidth: Int32 = 1, midLineWidth: Int32 = 0, @optional @cptr fill: QBrush)
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawWinButton(p: QPainter, x: Int32, y: Int32, w: Int32, h: Int32, @ref pal: QPalette, sunken: Bool = false, @optional @cptr fill: QBrush)
+
+@cpp(header: "QtWidgets/qdrawutil.h") extern fn qDrawWinPanel(p: QPainter, x: Int32, y: Int32, w: Int32, h: Int32, @ref pal: QPalette, sunken: Bool = false, @optional @cptr fill: QBrush)

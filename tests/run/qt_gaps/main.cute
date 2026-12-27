@@ -1,0 +1,62 @@
+// Nested types, out parameters, `const char *` text, free functions of Qt and
+// character types.
+
+import Qt.Widgets
+
+struct Parsed {
+    ok: Bool = false
+    value: Float = 0.0
+
+    fn read(text: String) {
+        value = text.toDouble(ok)
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+
+    var selection = QTextEdit.ExtraSelection()
+    selection.format.setBackground(QBrush(QColor("#ff0000")))
+    let edit = QPlainTextEdit()
+    edit.setPlainText("one\ntwo")
+    selection.cursor = edit.textCursor()
+    edit.setExtraSelections([selection])
+    print("{edit.extraSelections().size()} {edit.extraSelections()[0].format.background().color().name()}")
+
+    print("{"é".at(0).unicode()} {"A".at(0).unicode()}")
+
+    var error = QJsonParseError()
+    let bad = QJsonDocument.fromJson("[1, ,2]".toUtf8(), error)
+    print("{bad.isNull()} at {error.offset}: {error.errorString()}")
+    let good = QJsonDocument.fromJson("[1,2]".toUtf8(), error)
+    print("{good.array().size()} {error.error == QJsonParseError.NoError}")
+    print("{QJsonDocument.fromJson("3".toUtf8()).isNull()}")
+
+    let button = QPushButton("Go")
+    print("{button.property("text").toString()} {button.property("missing").isValid()}")
+    button.setProperty("enabled", QVariant(false))
+    print("{button.isEnabled()}")
+    let plain = QObject()
+    plain.setProperty("mine", QVariant(7))
+    print("{plain.property("mine").toInt()} {plain.inherits("QObject")}")
+
+    qputenv("CUTE_TEST_NAME", "here".toUtf8())
+    print("{qEnvironmentVariable("CUTE_TEST_NAME")} {qEnvironmentVariable("CUTE_TEST_NONE", "fallback")}")
+    print("{qgetenv("CUTE_TEST_NAME").size()} {qEnvironmentVariableIsSet("CUTE_TEST_NAME")}")
+    qunsetenv("CUTE_TEST_NAME")
+    print("{qEnvironmentVariableIsSet("CUTE_TEST_NAME")} {qRgb(1, 2, 3) == 4278256131} {qRed(qRgb(9, 2, 3))}")
+
+    var ok = false
+    let n = "12".toInt()
+    let d = "2.5".toDouble(ok)
+    print("{n ?? 0} {d} {ok}")
+    var year: Int32 = 0
+    var month: Int32 = 0
+    var day: Int32 = 0
+    QDate(2026, 12, 27).getDate(year, month, day)
+    print("{year}-{month}-{day}")
+    var parsed = Parsed()
+    parsed.read("1.5")
+    print("{parsed.ok} {parsed.value}")
+    0
+}

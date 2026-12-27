@@ -1,0 +1,10 @@
+14 QFont
+#336699 QColor
+#ff0000
+#00ff00
+4 false
+3
+Ctrl+S
+true
+true false
+#abcdef

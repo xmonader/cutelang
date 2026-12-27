@@ -2620,6 +2620,7 @@ extern object QAccessibleTextInsertEvent: QAccessibleTextCursorEvent {
 
 @cpp(header: "QtGui/QAccessibleTextInterface") @abstract @unmapped_pure("attributes") @unmapped_pure("selection")
 extern object QAccessibleTextInterface {
+    @const fn selection(selectionIndex: Int32, @out startOffset: Int32, @out endOffset: Int32)
     @const @virtual @pure fn selectionCount() -> Int32
     @virtual @pure fn addSelection(startOffset: Int32, endOffset: Int32)
     @virtual @pure fn removeSelection(selectionIndex: Int32)
@@ -2627,10 +2628,14 @@ extern object QAccessibleTextInterface {
     @const @virtual @pure fn cursorPosition() -> Int32
     @virtual @pure fn setCursorPosition(position: Int32)
     @const @virtual @pure fn text(startOffset: Int32, endOffset: Int32) -> String
+    @const fn textBeforeOffset(offset: Int32, boundaryType: QAccessible.TextBoundaryType, @out startOffset: Int32, @out endOffset: Int32) -> String
+    @const fn textAfterOffset(offset: Int32, boundaryType: QAccessible.TextBoundaryType, @out startOffset: Int32, @out endOffset: Int32) -> String
+    @const fn textAtOffset(offset: Int32, boundaryType: QAccessible.TextBoundaryType, @out startOffset: Int32, @out endOffset: Int32) -> String
     @const @virtual @pure fn characterCount() -> Int32
     @const @virtual @pure fn characterRect(offset: Int32) -> QRect
     @const @virtual @pure fn offsetAtPoint(@ref point: QPoint) -> Int32
     @virtual @pure fn scrollToSubstring(startIndex: Int32, endIndex: Int32)
+    @const fn attributes(offset: Int32, @out startOffset: Int32, @out endOffset: Int32) -> String
 }
 
 @cpp(header: "QtGui/QAccessibleTextRemoveEvent")
@@ -2872,6 +2877,7 @@ extern object QClipboard: QObject {
     @const fn ownsClipboard() -> Bool
     @const fn ownsFindBuffer() -> Bool
     @const fn text(@optional mode: QClipboard.Mode) -> String
+    @const fn text(@outref subtype: String, @optional mode: QClipboard.Mode) -> String
     fn setText(@ref arg1: String, @optional mode: QClipboard.Mode)
     fn setMimeData(@transfer data: QMimeData?, @optional mode: QClipboard.Mode)
     @const fn image(@optional mode: QClipboard.Mode) -> QImage
@@ -2917,7 +2923,9 @@ extern struct QColor {
     fn setRedF(red: Float32)
     fn setGreenF(green: Float32)
     fn setBlueF(blue: Float32)
+    @const fn getRgb(@out r: Int32, @out g: Int32, @out b: Int32, @optional @out a: Int32)
     fn setRgb(r: Int32, g: Int32, b: Int32, a: Int32 = 255)
+    @const fn getRgbF(@out r: Float32, @out g: Float32, @out b: Float32, @optional @out a: Float32)
     fn setRgbF(r: Float32, g: Float32, b: Float32, @optional a: Float32)
     @const fn rgba64() -> QRgba64
     fn setRgba64(rgba: QRgba64)
@@ -2945,7 +2953,9 @@ extern struct QColor {
     @const fn magentaF() -> Float32
     @const fn yellowF() -> Float32
     @const fn blackF() -> Float32
+    @const fn getCmyk(@out c: Int32, @out m: Int32, @out y: Int32, @out k: Int32, @optional @out a: Int32)
     fn setCmyk(c: Int32, m: Int32, y: Int32, k: Int32, a: Int32 = 255)
+    @const fn getCmykF(@out c: Float32, @out m: Float32, @out y: Float32, @out k: Float32, @optional @out a: Float32)
     fn setCmykF(c: Float32, m: Float32, y: Float32, k: Float32, @optional a: Float32)
     @const fn hslHue() -> Int32
     @const fn hslSaturation() -> Int32
@@ -2953,7 +2963,9 @@ extern struct QColor {
     @const fn hslHueF() -> Float32
     @const fn hslSaturationF() -> Float32
     @const fn lightnessF() -> Float32
+    @const fn getHsl(@out h: Int32, @out s: Int32, @out l: Int32, @optional @out a: Int32)
     fn setHsl(h: Int32, s: Int32, l: Int32, a: Int32 = 255)
+    @const fn getHslF(@out h: Float32, @out s: Float32, @out l: Float32, @optional @out a: Float32)
     fn setHslF(h: Float32, s: Float32, l: Float32, @optional a: Float32)
     @const fn toRgb() -> QColor
     @const fn toHsv() -> QColor
@@ -3086,6 +3098,7 @@ extern struct QCursor {
 extern struct QDesktopServices {
     init()
     @static fn openUrl(@ref url: QUrl) -> Bool
+    @static fn setUrlHandler(@ref scheme: String, receiver: QObject?, @cstr method: String)
     @static fn unsetUrlHandler(@ref scheme: String)
 }
 
@@ -3101,6 +3114,8 @@ extern object QDoubleValidator: QValidator {
     signal topChanged(top: Float)
     signal decimalsChanged(decimals: Int32)
     signal notationChanged(notation: QDoubleValidator.Notation)
+    @const fn validate(@outref arg1: String, @outref arg2: Int32) -> QValidator.State
+    @const fn fixup(@outref input: String)
     fn setRange(bottom: Float, top: Float, decimals: Int32)
     fn setRange(bottom: Float, top: Float)
     fn setBottom(arg1: Float)
@@ -3183,6 +3198,9 @@ extern struct QEventPoint {
     @readonly prop id: Int32
     @readonly prop uniqueId: QPointingDeviceUniqueId
     @readonly prop state: QEventPoint.State
+    @readonly prop timestamp: UInt64
+    @readonly prop pressTimestamp: UInt64
+    @readonly prop lastTimestamp: UInt64
     @readonly prop timeHeld: Float
     @readonly prop pressure: Float
     @readonly prop rotation: Float
@@ -3471,9 +3489,9 @@ extern struct QFontMetrics {
     @const fn boundingRect(arg1: QChar) -> QRect
     @const fn boundingRect(@ref text: String) -> QRect
     @const fn boundingRect(@ref text: String, @ref textOption: QTextOption) -> QRect
-    @const fn boundingRect(@ref r: QRect, flags: Int32, @ref text: String, tabstops: Int32 = 0) -> QRect
-    @const fn boundingRect(x: Int32, y: Int32, w: Int32, h: Int32, flags: Int32, @ref text: String, tabstops: Int32 = 0) -> QRect
-    @const fn size(flags: Int32, @ref str: String, tabstops: Int32 = 0) -> QSize
+    @const fn boundingRect(@ref r: QRect, flags: Int32, @ref text: String, tabstops: Int32 = 0, @optional @out tabarray: Int32) -> QRect
+    @const fn boundingRect(x: Int32, y: Int32, w: Int32, h: Int32, flags: Int32, @ref text: String, tabstops: Int32 = 0, @optional @out tabarray: Int32) -> QRect
+    @const fn size(flags: Int32, @ref str: String, tabstops: Int32 = 0, @optional @out tabarray: Int32) -> QSize
     @const fn tightBoundingRect(@ref text: String) -> QRect
     @const fn tightBoundingRect(@ref text: String, @ref textOption: QTextOption) -> QRect
     @const fn elidedText(@ref text: String, mode: Qt.TextElideMode, width: Int32, flags: Int32 = 0) -> String
@@ -3510,8 +3528,8 @@ extern struct QFontMetricsF {
     @const fn boundingRect(@ref string: String) -> QRectF
     @const fn boundingRect(@ref text: String, @ref textOption: QTextOption) -> QRectF
     @const fn boundingRect(arg1: QChar) -> QRectF
-    @const fn boundingRect(@ref r: QRectF, flags: Int32, @ref string: String, tabstops: Int32 = 0) -> QRectF
-    @const fn size(flags: Int32, @ref str: String, tabstops: Int32 = 0) -> QSizeF
+    @const fn boundingRect(@ref r: QRectF, flags: Int32, @ref string: String, tabstops: Int32 = 0, @optional @out tabarray: Int32) -> QRectF
+    @const fn size(flags: Int32, @ref str: String, tabstops: Int32 = 0, @optional @out tabarray: Int32) -> QSizeF
     @const fn tightBoundingRect(@ref text: String) -> QRectF
     @const fn tightBoundingRect(@ref text: String, @ref textOption: QTextOption) -> QRectF
     @const fn elidedText(@ref text: String, mode: Qt.TextElideMode, width: Float, flags: Int32 = 0) -> String
@@ -3837,11 +3855,12 @@ extern struct QImage {
     @const fn colorTransformed(@ref transform: QColorTransform, format: QImage.Format, @optional flags: Qt.ImageConversionFlags) -> QImage
     fn applyColorTransform(@ref transform: QColorTransform)
     fn applyColorTransform(@ref transform: QColorTransform, format: QImage.Format, @optional flags: Qt.ImageConversionFlags)
-    fn load(@ref fileName: String) -> Bool
-    fn loadFromData(data: QByteArray) -> Bool
-    @const fn save(@ref fileName: String) -> Bool
-    @const fn save(device: QIODevice?) -> Bool
-    @static fn fromData(data: QByteArray) -> QImage
+    fn load(device: QIODevice?, @cstr format: String) -> Bool
+    fn load(@ref fileName: String, @optional @cstr format: String) -> Bool
+    fn loadFromData(data: QByteArray, @optional @cstr format: String) -> Bool
+    @const fn save(@ref fileName: String, @optional @cstr format: String, quality: Int32 = -1) -> Bool
+    @const fn save(device: QIODevice?, @optional @cstr format: String, quality: Int32 = -1) -> Bool
+    @static fn fromData(data: QByteArray, @optional @cstr format: String) -> QImage
     @const fn cacheKey() -> Int
     @const @virtual fn paintEngine() -> QPaintEngine?
     @const fn dotsPerMeterX() -> Int32
@@ -3875,6 +3894,7 @@ extern object QImageIOHandler {
     @const fn setFormat(@ref format: QByteArray)
     @const fn format() -> QByteArray
     @const @virtual @pure fn canRead() -> Bool
+    fn read(@out image: QImage) -> Bool
     @virtual fn write(@ref image: QImage) -> Bool
     @const @virtual fn option(option: QImageIOHandler.ImageOption) -> QVariant
     @virtual fn setOption(option: QImageIOHandler.ImageOption, @ref value: QVariant)
@@ -3886,6 +3906,7 @@ extern object QImageIOHandler {
     @const @virtual fn nextImageDelay() -> Int32
     @const @virtual fn currentImageNumber() -> Int32
     @const @virtual fn currentImageRect() -> QRect
+    @static fn allocateImage(size: QSize, format: QImage.Format, @out image: QImage) -> Bool
 }
 
 @cpp(header: "QtGui/QImageIOPlugin") @abstract
@@ -3932,6 +3953,7 @@ extern object QImageReader {
     @const fn supportedSubTypes() -> [QByteArray]
     @const fn canRead() -> Bool
     fn read() -> QImage
+    fn read(@out image: QImage) -> Bool
     fn jumpToNextImage() -> Bool
     fn jumpToImage(imageNumber: Int32) -> Bool
     @const fn loopCount() -> Int32
@@ -4087,6 +4109,8 @@ extern object QIntValidator: QValidator {
     @notify(topChanged) prop top: Int32
     signal bottomChanged(bottom: Int32)
     signal topChanged(top: Int32)
+    @const fn validate(@outref arg1: String, @outref arg2: Int32) -> QValidator.State
+    @const fn fixup(@outref input: String)
     fn setBottom(arg1: Int32)
     fn setTop(arg1: Int32)
     fn setRange(bottom: Int32, top: Int32)
@@ -4155,7 +4179,7 @@ extern struct QMatrix4x4 {
     fn setToIdentity()
     fn fill(value: Float32)
     @const fn determinant() -> Float
-    @const fn inverted() -> QMatrix4x4
+    @const fn inverted(@optional @out invertible: Bool) -> QMatrix4x4
     @const fn transposed() -> QMatrix4x4
     fn scale(@ref vector: QVector3D)
     fn translate(@ref vector: QVector3D)
@@ -4355,18 +4379,23 @@ extern struct QOpenGLExtraFunctions: QOpenGLFunctions {
     fn glBlitFramebuffer(srcX0: Int32, srcY0: Int32, srcX1: Int32, srcY1: Int32, dstX0: Int32, dstY0: Int32, dstX1: Int32, dstY1: Int32, mask: UInt32, filter: UInt32)
     fn glRenderbufferStorageMultisample(target: UInt32, samples: Int32, internalformat: UInt32, width: Int32, height: Int32)
     fn glFramebufferTextureLayer(target: UInt32, attachment: UInt32, texture: UInt32, level: Int32, layer: Int32)
+    fn glFlushMappedBufferRange(target: UInt32, offset: Int, length: Int)
     fn glBindVertexArray(array: UInt32)
     fn glIsVertexArray(array: UInt32) -> UInt8
     fn glBeginTransformFeedback(primitiveMode: UInt32)
     fn glEndTransformFeedback()
+    fn glBindBufferRange(target: UInt32, index: UInt32, buffer: UInt32, offset: Int, size: Int)
     fn glBindBufferBase(target: UInt32, index: UInt32, buffer: UInt32)
     fn glVertexAttribI4i(index: UInt32, x: Int32, y: Int32, z: Int32, w: Int32)
     fn glVertexAttribI4ui(index: UInt32, x: UInt32, y: UInt32, z: UInt32, w: UInt32)
+    fn glGetFragDataLocation(program: UInt32, @cstr name: String) -> Int32
     fn glUniform1ui(location: Int32, v0: UInt32)
     fn glUniform2ui(location: Int32, v0: UInt32, v1: UInt32)
     fn glUniform3ui(location: Int32, v0: UInt32, v1: UInt32, v2: UInt32)
     fn glUniform4ui(location: Int32, v0: UInt32, v1: UInt32, v2: UInt32, v3: UInt32)
     fn glClearBufferfi(buffer: UInt32, drawbuffer: Int32, depth: Float32, stencil: Int32)
+    fn glCopyBufferSubData(readTarget: UInt32, writeTarget: UInt32, readOffset: Int, writeOffset: Int, size: Int)
+    fn glGetUniformBlockIndex(program: UInt32, @cstr uniformBlockName: String) -> UInt32
     fn glUniformBlockBinding(program: UInt32, uniformBlockIndex: UInt32, uniformBlockBinding: UInt32)
     fn glDrawArraysInstanced(mode: UInt32, first: Int32, count: Int32, instancecount: Int32)
     fn glIsSampler(sampler: UInt32) -> UInt8
@@ -4382,7 +4411,10 @@ extern struct QOpenGLExtraFunctions: QOpenGLFunctions {
     fn glTexStorage2D(target: UInt32, levels: Int32, internalformat: UInt32, width: Int32, height: Int32)
     fn glTexStorage3D(target: UInt32, levels: Int32, internalformat: UInt32, width: Int32, height: Int32, depth: Int32)
     fn glDispatchCompute(num_groups_x: UInt32, num_groups_y: UInt32, num_groups_z: UInt32)
+    fn glDispatchComputeIndirect(indirect: Int)
     fn glFramebufferParameteri(target: UInt32, pname: UInt32, param: Int32)
+    fn glGetProgramResourceIndex(program: UInt32, programInterface: UInt32, @cstr name: String) -> UInt32
+    fn glGetProgramResourceLocation(program: UInt32, programInterface: UInt32, @cstr name: String) -> Int32
     fn glUseProgramStages(pipeline: UInt32, stages: UInt32, program: UInt32)
     fn glActiveShaderProgram(pipeline: UInt32, program: UInt32)
     fn glBindProgramPipeline(pipeline: UInt32)
@@ -4405,13 +4437,17 @@ extern struct QOpenGLExtraFunctions: QOpenGLFunctions {
     fn glMemoryBarrierByRegion(barriers: UInt32)
     fn glTexStorage2DMultisample(target: UInt32, samples: Int32, internalformat: UInt32, width: Int32, height: Int32, fixedsamplelocations: UInt8)
     fn glSampleMaski(maskNumber: UInt32, mask: UInt32)
+    fn glBindVertexBuffer(bindingindex: UInt32, buffer: UInt32, offset: Int, stride: Int32)
     fn glVertexAttribFormat(attribindex: UInt32, size: Int32, type: UInt32, normalized: UInt8, relativeoffset: UInt32)
     fn glVertexAttribIFormat(attribindex: UInt32, size: Int32, type: UInt32, relativeoffset: UInt32)
     fn glVertexAttribBinding(attribindex: UInt32, bindingindex: UInt32)
     fn glVertexBindingDivisor(bindingindex: UInt32, divisor: UInt32)
     fn glBlendBarrier()
     fn glCopyImageSubData(srcName: UInt32, srcTarget: UInt32, srcLevel: Int32, srcX: Int32, srcY: Int32, srcZ: Int32, dstName: UInt32, dstTarget: UInt32, dstLevel: Int32, dstX: Int32, dstY: Int32, dstZ: Int32, srcWidth: Int32, srcHeight: Int32, srcDepth: Int32)
+    fn glDebugMessageInsert(source: UInt32, type: UInt32, id: UInt32, severity: UInt32, length: Int32, @cstr buf: String)
+    fn glPushDebugGroup(source: UInt32, id: UInt32, length: Int32, @cstr message: String)
     fn glPopDebugGroup()
+    fn glObjectLabel(identifier: UInt32, name: UInt32, length: Int32, @cstr label: String)
     fn glEnablei(target: UInt32, index: UInt32)
     fn glDisablei(target: UInt32, index: UInt32)
     fn glBlendEquationi(buf: UInt32, mode: UInt32)
@@ -4426,6 +4462,7 @@ extern struct QOpenGLExtraFunctions: QOpenGLFunctions {
     fn glMinSampleShading(value: Float32)
     fn glPatchParameteri(pname: UInt32, value: Int32)
     fn glTexBuffer(target: UInt32, internalformat: UInt32, buffer: UInt32)
+    fn glTexBufferRange(target: UInt32, internalformat: UInt32, buffer: UInt32, offset: Int, size: Int)
     fn glTexStorage3DMultisample(target: UInt32, samples: Int32, internalformat: UInt32, width: Int32, height: Int32, depth: Int32, fixedsamplelocations: UInt8)
 }
 
@@ -4469,6 +4506,7 @@ extern struct QOpenGLFunctions {
     fn glViewport(x: Int32, y: Int32, width: Int32, height: Int32)
     fn glActiveTexture(texture: UInt32)
     fn glAttachShader(program: UInt32, shader: UInt32)
+    fn glBindAttribLocation(program: UInt32, index: UInt32, @cstr name: String)
     fn glBindBuffer(target: UInt32, buffer: UInt32)
     fn glBindFramebuffer(target: UInt32, framebuffer: UInt32)
     fn glBindRenderbuffer(target: UInt32, renderbuffer: UInt32)
@@ -4490,6 +4528,8 @@ extern struct QOpenGLFunctions {
     fn glFramebufferRenderbuffer(target: UInt32, attachment: UInt32, renderbuffertarget: UInt32, renderbuffer: UInt32)
     fn glFramebufferTexture2D(target: UInt32, attachment: UInt32, textarget: UInt32, texture: UInt32, level: Int32)
     fn glGenerateMipmap(target: UInt32)
+    fn glGetAttribLocation(program: UInt32, @cstr name: String) -> Int32
+    fn glGetUniformLocation(program: UInt32, @cstr name: String) -> Int32
     fn glIsBuffer(buffer: UInt32) -> UInt8
     fn glIsFramebuffer(framebuffer: UInt32) -> UInt8
     fn glIsProgram(program: UInt32) -> UInt8
@@ -4644,6 +4684,7 @@ extern object QPaintDevice {
     @static fn encodeMetricF(metric: QPaintDevice.PaintDeviceMetric, value: Float) -> Int32
     @const @virtual @protected fn metric(metric: QPaintDevice.PaintDeviceMetric) -> Int32
     @const @virtual @protected fn initPainter(painter: QPainter)
+    @const @protected fn redirected(@out offset: QPoint) -> QPaintDevice?
     @const @virtual @protected fn sharedPainter() -> QPainter?
     @const @protected fn getDecodedMetricF(metricA: QPaintDevice.PaintDeviceMetric, metricB: QPaintDevice.PaintDeviceMetric) -> Float
 }
@@ -4685,6 +4726,7 @@ extern object QPaintEngine {
     @const fn systemRect() -> QRect
     @const @virtual fn coordinateOffset() -> QPoint
     @const @virtual @pure fn type() -> QPaintEngine.Type
+    fn fix_neg_rect(@out x: Int32, @out y: Int32, @out w: Int32, @out h: Int32)
     fn testDirty(df: QPaintEngine.DirtyFlags) -> Bool
     fn setDirty(df: QPaintEngine.DirtyFlags)
     fn clearDirty(df: QPaintEngine.DirtyFlags)
@@ -4877,9 +4919,9 @@ extern object QPainter {
     fn drawText(@ref p: QPoint, @ref s: String)
     fn drawText(x: Int32, y: Int32, @ref s: String)
     fn drawText(@ref p: QPointF, @ref str: String, tf: Int32, justificationPadding: Int32)
-    fn drawText(@ref r: QRectF, flags: Int32, @ref text: String)
-    fn drawText(@ref r: QRect, flags: Int32, @ref text: String)
-    fn drawText(x: Int32, y: Int32, w: Int32, h: Int32, flags: Int32, @ref text: String)
+    fn drawText(@ref r: QRectF, flags: Int32, @ref text: String, @optional @out br: QRectF)
+    fn drawText(@ref r: QRect, flags: Int32, @ref text: String, @optional @out br: QRect)
+    fn drawText(x: Int32, y: Int32, w: Int32, h: Int32, flags: Int32, @ref text: String, @optional @out br: QRect)
     fn drawText(@ref r: QRectF, @ref text: String, @optional @ref o: QTextOption)
     fn boundingRect(@ref rect: QRectF, flags: Int32, @ref text: String) -> QRectF
     fn boundingRect(@ref rect: QRect, flags: Int32, @ref text: String) -> QRect
@@ -5167,6 +5209,7 @@ extern struct QPicture {
     @const fn isNull() -> Bool
     @const @virtual fn devType() -> Int32
     @const fn size() -> UInt32
+    @view @const fn data() -> String
     fn play(p: QPainter) -> Bool
     fn load(dev: QIODevice?) -> Bool
     fn load(@ref fileName: String) -> Bool
@@ -5239,19 +5282,20 @@ extern struct QPixmap {
     @const fn toImage() -> QImage
     @static fn fromImage(@ref image: QImage, @optional flags: Qt.ImageConversionFlags) -> QPixmap
     @static fn fromImageReader(imageReader: QImageReader?, @optional flags: Qt.ImageConversionFlags) -> QPixmap
-    fn load(@ref fileName: String) -> Bool
-    fn loadFromData(@ref data: QByteArray) -> Bool
-    @const fn save(@ref fileName: String) -> Bool
-    @const fn save(device: QIODevice?) -> Bool
+    fn load(@ref fileName: String, @optional @cstr format: String, @optional flags: Qt.ImageConversionFlags) -> Bool
+    fn loadFromData(@ref data: QByteArray, @optional @cstr format: String, @optional flags: Qt.ImageConversionFlags) -> Bool
+    @const fn save(@ref fileName: String, @optional @cstr format: String, quality: Int32 = -1) -> Bool
+    @const fn save(device: QIODevice?, @optional @cstr format: String, quality: Int32 = -1) -> Bool
     fn convertFromImage(@ref img: QImage, @optional flags: Qt.ImageConversionFlags) -> Bool
     @const fn copy(x: Int32, y: Int32, width: Int32, height: Int32) -> QPixmap
     @const fn copy(@optional @ref rect: QRect) -> QPixmap
-    fn scroll(dx: Int32, dy: Int32, x: Int32, y: Int32, width: Int32, height: Int32)
-    fn scroll(dx: Int32, dy: Int32, @ref rect: QRect)
+    fn scroll(dx: Int32, dy: Int32, x: Int32, y: Int32, width: Int32, height: Int32, @optional @out exposed: QRegion)
+    fn scroll(dx: Int32, dy: Int32, @ref rect: QRect, @optional @out exposed: QRegion)
     @const fn cacheKey() -> Int
     @const fn isQBitmap() -> Bool
     @const @virtual fn paintEngine() -> QPaintEngine?
     @const @virtual @protected fn metric(arg1: QPaintDevice.PaintDeviceMetric) -> Int32
+    @static @protected fn fromImageInPlace(@outref image: QImage, @optional flags: Qt.ImageConversionFlags) -> QPixmap
 }
 
 @cpp(header: "QtGui/QPixmapCache")
@@ -5259,6 +5303,8 @@ extern struct QPixmapCache {
     init()
     @static fn cacheLimit() -> Int32
     @static fn setCacheLimit(arg1: Int32)
+    @static fn find(@ref key: String, @out pixmap: QPixmap) -> Bool
+    @static fn find(@ref key: QPixmapCache.Key, @out pixmap: QPixmap) -> Bool
     @static fn insert(@ref key: String, @ref pixmap: QPixmap) -> Bool
     @static fn insert(@ref pixmap: QPixmap) -> QPixmapCache.Key
     @static fn remove(@ref key: String)
@@ -5332,6 +5378,7 @@ extern struct QPolygon {
     @const fn translated(dx: Int32, dy: Int32) -> QPolygon
     @const fn translated(@ref offset: QPoint) -> QPolygon
     @const fn boundingRect() -> QRect
+    @const fn point(i: Int32, @out x: Int32, @out y: Int32)
     @const fn point(i: Int32) -> QPoint
     fn setPoint(index: Int32, x: Int32, y: Int32)
     fn setPoint(index: Int32, @ref p: QPoint)
@@ -5396,11 +5443,15 @@ extern struct QQuaternion {
     @const fn conjugated() -> QQuaternion
     @const fn rotatedVector(@ref vector: QVector3D) -> QVector3D
     @const fn toVector4D() -> QVector4D
+    @const fn getAxisAndAngle(@out axis: QVector3D, @out angle: Float32)
     @static fn fromAxisAndAngle(@ref axis: QVector3D, angle: Float32) -> QQuaternion
+    @const fn getAxisAndAngle(@out x: Float32, @out y: Float32, @out z: Float32, @out angle: Float32)
     @static fn fromAxisAndAngle(x: Float32, y: Float32, z: Float32, angle: Float32) -> QQuaternion
     @const fn toEulerAngles() -> QVector3D
     @static fn fromEulerAngles(@ref angles: QVector3D) -> QQuaternion
+    @const fn getEulerAngles(@out pitch: Float32, @out yaw: Float32, @out roll: Float32)
     @static fn fromEulerAngles(pitch: Float32, yaw: Float32, roll: Float32) -> QQuaternion
+    @const fn getAxes(@out xAxis: QVector3D, @out yAxis: QVector3D, @out zAxis: QVector3D)
     @static fn fromAxes(@ref xAxis: QVector3D, @ref yAxis: QVector3D, @ref zAxis: QVector3D) -> QQuaternion
     @static fn fromDirection(@ref direction: QVector3D, @ref up: QVector3D) -> QQuaternion
     @static fn rotationTo(@ref from: QVector3D, @ref to: QVector3D) -> QQuaternion
@@ -5435,6 +5486,7 @@ extern struct QRadialGradient: QGradient {
 extern object QRasterWindow: QPaintDeviceWindow {
     init(@parent parent: QWindow? = null)
     @const @virtual @protected fn metric(metric: QPaintDevice.PaintDeviceMetric) -> Int32
+    @const @protected fn redirected(@out arg1: QPoint) -> QPaintDevice?
     @virtual @protected fn resizeEvent(event: QResizeEvent)
 }
 
@@ -5472,6 +5524,7 @@ extern struct QRawFont {
     @const fn supportsCharacter(ucs4: UInt32) -> Bool
     @const fn supportsCharacter(character: QChar) -> Bool
     @const fn supportedWritingSystems() -> [QFontDatabase.WritingSystem]
+    @const fn fontTable(@cstr tagName: String) -> QByteArray
     @const fn fontTable(tag: QFont.Tag) -> QByteArray
     @static fn fromFont(@ref font: QFont, @optional writingSystem: QFontDatabase.WritingSystem) -> QRawFont
 }
@@ -5509,6 +5562,7 @@ extern object QRegularExpressionValidator: QValidator {
     init(@ref re: QRegularExpression, @parent parent: QObject? = null)
     @notify(regularExpressionChanged) prop regularExpression: QRegularExpression
     signal regularExpressionChanged(@ref re: QRegularExpression)
+    @const fn validate(@outref input: String, @outref pos: Int32) -> QValidator.State
     fn setRegularExpression(@ref re: QRegularExpression)
 }
 
@@ -6216,6 +6270,7 @@ extern struct QTextCursor {
     @const fn selectionEnd() -> Int32
     @const fn selectedText() -> String
     @const fn selection() -> QTextDocumentFragment
+    @const fn selectedTableCells(@out firstRow: Int32, @out numRows: Int32, @out firstColumn: Int32, @out numColumns: Int32)
     @const fn block() -> QTextBlock
     @const fn charFormat() -> QTextCharFormat
     fn setCharFormat(@ref format: QTextCharFormat)
@@ -6351,6 +6406,8 @@ extern object QTextDocument: QObject {
     @const fn lineCount() -> Int32
     @const fn characterCount() -> Int32
     fn setDefaultStyleSheet(@ref sheet: String)
+    fn undo(@out cursor: QTextCursor)
+    fn redo(@out cursor: QTextCursor)
     fn clearUndoRedoStacks(@optional historyToClear: QTextDocument.Stacks)
     fn setMaximumBlockCount(maximum: Int32)
     @const fn defaultTextOption() -> QTextOption
@@ -6900,7 +6957,7 @@ extern struct QTransform {
     @const fn dx() -> Float
     @const fn dy() -> Float
     fn setMatrix(m11: Float, m12: Float, m13: Float, m21: Float, m22: Float, m23: Float, m31: Float, m32: Float, m33: Float)
-    @const fn inverted() -> QTransform
+    @const fn inverted(@optional @out invertible: Bool) -> QTransform
     @const fn adjoint() -> QTransform
     @const fn transposed() -> QTransform
     fn translate(dx: Float, dy: Float)
@@ -6910,6 +6967,9 @@ extern struct QTransform {
     fn rotate(a: Float, @optional axis: Qt.Axis)
     fn rotateRadians(a: Float, axis: Qt.Axis, distanceToPlane: Float)
     fn rotateRadians(a: Float, @optional axis: Qt.Axis)
+    @static fn squareToQuad(@ref square: QPolygonF, @outref result: QTransform) -> Bool
+    @static fn quadToSquare(@ref quad: QPolygonF, @outref result: QTransform) -> Bool
+    @static fn quadToQuad(@ref one: QPolygonF, @ref two: QPolygonF, @outref result: QTransform) -> Bool
     fn reset()
     @const fn map(@ref p: QPoint) -> QPoint
     @const fn map(@ref p: QPointF) -> QPointF
@@ -6922,6 +6982,8 @@ extern struct QTransform {
     @const fn mapToPolygon(@ref r: QRect) -> QPolygon
     @const fn mapRect(@ref arg1: QRect) -> QRect
     @const fn mapRect(@ref arg1: QRectF) -> QRectF
+    @const fn map(x: Int32, y: Int32, @out tx: Int32, @out ty: Int32)
+    @const fn map(x: Float, y: Float, @out tx: Float, @out ty: Float)
     @static fn fromTranslate(dx: Float, dy: Float) -> QTransform
     @static fn fromScale(dx: Float, dy: Float) -> QTransform
 }
@@ -7011,6 +7073,8 @@ extern object QValidator: QObject {
     signal changed()
     fn setLocale(@ref locale: QLocale)
     @const fn locale() -> QLocale
+    @const fn validate(@outref arg1: String, @outref arg2: Int32) -> QValidator.State
+    @const fn fixup(@outref arg1: String)
 }
 
 @cpp(header: "QtGui/QVector2D") @eq @add @sub
@@ -7336,3 +7400,95 @@ extern object QWindowStateChangeEvent: QEvent {
     @const fn oldState() -> Qt.WindowStates
     @const fn isOverride() -> Bool
 }
+
+@cpp(header: "QtCore/QVariant")
+extern struct QVariant {
+    init(value: QBitmap)
+    init(value: QBrush)
+    init(value: QColor)
+    init(value: QColorSpace)
+    init(value: QCursor)
+    init(value: QFont)
+    init(value: QIcon)
+    init(value: QImage)
+    init(value: QKeySequence)
+    init(value: QMatrix4x4)
+    init(value: QPalette)
+    init(value: QPen)
+    init(value: QPixmap)
+    init(value: QPolygon)
+    init(value: QPolygonF)
+    init(value: QQuaternion)
+    init(value: QRegion)
+    init(value: QTextFormat)
+    init(value: QTextLength)
+    init(value: QTransform)
+    init(value: QVector2D)
+    init(value: QVector3D)
+    init(value: QVector4D)
+    @call("qvariant_cast<QBitmap>") @const fn toBitmap() -> QBitmap
+    @call("qvariant_cast<QBrush>") @const fn toBrush() -> QBrush
+    @call("qvariant_cast<QColor>") @const fn toColor() -> QColor
+    @call("qvariant_cast<QColorSpace>") @const fn toColorSpace() -> QColorSpace
+    @call("qvariant_cast<QCursor>") @const fn toCursor() -> QCursor
+    @call("qvariant_cast<QFont>") @const fn toFont() -> QFont
+    @call("qvariant_cast<QIcon>") @const fn toIcon() -> QIcon
+    @call("qvariant_cast<QImage>") @const fn toImage() -> QImage
+    @call("qvariant_cast<QKeySequence>") @const fn toKeySequence() -> QKeySequence
+    @call("qvariant_cast<QMatrix4x4>") @const fn toMatrix4x4() -> QMatrix4x4
+    @call("qvariant_cast<QPalette>") @const fn toPalette() -> QPalette
+    @call("qvariant_cast<QPen>") @const fn toPen() -> QPen
+    @call("qvariant_cast<QPixmap>") @const fn toPixmap() -> QPixmap
+    @call("qvariant_cast<QPolygon>") @const fn toPolygon() -> QPolygon
+    @call("qvariant_cast<QPolygonF>") @const fn toPolygonF() -> QPolygonF
+    @call("qvariant_cast<QQuaternion>") @const fn toQuaternion() -> QQuaternion
+    @call("qvariant_cast<QRegion>") @const fn toRegion() -> QRegion
+    @call("qvariant_cast<QTextFormat>") @const fn toTextFormat() -> QTextFormat
+    @call("qvariant_cast<QTextLength>") @const fn toTextLength() -> QTextLength
+    @call("qvariant_cast<QTransform>") @const fn toTransform() -> QTransform
+    @call("qvariant_cast<QVector2D>") @const fn toVector2D() -> QVector2D
+    @call("qvariant_cast<QVector3D>") @const fn toVector3D() -> QVector3D
+    @call("qvariant_cast<QVector4D>") @const fn toVector4D() -> QVector4D
+}
+
+@cpp(header: "QtGui/qaccessible.h") @view extern fn qAccessibleEventString(event: QAccessible.Event) -> String
+
+@cpp(header: "QtGui/qaccessible.h") extern fn qAccessibleLocalizedActionDescription(@ref actionName: String) -> String
+
+@cpp(header: "QtGui/qaccessible.h") @view extern fn qAccessibleRoleString(role: QAccessible.Role) -> String
+
+@cpp(header: "QtGui/qrgb.h") extern fn qAlpha(rgb: UInt32) -> Int32
+
+@cpp(header: "QtGui/qrgb.h") extern fn qBlue(rgb: UInt32) -> Int32
+
+@cpp(header: "QtGui/qrgb.h") extern fn qGray(r: Int32, g: Int32, b: Int32) -> Int32
+
+@cpp(header: "QtGui/qrgb.h") extern fn qGreen(rgb: UInt32) -> Int32
+
+@cpp(header: "QtGui/qrgb.h") extern fn qIsGray(rgb: UInt32) -> Bool
+
+@cpp(header: "QtGui/qpixelformat.h") extern fn qPixelFormatAlpha(channelSize: UInt8, @optional typeInt: QPixelFormat.TypeInterpretation) -> QPixelFormat
+
+@cpp(header: "QtGui/qpixelformat.h") extern fn qPixelFormatCmyk(channelSize: UInt8, @optional alfa: UInt8, @optional usage: QPixelFormat.AlphaUsage, @optional position: QPixelFormat.AlphaPosition, @optional typeInt: QPixelFormat.TypeInterpretation) -> QPixelFormat
+
+@cpp(header: "QtGui/qpixelformat.h") extern fn qPixelFormatGrayscale(channelSize: UInt8, @optional typeInt: QPixelFormat.TypeInterpretation) -> QPixelFormat
+
+@cpp(header: "QtGui/qpixelformat.h") extern fn qPixelFormatHsl(channelSize: UInt8, @optional alfa: UInt8, @optional usage: QPixelFormat.AlphaUsage, @optional position: QPixelFormat.AlphaPosition, @optional typeInt: QPixelFormat.TypeInterpretation) -> QPixelFormat
+
+@cpp(header: "QtGui/qpixelformat.h") extern fn qPixelFormatHsv(channelSize: UInt8, @optional alfa: UInt8, @optional usage: QPixelFormat.AlphaUsage, @optional position: QPixelFormat.AlphaPosition, @optional typeInt: QPixelFormat.TypeInterpretation) -> QPixelFormat
+
+@cpp(header: "QtGui/qpixelformat.h") extern fn qPixelFormatRgba(red: UInt8, green: UInt8, blue: UInt8, alfa: UInt8, usage: QPixelFormat.AlphaUsage, position: QPixelFormat.AlphaPosition, @optional pmul: QPixelFormat.AlphaPremultiplied, @optional typeInt: QPixelFormat.TypeInterpretation) -> QPixelFormat
+
+@cpp(header: "QtGui/qpixelformat.h") extern fn qPixelFormatYuv(layout: QPixelFormat.YUVLayout, @optional alfa: UInt8, @optional usage: QPixelFormat.AlphaUsage, @optional position: QPixelFormat.AlphaPosition, @optional p_mul: QPixelFormat.AlphaPremultiplied, @optional typeInt: QPixelFormat.TypeInterpretation, @optional b_order: QPixelFormat.ByteOrder) -> QPixelFormat
+
+@cpp(header: "QtGui/qrgb.h") extern fn qPremultiply(x: UInt32) -> UInt32
+
+@cpp(header: "QtGui/qrgb.h") extern fn qRed(rgb: UInt32) -> Int32
+
+@cpp(header: "QtGui/qrgb.h") extern fn qRgb(r: Int32, g: Int32, b: Int32) -> UInt32
+
+@cpp(header: "QtGui/qrgb.h") extern fn qRgba(r: Int32, g: Int32, b: Int32, a: Int32) -> UInt32
+
+@cpp(header: "QtGui/qrgba64.h") extern fn qRgba64(r: UInt16, g: UInt16, b: UInt16, a: UInt16) -> QRgba64
+
+@cpp(header: "QtGui/qrgb.h") extern fn qUnpremultiply(p: UInt32) -> UInt32

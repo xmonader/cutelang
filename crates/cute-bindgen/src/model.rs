@@ -78,6 +78,12 @@ pub struct Enum {
 pub struct Api {
     pub classes: BTreeMap<String, Class>,
     pub enums: BTreeMap<String, Enum>,
+    /// Free functions by name; each with its module and header.
+    pub functions: BTreeMap<String, (String, String, Func)>,
+    /// Classes outside Qt Core that convert to `QVariant`, with their module.
+    pub variants: BTreeMap<String, String>,
+    /// Public functions without a binding: `(module, signature)` to the reason.
+    pub skipped: BTreeMap<(String, String), String>,
 }
 
 impl Api {

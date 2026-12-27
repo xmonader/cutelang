@@ -587,7 +587,22 @@ extern object QBoxLayout: QLayout {
 The generated `.qapi` files are committed, so users of Cute do not need libclang.
 `make bindings` regenerates them and `make check-bindings` compares them with the
 installed Qt. A function is left out when Cute cannot spell one of its required
-parameters or its result (raw buffers, function pointers, templates). An
+parameters or its result (raw buffers, function pointers, templates).
+`cute-bindgen --report FILE` lists what was left out and why.
+
+C++ passes some values in ways Cute has no types for, so the binding says how:
+
+| Attribute | C++ parameter or result | Cute |
+|---|---|---|
+| `@cstr` | `const char *` | a `String`, converted to UTF-8 for the call |
+| `@cptr` | `const T *` that is only read | a `T`, whose address is passed |
+| `@out` | `T *` that is written | a `var` of type `T` |
+| `@outref` | `T &` | a `var` of type `T` |
+| `@view` | a view or `const char *` result | a `String` or `QByteArray`, copied at once |
+
+A `T *` followed by a length is a buffer and stays unbound. `QVariant`
+conversions are declared by the module of the converted class, as more
+constructors and `to...` methods of `QVariant`. An
 override rule that matches nothing is an error, so rules cannot go stale.
 
 ## Compiler architecture

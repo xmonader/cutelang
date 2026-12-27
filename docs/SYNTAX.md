@@ -863,6 +863,49 @@ Test files can use these without an import. The widget functions need
 - The list of tests is made by running the executable after each build, which
   does not work when cross compiling.
 
+## Calling Qt
+
+**Results that view text.** A Qt function that returns `QStringView`,
+`QByteArrayView`, `QAnyStringView`, `QLatin1StringView` or `const char *` gives a
+`String` or a `QByteArray` in Cute. The text is copied as the call returns, so
+nothing can dangle:
+
+```
+let lang = reader.attributes().value("lang")     // QXmlStreamReader
+```
+
+**Parameters that Qt fills in.** Where C++ takes a pointer or a non-const
+reference to write through, pass a `var` of exactly that type:
+
+```
+var ok = false
+let n = "2.5".toDouble(ok)
+var error = QJsonParseError()
+let doc = QJsonDocument.fromJson(bytes, error)
+if doc.isNull() { print(error.errorString()) }
+```
+
+**Nested types** are written with a dot: `QTextEdit.ExtraSelection()`.
+
+**Free functions** of Qt whose names start with `q` are called as in C++:
+`qEnvironmentVariable`, `qgetenv`, `qputenv`, `qVersion`, `qRgb`. A function of
+the program with the same name wins. `char16_t` and `char32_t` are `UInt16` and
+`UInt32`, so `c.unicode()` is a number.
+
+**Properties by name.** Every QObject has `property(name)` and
+`setProperty(name, value)`, which use `QVariant`.
+
+**`QVariant` of values.** `QVariant(x)` wraps numbers, text and the values of
+Qt Core. With `import Qt.Gui`, `Qt.Widgets` or `Qt.Qml` it also wraps the values
+of those modules, such as `QFont`, `QColor`, `QIcon` or `QSizePolicy`, and has a
+reader for each, named after the class without its `Q`: `toFont()`, `toColor()`,
+`toIcon()`. A variant that holds something else reads as the empty value.
+
+```
+item.setData(QVariant(QColor("#abcdef")), Qt.ForegroundRole)
+let colour = model.data(index, Qt.ForegroundRole).toColor()
+```
+
 ## Attributes (bindings and user code)
 
 `@parent` (constructor parameter that sets the Qt parent), `@transfer`

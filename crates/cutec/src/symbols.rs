@@ -44,6 +44,41 @@ pub struct ParamInfo {
     pub by_ref: bool,
     /// A `@stored` parameter that the function only calls.
     pub only_called: bool,
+    pub pass: Pass,
+}
+
+/// How a binding's parameter reaches C++, when not by value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pass {
+    #[default]
+    Value,
+    /// `@cstr`: a `String` as `const char *`.
+    CStr,
+    /// `@cptr`: the address of a value that is only read.
+    Pointer,
+    /// `@out`: the address of a variable that the function fills in.
+    Out,
+    /// `@outref`: a variable as a non-const reference.
+    OutRef,
+}
+
+impl Pass {
+    /// The argument has to be a variable.
+    pub fn writes(self) -> bool {
+        matches!(self, Pass::Out | Pass::OutRef)
+    }
+
+    fn of(attrs: &[Attr]) -> Pass {
+        [
+            ("cstr", Pass::CStr),
+            ("cptr", Pass::Pointer),
+            ("out", Pass::Out),
+            ("outref", Pass::OutRef),
+        ]
+        .into_iter()
+        .find(|(name, _)| attr(attrs, name).is_some())
+        .map_or(Pass::Value, |(_, pass)| pass)
+    }
 }
 
 /// What an extern method does to the items, objects that are not QObjects,
@@ -115,6 +150,10 @@ pub struct Method {
     pub loan: Loan,
     /// C++ function called with the receiver as first argument.
     pub call: Option<String>,
+    /// The result is a view or `const char *`, copied at once.
+    pub view: bool,
+    /// The header of a free function of Qt.
+    pub header: Option<String>,
     pub def: Span,
 }
 
@@ -1025,6 +1064,16 @@ impl Symbols {
     fn declare_members(&mut self, program: &Program) {
         for item in &program.items {
             match item {
+                // A free function of Qt gives way to one of the program.
+                // Only bindings say where a function without a body is.
+                Item::Fn(f) if f.body.is_none() && attr(&f.attrs, "cpp").is_some() => {
+                    let name = &f.name.text;
+                    if !self.functions.contains_key(name) && !self.types.contains_key(name) {
+                        if let Some(m) = self.method(f, "", &[], true) {
+                            self.functions.insert(name.clone(), Rc::new(m));
+                        }
+                    }
+                }
                 Item::Fn(f) => {
                     const BUILTINS: &[&str] = &["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"];
                     if self.functions.contains_key(&f.name.text) || self.types.contains_key(&f.name.text) {
@@ -1388,6 +1437,7 @@ impl Symbols {
                 parent: attr(&p.attrs, "parent").is_some(),
                 by_ref: attr(&p.attrs, "ref").is_some(),
                 only_called: self.only_called.contains(&p.name.span),
+                pass: Pass::of(&p.attrs),
             });
         }
         Some(out)
@@ -1471,6 +1521,8 @@ impl Symbols {
             tree_child: has("tree_child"),
             loan,
             call: attr_value(&f.attrs, "call", ""),
+            view: has("view"),
+            header: attr_value(&f.attrs, "cpp", "header"),
             def: f.name.span,
         })
     }
@@ -1702,18 +1754,49 @@ impl Symbols {
     /// changes it when it assigns to a field, calls a changing method on a
     /// field, or calls another method that does.
     pub fn mark_const_methods(&mut self, programs: &[Program]) {
-        let structs: Vec<&TypeDecl> = programs
-            .iter()
-            .flat_map(|p| &p.items)
-            .filter_map(|i| match i {
+        let of = |tests: bool| {
+            let files = programs
+                .iter()
+                .zip(&self.files)
+                .filter(move |(_, f)| f.is_test == tests);
+            files.flat_map(|(p, _)| &p.items).filter_map(|i| match i {
                 Item::Type(t) if t.kind == TypeKind::Struct && !t.is_extern => Some(&**t),
                 _ => None,
             })
-            .collect();
+        };
+        let app: Vec<&TypeDecl> = of(false).collect();
+        let tests: Vec<&TypeDecl> = of(true).collect();
         let mut changing: HashSet<(String, String)> = HashSet::new();
+        // The structs of test files come second: they cannot change what the
+        // program's own structs do.
+        self.find_changing(&app, &mut changing);
+        self.find_changing(&tests, &mut changing);
+        let structs = app.into_iter().chain(tests);
+        let consts: Vec<(&str, Vec<(String, bool)>)> = structs
+            .filter_map(|t| {
+                let info = self.types.get(&t.name.text)?;
+                let constness =
+                    |name: &String| (name.clone(), !changing.contains(&(t.name.text.clone(), name.clone())));
+                Some((t.name.text.as_str(), info.methods.keys().map(constness).collect()))
+            })
+            .collect();
+        for (owner, methods) in consts {
+            let Some(info) = self.types.get_mut(owner) else {
+                continue;
+            };
+            for (name, is_const) in methods {
+                for m in info.methods.get_mut(&name).into_iter().flatten() {
+                    Rc::make_mut(m).is_const = is_const;
+                }
+            }
+        }
+    }
+
+    /// Adds the methods of `structs` that change `self` to `changing`.
+    fn find_changing(&self, structs: &[&TypeDecl], changing: &mut HashSet<(String, String)>) {
         loop {
             let before = changing.len();
-            for t in &structs {
+            for t in structs {
                 for m in &t.methods {
                     let key = (t.name.text.clone(), m.name.text.clone());
                     if changing.contains(&key) {
@@ -1730,12 +1813,13 @@ impl Symbols {
                                 }) => match &callee.kind {
                                     ExprKind::Ident(name, _) => changing.contains(&(t.name.text.clone(), name.clone())),
                                     ExprKind::Member { obj, name, .. } if self.root_is_field(obj, t) => {
-                                        self.may_change(&name.text, &changing)
+                                        self.may_change(&name.text, changing)
                                     }
                                     _ => false,
                                 },
                                 _ => false,
                             };
+                            changes |= self.filled_field(node, t);
                         });
                     }
                     if changes {
@@ -1747,17 +1831,33 @@ impl Symbols {
                 break;
             }
         }
-        for t in structs {
-            let Some(info) = self.types.get_mut(&t.name.text) else {
-                continue;
-            };
-            for (name, overloads) in &mut info.methods {
-                let is_const = !changing.contains(&(t.name.text.clone(), name.clone()));
-                for m in overloads {
-                    Rc::make_mut(m).is_const = is_const;
-                }
-            }
-        }
+    }
+
+    /// A call that gives a field to Qt to fill in changes it too.
+    fn filled_field(&self, node: Node, t: &TypeDecl) -> bool {
+        let Node::Expr(Expr {
+            kind: ExprKind::Call(callee, args),
+            ..
+        }) = node
+        else {
+            return false;
+        };
+        let name = match &callee.kind {
+            ExprKind::Member { name, .. } => &name.text,
+            ExprKind::Ident(name, _) => name,
+            _ => return false,
+        };
+        let fills = |i: usize| {
+            let externs = self.types.values().filter(|t| t.is_extern);
+            let methods = externs.filter_map(|t| t.methods.get(name)).flatten();
+            let free = self.functions.get(name).filter(|f| f.is_extern);
+            methods
+                .chain(free)
+                .any(|m| m.params.get(i).is_some_and(|p| p.pass.writes()))
+        };
+        args.iter()
+            .enumerate()
+            .any(|(i, a)| self.root_is_field(&a.value, t) && fills(i))
     }
 
     fn root_is_field(&self, e: &Expr, t: &TypeDecl) -> bool {

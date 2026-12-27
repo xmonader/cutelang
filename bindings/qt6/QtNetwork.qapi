@@ -1175,7 +1175,7 @@ extern struct QHostAddress {
     fn setAddress(@ref address: String) -> Bool
     fn setAddress(address: QHostAddress.SpecialAddress)
     @const fn protocol() -> QAbstractSocket.NetworkLayerProtocol
-    @const fn toIPv4Address() -> UInt32
+    @const fn toIPv4Address(@optional @out ok: Bool) -> UInt32
     @const fn toIPv6Address() -> QIPv6Address
     @const fn toString() -> String
     @const fn scopeId() -> String
@@ -1267,8 +1267,12 @@ extern struct QHttpHeaders {
     fn removeAll(name: String)
     fn removeAll(name: QHttpHeaders.WellKnownHeader)
     fn removeAt(i: Int)
+    @view @const fn value(name: String, @optional defaultValue: QByteArray) -> QByteArray
+    @view @const fn value(name: QHttpHeaders.WellKnownHeader, @optional defaultValue: QByteArray) -> QByteArray
     @const fn values(name: String) -> [QByteArray]
     @const fn values(name: QHttpHeaders.WellKnownHeader) -> [QByteArray]
+    @view @const fn valueAt(i: Int) -> QByteArray
+    @view @const fn nameAt(i: Int) -> String
     @const fn combinedValue(name: String) -> QByteArray
     @const fn combinedValue(name: QHttpHeaders.WellKnownHeader) -> QByteArray
     @const fn intValue(name: String) -> Int?
@@ -1286,6 +1290,7 @@ extern struct QHttpHeaders {
     @const fn size() -> Int
     fn reserve(size: Int)
     @const fn isEmpty() -> Bool
+    @view @static fn wellKnownHeaderName(name: QHttpHeaders.WellKnownHeader) -> QByteArray
 }
 
 @cpp(header: "QtNetwork/QHttpMultiPart")
@@ -1330,7 +1335,7 @@ extern object QLocalServer: QObject {
     @static fn removeServer(@ref name: String) -> Bool
     @const fn serverError() -> QAbstractSocket.SocketError
     fn setMaxPendingConnections(numConnections: Int32)
-    fn waitForNewConnection(msec: Int32 = 0) -> Bool
+    fn waitForNewConnection(msec: Int32 = 0, @optional @out timedOut: Bool) -> Bool
     fn setListenBacklogSize(size: Int32)
     @const fn listenBacklogSize() -> Int32
     fn setSocketOptions(options: QLocalServer.SocketOptions)
@@ -1374,6 +1379,7 @@ extern object QLocalSocket: QIODevice {
     fn waitForDisconnected(msecs: Int32 = 30000) -> Bool
     @virtual fn waitForReadyRead(msecs: Int32 = 30000) -> Bool
     @virtual @protected fn skipData(maxSize: Int) -> Int
+    @protected fn writeData(@cstr arg1: String, arg2: Int) -> Int
 }
 
 @cpp(header: "QtNetwork/QNetworkAccessManager")
@@ -1694,6 +1700,7 @@ extern object QNetworkReply: QIODevice {
     @protected fn setHeaders(@ref newHeaders: QHttpHeaders)
     @protected fn setWellKnownHeader(name: QHttpHeaders.WellKnownHeader, value: QByteArray)
     @protected fn setAttribute(code: QNetworkRequest.Attribute, @ref value: QVariant)
+    @const @protected fn sslConfigurationImplementation(@outref arg1: QSslConfiguration)
     @virtual @protected fn setSslConfigurationImplementation(@ref arg1: QSslConfiguration)
     @virtual @protected fn ignoreSslErrorsImplementation(@ref arg1: [QSslError])
 }
@@ -1810,7 +1817,7 @@ extern object QRestAccessManager: QObject {
 extern object QRestReply {
     init(reply: QNetworkReply?)
     @const fn networkReply() -> QNetworkReply?
-    fn readJson() -> QJsonDocument?
+    fn readJson(@optional @out error: QJsonParseError) -> QJsonDocument?
     fn readBody() -> QByteArray
     fn readText() -> String
     @const fn isSuccess() -> Bool
@@ -1873,6 +1880,7 @@ extern struct QSslCertificate {
     @static fn fromData(@ref data: QByteArray, @optional format: QSsl.EncodingFormat) -> [QSslCertificate]
     @static fn fromFile(@ref filePath: String, @optional format: QSsl.EncodingFormat) -> [QSslCertificate]
     @static fn verify(@ref certificateChain: [QSslCertificate], @ref hostName: String = "") -> [QSslError]
+    @static fn importPkcs12(device: QIODevice?, @out key: QSslKey, @out cert: QSslCertificate, @optional @out caCertificates: [QSslCertificate], @optional @ref passPhrase: QByteArray) -> Bool
 }
 
 @cpp(header: "QtNetwork/QSslCertificateExtension")
@@ -2101,7 +2109,9 @@ extern object QSslSocket: QTcpSocket {
     @virtual fn waitForDisconnected(msecs: Int32 = 30000) -> Bool
     @const fn sslHandshakeErrors() -> [QSslError]
     @static fn supportsSsl() -> Bool
+    @static fn sslLibraryVersionNumber() -> Int
     @static fn sslLibraryVersionString() -> String
+    @static fn sslLibraryBuildVersionNumber() -> Int
     @static fn sslLibraryBuildVersionString() -> String
     @static fn availableBackends() -> [String]
     @static fn activeBackend() -> String
@@ -2137,7 +2147,7 @@ extern object QTcpServer: QObject {
     @const fn serverAddress() -> QHostAddress
     @const fn socketDescriptor() -> Int
     fn setSocketDescriptor(socketDescriptor: Int) -> Bool
-    fn waitForNewConnection(msec: Int32 = 0) -> Bool
+    fn waitForNewConnection(msec: Int32 = 0, @optional @out timedOut: Bool) -> Bool
     @const @virtual fn hasPendingConnections() -> Bool
     @virtual fn nextPendingConnection() -> QTcpSocket?
     @const fn serverError() -> QAbstractSocket.SocketError

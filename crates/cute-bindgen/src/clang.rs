@@ -149,6 +149,11 @@ impl Cursor {
         text(unsafe { clang_getCursorSpelling(self.0) })
     }
 
+    /// `name(parameter types)`.
+    pub fn signature(self) -> String {
+        text(unsafe { clang_getCursorDisplayName(self.0) })
+    }
+
     pub fn file(self) -> String {
         unsafe {
             let mut file = ptr::null_mut();

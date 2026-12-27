@@ -24,7 +24,44 @@ pub fn render(api: &Api, module: &str, qt_version: &str) -> String {
         out.push('\n');
         class(api, c, &mut out);
     }
+    variants(api, module, &mut out);
+    for (_, header, f) in api.functions.values().filter(|(m, ..)| m == module) {
+        let ret = f.ret.as_ref().map_or(String::new(), |r| format!(" -> {r}"));
+        out.push_str(&format!(
+            "\n@cpp(header: \"{header}\") {}extern fn {}({}){ret}\n",
+            attrs(&f.attrs),
+            f.name,
+            params(&f.params)
+        ));
+    }
     out
+}
+
+/// `QVariant(font)` and `v.toFont()` for the classes of a module. The values of
+/// Qt Core are members of `QVariant` in Qt itself.
+fn variants(api: &Api, module: &str, out: &mut String) {
+    let names: Vec<&String> = api
+        .variants
+        .iter()
+        .filter(|(_, m)| *m == module)
+        .map(|(n, _)| n)
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    out.push_str("\n@cpp(header: \"QtCore/QVariant\")\nextern struct QVariant {\n");
+    for name in &names {
+        out.push_str(&format!("    init(value: {name})\n"));
+    }
+    for name in &names {
+        let cpp = &api.classes[*name].cpp;
+        let short = cpp.replace("::", "");
+        let short = short.strip_prefix('Q').unwrap_or(&short);
+        out.push_str(&format!(
+            "    @call(\"qvariant_cast<{cpp}>\") @const fn to{short}() -> {name}\n"
+        ));
+    }
+    out.push_str("}\n");
 }
 
 fn attrs(list: &[String]) -> String {

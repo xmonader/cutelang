@@ -1,0 +1,8 @@
+// What Qt fills in has to be a variable of its type.
+fn main() {
+    let ok = false
+    print("{"1".toDouble(ok)}")   // error: cannot change `ok`
+    var n: Int = 0
+    print("{"1".toDouble(n)}")   // error: fills in a `Bool`
+    print("{"1".toDouble(true)}")   // error: cannot be assigned to
+}

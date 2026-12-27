@@ -1,0 +1,22 @@
+// Results that only view text are copied at once.
+
+fn main() {
+    let xml = "<feed><title lang='en'>News &amp; more</title></feed>"
+    var reader = QXmlStreamReader(xml)
+    while !reader.atEnd() {
+        reader.readNext()
+        if reader.isStartElement() {
+            let name = reader.name()
+            let lang = reader.attributes().value("lang")
+            print("{name} [{lang}]")
+        }
+        if reader.isCharacters() {
+            let text = reader.text()
+            reader.readNext()
+            print("{text} ({text.size()} characters)")
+        }
+    }
+    let url = QUrl("http://host/path")
+    let bytes = url.toEncoded()
+    print("{bytes.size()} bytes, Qt {qVersion().startsWith("6.")}")
+}

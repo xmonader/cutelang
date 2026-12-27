@@ -30,6 +30,20 @@
 
 namespace cute {
 
+/// What a Qt function returns that does not own its text: a view, or
+/// `const char *`. Cute copies it at once, so that nothing can dangle.
+template <class View> auto owned_text(const View &view) {
+    if constexpr (requires { view.toString(); }) {
+        return view.toString();
+    } else {
+        return view.toByteArray();
+    }
+}
+inline QString owned_text(const char *text) { return QString::fromUtf8(text); }
+
+/// The address of an argument that a Qt function only reads.
+template <class T> const T *address(const T &value) { return &value; }
+
 /// Stops the program with a message: the Cute code broke a rule that can only
 /// be checked at run time.
 [[noreturn]] inline void fail(const char *what) {
