@@ -4171,7 +4171,10 @@ impl<'a> Lowerer<'a> {
     /// literal whose type would be taken from one.
     fn takes_type(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Array(items) => items.first().is_some_and(|i| self.takes_type(i)),
+            ExprKind::Array(items) => {
+                items.iter().any(|i| matches!(i.kind, ExprKind::Null))
+                    || items.first().is_some_and(|i| self.takes_type(i))
+            }
             ExprKind::Map(entries) => entries.first().is_some_and(|(_, v)| self.takes_type(v)),
             _ => self.result_ctor(e).is_some(),
         }
@@ -4403,6 +4406,17 @@ impl<'a> Lowerer<'a> {
             return Val::new("{}", Ty::EmptyList);
         }
         let gives = std::mem::take(&mut self.gives_elements);
+        let is_null = |e: &&Expr| matches!(e.kind, ExprKind::Null);
+        if elem.is_none() && items.iter().any(|i| is_null(&i)) {
+            // `[1, null]` is a list of `Int?`.
+            if let Some(value) = items.iter().find(|i| !is_null(i)) {
+                elem = match self.probe(value).widened() {
+                    Ty::Error | Ty::LocalFn(_) => None,
+                    Ty::Owned(t) => Some(t.optional()),
+                    t => Some(t.optional()),
+                };
+            }
+        }
         let vals = self.sequence(items, span, |s, _, item| {
             let mut val = s.expr(item, elem.as_ref());
             if let Ty::Owned(t) = val.ty.clone().widened() {

@@ -706,5 +706,7 @@ also has every `QStringList` method (`join`). `map`, `filter` and `sorted` work
 on the collection as it was when they were called, whatever the closure does to
 it. A list of `T?` or `weak T?` of
 objects also has `live()`, which gives a `[T]`. `sleep(ms)` inside `async fn`.
-An empty set is written `[]` where a `Set<T>` is expected. The methods of the
+A list literal with
+`null` in it, such as `[1, null]`, is a list of `T?`. An empty set is written
+`[]` where a `Set<T>` is expected. The methods of the
 built-in types are declared in `bindings/qt6/Cute.qapi`.
