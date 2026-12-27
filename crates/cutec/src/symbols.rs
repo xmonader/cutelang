@@ -1447,7 +1447,11 @@ impl Symbols {
 
     fn comparable_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
-            Ty::Fn(..) | Ty::Task(_) | Ty::Result(..) | Ty::Range | Ty::Unit | Ty::Never => false,
+            Ty::Fn(..) | Ty::Task(_) | Ty::Range | Ty::Unit | Ty::Never => false,
+            // `Result<Unit, E>` has nothing to compare in its `Ok`.
+            Ty::Result(t, e) => [t, e]
+                .into_iter()
+                .all(|p| **p == Ty::Unit || self.comparable_in(p, seen)),
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.comparable_in(t, seen),
             Ty::Map(k, v) => self.comparable_in(k, seen) && self.comparable_in(v, seen),
             Ty::Struct(n) | Ty::Enum(n) => {

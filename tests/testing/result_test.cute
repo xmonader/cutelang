@@ -1,0 +1,25 @@
+// `==` between results, and how a failing one shows both sides.
+
+test "results that are equal" {
+    let account = Account()
+    assert account.take(4) == Ok(6)
+    assert account.take(7) == Err(Problem.TooMuch(missing: 1))
+    assert account.check() == Ok()
+    assert account.take(6) != Ok(1)
+    assert account.check() == Err(Problem.Empty)
+}
+
+test "an Ok that was expected to be an Err" {
+    let account = Account()
+    assert account.take(4) == Err(Problem.TooMuch(missing: 1))
+}
+
+test "an Err with the expected side first" {
+    let account = Account()
+    assert Ok(6) == account.take(11)
+}
+
+test "nothing in the Ok" {
+    let account = Account()
+    assert account.check() != Ok()
+}

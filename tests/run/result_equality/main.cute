@@ -1,0 +1,66 @@
+// `==` and `!=` between results. An `Ok` or `Err` takes its type from the
+// other side.
+enum Problem {
+    Empty
+    TooMuch(missing: Int)
+}
+
+struct Receipt {
+    paid: Result<Int, Problem>
+}
+
+class Account {
+    var balance: Int = 10
+
+    fn take(n: Int) -> Result<Int, Problem> {
+        if n > balance { return Err(Problem.TooMuch(missing: n - balance)) }
+        balance -= n
+        Ok(balance)
+    }
+    fn check() -> Result<Unit, Problem> {
+        if balance == 0 { return Err(Problem.Empty) }
+        Ok()
+    }
+}
+
+object Node: QObject {
+    prop name: String = "node"
+}
+
+fn pick(node: Node, fine: Bool) -> Result<Node, String> {
+    if fine { Ok(node) } else { Err("none") }
+}
+
+fn loud(n: Int) -> Result<Int, String> {
+    print("eval {n}")
+    Ok(n)
+}
+
+fn main(args: [String]) -> Int {
+    let account = Account()
+    print("{account.take(4) == Ok(6)}")
+    print("{account.take(5) != Err(Problem.TooMuch(missing: 4))}")
+    print("{Err(Problem.TooMuch(missing: 1)) == account.take(7)}")
+    print("{Ok(6) != account.take(0)}")
+    print("{account.check() == Ok()} {account.check() == Err(Problem.Empty)}")
+
+    let a = account.take(6)
+    let b: Result<Int, Problem> = Ok(0)
+    let c: Result<Int, Problem> = Err(Problem.Empty)
+    print("{a == b} {a != b} {a == c} {c == c}")
+    print("{account.check() != Ok()}")
+
+    // Both sides are evaluated once, the left one first.
+    print("{loud(1) == loud(2)}")
+    print("{loud(3) == Ok(3)}")
+
+    let first = Node(name: "first")
+    let second = Node(name: "second")
+    print("{pick(first, true) == Ok(first)} {pick(first, true) == Ok(second)} {pick(first, false) == Err("none")}")
+
+    print("{Receipt(paid: Ok(1)) == Receipt(paid: Ok(1))} {Receipt(paid: Ok(1)) == Receipt(paid: Ok(2))}")
+    let many: [Result<Int, String>] = [Ok(1), Err("x")]
+    let again: [Result<Int, String>] = [Ok(1), Err("x")]
+    print("{many == again} {many.contains(Err("x"))}")
+    0
+}

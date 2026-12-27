@@ -42,3 +42,22 @@ fn find(name: String) -> Item? {
 fn main() {
     print("the main of the app ran")
 }
+
+enum Problem {
+    Empty
+    TooMuch(missing: Int)
+}
+
+class Account {
+    var balance: Int = 10
+
+    fn take(n: Int) -> Result<Int, Problem> {
+        if n > balance { return Err(Problem.TooMuch(missing: n - balance)) }
+        balance -= n
+        Ok(balance)
+    }
+    fn check() -> Result<Unit, Problem> {
+        if balance == 0 { return Err(Problem.Empty) }
+        Ok()
+    }
+}

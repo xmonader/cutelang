@@ -242,7 +242,15 @@ methods can still hand it to QML.
   after construction (`Node(name: "a", parent: root)`).
 - Optional access: `a?.b`, `a ?? b`, force unwrap `a!` (aborts with a message
   when null).
-- Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`.
+- Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
+  `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
+- `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
+  type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
+  one side takes its type from the other, as in `r == Ok(6)`, so two of them
+  cannot be compared with each other. Two results are equal when both are `Ok`
+  with equal values or both are `Err` with equal errors. Objects, also owned
+  ones, are equal when they are the same object. An `Ok(..)` or `Err(..)`
+  cannot stand for a value that the result owns: use `match` for that.
 - Closures: `|a, b| expr` or `|a| { stmts }`.
 - `super.method(args)` in an override calls the base class.
 - `Int` arithmetic wraps around on overflow.
@@ -393,7 +401,8 @@ FAIL!  : CuteTests::joins_names() assert names == ["nail", "hammer"]: second ele
 Other conditions show their source text. Strings are quoted, structs appear as
 `Name(field: value)`, enum cases as `Case(field: value)`, maps and sets in key
 order, objects as `Type "objectName"`, `class` objects as `<Type>` and Qt values
-as `qDebug` writes them. `==` is the `==` of the program: floats compare exactly.
+as `qDebug` writes them and results as `Ok(6)`, `Ok()` or
+`Err(TooMuch(missing: 1))`. `==` is the `==` of the program: floats compare exactly.
 
 A failing `setup` skips the test; `cleanup` runs all the same. An `async test`
 that is not done in time fails, and the executable ends after `cleanup`: the

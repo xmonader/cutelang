@@ -1,0 +1,5 @@
+import Qt.Core
+
+fn same(a: Result<Int, QCollator>, b: Result<Int, QCollator>) -> Bool {
+    a == b // error: because its `Err` value is a `QCollator`, which cannot be
+}

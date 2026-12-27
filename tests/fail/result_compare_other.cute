@@ -1,0 +1,3 @@
+fn check(n: Int) -> Bool {
+    n == Ok(5) // error: cannot compare `Int` with `Ok(..)`, which is a `Result`
+}

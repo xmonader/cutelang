@@ -3502,7 +3502,23 @@ impl<'a> Lowerer<'a> {
             return Val::new(tmp, Ty::Bool);
         }
         let show = self.is_shown(span);
-        let mut vals = self.sequence(&[l, r], l.span, |s, _, e| s.expr(e, None));
+        // `r == Ok(6)`: the type of an `Ok` or `Err` comes from the other side.
+        let equality = op == "==" || op == "!=";
+        let ctors = [l, r].map(|e| self.result_ctor(e).filter(|_| equality));
+        let mut first = Ty::Error;
+        let mut vals = self.sequence(&[l, r], l.span, |s, i, e| {
+            let val = match ctors[i] {
+                Some(name) if ctors[1 - i].is_none() => {
+                    let other = if i == 0 { s.probe(r) } else { first.clone() };
+                    s.compared_result(name, e, other)
+                }
+                _ => s.expr(e, None),
+            };
+            if i == 0 {
+                first = val.ty.clone();
+            }
+            val
+        });
         let (right, left) = (
             vals.pop().unwrap_or_else(Val::error),
             vals.pop().unwrap_or_else(Val::error),
@@ -3531,6 +3547,43 @@ impl<'a> Lowerer<'a> {
             }
             _ => self.arithmetic(op, left, right, span),
         }
+    }
+
+    /// `Ok` or `Err`, when `e` makes a `Result` with one of them.
+    fn result_ctor(&self, e: &Expr) -> Option<&'static str> {
+        let ExprKind::Call(callee, _) = &e.kind else {
+            return None;
+        };
+        let ExprKind::Ident(name, _) = &callee.kind else {
+            return None;
+        };
+        let name = ["Ok", "Err"].into_iter().find(|n| n == name)?;
+        let owner = self.ctx.self_ty.as_deref();
+        let member =
+            owner.is_some_and(|o| !self.sym.methods_of(o, name).is_empty() || !self.sym.signals_of(o, name).is_empty());
+        (!self.is_local(name) && !member).then_some(name)
+    }
+
+    /// An `Ok(..)` or `Err(..)` compared with a value of type `other`. It takes
+    /// that type, but only borrows: a comparison never takes an object over.
+    fn compared_result(&mut self, name: &str, e: &Expr, other: Ty) -> Val {
+        let expected = match other.non_null().unwrap_or_else(|| other.clone()) {
+            Ty::Result(ok, err) => {
+                let part = if name == "Ok" { &ok } else { &err };
+                if part.is_unique() {
+                    let message =
+                        format!("`{name}(..)` cannot be compared with a `{other}`, which owns its value; use `match`");
+                    return self.fail(message, e.span);
+                }
+                Ty::Result(ok, err)
+            }
+            Ty::Error => Ty::Error,
+            _ => {
+                let message = format!("cannot compare `{other}` with `{name}(..)`, which is a `Result`");
+                return self.fail(message, e.span);
+            }
+        };
+        self.expr(e, Some(&expected))
     }
 
     fn equality(&mut self, op: &str, left: Val, right: Val, span: Span, show: bool) -> Val {
@@ -3573,7 +3626,16 @@ impl<'a> Lowerer<'a> {
         };
         for t in [&l, &r] {
             if !self.sym.comparable(t) {
-                return self.fail(format!("values of `{t}` cannot be compared"), span);
+                let mut message = format!("values of `{t}` cannot be compared");
+                if let Ty::Result(ok, err) = t.non_null().unwrap_or_else(|| (*t).clone()) {
+                    for (case, part) in [("Ok", *ok), ("Err", *err)] {
+                        if part != Ty::Unit && !self.sym.comparable(&part) {
+                            message += &format!(", because its `{case}` value is a `{part}`, which cannot be");
+                            break;
+                        }
+                    }
+                }
+                return self.fail(message, span);
             }
         }
         if left.code == right.code {

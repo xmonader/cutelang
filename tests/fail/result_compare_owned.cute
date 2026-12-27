@@ -1,0 +1,5 @@
+object Note: QObject {}
+
+fn check(made: Result<owned Note, String>, n: Note) -> Bool {
+    made == Ok(n) // error: which owns its value; use `match`
+}

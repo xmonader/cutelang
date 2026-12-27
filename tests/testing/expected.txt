@@ -112,8 +112,27 @@ FAIL!  : CuteTests::a_block_that_the_second_run_does_not_reach() the second run 
 shop.stops_test.every_turn_of_a_loop_has_its_own_block Passed
 shop.stops_test.stops_after_waiting Passed
 shop.stops_test.a_temporary_directory Passed
+shop.result_test.results_that_are_equal Passed
+shop.result_test.an_Ok_that_was_expected_to_be_an_Err ***Failed
+FAIL!  : CuteTests::an_Ok_that_was_expected_to_be_an_Err() assert account.take(4) == Err(Problem.TooMuch(missing: 1))
+   left:  Ok(6)
+   right: Err(TooMuch(missing: 1))
+   Loc: [result_test.cute(14)]
 
-28% tests passed, 18 tests failed out of 25
+shop.result_test.an_Err_with_the_expected_side_first ***Failed
+FAIL!  : CuteTests::an_Err_with_the_expected_side_first() assert Ok(6) == account.take(11)
+   left:  Ok(6)
+   right: Err(TooMuch(missing: 1))
+   Loc: [result_test.cute(19)]
+
+shop.result_test.nothing_in_the_Ok ***Failed
+FAIL!  : CuteTests::nothing_in_the_Ok() assert account.check() != Ok()
+   left:  Ok()
+   right: Ok()
+   Loc: [result_test.cute(24)]
+
+
+28% tests passed, 21 tests failed out of 29
 
 
 The following tests FAILED:
@@ -135,3 +154,6 @@ The following tests FAILED:
   - shop.stops_test.index_0_does_not_stop (Failed)
   - shop.stops_test.the_text_has_to_match (Failed)
   - shop.stops_test.a_block_that_the_second_run_does_not_reach (Failed)
+  - shop.result_test.an_Ok_that_was_expected_to_be_an_Err (Failed)
+  - shop.result_test.an_Err_with_the_expected_side_first (Failed)
+  - shop.result_test.nothing_in_the_Ok (Failed)

@@ -506,6 +506,10 @@ template <class E> struct Err {
 };
 template <class E> Err(E) -> Err<E>;
 
+/// What `==` looks at in a payload: an owned object is the object.
+template <class T> const T &compared(const T &value) { return value; }
+template <class T> T *compared(const Owned<T> &object) { return object.get(); }
+
 template <class T, class E> class [[nodiscard]] Result {
 public:
     /// A field before `init` sets it; neither ok nor an error.
@@ -520,6 +524,16 @@ public:
     E &&error() && { return std::get<2>(std::move(data_)); }
     E &error() & { return std::get<2>(data_); }
     const E &error() const & { return std::get<2>(data_); }
+    friend bool operator==(const Result &a, const Result &b)
+        requires requires(const T &t, const E &e) {
+            compared(t) == compared(t);
+            compared(e) == compared(e);
+        }
+    {
+        if (a.data_.index() != b.data_.index()) return false;
+        if (a.isOk()) return compared(a.value()) == compared(b.value());
+        return !a.isErr() || compared(a.error()) == compared(b.error());
+    }
 
 private:
     std::variant<std::monostate, T, E> data_;
