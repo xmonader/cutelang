@@ -117,7 +117,7 @@ function(cute_add_test name)
     target_link_libraries(${_exe} PRIVATE $<TARGET_PROPERTY:${_arg_TARGET},LINK_LIBRARIES> Qt6::Test)
     # `async test` needs QCoro even when the app does not.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_abs}")
-    file(STRINGS "${_abs}" _async REGEX "async[ \t]+test")
+    file(STRINGS "${_abs}" _async REGEX "async[ \t]+(test|fn)")
     if(_async)
       find_package(QCoro6 REQUIRED COMPONENTS Core)
       target_link_libraries(${_exe} PRIVATE QCoro::Core)
