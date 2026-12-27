@@ -1,0 +1,213 @@
+// What the editor keeps between runs: settings, recent files, the open tabs,
+// and copies of unsaved text. All of it is JSON in one data folder.
+
+struct SessionTab {
+    /// Empty for a new document that was never saved.
+    path: String
+    /// Names the backup file that holds the unsaved text, if there is one.
+    id: String
+    cursor: Int
+    scroll: Int
+}
+
+struct Session {
+    tabs: [SessionTab] = []
+    current: Int = 0
+}
+
+struct Backup {
+    id: String
+    path: String
+    title: String
+    text: String
+    bom: Bool
+    ending: String
+    /// The disk contents this text was based on, to notice a later change.
+    base: String
+}
+
+fn mostRecent() -> Int { 12 }
+
+/// The newest first, each once.
+fn addRecent(recent: [String], path: String) -> [String] {
+    var out = [path]
+    for other in recent {
+        if other != path && out.size() < mostRecent() {
+            out.append(other)
+        }
+    }
+    out
+}
+
+class StateStore {
+    let fs: FileSystem
+    let folder: String
+    /// Files that could not be understood, with the reason, to show once.
+    var problems: [String] = []
+
+    init(fs: FileSystem, folder: String) {
+        self.fs = fs
+        self.folder = folder
+    }
+
+    fn backupFolder() -> String { folder + "/recovery" }
+
+    fn file(name: String) -> String { folder + "/" + name }
+
+    /// Null when there is no such file. A damaged one is put aside, so that the
+    /// next save does not destroy what may still be readable by a person.
+    fn readObject(path: String) -> QJsonObject? {
+        if !fs.stamp(path).exists {
+            return null
+        }
+        match fs.read(path) {
+            Ok(data) => {
+                let doc = QJsonDocument.fromJson(data)
+                if doc.isObject() {
+                    return doc.object()
+                }
+                let aside = path + ".damaged"
+                match fs.write(aside, data) {
+                    Ok() => {
+                        fs.remove(path)
+                        problems.append("{path} is damaged and was moved to {aside}.")
+                    }
+                    Err(why) => problems.append("{path} is damaged: {why}")
+                }
+                null
+            }
+            Err(why) => {
+                problems.append("Could not read {path}: {why}")
+                null
+            }
+        }
+    }
+
+    fn writeObject(path: String, object_: QJsonObject) -> Result<Unit, String> {
+        if !fs.makeDir(QFileInfo(path).absolutePath()) {
+            return Err("Could not create the folder for {path}.")
+        }
+        match fs.write(path, QJsonDocument(object_).toJson()) {
+            Ok() => Ok()
+            Err(why) => Err("Could not write {path}: {why}")
+        }
+    }
+
+    fn loadSettings() -> Settings {
+        var s = Settings()
+        if let o = readObject(file("settings.json")) {
+            s.fontFamily = o.value("fontFamily").toString(s.fontFamily)
+            s.fontSize = o.value("fontSize").toInteger(s.fontSize)
+            s.tabWidth = o.value("tabWidth").toInteger(s.tabWidth)
+            s.wrap = o.value("wrap").toBool(s.wrap)
+            s.dark = o.value("dark").toBool(s.dark)
+        }
+        validSettings(s)
+    }
+
+    fn saveSettings(s: Settings) -> Result<Unit, String> {
+        var o = QJsonObject()
+        o.insert("fontFamily", s.fontFamily)
+        o.insert("fontSize", s.fontSize)
+        o.insert("tabWidth", s.tabWidth)
+        o.insert("wrap", s.wrap)
+        o.insert("dark", s.dark)
+        writeObject(file("settings.json"), o)
+    }
+
+    fn loadRecent() -> [String] {
+        var out: [String] = []
+        if let o = readObject(file("recent.json")) {
+            let list = o.value("files").toArray()
+            for i in 0..list.size() {
+                let path = list.at(i).toString()
+                if !path.isEmpty() && out.size() < mostRecent() {
+                    out.append(path)
+                }
+            }
+        }
+        out
+    }
+
+    fn saveRecent(recent: [String]) -> Result<Unit, String> {
+        var list = QJsonArray()
+        for path in recent {
+            list.append(path)
+        }
+        var o = QJsonObject()
+        o.insert("files", list)
+        writeObject(file("recent.json"), o)
+    }
+
+    fn loadSession() -> Session {
+        var session = Session()
+        if let o = readObject(file("session.json")) {
+            let list = o.value("tabs").toArray()
+            for i in 0..list.size() {
+                let t = list.at(i).toObject()
+                let tab = SessionTab(t.value("path").toString(), t.value("id").toString(), t.value("cursor").toInteger(), t.value("scroll").toInteger())
+                if !tab.path.isEmpty() || !tab.id.isEmpty() {
+                    session.tabs.append(tab)
+                }
+            }
+            session.current = o.value("current").toInteger()
+        }
+        session
+    }
+
+    fn saveSession(session: Session) -> Result<Unit, String> {
+        var list = QJsonArray()
+        for tab in session.tabs {
+            var t = QJsonObject()
+            t.insert("path", tab.path)
+            t.insert("id", tab.id)
+            t.insert("cursor", tab.cursor)
+            t.insert("scroll", tab.scroll)
+            list.append(t)
+        }
+        var o = QJsonObject()
+        o.insert("tabs", list)
+        o.insert("current", session.current)
+        writeObject(file("session.json"), o)
+    }
+
+    fn backupPath(id: String) -> String { backupFolder() + "/" + id + ".json" }
+
+    fn saveBackup(backup: Backup) -> Result<Unit, String> {
+        var o = QJsonObject()
+        o.insert("path", backup.path)
+        o.insert("title", backup.title)
+        o.insert("text", backup.text)
+        o.insert("bom", backup.bom)
+        o.insert("ending", backup.ending)
+        o.insert("base", backup.base)
+        writeObject(backupPath(backup.id), o)
+    }
+
+    fn removeBackup(id: String) {
+        let path = backupPath(id)
+        if fs.stamp(path).exists && !fs.remove(path) {
+            problems.append("Could not remove the backup {path}.")
+        }
+    }
+
+    fn loadBackups() -> [Backup] {
+        var out: [Backup] = []
+        match fs.list(backupFolder()) {
+            Ok(listing) => for name in listing.files {
+                if !name.endsWith(".json") {
+                    continue
+                }
+                let path = backupFolder() + "/" + name
+                if let o = readObject(path) {
+                    out.append(Backup(name.chopped(5), o.value("path").toString(), o.value("title").toString(), o.value("text").toString(), o.value("bom").toBool(), o.value("ending").toString("\n"), o.value("base").toString()))
+                }
+            }
+            Err(why) => {}
+        }
+        out
+    }
+}
+
+/// A name for a backup file that no other document of this run or an earlier one has.
+fn newDocumentId() -> String { QUuid.createUuid().toString(QUuid.WithoutBraces) }
