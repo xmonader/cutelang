@@ -171,6 +171,28 @@ impl Symbols {
                 fail("a method of an interface takes no attributes");
             }
         }
+        // The rule of `async fn` for what it borrows, which a type that writes
+        // a plain `fn` would otherwise get around.
+        let methods = self
+            .types
+            .get(&t.name.text)
+            .map(|i| i.methods.clone())
+            .unwrap_or_default();
+        for m in t.methods.iter().filter(|m| m.is_async) {
+            let Some(info) = methods.get(&m.name.text).and_then(|m| m.first()) else {
+                continue;
+            };
+            for (p, param) in m.params.iter().zip(&info.params) {
+                let borrows = !param.ty.is_owner() && param.ty.holds_object();
+                if borrows && !param.ty.object().is_some_and(|o| self.is_qobject(o)) {
+                    let message = format!(
+                        "an `async fn` cannot borrow `{}`: it may be deleted while the function waits",
+                        p.name.text
+                    );
+                    self.errors.push(Diagnostic::new(message, p.name.span));
+                }
+            }
+        }
         for s in &t.signals {
             let info = self.types.get(&t.name.text);
             let params = info
