@@ -35,13 +35,16 @@ object Peeker: QObject {
     }
     deinit {
         if let b = box {
-            print("{name} goes, {b.items.size()} left")
+            // Fields declared after the list are still there.
+            print("{name} goes, {b.items.size()} left in the {b.label}, {b.spare.size()} spare")
         }
     }
 }
 
 object Box: QObject {
     var items: [owned Peeker] = []
+    var label: String = "box whose label is long enough to be on the heap"
+    var spare: [owned N] = [N("spare")]
 }
 
 fn declared() {

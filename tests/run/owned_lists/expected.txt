@@ -26,6 +26,7 @@ after the loop
 early
 free early
 --
-q goes, 0 left
-p goes, 0 left
+free spare
+q goes, 0 left in the box whose label is long enough to be on the heap, 0 spare
+p goes, 0 left in the box whose label is long enough to be on the heap, 0 spare
 done
