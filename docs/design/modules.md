@@ -1,7 +1,9 @@
 # User modules for Cute
 
-Written against commit 33fc96e. The C++ and CMake shown here were hand-written
-and built in `exp-modules/` and `exp-registry/` next to this file.
+Written against commit 33fc96e and implemented later; "Where the
+implementation differs" at the end lists what turned out otherwise. The C++ and
+CMake shown here were hand-written and built in `exp-modules/` and
+`exp-registry/` next to this file.
 
 ## The problem
 
@@ -432,3 +434,50 @@ Each step is one or a few commits. "Unchanged" means goldens in `tests/emit`,
 | 10 | Shared libraries, runtime visibility | 6 | `tests/run/multi` with `SHARED` and hidden visibility: a tracked object deleted in the library stops the app with the "already deleted" message. |
 | 11 | Cycle and unknown-module messages | 3 | Two hand-written manifests that use each other give the cycle message. |
 | 12 | `cutec check --manifest`, language server | 4 | `test_lsp.py`: definition from `main.cute` lands in `item.cute`; an error typed into `item.cute` is published on it. |
+
+## Where the implementation differs
+
+Function values, generic functions, interfaces, owned lists and the callback
+analysis were merged after this design was written.
+
+- **No module ids.** Declarations of a named module carry their module in their
+  name (`Models.Item`), written by a pass over the syntax tree (`resolve.rs`).
+- **Rule 3 is replaced.** An override replacing an owned field of its base is
+  not rejected. Effects are keyed by bare names and also flow through closures
+  and interfaces, so a rule about overrides alone would not be sound. Instead a
+  named module assumes that any function value, interface method or `@virtual`
+  method may call code that replaces whatever its public functions and fields
+  can. An importer recomputes effects over its own and all used syntax trees.
+- **Rule 2** is checked as: an override cannot return a borrowed reference
+  where the method of the other module returns a checked one.
+- **A declaration cannot have the name of a module** (it was to shadow it): the
+  module is a C++ namespace, and a type of the same name inside it would break
+  the names moc records.
+- **Manifests** are `<target>.manifest` files with `module`, `source`, `uses`
+  and `test` lines. A test of a library has its own manifest.
+- **`.cute.tpl.h`** is written for every file of a named module, empty when
+  there are no templates, so that CMake can declare the outputs.
+- **QML.** Every public object and struct of a module that imports QML is
+  prepared for QML, as far as QML can use it.
+- **`USES`** sets the link properties directly, so that it does not conflict
+  with the keyword or plain form of the caller's `target_link_libraries`.
+- **Private names** never appear in the messages of an importer; a requirement
+  that comes from a private class is reported for the public one that uses it.
+
+Whole-program properties, as implemented:
+
+| Property | How an importer learns it |
+|----------|---------------------------|
+| Types, fields, methods, signatures, defaults | from the used module's checked symbol table |
+| `virtual` methods | own overrides plus `@virtual`; a method of a used module is overridable only if marked, a Qt virtual or an interface method |
+| `replaces`, `returns`, `value_effects`, takers | recomputed over all syntax trees; conservative node for unknown importers in a named module |
+| Callbacks that are only called (`callbacks.rs`) | recomputed over all syntax trees; `@virtual` methods count as overridden in a named module |
+| Owning, hashable, comparable, carries a function | from the complete type information, private fields too |
+| Generic requirements and uses, keys | exported and concatenated |
+| Adapted owned returns and parameters, `const` methods, `raw_return` | decided by the declaring module; an override follows |
+| Interface conformance | checked by the implementing module |
+| QML interface | decided by the declaring module and merged |
+| Application class | union of all modules |
+| `uses_qml` | per module; importing a module that uses QML counts |
+| Qt types that must be QObjects, made by Qt | per compile, with no effect on a used module's C++ |
+| Qt imports | union of the used modules' |

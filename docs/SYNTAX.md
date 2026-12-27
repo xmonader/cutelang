@@ -28,13 +28,104 @@ rules they follow so the parser and checker have one place to look.
 
 All files of one `cute_target_sources` call (or one `cutec` command) form one
 module and see each other's declarations in any order, without `import`.
-`import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The
+`import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The Qt
 modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
 `Qt.Quick`; each brings the modules it builds on.
 
 Two files may name each other's types. They may not each store a value
 (a `struct` or `enum`) of the other: in a field, a list in a field, an enum
 payload, a default value, or a signature of a signal, slot or invokable.
+
+### Libraries with a module name
+
+A library gets a module name in CMake, and other targets list it in `USES`:
+
+```cmake
+add_library(catalog STATIC)                       # or SHARED
+cute_target_sources(catalog MODULE Catalog catalog.cute)
+target_link_libraries(catalog PUBLIC Qt6::Core)
+
+add_library(checkout STATIC)
+cute_target_sources(checkout MODULE Checkout basket.cute USES catalog)
+
+qt_add_executable(app)
+cute_target_sources(app USES catalog checkout main.cute)
+```
+
+`USES` names library targets that are defined earlier. It links them
+(`PUBLIC` for a library, and `<target>plugin` when there is one), so no
+`target_link_libraries` call is needed for them. It does not link Qt or QCoro:
+a library whose public interface needs one (an `async fn`, a widget) links it
+`PUBLIC`. `examples/15-modules` is a complete project.
+
+A module name begins with a capital, holds only letters and digits, is not
+`Qt`, `Cute`, `Test` or a name like Qt's classes (`QList`), and is unique in
+the build. It is the C++ namespace of what the module declares, so no
+declaration may have the name of a module: a module `Catalog` cannot declare a
+type `Catalog`.
+
+### Importing
+
+```cute
+import Catalog
+import Checkout
+
+fn main() {
+    let shelf = Catalog.Inventory()      // qualified, always allowed
+    let basket = Basket()                // bare, when only one module has it
+}
+```
+
+- `import M` makes the public types, enums and functions of `M` visible in the
+  whole importing module, and loads the Qt modules that `M` imports. `M` must
+  be in `USES`.
+- `M.name` works in types, expressions and patterns (`Catalog.Category.Fruit`).
+- A name means, in this order: a local or a member, a declaration of your own
+  module, a declaration of an imported module, a Qt type. So adding a public
+  name to a library breaks no program that already uses that name.
+- A name that two imported modules declare is an error where it is used; write
+  the module in front.
+- Imports are not passed on. If `Checkout` shows a `Catalog.Product` in a
+  signature, its importer can use the value, and writes `import Catalog` to say
+  `Product`.
+- Modules cannot import each other in a cycle.
+
+### Public and private
+
+A top-level declaration is public unless it says `private`: `private fn`,
+`private struct`, `private enum`, `private class`, `private object`. A private
+one is visible to its module and to the tests of the module. `private` on a
+member keeps its meaning: the declaring type only.
+
+A public declaration cannot show a private type (a parameter, result, public
+field or property, signal argument, enum payload, base type or generic
+argument). The default of a parameter of a public function, and of a field of
+a public struct, is evaluated where it is used, so it names only public things.
+
+### What is different across modules
+
+- **Overriding needs `@virtual`.** An `object` of another module can override a
+  method only when the method is declared `@virtual`, or overrides a virtual of
+  Qt, or is a method of an interface. Inside one module no mark is needed.
+- **Replacing owned objects.** Using a borrowed object after a call that may
+  have replaced it is an error here too, and the message names the call and the
+  module. A library is checked without knowing its importers, so where it calls
+  a function value, an interface method or a `@virtual` method, it has to
+  assume the call may replace whatever its public functions and public fields
+  can.
+- **QML.** A struct or object of another module can be given to QML only when
+  that module imports `Qt.Qml` or `Qt.Quick` itself. A library with `@qml`
+  types calls `qt_add_qml_module` like an application, before the targets that
+  use it.
+- **A generic class** is checked where an instance is made, also in another
+  module.
+
+### Checking without building
+
+CMake writes a manifest for each target with a module or `USES`, and lists them
+in `cute_modules.txt` in the build directory. `cutec check --manifest <file>`
+checks that target and what it uses. The language server finds
+`cute_modules.txt` in a `build*` directory above the open file.
 
 ## Types
 
@@ -853,8 +944,11 @@ Test files can use these without an import. The widget functions need
 
 ### Limits
 
-- Only executables can be tested, and a test sees what the app's `.cute` files
-  declare. A `private` member of a type stays private.
+- A test of an executable sees what its `.cute` files declare. A test of a
+  library with a module name (`cute_add_test(x TARGET <library> ...)`) links
+  the library and sees its private top-level declarations too. A library
+  without a module name cannot be tested. A `private` member of a type stays
+  private.
 - C++ sources, resources and QML modules of the target are not part of the test
   executable. C++ that Cute calls must be in a library the target links, and
   `@qml` types of the executable are not registered for QML in a test.

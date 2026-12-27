@@ -549,6 +549,56 @@ handler (`on ... { }`) or slot cannot return a `Result`: errors must be handled
 before control returns to the event loop, and the checker enforces that.
 An unused `Result` is a compile error.
 
+## Named modules
+
+A library target with `MODULE Name` is a module of its own
+(docs/design/modules.md has the reasons). The mechanism:
+
+- **Canonical names.** Every top-level declaration of a named module is called
+  `Name.x` from the start, also inside the module. `resolve.rs` rewrites the
+  syntax tree before the symbol table is built, so the rest of the compiler
+  keys everything by one string and needs no module id. A program without
+  modules is not rewritten, and its C++ is unchanged.
+- **One check per module.** `modules::build` checks the units of a manifest in
+  dependency order with the same function whether a module is compiled or only
+  imported (a test compares both). An importer takes over the declarations, the
+  generic requirements, the QML interface and the application class of each
+  module it uses. Analyses that change a declaration (adapted returns, `const`,
+  `raw_return`, conformance) run only on a module's own declarations.
+- **Effects.** What a call may replace is recomputed by name over the syntax
+  trees of the module and of everything it uses. In a named module an extra
+  node stands for code of unknown importers: it replaces what public functions
+  and methods replace and every public owned field, and is called by function
+  values, interface methods and `@virtual` methods. This is conservative in
+  both directions of a name clash, since effects are keyed by bare method
+  names.
+- **C++.** A named module is a namespace. Its files are
+  `Name.stem.cute.h`, `.cute.tpl.h` (template bodies, included only by files
+  that instantiate them) and `.cute.cpp`, flat because `qmltyperegistrar`
+  includes headers by file name, and `Name.export.h` with `CUTE_API_Name`.
+  Importers write `::Name::x`; inside the header declarations moc reads, the
+  leading `::` is left out so that both sides record the same type name.
+- **Shared libraries** are built with hidden visibility. The runtime's one per
+  process state (the registry of living objects, `argc`, `argv`, the async loop
+  flag) is marked with default visibility; without that a library and its
+  program each have a registry and a deletion in one is unknown to the other.
+  Windows DLLs cannot share it, so CMake refuses shared modules there.
+- **Build.** The custom command of a target depends on its sources, the sources
+  of every module it uses, the manifests, the bindings and the compiler. Files
+  are written only when their text changes, so a body edit in a library
+  re-runs `cutec` for importers without recompiling their C++. Unix Makefiles
+  have no `restat`, and re-run `cutec` on every later build until the outputs
+  are newer.
+
+Limits:
+
+- A change to a declaration of a library, private ones too, recompiles the
+  files that include its header.
+- Importers are not refreshed in the editor until they change.
+- A module cannot be installed for another build tree: importers read its
+  sources.
+- Two QML elements of one name from two modules need `import X as Y` in QML.
+
 ## Bindings: how Cute sees the Qt API
 
 Qt has no introspection data covering its whole API, so bindings come from two sources, merged by a tool called `cute-bindgen`:
@@ -656,6 +706,7 @@ tests/check/             programs that must type-check
 tests/fail/              programs that must fail, with expected diagnostics
 tests/emit/              golden C++ output
 tests/run/               compile, build with CMake, run, compare stdout
+tests/modules/           checks of programs with several modules
 tests/cmake/             other ways to write the CMake file
 examples/
 ```
