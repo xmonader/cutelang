@@ -109,10 +109,10 @@ fn nameProblem(raw: String) -> String {
     ""
 }
 
-// Days of `h` in the window that ends at `today`, the streaks over them.
-// A scheduled day that was not done breaks a run, except today: the day is
-// not over, so today can still be done. A week of a times-a-week habit breaks
-// the run only when it ended short of the goal, and the current week never does.
+// The current and the longest streak of `h`, counted up to `today`.
+// A scheduled day that was not done ends a run, except today: the day is not
+// over yet, so it can still be done. A week of a times-a-week habit ends a run
+// only when it finished short of the goal; the current week never does.
 fn streakOf(h: Habit, today: QDate) -> Streak {
     match h.schedule {
         TimesPerWeek(times) => weeklyStreak(h, times, today)
