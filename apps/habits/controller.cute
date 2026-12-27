@@ -6,6 +6,15 @@ fn undoLimit() -> Int {
     30
 }
 
+fn phaseName(p: Phase) -> String {
+    match p {
+        Ready => "Ready"
+        Work => "Focus"
+        Break => "Break"
+        Done => "Done"
+    }
+}
+
 // Empty when the form can be saved, otherwise the reason in plain words.
 fn checkForm(name: String, colour: String, kind: Int, value: Int) -> Result<Schedule, String> {
     let problem = nameProblem(name)
@@ -33,6 +42,12 @@ object HabitController: QAbstractListModel {
     var nextId: Int = 1
     prop lastError: String = ""
     prop undoLabel: String = ""
+    var focus: Focus = Focus()
+    var focusWorkMs: Int = 0
+    var focusBreakMs: Int = 0
+    prop focusPhase: String = "Ready"
+    prop focusLeft: String = "0:00"
+    prop focusRunning: Bool = false
 
     init(store: HabitStore, clock: Clock, @parent parent: QObject? = null) {
         self.store = store
@@ -46,6 +61,7 @@ object HabitController: QAbstractListModel {
             }
             Err(problem) => lastError = describeProblem(problem)
         }
+        showFocus()
     }
 
     override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int {
@@ -211,6 +227,74 @@ object HabitController: QAbstractListModel {
         habits = list
         refreshRow(row)
         ""
+    }
+
+    fn creditSessions(habitId: Int, sessions: Int) {
+        for i in 0..habits.size() {
+            if habits[i].id == habitId {
+                var h = habits[i]
+                h.focusSessions = h.focusSessions + sessions
+                var list = habits
+                list.replace(i, h)
+                habits = list
+                refreshRow(i)
+                return
+            }
+        }
+    }
+
+    fn showFocus() {
+        focusPhase = phaseName(focus.phase)
+        focusLeft = clockText(focusLeftMs(focus, clock.now()))
+        focusRunning = focus.running
+    }
+
+    // Starts a session for the habit in `row`, or resumes a paused one.
+    @invokable fn startTimer(row: Int, workMinutes: Int, breakMinutes: Int) -> String {
+        if workMinutes < 1 || workMinutes > 180 {
+            return "the work length is 1 to 180 minutes"
+        }
+        if breakMinutes < 1 || breakMinutes > 60 {
+            return "the break length is 1 to 60 minutes"
+        }
+        if focus.running {
+            return ""
+        }
+        if focus.phase == Phase.Ready || focus.phase == Phase.Done {
+            if !validRow(row) {
+                return "choose the habit that the session is for"
+            }
+            if habits[row].archived {
+                return "an archived habit cannot take sessions"
+            }
+            focusWorkMs = minutesToMs(workMinutes)
+            focusBreakMs = minutesToMs(breakMinutes)
+            focus = startFocus(focus, clock.now(), focusWorkMs, habits[row].id)
+        } else {
+            focus = startFocus(focus, clock.now(), focusWorkMs, focus.habitId)
+        }
+        showFocus()
+        ""
+    }
+
+    // Called by QML while the timer runs. Counts finished work phases, from the clock.
+    @invokable fn tickTimer() {
+        let result = advanceFocus(focus, clock.now(), focusBreakMs)
+        focus = result.focus
+        if result.sessions > 0 {
+            creditSessions(focus.habitId, result.sessions)
+        }
+        showFocus()
+    }
+
+    @invokable fn pauseTimer() {
+        focus = pauseFocus(focus, clock.now())
+        showFocus()
+    }
+
+    @invokable fn resetTimer() {
+        focus = Focus()
+        showFocus()
     }
 
     @invokable fn weeklyCompletion(weeks: Int) -> [Int] {

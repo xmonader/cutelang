@@ -1,0 +1,80 @@
+// The focus timer as a pure state machine. It never counts ticks: every
+// question is answered from the clock reading `now` that the caller passes in.
+// A timer that runs Work, then Break, then stops. A work phase that ended while
+// the event loop was busy, or while the computer slept, counts as done, because
+// the clock says it ended; a break that ended is reported as done.
+
+enum Phase {
+    Ready
+    Work
+    Break
+    Done
+}
+
+struct Focus {
+    phase: Phase = Phase.Ready
+    running: Bool = false
+    endsAtMs: Int = 0      // when running: the clock reading at which the phase ends
+    leftMs: Int = 0        // when paused: how much of the phase is left
+    habitId: Int = 0       // the habit that gets the sessions
+}
+
+struct Advance {
+    focus: Focus
+    sessions: Int          // work phases that ended since the last call
+}
+
+fn minutesToMs(minutes: Int) -> Int {
+    minutes * 60000
+}
+
+// Starts a work phase, or resumes a paused one. Does nothing while running.
+fn startFocus(f: Focus, now: Int, workMs: Int, habitId: Int) -> Focus {
+    if f.running {
+        return f
+    }
+    if f.phase == Phase.Work || f.phase == Phase.Break {
+        return Focus(phase: f.phase, running: true, endsAtMs: now + f.leftMs, leftMs: 0, habitId: f.habitId)
+    }
+    Focus(phase: Phase.Work, running: true, endsAtMs: now + workMs, leftMs: 0, habitId: habitId)
+}
+
+fn pauseFocus(f: Focus, now: Int) -> Focus {
+    if !f.running {
+        return f
+    }
+    Focus(phase: f.phase, running: false, endsAtMs: 0, leftMs: max(0, f.endsAtMs - now), habitId: f.habitId)
+}
+
+// Moves the timer on to `now`. A work phase that has passed counts once, and
+// its break starts at the time the work ended, not at `now`.
+fn advanceFocus(f: Focus, now: Int, breakMs: Int) -> Advance {
+    if !f.running || now < f.endsAtMs {
+        return Advance(focus: f, sessions: 0)
+    }
+    if f.phase == Phase.Work {
+        let breakEnd = f.endsAtMs + breakMs
+        let breakOver = now >= breakEnd
+        let next = Focus(phase: if breakOver { Phase.Done } else { Phase.Break },
+                         running: !breakOver, endsAtMs: breakEnd, leftMs: 0, habitId: f.habitId)
+        return Advance(focus: next, sessions: 1)
+    }
+    Advance(focus: Focus(phase: Phase.Done, running: false, endsAtMs: 0, leftMs: 0, habitId: f.habitId), sessions: 0)
+}
+
+// "mm:ss" for the time left, rounded up so that the last second shows as 00:01.
+fn clockText(ms: Int) -> String {
+    let total = (ms + 999) / 1000
+    let minutes = total / 60
+    let seconds = total % 60
+    let pad = if seconds < 10 { "0" } else { "" }
+    "{minutes}:{pad}{seconds}"
+}
+
+// Time left in the current phase, in milliseconds. Zero when stopped or done.
+fn focusLeftMs(f: Focus, now: Int) -> Int {
+    if f.running {
+        return max(0, f.endsAtMs - now)
+    }
+    f.leftMs
+}
