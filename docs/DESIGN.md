@@ -318,10 +318,11 @@ Known holes, where a deleted object can be used without a message:
 - A method of a `struct` that deletes what holds the struct (a field of an
   object, an element of a list) and then uses its own fields. So can an `init`
   that deletes what it is building.
-- A class empties its own owned lists. Those of a base class go after the
-  fields of the derived class, as `owned` fields of a base class do, so a
-  `deinit` that reaches a derived field through a `weak` reference reads a
-  destroyed one.
+- What an object owns goes while its fields are there. A field of a `class`
+  instance, interface or function type that is not nullable reads as nothing
+  during that time, after it went, and using it then crashes without a message.
+  Only a `deinit` that the object set off itself, reaching back through a
+  `weak` reference, can see that.
 - An object that a Qt call was given to take over, and that Qt then refused
   (an item that is already in a widget, `setItem` outside the table), has no
   owner left and leaks. So does a widget added to a layout that no widget ever
@@ -382,6 +383,16 @@ after a delete, so a `deinit` can change the list, clear it or delete whoever
 holds it. A class with such fields gets a destructor that runs `deinit`,
 disconnects its connections and then empties the lists, last declared first,
 until all are empty. The fields are all still there while elements go.
+
+An `object` does the same with its `owned` fields, after the lists, and then
+moves out whatever else holds code (class instances, interface and function
+values, structs that hold them), so that none of it is destroyed by C++ after
+a field that its `deinit` reads. With a base class this has to happen before
+the fields of the derived class go, so such an object does it in `cute_end`:
+`deinit`, its own fields, then `cute_end` of the base, all called from the
+destructor of the most derived class. A `deinit` of such a base class therefore
+runs while the object still is of the derived class, and a method it calls on
+`self` is the override.
 
 `[child T]` is a `QList<cute::Checked<T>>`: Qt owns the objects, and the list
 only says which ones the field means.

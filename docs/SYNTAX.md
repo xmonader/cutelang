@@ -143,6 +143,12 @@ The same holds for every method: after it has deleted the object it runs on,
 directly or through a handler or closure that it ran, using `self`, a field or
 a method of it stops the program.
 
+When an object is deleted, its `deinit` runs, then what its lists and `owned`
+fields hold is deleted, all while every field is still there, also those of a
+derived class. The `deinit` of a base class follows that of the derived class,
+and an overridable method that it calls is still the derived one when the base
+class has something to delete.
+
 A parameter of a Qt virtual that Qt gives away can be declared `owned` in the
 override, and Qt calls that take or return objects in a list do the same with
 owned lists:

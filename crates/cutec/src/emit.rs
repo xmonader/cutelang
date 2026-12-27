@@ -730,6 +730,40 @@ fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
         .collect()
 }
 
+/// The fields of one class that go before it does.
+#[derive(Default)]
+struct Dropped {
+    lists: Vec<String>,
+    owned: Vec<String>,
+    others: Vec<String>,
+}
+
+impl Dropped {
+    fn is_empty(&self) -> bool {
+        self.lists.is_empty() && self.owned.is_empty() && self.others.is_empty()
+    }
+}
+
+/// Whether destroying a value of this type can run a `deinit`. A reference to
+/// an object does not own it.
+fn runs_code(sym: &Symbols, ty: &Ty, seen: &mut HashSet<String>) -> bool {
+    match ty {
+        Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::Param(_) | Ty::Owned(_) => true,
+        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => runs_code(sym, t, seen),
+        Ty::Map(k, v) | Ty::Result(k, v) => runs_code(sym, k, seen) || runs_code(sym, v, seen),
+        Ty::Struct(name) => {
+            let fields = sym.types.get(name).filter(|t| !t.is_extern).map(|t| t.fields.clone());
+            seen.insert(name.clone()) && fields.into_iter().flatten().any(|f| runs_code(sym, &f.ty, seen))
+        }
+        Ty::Enum(name) => {
+            let cases = sym.enums.get(name).filter(|e| !e.is_extern).map(|e| e.cases.clone());
+            let mut fields = cases.into_iter().flatten().flat_map(|c| c.fields);
+            seen.insert(name.clone()) && fields.any(|(_, t)| runs_code(sym, &t, seen))
+        }
+        _ => false,
+    }
+}
+
 /// Declares the structs and enums of the module without defining them.
 fn value_names(sym: &Symbols, programs: &[Program]) -> Vec<String> {
     let items = programs.iter().flat_map(|p| &p.items);
@@ -2017,42 +2051,99 @@ impl<'a> Emitter<'a> {
         self.methods(t);
     }
 
-    /// The destructor: `deinit`, then the lists and maps that own objects, last
-    /// declared first. They are emptied while every field is still there, for
-    /// the `deinit` of an element that reaches back.
+    /// What goes with an object when it does, and may run a `deinit`: its
+    /// lists and maps that own objects, its `owned` fields, and the fields
+    /// that hold anything else with code in it. All by C++ name.
+    fn dropped(&self, class: &str) -> Dropped {
+        let mut out = Dropped::default();
+        let Some(info) = self.sym.types.get(class) else {
+            return out;
+        };
+        for f in &info.fields {
+            let name = if f.kind == FieldKind::Prop {
+                format!("m_{}", f.name)
+            } else {
+                f.getter.clone()
+            };
+            match f.ref_kind {
+                _ if f.ty.owns_elements() => out.lists.push(name),
+                RefKind::Owned => out.owned.push(name),
+                RefKind::Plain if runs_code(self.sym, &f.ty, &mut HashSet::new()) => out.others.push(name),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// An object that drops something, itself or in a base class, does so in
+    /// `cute_end`: a member of a derived class is destroyed before the base
+    /// destructor runs, and a `deinit` may reach it through a `weak` reference.
+    fn ends_early(&self, class: &str) -> bool {
+        let chain = self.sym.ancestors(class);
+        let mut objects = chain.iter().filter(|a| !a.is_extern && a.kind == TypeKind::Object);
+        objects.any(|a| !self.dropped(&a.name).is_empty())
+    }
+
+    /// The destructor: `deinit`, then what the fields own, last declared first.
+    /// It goes while every field is still there, for a `deinit` that reaches
+    /// back: first the lists and `owned` fields, until all are empty.
     fn deinit(&mut self, t: &TypeDecl) {
-        let owning = self
-            .sym
-            .types
-            .get(&t.name.text)
-            .map(|info| owning_fields(&info.fields))
-            .unwrap_or_default();
+        let object = t.kind == TypeKind::Object;
+        // A `class` has no base and cannot be reached while it goes, so only
+        // its lists need the fields to be there.
+        let drops = if object {
+            self.dropped(&t.name.text)
+        } else {
+            Dropped {
+                lists: self.dropped(&t.name.text).lists,
+                ..Dropped::default()
+            }
+        };
+        let ends_early = object && self.ends_early(&t.name.text);
         let mut lines = Vec::new();
         if let Some(block) = &t.deinit {
             self.owned_by(t, "deinit");
             self.lw.ctx.in_deinit = true;
             (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
-        } else if owning.is_empty() {
+        } else if drops.is_empty() && !ends_early {
             return;
         }
-        if !owning.is_empty() {
+        let base = self.sym.types.get(&t.name.text).and_then(|i| i.base.clone());
+        let base = base.filter(|b| ends_early && self.ends_early(b));
+        if !drops.is_empty() || ends_early {
             if !lines.is_empty() {
                 // A `return` in `deinit` must not skip what follows.
                 lines.insert(0, "[&] {".into());
                 lines.push(LINE_RESET.into());
                 lines.push("}();".into());
             }
-            if t.kind == TypeKind::Object {
+            if object {
                 lines.push("this->cute_links.clear();".into());
             }
-            let empty: Vec<String> = owning.iter().map(|name| format!("this->{name}.isEmpty()")).collect();
-            lines.push("do {".into());
-            lines.extend(owning.iter().rev().map(|name| format!("this->{name}.clear();")));
-            lines.push(format!("}} while (!({}));", empty.join(" && ")));
+            let mut empty: Vec<String> = drops.lists.iter().map(|n| format!("this->{n}.isEmpty()")).collect();
+            empty.extend(drops.owned.iter().map(|n| format!("!this->{n}")));
+            if !empty.is_empty() {
+                lines.push("do {".into());
+                lines.extend(drops.lists.iter().rev().map(|n| format!("this->{n}.clear();")));
+                lines.extend(drops.owned.iter().rev().map(|n| format!("this->{n} = nullptr;")));
+                lines.push(format!("}} while (!({}));", empty.join(" && ")));
+            }
+            // Moved out, so that what is read meanwhile is empty, not destroyed.
+            let gone = |n: &String| format!("{{ [[maybe_unused]] const auto cute_gone = std::move(this->{n}); }}");
+            lines.extend(drops.others.iter().rev().map(gone));
+            if let Some(base) = &base {
+                lines.push(format!("this->{}::cute_end();", self.lw.use_type(base)));
+            }
         }
         let name = cpp_name(&t.name.text);
-        self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
+        let class = qualified(t);
+        if ends_early {
+            lines.insert(0, "this->cute_ended = true;".into());
+            self.define(t, format!("void {class}::cute_end() {{"), lines);
+            lines = vec!["if (!this->cute_ended) this->cute_end();".into()];
+        }
+        self.define(t, format!("{class}::~{name}() {{"), lines);
     }
 
     fn object_decl(&mut self, t: &TypeDecl) {
@@ -2110,7 +2201,16 @@ impl<'a> Emitter<'a> {
         if matches!(creation, Creation::WithDefaults(_)) {
             lines.push(format!("{name}();"));
         }
-        if t.deinit.is_some() || !owning_fields(&info.fields).is_empty() {
+        let ends_early = self.ends_early(&t.name.text);
+        if ends_early {
+            // What a destructor would do, run while the fields of the derived
+            // classes are still there.
+            lines.push("protected:".into());
+            lines.push("bool cute_ended = false;".into());
+            lines.push("void cute_end();".into());
+            lines.push("public:".into());
+        }
+        if t.deinit.is_some() || ends_early {
             lines.push(format!("~{name}() override;"));
         }
         let mut private = Vec::new();
