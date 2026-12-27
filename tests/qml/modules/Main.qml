@@ -1,6 +1,6 @@
 import QtQuick
 import Demo
-import Models
+import Gadgets
 
 Window {
     visible: false

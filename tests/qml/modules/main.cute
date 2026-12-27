@@ -1,5 +1,5 @@
 import Qt.Quick
-import Models
+import Gadgets
 
 object Special: Item {
     override fn label(extra: Int?) -> String { "special {extra ?? 0}" }
