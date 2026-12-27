@@ -1,0 +1,10 @@
+object Leaf: QObject {}
+
+// Derives from a type whose file refers back to this one.
+object Special: Node {}
+
+object Spare: QObject {}
+
+object Tag: QObject {
+    prop text: String = "tag"
+}

@@ -1,0 +1,7 @@
+object Node: QObject {
+    prop name: String = "node"
+    weak prop owner: Backend? = null
+    weak prop favourite: Special? = null
+    signal moved(to: Backend)
+    @invokable fn backend(b: Backend) -> Backend { b }
+}

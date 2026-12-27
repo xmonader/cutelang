@@ -365,6 +365,12 @@ Pipeline:
 - The compiler does not generate moc output itself. moc's output format changes
   between Qt versions (`Q_MOC_OUTPUT_REVISION`), and running the real moc keeps
   Cute compatible with Qt Creator, qmltyperegistrar and the QML tooling.
+- moc and the QML type registration compile a header on its own, and need the
+  objects that its members refer to defined. A header whose members refer to
+  types of another file therefore starts by including those headers. Two files
+  can refer to each other: the headers included this way skip that first part,
+  and moc, which reads includes for macros, skips it too. Value types are still
+  included after it, and two files that store each other's values are an error.
 - Emitted code carries `#line` directives so gdb, lldb and compiler errors point
   at `.cute` lines.
 - Emitted code must build with `-Wall -Wextra -Werror` under both GCC and Clang.
