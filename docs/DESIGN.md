@@ -262,6 +262,11 @@ arguments. The Cute implementation therefore has another name, under the
 `cute_` prefix that user code cannot use, and Cute calls it directly, with no
 conversion. A method and its overrides are renamed together.
 
+The interface is what the `@qml` and `@invokable` objects name, checked in
+full, and then the subclasses of those, because C++ can hand QML one where the
+base is declared. In a subclass that only came along, a member that QML cannot
+use is left as it is, so that such a class stays valid.
+
 A signal cannot be converted on the way, so one with such arguments exists
 twice, and `cute_emit_name` emits the typed one and then the QML one. So that
 an emission by QML reaches Cute handlers, the constructor first connects the

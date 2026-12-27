@@ -1,0 +1,10 @@
+name = shape
+kind = 1
+radius = 5
+write = 9
+dims = {"a":1}
+resize = {"b":2}
+dim = 7
+grew -1
+grew 3
+grew = done

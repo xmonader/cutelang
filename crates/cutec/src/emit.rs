@@ -1513,7 +1513,8 @@ impl<'a> Emitter<'a> {
                 }
             }
             let setter = p.setter.clone().unwrap_or_default();
-            let (ty, read, write) = match qml::stored_view(&p.ty).filter(|_| in_qml) {
+            let converted = in_qml && !self.qml.hidden.contains(&(t.name.text.clone(), p.name.clone()));
+            let (ty, read, write) = match qml::stored_view(&p.ty).filter(|_| converted) {
                 Some(view) => (
                     view_type(view).to_string(),
                     format!("cute_qml_{}", p.name),
@@ -1545,7 +1546,8 @@ impl<'a> Emitter<'a> {
             let out = if p.is_private { &mut private } else { &mut lines };
             out.push(format!("{ty} {}() const {{ return m_{}{read}; }}", p.getter, p.name));
             out.push(format!("void {setter}({ty} value);"));
-            if let Some(view) = qml::stored_view(&p.ty).filter(|_| in_qml) {
+            let converted = in_qml && !self.qml.hidden.contains(&(t.name.text.clone(), p.name.clone()));
+            if let Some(view) = qml::stored_view(&p.ty).filter(|_| converted) {
                 let qt = view_type(view);
                 let read = self.qml_value(&format!("m_{}", p.name));
                 let what = format!("{}.{}", t.name.text, p.name);

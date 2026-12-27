@@ -128,6 +128,16 @@ it, so report the outcome with a signal.
 A method that replaces a method of Qt keeps Qt's signature, so it cannot take
 or return a nullable value or a map.
 
+QML can reach the `@qml` objects, the objects with `@invokable` methods, and the
+objects that their properties, signals and methods name. An object that derives
+from one of these is part of the interface too, because a method declared to
+return the base can return it. Nobody asked for such a subclass by name, so a
+member of it that QML cannot use is not an error: a property keeps its C++ type,
+which QML cannot read, a slot keeps its C++ parameters, and a signal has the one
+form. The rest of the subclass works as usual. Name the subclass in the
+interface, or make one of its methods `@invokable`, to have every member
+checked.
+
 ### What QML may pass to a method
 
 A value that does not fit its parameter is a JavaScript error that names the
