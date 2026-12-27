@@ -274,6 +274,9 @@ pub struct Lowerer<'a> {
     pub ctx: Ctx,
     pub headers: BTreeSet<String>,
     pub uses_async: bool,
+    /// The application classes constructed in a program with `async fn main`,
+    /// whose `main` creates the object.
+    pub applications: HashSet<String>,
     /// Generated code calls the QML part of the runtime.
     pub uses_qml_runtime: bool,
     /// The methods and signals that have another name for Cute code.
@@ -465,6 +468,7 @@ impl<'a> Lowerer<'a> {
             ctx: Ctx::default(),
             headers: BTreeSet::new(),
             uses_async: false,
+            applications: HashSet::new(),
             uses_qml_runtime: false,
             qml: None,
             checked,
@@ -5697,6 +5701,15 @@ impl<'a> Lowerer<'a> {
         };
         let ret = map(&method.ret);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
+        // `main` may already be running the loop, where `exec` returns at once.
+        let application = ["QCoreApplication", "QGuiApplication", "QApplication"];
+        if name == "exec" && method.is_extern && application.contains(&&*method.owner) && self.async_main() {
+            self.uses_async = true;
+            code = match recv.strip_suffix("->") {
+                Some(object) => format!("(static_cast<void>({object}), cute::exec())"),
+                None => "cute::exec()".into(),
+            };
+        }
         if method.raw_lists && !method.ret.has_param() && !method.is_async {
             code = self.checked_from_qt(code, &ret);
         }
@@ -6308,6 +6321,12 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    /// Whether the generated `main` runs an `async fn main` on an application
+    /// it creates itself. A test program has its own.
+    fn async_main(&self) -> bool {
+        self.sym.functions.get("main").is_some_and(|m| m.is_async) && !self.sym.files.iter().any(|f| f.is_test)
+    }
+
     fn construct_object(&mut self, name: &str, args: &[Arg], at: Span, span: Span) -> Val {
         if self.deps.is_some() {
             return self.fail("a binding cannot create objects", span);
@@ -6333,6 +6352,13 @@ impl<'a> Lowerer<'a> {
         let Some((index, mut vals)) = self.choose(&candidates, &for_init, name, is_extern, at) else {
             return Val::error();
         };
+        if !is_extern && self.async_main() && self.sym.ancestors(name).iter().any(|a| a.name == "QCoreApplication") {
+            let message = format!(
+                "`{name}` would be a second application object: a program with `async fn main` \
+                 has one; construct `QApplication` or make `main` a plain `fn`"
+            );
+            return self.fail(message, at);
+        }
         if is_extern {
             self.pass_raw(&mut vals, &candidates[index]);
         }
@@ -6356,7 +6382,11 @@ impl<'a> Lowerer<'a> {
         };
         let object = Ty::Object(name.to_string());
         let new = new_object(self.sym, name, &class, &argv);
-        let (code, ty) = if has_parent {
+        let (code, ty) = if inits[index].argv && self.async_main() {
+            self.uses_async = true;
+            self.applications.insert(name.to_string());
+            (format!("cute::application<{class}>()"), Ty::Owned(Box::new(object)))
+        } else if has_parent {
             (new, object)
         } else {
             (format!("cute::own({new})"), Ty::Owned(Box::new(object)))

@@ -76,6 +76,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     let mut instances = Vec::new();
     let mut needs = Vec::new();
     let mut uses = Vec::new();
+    let mut applications = HashSet::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -104,6 +105,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         out.errors.append(&mut em.lw.errors);
         out.refs.append(&mut em.lw.refs);
         key_uses.extend(em.lw.key_uses.drain());
+        applications.extend(em.lw.applications.drain());
         instances.append(&mut em.lw.instances);
         needs.append(&mut em.lw.needs);
         uses.append(&mut em.lw.uses);
@@ -119,6 +121,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             has_qml,
         ));
     }
+    set_application(&mut out.outputs, &applications);
     // A class may be created in one file and use its keys in another.
     for (class, args, at) in instances {
         let params = &sym.types[&class].type_params;
@@ -148,6 +151,25 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
     out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
     out
+}
+
+/// Stands for the class of the application that `run_async` creates, known
+/// once every file is lowered.
+const APPLICATION: &str = "CUTE_APPLICATION";
+
+/// The application is the most capable one the program constructs, so that
+/// widgets and windows work whichever of the classes a construction names.
+fn set_application(outputs: &mut [Output], constructed: &HashSet<String>) {
+    let ranked = [("QApplication", "QtWidgets"), ("QGuiApplication", "QtGui")];
+    let found = ranked.iter().find(|(class, _)| constructed.contains(*class));
+    let (class, module) = found.copied().unwrap_or(("QCoreApplication", "QtCore"));
+    let run = format!("cute::run_async<{APPLICATION}>");
+    for output in outputs.iter_mut().filter(|o| o.source.contains(&run)) {
+        output.source = output.source.replace(&run, &format!("cute::run_async<{class}>"));
+        let include = format!("#include <{module}/{class}>\n");
+        let at = output.source.find('\n').map_or(0, |i| i + 1);
+        output.source.insert_str(at, &include);
+    }
 }
 
 fn stem(path: &str) -> String {
@@ -1516,9 +1538,9 @@ impl<'a> Emitter<'a> {
         self.defs.push("cute::init_args(argc, argv);".into());
         let call = format!("cute_main({})", if takes_args { "cute::args()" } else { "" });
         match (info.is_async, &info.ret) {
-            (true, _) => self
-                .defs
-                .push(format!("return cute::run_async(+[] {{ return {call}; }});")),
+            (true, _) => self.defs.push(format!(
+                "return cute::run_async<{APPLICATION}>(+[] {{ return {call}; }});"
+            )),
             (false, Ty::Int) => self.defs.push(format!("return static_cast<int>({call});")),
             _ => {
                 self.defs.push(format!("{call};"));

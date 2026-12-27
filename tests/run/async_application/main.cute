@@ -1,0 +1,25 @@
+// An `async fn main` that creates the application: `exec` before and after an
+// `await`, also from a plain function, and a second construction, which is the
+// same object.
+import Qt.Widgets
+
+fn run(app: QApplication) -> Int {
+    app.exec()
+}
+
+async fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let window = QWidget()
+    window.show()
+    QTimer.singleShot(20, app, || QCoreApplication.exit(3))
+    let first = run(app)
+    print("exec returned {first}")
+    await sleep(1)
+    QTimer.singleShot(20, app, || QCoreApplication.exit(4))
+    let second = QApplication.exec()
+    print("exec returned {second}")
+    let again = QCoreApplication(args)
+    await sleep(1)
+    print("visible: {window.isVisible()}")
+    first + second
+}

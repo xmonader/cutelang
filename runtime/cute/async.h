@@ -6,6 +6,8 @@
 #include <QCoroTimer>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QEventLoop>
+#include <QtCore/QThread>
 #include <QtCore/QTimer>
 
 #include <chrono>
@@ -103,21 +105,58 @@ inline QCoro::Task<void> sleep(qint64 ms) {
     co_await qCoro(timer).waitForTimeout();
 }
 
-template <class T> QCoro::Task<void> exit_after(QCoro::Task<T> (*start)()) {
-    if constexpr (std::is_void_v<T>) {
-        co_await start();
-        QCoreApplication::exit(0);
-    } else {
-        QCoreApplication::exit(static_cast<int>(co_await start()));
-    }
+/// The application of a program with `async fn main`, which `run_async` creates
+/// before the body runs. `QApplication(args)` in such a program is this object,
+/// not a second one, so nothing owns or deletes it.
+template <class T> Owned<T> application() {
+    T *app = qobject_cast<T *>(QCoreApplication::instance());
+    if (app == nullptr) fail("the application object is gone");
+    Owned<T> out(app);
+    out.release();
+    return out;
 }
 
-/// Runs `async fn main` on an event loop and returns its exit code.
-template <class T> int run_async(QCoro::Task<T> (*start)()) {
-    QCoreApplication app(argc(), argv());
-    // From the event loop: `exit()` has no effect before `exec()`.
-    QTimer::singleShot(0, &app, [start] { exit_after(start); });
-    return app.exec();
+/// Set when a loop inside the one of `run_async` was ended. A quit stops both,
+/// and `run_async` must go on if the body has more to wait for.
+inline bool &inner_loop_ended() {
+    static bool value = false;
+    return value;
+}
+
+/// `exec` of the application in such a program. After an `await` the loop is
+/// running already, so this runs one inside it, which `exit` and `quit` end too.
+inline int exec() {
+    if (QThread::currentThread()->loopLevel() == 0) return QCoreApplication::exec();
+    QEventLoop loop;
+    const int code = loop.exec();
+    inner_loop_ended() = true;
+    return code;
+}
+
+template <class T> QCoro::Task<void> finish(QCoro::Task<T> (*start)(), int *code, bool *done) {
+    if constexpr (std::is_void_v<T>) {
+        co_await start();
+    } else {
+        *code = static_cast<int>(co_await start());
+    }
+    *done = true;
+    QCoreApplication::exit(*code);
+}
+
+/// Runs `async fn main` and returns its exit code. The body runs as a plain
+/// `main` would until it first waits, so an `exec` before that is the real one;
+/// then the event loop runs until the body ends or the application quits.
+template <class App, class T> int run_async(QCoro::Task<T> (*start)()) {
+    App app(argc(), argv());
+    int code = 0;
+    bool done = false;
+    const auto task = finish(start, &code, &done);
+    if (done) return code;
+    for (;;) {
+        const int quit = QCoreApplication::exec();
+        if (done) return code;
+        if (!std::exchange(inner_loop_ended(), false)) return quit;
+    }
 }
 
 } // namespace cute

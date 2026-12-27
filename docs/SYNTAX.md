@@ -372,6 +372,13 @@ call itself, directly or through others, with a larger type (`[T]` for `T`).
   program with a message that names the `.cute` line.
 - `await e` inside `async fn`; `await obj.signal` waits for one emission.
   An `async` call kept in a variable (`let t = load()`) can be awaited once.
+- In a program with `async fn main`, the generated `main` creates the
+  application before the body runs: a `QApplication` if the program constructs
+  one anywhere, else a `QGuiApplication` or a `QCoreApplication`.
+  `QApplication(args)` in such a program is that object, not a second one, and
+  `app.exec()` works before and after an `await`. The program ends when `main`
+  ends or when the application quits while `main` waits. A class derived from an
+  application class cannot be constructed there.
 - What an `async fn` returns is a copy of what it names, as in a plain `fn`: a
   field, a list element or a captured variable keeps its value. A local that
   ends with the function may be moved, and an `owned` value is moved.

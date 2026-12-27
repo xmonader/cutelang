@@ -404,6 +404,13 @@ type `T` is read back as a plain pointer and checked at the call. An `async`
 function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
 bare `T` parameter into its `cute::Guard` through `cute::watched`.
 
+`async fn main` runs on the application that `cute::run_async` creates, and a
+construction of an application class lowers to `cute::application<T>()`, which
+does not own it. The body starts before the event loop, so an `exec` before the
+first `await` is the application's own. Later ones run a `QEventLoop` inside it
+(`cute::exec`). `QCoreApplication::exit` ends both loops, so `run_async` enters
+the outer one again when the body still waits.
+
 QCoro's `return_value` moves what `co_return` names, also out of an lvalue. So
 generated code writes `co_return cute::returned(x)`, which hands a copyable
 lvalue over as `const &`. Only a variable that ends with the function or closure
