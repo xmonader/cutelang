@@ -73,6 +73,22 @@ drops the deleted elements of a weak list. A list that borrows objects cannot
 be a field; one of `weak T?` can. A list cannot own objects or hold closures:
 give the objects a parent.
 
+### Items that are not QObjects
+
+`w.item(0)`, `tree.topLevelItem(0)`, `table.item(r, c)`, `scene.addRect(..)`,
+`layout.itemAt(i)` and their like return an object that its receiver owns.
+Using it after the receiver is deleted, or after `clear()`, stops the program,
+and a nullable reference reads null. An item that is taken out or added
+elsewhere is no longer tied to the old receiver. `removeRow`, `setItem` over
+another item and `delete` in C++ are not noticed; `DESIGN.md` lists the other
+limits.
+
+```
+var first: QListWidgetItem? = w.item(0)
+w.clear()
+print("{first == null}")     // true
+```
+
 ## Declarations
 
 ```
@@ -477,6 +493,13 @@ occur only in generated bindings are described in `crates/cute-bindgen`. One of
 them is `@static`, which marks a static function of Qt, called as
 `QDate.currentDate()`. A type of the program has no static functions: write a
 function outside the type. `cutec` refuses `@static` there.
+
+For items (objects that are not QObjects), bindings say what a method does to
+those its receiver owns: `@lends` (the result goes with the receiver),
+`@lends_kept` (the same, but `clear()` leaves it), `@releases` on a parameter or
+method (the item leaves), `@releases_self` (the receiver moves),
+`@releases_all` (items leave in a way the result type does not show) and
+`@clears` (deletes what was lent).
 
 ## Built-ins
 

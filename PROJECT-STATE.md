@@ -6,7 +6,7 @@ examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 Four review rounds ran, the last one with QML; fixes have tests in tests/run, tests/qml, tests/fail.
 References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
 Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. Phases A (checked collections) and C (test framework) are merged; B (function values) is in progress.
-Queued: an item that Qt created (`list.item(0)`) should at least be checked against the widget it came from.
+Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
 Open: crash dumps in commit fa5292f hold environment variables; purge them before any push.
 
 ## Map
