@@ -40,6 +40,15 @@ pub(super) fn reads(method: &str) -> bool {
     )
 }
 
+/// The calls that change a list or map.
+fn changes(method: &str) -> bool {
+    removes(method)
+        || matches!(
+            method,
+            "append" | "prepend" | "insert" | "removeAll" | "move" | "swapItemsAt" | "sort" | "reserve"
+        )
+}
+
 /// The calls that take an element out of an owned list or map.
 fn removes(method: &str) -> bool {
     matches!(
@@ -161,15 +170,15 @@ impl Lowerer<'_> {
     /// A call that changes an owned or child collection. `None` for every other
     /// call, which the usual rules cover.
     pub(super) fn collection_change(&mut self, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Option<Val> {
-        if self.scope_path(obj).is_some() {
+        // What a call returns is a new value, which nothing else sees change.
+        // Looking at its type lowers it, which for a chain of calls would take
+        // time that doubles with every link.
+        if !changes(&name.text) || matches!(obj.kind, ExprKind::Call(..)) || self.scope_path(obj).is_some() {
             return None;
         }
         let child = self.child_field(obj);
         let ty = self.probe(obj);
         if ty.owns_elements() {
-            if reads(&name.text) {
-                return None;
-            }
             return Some(self.owned_change(obj, &ty, name, args, span));
         }
         let (field, own) = child?;
