@@ -283,8 +283,11 @@ methods can still hand it to QML.
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
   type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
-  one side takes its type from the other, as in `r == Ok(6)`, so two of them
-  cannot be compared with each other. Two results are equal when both are `Ok`
+  one side takes its type from the other, as in `r == Ok(6)`, and so does a list
+  or map literal that starts with one, as in `list == [Ok(1)]`. Two of them
+  cannot be compared with each other. Where a `Result<T, E>?` is expected, such
+  as in the body of a function that returns one, `Ok(..)` and `Err(..)` make the
+  `Result<T, E>`. Two results are equal when both are `Ok`
   with equal values or both are `Err` with equal errors. Objects, also owned
   ones, are equal when they are the same object. An `Ok(..)` or `Err(..)`
   cannot stand for a value that the result owns: use `match` for that.

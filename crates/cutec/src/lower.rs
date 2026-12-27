@@ -3961,17 +3961,20 @@ impl<'a> Lowerer<'a> {
             return Val::new(tmp, Ty::Bool);
         }
         let show = self.is_shown(span);
-        // `r == Ok(6)`: the type of an `Ok` or `Err` comes from the other side.
+        // `r == Ok(6)`, `list == [Ok(6)]`: the type of an `Ok` or `Err` comes
+        // from the other side.
         let equality = op == "==" || op == "!=";
-        let ctors = [l, r].map(|e| self.result_ctor(e).filter(|_| equality));
+        let untyped = [l, r].map(|e| equality && self.takes_type(e));
         let mut first = Ty::Error;
         let mut vals = self.sequence(&[l, r], l.span, |s, i, e| {
-            let val = match ctors[i] {
-                Some(name) if ctors[1 - i].is_none() => {
-                    let other = if i == 0 { s.probe(r) } else { first.clone() };
-                    s.compared_result(name, e, other)
+            let val = if untyped[i] && !untyped[1 - i] {
+                let other = if i == 0 { s.probe(r) } else { first.clone() };
+                match s.result_ctor(e) {
+                    Some(name) => s.compared_result(name, e, other),
+                    None => s.expr(e, Some(&other)),
                 }
-                _ => s.expr(e, None),
+            } else {
+                s.expr(e, None)
             };
             if i == 0 {
                 first = val.ty.clone();
@@ -4005,6 +4008,16 @@ impl<'a> Lowerer<'a> {
                 self.fail(format!("cannot compare `{}` with `{}`", left.ty, right.ty), span)
             }
             _ => self.arithmetic(op, left, right, span),
+        }
+    }
+
+    /// Whether `e` has no type of its own: an `Ok` or `Err`, or a list or map
+    /// literal whose type would be taken from one.
+    fn takes_type(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Array(items) => items.first().is_some_and(|i| self.takes_type(i)),
+            ExprKind::Map(entries) => entries.first().is_some_and(|(_, v)| self.takes_type(v)),
+            _ => self.result_ctor(e).is_some(),
         }
     }
 
@@ -4219,11 +4232,8 @@ impl<'a> Lowerer<'a> {
     }
 
     fn array(&mut self, items: &[Expr], expected: Option<&Ty>, span: Span) -> Val {
-        let expected = expected.map(|t| match t {
-            Ty::Optional(t) => (**t).clone(),
-            t => t.clone(),
-        });
-        let (mut elem, is_set) = match &expected {
+        let expected = expected.map(Ty::without_null);
+        let (mut elem, is_set) = match expected {
             Some(Ty::List(t)) => (Some((**t).clone()), false),
             Some(Ty::Set(t)) => (Some((**t).clone()), true),
             _ => (None, false),
@@ -4288,7 +4298,7 @@ impl<'a> Lowerer<'a> {
         if entries.is_empty() {
             return Val::new("{}", Ty::EmptyMap);
         }
-        let mut types: [Option<Ty>; 2] = match expected {
+        let mut types: [Option<Ty>; 2] = match expected.map(Ty::without_null) {
             Some(Ty::Map(k, v)) => [Some((**k).clone()), Some((**v).clone())],
             _ => [None, None],
         };
@@ -4875,7 +4885,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             "Ok" | "Err" => {
-                let expected = match expected {
+                let expected = match expected.map(Ty::without_null) {
                     Some(Ty::Result(t, e)) => Some(((**t).clone(), (**e).clone())),
                     Some(Ty::Error) => None,
                     _ => {

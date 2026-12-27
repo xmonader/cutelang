@@ -124,6 +124,14 @@ impl Ty {
     }
 
     /// The non-null type inside a nullable one.
+    /// `T` of a `T?`, and any other type as it is.
+    pub fn without_null(&self) -> &Ty {
+        match self {
+            Ty::Optional(t) => t,
+            t => t,
+        }
+    }
+
     pub fn non_null(&self) -> Option<Ty> {
         match self {
             Ty::Optional(t) => Some((**t).clone()),
