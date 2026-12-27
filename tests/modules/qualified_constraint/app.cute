@@ -1,0 +1,9 @@
+import Models
+
+struct Book: Models.Named {
+    fn title() -> String { "book" }
+}
+
+fn show<T: Models.Named + Models.Named>(x: T) -> String { x.title() }
+
+fn main() { print(show(Book())) }

@@ -1,7 +1,7 @@
 import Models
 import Store
 
-fn greetAll<T: Named>(x: T) -> String { x.greet("hi") }
+fn greetAll<T: Models.Named>(x: T) -> String { x.greet("hi") }
 
 fn double(x: Int) -> Int { x * 2 }
 

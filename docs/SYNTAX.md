@@ -59,7 +59,8 @@ a library whose public interface needs one (an `async fn`, a widget) links it
 `PUBLIC`. `examples/15-modules` is a complete project.
 
 A module name begins with a capital, holds only letters and digits, is not
-`Qt`, `Cute`, `Test` or a name like Qt's classes (`QList`), and is unique in
+`Qt`, `Cute`, `Test`, a word C++ reserves (`NULL`) or a name like Qt's classes
+(`QList`), and is unique in
 the build. It is the C++ namespace of what the module declares, so no
 declaration may have the name of a module: a module `Catalog` cannot declare a
 type `Catalog`.
@@ -112,7 +113,8 @@ a public struct, is evaluated where it is used, so it names only public things.
   module. A library is checked without knowing its importers, so where it calls
   a function value, an interface method or a `@virtual` method, it has to
   assume the call may replace whatever its public functions and public fields
-  can.
+  can. What such a method returns may be owned by the importer, so a borrow of
+  it ends at those calls too.
 - **QML.** A struct or object of another module can be given to QML only when
   that module imports `Qt.Qml` or `Qt.Quick` itself. A library with `@qml`
   types calls `qt_add_qml_module` like an application, before the targets that

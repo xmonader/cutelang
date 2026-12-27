@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::modules::Unit;
+use crate::symbols::cpp_name;
 
 #[derive(Default)]
 pub struct Manifest {
@@ -32,7 +33,9 @@ fn check_name(name: &str) -> Result<(), String> {
     let qt_class = name
         .strip_prefix('Q')
         .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
-    if !shaped || TAKEN.contains(&name) || qt_class {
+    // C++ has some of these words for itself.
+    let reserved = cpp_name(name) != name;
+    if !shaped || TAKEN.contains(&name) || qt_class || reserved {
         return Err(format!(
             "`{name}` cannot be the name of a module: use letters and digits, begin with a capital, \
              and avoid `Qt`, `Cute`, `Test` and names like Qt's classes"
@@ -203,7 +206,7 @@ mod tests {
     fn bad_names_and_missing_manifests_are_reported() {
         // `Q` before a small letter is not how Qt names its classes.
         assert!(message(&[("m", "module Queue\nsource m.cute")]).is_empty());
-        for bad in ["qt", "Qt", "QList", "My_Lib"] {
+        for bad in ["qt", "Qt", "QList", "My_Lib", "EOF", "NULL"] {
             let text = message(&[("m", &format!("module {bad}\nsource m.cute"))]);
             assert!(text.contains("cannot be the name"), "{bad}: {text}");
         }

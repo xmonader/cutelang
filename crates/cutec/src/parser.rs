@@ -420,13 +420,24 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `Named`, or `Module.Named`.
+    fn constraint(&mut self) -> PResult<Name> {
+        let mut name = self.name("a constraint")?;
+        if self.eat(".") {
+            let rest = self.name("a constraint")?;
+            name.text = format!("{}.{}", name.text, rest.text);
+            name.span.end = rest.span.end;
+        }
+        Ok(name)
+    }
+
     fn type_param(&mut self) -> PResult<TypeParam> {
         let name = self.name("a type parameter")?;
         let mut constraints = Vec::new();
         if self.eat(":") {
-            constraints.push(self.name("a constraint")?);
+            constraints.push(self.constraint()?);
             while self.eat("+") {
-                constraints.push(self.name("a constraint")?);
+                constraints.push(self.constraint()?);
             }
         }
         Ok(TypeParam { name, constraints })

@@ -32,6 +32,10 @@ const VALUE_CALL: &str = "()";
 /// Stands for code of a module that imports this one.
 const OPEN: &str = "(open)";
 
+/// Stands for the owned fields of that code, which have no names here: what an
+/// overriding method returns may be one of them.
+pub const FOREIGN_FIELD: &str = "(foreign)";
+
 fn is_private_type(programs: &[&Program], name: &str) -> bool {
     let mut items = programs.iter().flat_map(|p| &p.items);
     items.any(|i| matches!(i, Item::Type(t) if t.is_private && t.name.text == name))
@@ -1180,6 +1184,7 @@ impl Symbols {
             let public = t.fields.iter().filter(|f| !f.is_private && f.kind != FieldKind::Let);
             fields.extend(public.filter(|f| self.holds_owned(f)).map(|f| f.name.clone()));
         }
+        fields.insert(FOREIGN_FIELD.to_string());
         self.replaces
             .entry(OPEN.to_string())
             .or_default()

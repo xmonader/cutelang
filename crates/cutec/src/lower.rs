@@ -1260,12 +1260,14 @@ impl<'a> Lowerer<'a> {
         for field in fields {
             let key = format!("field:{field}");
             if self.given_raw.depends_on(&key) {
-                self.error(
-                    format!("`{name}` may replace `{field}`, which an argument refers to"),
-                    at,
-                );
+                let what = match field == FOREIGN_FIELD {
+                    true => "an object of an importing module".to_string(),
+                    false => format!("`{field}`"),
+                };
+                self.error(format!("`{name}` may replace {what}, which an argument refers to"), at);
             }
             let stale = match self.foreign_callee(name) {
+                _ if field == FOREIGN_FIELD => format!("\u{3}{name}"),
                 Some(module) => {
                     // A private field of another module is not named.
                     let mut fields = self.sym.types.values().flat_map(|t| &t.fields);
@@ -1503,6 +1505,11 @@ impl<'a> Lowerer<'a> {
                 Some((list, method)) => {
                     format!("`{name}` refers to an element of `{list}`, which `{method}` may have removed")
                 }
+                None if owner.starts_with('\u{3}') => format!(
+                    "`{name}` refers to an object that code of an importing module may own, \
+                     which `{}` may have replaced",
+                    resolve::local(&owner[1..])
+                ),
                 None => match owner.strip_prefix('\u{2}') {
                     Some(call) => {
                         let mut parts = call.split('\u{2}');
