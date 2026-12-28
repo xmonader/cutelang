@@ -1,0 +1,18 @@
+# Ownership in Qt SQL that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+#
+# QSqlDatabase and QSqlQuery are values that share a connection, so no rule
+# ties them to each other. A program has to let every query and database value
+# end before `QSqlDatabase.removeDatabase`, or Qt warns and the connection
+# stays in use.
+
+# The connection deletes its driver, the driver list its creators and a query
+# the result it is built on.
+QSqlDatabase.addDatabase.driver @transfer
+QSqlDatabase.registerSqlDriver.creator @transfer
+QSqlQuery.init.r @transfer
+
+# Factories: the caller owns what they return.
+QSqlDriver.createResult @owned
+QSqlDriverCreatorBase.createObject @owned
+QSqlDriverPlugin.create @owned
