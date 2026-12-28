@@ -49,6 +49,7 @@ object TaskEditor: QWidget {
         waitsFor.setToolTip("These tasks must be done before this one")
         notes = QPlainTextEdit(parent: self)
         notes.setTabChangesFocus(true)
+        notes.setMinimumHeight(60)
         apply = QPushButton("Apply", parent: self)
         apply.setToolTip("Put these fields into the task (Ctrl+Return)")
         apply.setShortcut(QKeySequence("Ctrl+Return"))
@@ -70,12 +71,12 @@ object TaskEditor: QWidget {
         form.addRow("Waits for", waitsFor)
         form.addRow("Notes", notes)
         let buttons = QHBoxLayout()
-        buttons.addStretch()
+        // The message stands beside the buttons, so the two cannot overlap.
+        buttons.addWidget(error, 1)
         buttons.addWidget(revert)
         buttons.addWidget(apply)
         let layout = QVBoxLayout()
         layout.addLayout(form)
-        layout.addWidget(error)
         layout.addLayout(buttons)
         setLayout(layout)
 
@@ -114,6 +115,8 @@ object TaskEditor: QWidget {
 
     fn setProblem(text: String) {
         error.setText(text)
+        // A wrapped label gets too little room from the layout on its own.
+        error.setMinimumHeight(if text.isEmpty() { 0 } else { 72 })
         problemChanged()
     }
 

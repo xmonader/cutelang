@@ -64,16 +64,14 @@ object MainWindow: QMainWindow {
             table.setSortingEnabled(true)
             table.sortByColumn(0, Qt.AscendingOrder)
             table.verticalHeader().hide()
-            table.horizontalHeader().setStretchLastSection(true)
-            table.setColumnWidth(0, 40)
-            table.setColumnWidth(1, 260)
-            table.setColumnWidth(2, 120)
-            table.setColumnWidth(3, 70)
-            table.setColumnWidth(4, 90)
-            table.setColumnWidth(5, 50)
-            table.setColumnWidth(6, 120)
+            // The title takes what the other columns leave.
+        let widths = [40, 0, 105, 65, 85, 45, 90, 60]
+        for i in 0..widths.size() {
+            if widths[i] > 0 { table.setColumnWidth(i, widths[i]) }
+        }
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
 
-            board = Board(parent: self)
+        board = Board(parent: self)
             tabs = QTabWidget(parent: self)
             tabs.addTab(table, "Table")
             tabs.addTab(board, "Board")
@@ -85,6 +83,9 @@ object MainWindow: QMainWindow {
             editor.setMinimumWidth(300)
 
             summary = QLabel(parent: self)
+        summary.setMinimumWidth(300)
+        summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        summary.setContentsMargins(0, 0, 8, 0)
             busy = QProgressBar(parent: self)
             busy.setRange(0, 0)
             busy.setMaximumWidth(100)
@@ -112,9 +113,10 @@ object MainWindow: QMainWindow {
             splitter.addWidget(editor)
             splitter.setStretchFactor(1, 1)
             setCentralWidget(splitter)
-            statusBar().addPermanentWidget(busy)
+            statusBar().setSizeGripEnabled(false)
+        statusBar().addPermanentWidget(busy)
             statusBar().addPermanentWidget(summary)
-            resize(1180, 660)
+            resize(1240, 660)
 
             makeActions()
             connectViews()
