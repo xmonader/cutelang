@@ -6,6 +6,14 @@ import Models
 import Storage
 import Dashboard
 
+/// The store that the settings ask for.
+fn storeAt(useServer: Bool, folder: String, address: String, timeoutMs: Int) -> ProjectStore {
+    if useServer {
+        return HttpStore(address, timeoutMs)
+    }
+    FileStore(folder)
+}
+
 object MainWindow: QMainWindow {
     child var workspace: Workspace
     var preferences: Preferences

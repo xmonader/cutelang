@@ -47,9 +47,7 @@ class DialogPrompts: Prompts {
         let theirs = box.addButton("Take theirs", QMessageBox.AcceptRole)!
         box.addButton(QMessageBox.Cancel)
         box.exec()
-        // Compared as `QPushButton`: `==` between a button and its base class
-        // is accepted by cutec and refused by the C++ compiler.
-        let clicked = box.clickedButton() as? QPushButton
+        let clicked = box.clickedButton()
         let result = if clicked == mine {
             ConflictChoice.KeepMine
         } else if clicked == theirs {

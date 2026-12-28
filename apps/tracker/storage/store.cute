@@ -59,15 +59,6 @@ interface ProjectStore {
     async fn remove(id: String, expected: Int) -> Result<Unit, StoreError>
 }
 
-/// The store that the settings ask for. It is here because a function of the
-/// application that returns `ProjectStore` gets a header that does not compile.
-fn storeAt(useServer: Bool, folder: String, address: String, timeoutMs: Int) -> ProjectStore {
-    if useServer {
-        return HttpStore(address, timeoutMs)
-    }
-    FileStore(folder)
-}
-
 fn newToken() -> String {
     QUuid.createUuid().toString(QUuid.WithoutBraces)
 }
