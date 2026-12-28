@@ -172,3 +172,17 @@ test async fn textOf(doc: LogDocument) -> [String] {
     assert scan.problem.contains("not valid")
     assert !scan.active
 }
+
+@timeout(50000) async test "a match in a half line is not counted twice when the line is finished" {
+    let path = logFile("needle 1\nneedle ha")
+    let doc = await opened(path)
+    let scan = Scan(path)
+    scan.start(Query("needle"), doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [0, 1]
+    appendFile(path, "lf\nneedle 3\n")
+    await polled(doc)
+    scan.extend(doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [0, 1, 2]
+}
