@@ -1,0 +1,94 @@
+// Unsaved work, kept in the background so that a crash or a power cut loses
+// little. Each window has one file and holds a lock on it while it runs; a file
+// whose lock is free was left behind.
+
+struct Kept {
+    file: String
+    // The file the work belongs to, or "" when it was never saved.
+    origin: String
+    content: Content
+}
+
+object Recovery: QObject {
+    private var folder: String = ""
+    private var file: String = ""
+    private owned var lock: QLockFile? = null
+
+    init(folder: String, @parent parent: QObject? = null) {
+        self.folder = folder
+    }
+
+    private fn take(path: String) -> owned QLockFile? {
+        let held = QLockFile("{path}.lock")
+        // Only a lock of a process that no longer runs may be broken.
+        held.setStaleLockTime(0)
+        if held.tryLock(0) {
+            return held
+        }
+        null
+    }
+
+    fn keep(content: Content, origin: String) -> Result<Unit, String> {
+        if lock == null {
+            if !QDir().mkpath(folder) {
+                return Err("Cannot create the folder {folder}.")
+            }
+            file = "{folder}/{QUuid.createUuid().toString(QUuid.WithoutBraces)}.recovery"
+            lock = take(file)
+            if lock == null {
+                return Err("Cannot lock {file}.")
+            }
+        }
+        var root = QJsonObject()
+        root.insert("origin", origin)
+        root.insert("diagram", QJsonDocument.fromJson(toJson(content)).object())
+        writeFile(file, QJsonDocument(root).toJson())
+    }
+
+    // The work is saved or thrown away: nothing is left to recover.
+    fn discard() {
+        if lock != null {
+            QFile.remove(file)
+            lock = null
+            file = ""
+        }
+    }
+
+    // Takes over one file that a dead program left, or null when there is none.
+    // A file that cannot be read is moved aside, and the reason returned.
+    fn adopt() -> Result<Kept?, String> {
+        for name in QDir(folder).entryList(["*.recovery"], QDir.Files, QDir.Name) {
+            let path = "{folder}/{name}"
+            let held = take(path)
+            if held == null {
+                continue
+            }
+            let found = read(path)
+            match found {
+                Ok(kept) => {
+                    discard()
+                    file = path
+                    lock = held
+                    return Ok(kept)
+                }
+                Err(reason) => {
+                    let aside = "{path}.damaged"
+                    QFile.rename(path, aside)
+                    return Err("Unsaved work could not be recovered from {aside}: {reason}.")
+                }
+            }
+        }
+        Ok(null)
+    }
+
+    private fn read(path: String) -> Result<Kept, String> {
+        let bytes = readFile(path, mostBytes)?
+        let document = QJsonDocument.fromJson(bytes)
+        if document.isNull() {
+            return Err("it is not valid JSON")
+        }
+        let root = document.object()
+        let content = fromJson(QJsonDocument(root.value("diagram").toObject()).toJson())?
+        Ok(Kept(path, root.value("origin").toString(), content))
+    }
+}

@@ -14,9 +14,14 @@ cute_target_sources(diagram
     src/domain/snapping.cute
     src/domain/json.cute
     src/domain/editor.cute
+    src/domain/svg.cute
+    src/store/storage.cute
+    src/store/recovery.cute
+    src/store/recents.cute
     src/main.cute)
 target_link_libraries(diagram PRIVATE Qt6::Widgets)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
 cute_add_test(diagram TARGET diagram FILES
-    test/domain_test.cute)
+    test/domain_test.cute
+    test/storage_test.cute)

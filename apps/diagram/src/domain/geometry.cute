@@ -216,3 +216,31 @@ fn elementsIn(doc: Document, area: QRectF) -> [Int] {
     }
     found
 }
+
+fn headsOf(c: Connector, points: [QPointF]) -> [[QPointF]] {
+    var heads: [[QPointF]] = []
+    let n = points.size()
+    if n >= 2 && c.endArrow {
+        heads.append(arrowHead(points[n - 2], points[n - 1], arrowSize(c.style)))
+    }
+    if n >= 2 && c.startArrow {
+        heads.append(arrowHead(points[1], points[0], arrowSize(c.style)))
+    }
+    heads
+}
+
+fn diamondPoints(r: QRectF) -> [QPointF] {
+    let c = centre(r)
+    [QPointF(c.x(), r.y()), QPointF(r.x() + r.width(), c.y()), QPointF(c.x(), r.y() + r.height()), QPointF(r.x(), c.y())]
+}
+
+// A note has its top right corner turned down.
+fn notePoints(r: QRectF) -> [QPointF] {
+    let fold = min(min(r.width(), r.height()) / 4.0, 16.0)
+    let right = r.x() + r.width()
+    let bottom = r.y() + r.height()
+    [QPointF(r.x(), r.y()), QPointF(right - fold, r.y()), QPointF(right, r.y() + fold), QPointF(right, bottom),
+        QPointF(r.x(), bottom)]
+}
+
+fn cornerRadius(r: QRectF) -> Float { min(min(r.width(), r.height()) / 4.0, 14.0) }

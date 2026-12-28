@@ -1,0 +1,46 @@
+// The files opened and saved last, the newest first.
+
+let mostRecent: Int = 8
+
+interface Recents {
+    fn list() -> [String]
+    fn add(path: String)
+    fn remove(path: String)
+}
+
+class SettingsRecents: Recents {
+    private var settingsFile: String = ""
+
+    // "" uses the settings of the person who runs the program.
+    init(settingsFile: String) { self.settingsFile = settingsFile }
+
+    private fn open() -> owned QSettings {
+        if settingsFile.isEmpty() {
+            return QSettings()
+        }
+        QSettings(settingsFile, QSettings.IniFormat)
+    }
+
+    fn list() -> [String] {
+        let settings = open()
+        settings.value("recent").toStringList()
+    }
+
+    fn add(path: String) {
+        var files = list()
+        files.removeAll(path)
+        files.prepend(path)
+        store(files.mid(0, mostRecent))
+    }
+
+    fn remove(path: String) {
+        var files = list()
+        files.removeAll(path)
+        store(files)
+    }
+
+    private fn store(files: [String]) {
+        let settings = open()
+        settings.setValue("recent", QVariant(files))
+    }
+}

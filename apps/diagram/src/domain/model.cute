@@ -21,7 +21,7 @@ struct Style {
     width: Float = 1.5
     dashed: Bool = false
     ink: String = "#111111"
-    fontSize: Int = 11
+    fontSize: Int = 14
     bold: Bool = false
     italic: Bool = false
 }

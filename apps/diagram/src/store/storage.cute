@@ -1,0 +1,51 @@
+// Diagram files. The interface lets tests replace the file system.
+
+interface Storage {
+    fn load(path: String) -> Result<Content, String>
+    fn save(path: String, content: Content) -> Result<Unit, String>
+}
+
+class FileStorage: Storage {
+    fn load(path: String) -> Result<Content, String> {
+        let bytes = readFile(path, mostBytes)?
+        match fromJson(bytes) {
+            Ok(content) => Ok(content)
+            Err(reason) => Err("Cannot open {path}: {reason}.")
+        }
+    }
+
+    fn save(path: String, content: Content) -> Result<Unit, String> {
+        writeFile(path, toJson(content))
+    }
+}
+
+fn readFile(path: String, most: Int) -> Result<QByteArray, String> {
+    let info = QFileInfo(path)
+    if !info.exists() {
+        return Err("Cannot read {path}: there is no such file.")
+    }
+    // A pipe or a device could be read for ever.
+    if !info.isFile() {
+        return Err("Cannot read {path}: it is not an ordinary file.")
+    }
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) {
+        return Err("Cannot read {path}: {file.errorString()}.")
+    }
+    if file.size() > most {
+        return Err("Cannot read {path}: it is larger than {most / 1048576} MB.")
+    }
+    Ok(file.readAll())
+}
+
+// Writes the whole file or leaves what was there.
+fn writeFile(path: String, bytes: QByteArray) -> Result<Unit, String> {
+    let file = QSaveFile(path)
+    if !file.open(QIODevice.WriteOnly) {
+        return Err("Cannot write {path}: {file.errorString()}.")
+    }
+    if file.write(bytes) != bytes.size() || !file.commit() {
+        return Err("Cannot write {path}: {file.errorString()}.")
+    }
+    Ok()
+}
