@@ -11,7 +11,7 @@ make run                                  # build and start the window
 make run ARGS="--data /path/to/projects"  # projects in another folder
 make run-server DATA=/path/to/projects    # tracker-server on 127.0.0.1:8713
 make run ARGS="--server http://127.0.0.1:8713"
-make test
+make test                                 # the drag tests need xvfb-run and xdotool
 make clean
 ```
 

@@ -14,6 +14,6 @@ cute_target_sources(tracker
 target_link_libraries(tracker PRIVATE Qt6::Widgets)
 
 cute_add_test(app TARGET tracker HELPERS ../test/fakes.cute ../test/appfakes.cute ../test/netfakes.cute
-    FILES ../test/window_test.cute ../test/remote_test.cute)
+    FILES ../test/window_test.cute ../test/remote_test.cute ../test/drag_test.cute)
 # The window test against the real server program needs it built.
 add_dependencies(app.remote_test tracker-server)
