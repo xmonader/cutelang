@@ -155,6 +155,17 @@ test "the history is bounded" {
     assert s.undoTitles().size() == 200
 }
 
+test "undoing past the oldest kept step still counts as changed" {
+    let s = opened()
+    for i in 0..201 {
+        added(s.add("task {i}"))
+    }
+    s.undoSteps(201)
+    assert !s.canUndo()
+    assert s.project.tasks.size() == 4
+    assert s.isDirty()
+}
+
 test "a change signals once and an equal update not at all" {
     let s = opened()
     let spy = Test.spy(s.changed)

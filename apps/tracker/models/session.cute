@@ -11,6 +11,8 @@ object Session: QObject {
     private var done: [Edit] = []
     private var undone: [Edit] = []
     private var serial: Int = 0
+    /// The serial of the newest edit that is too old to be undone.
+    private var oldest: Int = 0
     private var savedSerial: Int = 0
 
     init(clock: Clock, @parent parent: QObject? = null) {
@@ -25,6 +27,7 @@ object Session: QObject {
         done = []
         undone = []
         serial = 0
+        oldest = 0
         savedSerial = 0
         changed()
     }
@@ -41,7 +44,7 @@ object Session: QObject {
     /// A number for the content as it is now; give it back to `markSaved` when
     /// the save succeeds. Edits made while saving keep the project unsaved.
     fn stateNumber() -> Int {
-        if done.isEmpty() { 0 } else { done.last()!.serial }
+        if done.isEmpty() { oldest } else { done.last()!.serial }
     }
 
     fn markSaved(number: Int) {
@@ -114,7 +117,10 @@ object Session: QObject {
         serial += 1
         project = appliedAll(project, changes)
         done.append(Edit(title, changes, serial))
-        if done.size() > undoLimit { done.removeAt(0) }
+        if done.size() > undoLimit {
+            oldest = done[0].serial
+            done.removeAt(0)
+        }
         undone = []
         project.note(clock.stamp(), title)
         changed()
