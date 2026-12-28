@@ -10,6 +10,14 @@ private struct Attempt {
     var version: Int = 0
 }
 
+/// How writing the project ended.
+private enum Written {
+    Stored
+    Failed
+    /// Somebody else saved first, and theirs is wanted.
+    TakeTheirs(id: String, theirs: Int)
+}
+
 object Workspace: QObject {
     /// The list of projects changed.
     signal listed()
@@ -208,15 +216,22 @@ object Workspace: QObject {
             return true
         }
         saving = true
-        let done = await write()
+        let written = await write()
+        // Nothing is being written from here on. What follows may take long,
+        // and another save may start meanwhile.
         saving = false
         busyChanged()
-        // The project is stored now; reading the list again holds up nothing.
-        if done { await refresh() }
-        done
+        match written {
+            Written.Stored => {
+                await refresh()
+                true
+            }
+            Written.Failed => false
+            Written.TakeTheirs(id, theirs) => await takeTheirs(id, theirs)
+        }
     }
 
-    private async fn write() -> Bool {
+    private async fn write() -> Written {
         var id = session.project.id
         var expected = version
         var tried: [String] = []
@@ -240,11 +255,11 @@ object Workspace: QObject {
                         session.markSaved(number)
                     }
                     status("Saved {project.name}")
-                    return true
+                    return Written.Stored
                 }
                 Err(problem) => match problem {
                     StoreError.Conflict(theirs) => {
-                        if !stillOpen { return false }
+                        if !stillOpen { return Written.Failed }
                         // A project that was never stored cannot have been
                         // changed by others: somebody has one with the same id.
                         if version == 0 && theirs > 0 {
@@ -258,25 +273,22 @@ object Workspace: QObject {
                                 expected = theirs
                             }
                             ConflictChoice.TakeTheirs => {
-                                // Nothing is being written any more, and
-                                // opening theirs may have to save first.
-                                saving = false
-                                return await takeTheirs(id, theirs)
+                                return Written.TakeTheirs(id, theirs)
                             }
                             ConflictChoice.Cancel => {
                                 status("Not saved")
-                                return false
+                                return Written.Failed
                             }
                         }
                     }
                     _ => {
                         fail("Saving {project.name}", problem)
-                        return false
+                        return Written.Failed
                     }
                 }
             }
         }
-        false
+        Written.Failed
     }
 
     private async fn takeTheirs(id: String, theirs: Int) -> Bool {

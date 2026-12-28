@@ -708,3 +708,27 @@ async test "keeping mine after a delete still asks when the id is taken again" {
     assert window.workspace.session.project.id == "garden"
     assert storedProject(folder, "garden").tasks.size() == 4
 }
+
+async test "a save started while theirs is fetched still counts as running" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.conflictAnswer = ConflictChoice.TakeTheirs
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.delayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "Mine")
+    assert FileStore(folder).save(renamed(sampleProject(), "Theirs"), 1, newToken()) == Ok(2)
+    window.save()
+    await sleep(50)
+    slow.saveDelayMs = 400
+    enterTask(window, "Typed meanwhile")
+    window.save()
+    await sleep(250)
+    assert window.workspace.isSaving(), "the second save has not ended"
+    await sleep(400)
+    assert !window.workspace.isSaving()
+}
