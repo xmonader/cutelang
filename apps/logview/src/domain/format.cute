@@ -1,0 +1,418 @@
+// What a line says about itself: its level and its time. Both are found by
+// looking at the first few hundred bytes, so the cost does not grow with the
+// line, and nothing is copied.
+
+enum Level {
+    Unknown
+    Trace
+    Debug
+    Info
+    Warn
+    Error
+    Fatal
+}
+
+struct LineInfo {
+    level: Level = Level.Unknown
+    /// Seconds since 1970 as the line writes them. An offset such as +02:00 is
+    /// applied; a time without one is taken as it stands.
+    time: Int? = null
+}
+
+/// How far into a line a time or a level is looked for.
+let headLimit: Int = 400
+
+fn levelName(level: Level) -> String {
+    match level {
+        Level.Unknown => "other"
+        Level.Trace => "trace"
+        Level.Debug => "debug"
+        Level.Info => "info"
+        Level.Warn => "warning"
+        Level.Error => "error"
+        Level.Fatal => "fatal"
+    }
+}
+
+fn isDigit(c: Int) -> Bool { c >= 48 && c <= 57 }
+
+fn isLetter(c: Int) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
+
+/// The byte at `i`, or 0 when `i` is not inside `from..to`.
+fn byteAt(data: QByteArray, i: Int, to: Int) -> Int {
+    if i < 0 || i >= to { 0 } else { data.at(i) }
+}
+
+/// `count` digits at `i` as a number, or -1.
+fn number(data: QByteArray, i: Int, to: Int, count: Int) -> Int {
+    var value = 0
+    for k in 0..count {
+        let c = byteAt(data, i + k, to)
+        if !isDigit(c) { return -1 }
+        value = value * 10 + c - 48
+    }
+    value
+}
+
+/// Days since 1970-01-01 of a date of the Gregorian calendar.
+fn daysFromCivil(year: Int, month: Int, day: Int) -> Int {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let yearOfEra = y - era * 400
+    let shifted = if month > 2 { month - 3 } else { month + 9 }
+    let dayOfYear = (153 * shifted + 2) / 5 + day - 1
+    let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+    era * 146097 + dayOfEra - 719468
+}
+
+struct CivilDate {
+    year: Int
+    month: Int
+    day: Int
+}
+
+fn civilFromDays(days: Int) -> CivilDate {
+    let z = days + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let dayOfEra = z - era * 146097
+    let yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365
+    let dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+    let shifted = (5 * dayOfYear + 2) / 153
+    let day = dayOfYear - (153 * shifted + 2) / 5 + 1
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 }
+    let year = yearOfEra + era * 400
+    CivilDate(if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+private fn seconds(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int) -> Int? {
+    if month < 1 || month > 12 || day < 1 || day > 31 { return null }
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60 { return null }
+    daysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
+}
+
+fn twoDigits(n: Int) -> String { "{n}".rightJustified(2, QChar(48, 0)) }
+
+/// "2024-03-01 12:30:05".
+fn formatTime(time: Int) -> String {
+    let days = if time >= 0 { time / 86400 } else { (time - 86399) / 86400 }
+    let rest = time - days * 86400
+    let d = civilFromDays(days)
+    "{d.year}-{twoDigits(d.month)}-{twoDigits(d.day)} {twoDigits(rest / 3600)}:{twoDigits(rest / 60 % 60)}:{twoDigits(rest % 60)}"
+}
+
+/// "HH:MM" or "HH:MM:SS" at `i`, as seconds of a day, or -1.
+private fn clockAt(data: QByteArray, i: Int, to: Int) -> Int {
+    let hour = number(data, i, to, 2)
+    let minute = number(data, i + 3, to, 2)
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 || byteAt(data, i + 2, to) != 58 { return -1 }
+    var second = 0
+    if byteAt(data, i + 5, to) == 58 {
+        second = number(data, i + 6, to, 2)
+        if second < 0 || second > 60 { return -1 }
+    }
+    hour * 3600 + minute * 60 + second
+}
+
+/// "Z", "+02:00" or "+0200" at `i`, as seconds east of UTC.
+private fn offsetAt(data: QByteArray, i: Int, to: Int) -> Int {
+    let sign = byteAt(data, i, to)
+    if sign != 43 && sign != 45 { return 0 }
+    let hours = number(data, i + 1, to, 2)
+    let colon = if byteAt(data, i + 3, to) == 58 { 1 } else { 0 }
+    let minutes = number(data, i + 3 + colon, to, 2)
+    if hours < 0 || minutes < 0 { return 0 }
+    let offset = hours * 3600 + minutes * 60
+    if sign == 43 { offset } else { -offset }
+}
+
+/// An ISO date and time at `i`: "2024-03-01T12:30:05.123+01:00" or with a
+/// space, slashes, a comma before the fraction, or no seconds.
+private fn isoAt(data: QByteArray, i: Int, to: Int) -> Int? {
+    let year = number(data, i, to, 4)
+    let sep = byteAt(data, i + 4, to)
+    if year < 1970 || (sep != 45 && sep != 47) { return null }
+    let month = number(data, i + 5, to, 2)
+    let day = number(data, i + 8, to, 2)
+    let joint = byteAt(data, i + 10, to)
+    if byteAt(data, i + 7, to) != sep || (joint != 84 && joint != 32 && joint != 95) { return null }
+    let clock = clockAt(data, i + 11, to)
+    if clock < 0 { return null }
+    var end = i + 16
+    if byteAt(data, end, to) == 58 { end += 3 }
+    if byteAt(data, end, to) == 46 || byteAt(data, end, to) == 44 {
+        end += 1
+        while isDigit(byteAt(data, end, to)) { end += 1 }
+    }
+    if let t = seconds(year, month, day, clock / 3600, clock / 60 % 60, clock % 60) {
+        return t - offsetAt(data, end, to)
+    }
+    null
+}
+
+/// 1 for "Jan" at `i`, up to 12 for "Dec", and 0 for anything else. The three
+/// bytes are read as one number: `String.at` may not be called in a job.
+private fn monthAt(data: QByteArray, i: Int, to: Int) -> Int {
+    let code = byteAt(data, i, to) * 65536 + byteAt(data, i + 1, to) * 256 + byteAt(data, i + 2, to)
+    match code {
+        4874606 => 1    // Jan
+        4613474 => 2    // Feb
+        5071218 => 3    // Mar
+        4288626 => 4    // Apr
+        5071225 => 5    // May
+        4879726 => 6    // Jun
+        4879724 => 7    // Jul
+        4289895 => 8    // Aug
+        5465456 => 9    // Sep
+        5202804 => 10    // Oct
+        5140342 => 11    // Nov
+        4482403 => 12    // Dec
+        _ => 0
+    }
+}
+
+/// "Mar  1 12:30:05" of syslog, which has no year: the caller gives one.
+private fn syslogAt(data: QByteArray, i: Int, to: Int, year: Int) -> Int? {
+    let month = monthAt(data, i, to)
+    if month == 0 || byteAt(data, i + 3, to) != 32 { return null }
+    var day = number(data, i + 4, to, 2)
+    if day < 0 && byteAt(data, i + 4, to) == 32 { day = number(data, i + 5, to, 1) }
+    let clock = clockAt(data, i + 7, to)
+    if day < 0 || clock < 0 || byteAt(data, i + 6, to) != 32 { return null }
+    seconds(year, month, day, clock / 3600, clock / 60 % 60, clock % 60)
+}
+
+/// "01/Mar/2024:12:30:05 +0000" of a web server's access log.
+private fn accessAt(data: QByteArray, i: Int, to: Int) -> Int? {
+    let day = number(data, i, to, 2)
+    let month = monthAt(data, i + 3, to)
+    let year = number(data, i + 7, to, 4)
+    let clock = clockAt(data, i + 12, to)
+    if day < 0 || month == 0 || year < 0 || clock < 0 { return null }
+    if byteAt(data, i + 2, to) != 47 || byteAt(data, i + 6, to) != 47 || byteAt(data, i + 11, to) != 58 { return null }
+    if let t = seconds(year, month, day, clock / 3600, clock / 60 % 60, clock % 60) {
+        return t - offsetAt(data, i + 21, to)
+    }
+    null
+}
+
+/// The status code after the quoted request of an access log line.
+private fn statusAfter(data: QByteArray, from: Int, to: Int) -> Int {
+    var i = from
+    var quotes = 0
+    while i < to && quotes < 2 {
+        let c = data.at(i)
+        if c == 92 {
+            i += 2
+            continue
+        }
+        if c == 34 { quotes += 1 }
+        i += 1
+    }
+    if quotes < 2 || byteAt(data, i, to) != 32 { return -1 }
+    number(data, i + 1, to, 3)
+}
+
+/// The word of `from..to` as a level. Letters of any case.
+private fn wordLevel(word: String) -> Level {
+    match word {
+        "trace" => Level.Trace
+        "debug" => Level.Debug
+        "info" => Level.Info
+        "information" => Level.Info
+        "notice" => Level.Info
+        "warn" => Level.Warn
+        "warning" => Level.Warn
+        "error" => Level.Error
+        "err" => Level.Error
+        "severe" => Level.Error
+        "fatal" => Level.Fatal
+        "critical" => Level.Fatal
+        "crit" => Level.Fatal
+        "panic" => Level.Fatal
+        "emerg" => Level.Fatal
+        "alert" => Level.Fatal
+        _ => Level.Unknown
+    }
+}
+
+private fn lowerWord(data: QByteArray, from: Int, length: Int) -> String {
+    String.fromLatin1(data.mid(from, length)).toLower()
+}
+
+/// The level of a syslog priority, "<11>" at the start of a line.
+private fn priorityLevel(priority: Int) -> Level {
+    match priority % 8 {
+        0 => Level.Fatal
+        1 => Level.Fatal
+        2 => Level.Fatal
+        3 => Level.Error
+        4 => Level.Warn
+        7 => Level.Debug
+        _ => Level.Info
+    }
+}
+
+/// A level written as a word of the text: in capitals anywhere, or in any case
+/// when it is marked as one by "[..]", a following ':' or "level=".
+private fn levelWord(data: QByteArray, from: Int, to: Int) -> Level {
+    var i = from
+    while i < to {
+        if !isLetter(data.at(i)) {
+            i += 1
+            continue
+        }
+        var end = i
+        var upper = true
+        while end < to && isLetter(data.at(end)) {
+            if data.at(end) >= 97 { upper = false }
+            end += 1
+        }
+        if end - i >= 3 && end - i <= 11 {
+            let before = byteAt(data, i - 1, to)
+            let after = byteAt(data, end, to)
+            let marked = before == 91 || after == 58 || before == 61 || before == 60
+            if upper || marked {
+                let found = wordLevel(lowerWord(data, i, end - i))
+                if found != Level.Unknown { return found }
+            }
+        }
+        i = end
+    }
+    Level.Unknown
+}
+
+/// The position after `"key":` and any spaces, or -1.
+private fn jsonValue(data: QByteArray, from: Int, to: Int, key: QByteArray) -> Int {
+    var at = data.indexOf(key, from)
+    if at < 0 || at + key.size() > to { return -1 }
+    var i = at + key.size()
+    while byteAt(data, i, to) == 32 { i += 1 }
+    if byteAt(data, i, to) != 58 { return -1 }
+    i += 1
+    while byteAt(data, i, to) == 32 { i += 1 }
+    i
+}
+
+/// The keys of a JSON line are not parsed as JSON: the first one of each name
+/// counts, also inside a nested object.
+private fn jsonLine(data: QByteArray, from: Int, to: Int) -> LineInfo {
+    var level = Level.Unknown
+    for key in ["\"level\"", "\"severity\"", "\"lvl\""] {
+        let i = jsonValue(data, from, to, key.toUtf8())
+        if i < 0 { continue }
+        if byteAt(data, i, to) == 34 {
+            var end = i + 1
+            while isLetter(byteAt(data, end, to)) { end += 1 }
+            level = wordLevel(lowerWord(data, i + 1, end - i - 1))
+        } else {
+            // The numbers of pino and bunyan: 10 is trace, 60 fatal.
+            let n = number(data, i, to, 2)
+            if n >= 10 { level = if n >= 60 { Level.Fatal } else if n >= 50 { Level.Error } else if n >= 40 { Level.Warn } else if n >= 30 { Level.Info } else if n >= 20 { Level.Debug } else { Level.Trace } }
+        }
+        break
+    }
+    var time: Int? = null
+    for key in ["\"time\"", "\"timestamp\"", "\"ts\"", "\"@timestamp\""] {
+        var i = jsonValue(data, from, to, key.toUtf8())
+        if i < 0 { continue }
+        if byteAt(data, i, to) == 34 {
+            time = isoAt(data, i + 1, to)
+        } else {
+            // Seconds or milliseconds since 1970.
+            var value = 0
+            var digits = 0
+            while isDigit(byteAt(data, i, to)) && digits < 16 {
+                value = value * 10 + data.at(i) - 48
+                i += 1
+                digits += 1
+            }
+            if digits >= 13 { time = value / 1000 } else if digits >= 9 { time = value }
+        }
+        if time != null { break }
+    }
+    LineInfo(level, time)
+}
+
+/// Reads the line `data[from..to]`. `year` is used for syslog times, which have
+/// none.
+@background
+fn parseLine(data: QByteArray, from: Int, to: Int, year: Int) -> LineInfo {
+    let end = min(to, from + headLimit)
+    var i = from
+    if byteAt(data, i, end) == 123 { return jsonLine(data, from, end) }
+    var priority = -1
+    if byteAt(data, i, end) == 60 {
+        var j = i + 1
+        var value = 0
+        while j < i + 4 && isDigit(byteAt(data, j, end)) {
+            value = value * 10 + data.at(j) - 48
+            j += 1
+        }
+        if j > i + 1 && byteAt(data, j, end) == 62 {
+            priority = value
+            i = j + 1
+            // RFC 5424 writes a version number after the priority.
+            if isDigit(byteAt(data, i, end)) && byteAt(data, i + 1, end) == 32 { i += 2 }
+        }
+    }
+
+    var time: Int? = null
+    var after = i
+    var access = false
+    var at = i
+    // A time is at the start of the line, or after a few fields such as the
+    // address of a client or a "[" of a logger.
+    let lastStart = min(end - 11, i + 100)
+    while at <= lastStart {
+        let c = byteAt(data, at, end)
+        let boundary = at == from || !isDigit(byteAt(data, at - 1, end))
+        if isDigit(c) && boundary {
+            time = isoAt(data, at, end)
+            if time != null {
+                after = at + 19
+                break
+            }
+            time = accessAt(data, at, end)
+            if time != null {
+                access = byteAt(data, at - 1, end) == 91
+                after = at + 26
+                break
+            }
+        } else if at == i {
+            time = syslogAt(data, at, end, year)
+            if time != null {
+                after = at + 15
+                break
+            }
+        }
+        at += 1
+    }
+
+    var level = Level.Unknown
+    if access {
+        let status = statusAfter(data, after, end)
+        if status >= 500 { level = Level.Error } else if status >= 400 { level = Level.Warn } else if status >= 100 { level = Level.Info }
+    } else {
+        level = levelWord(data, i, min(end, after + 120))
+        if level == Level.Unknown && priority >= 0 { level = priorityLevel(priority) }
+    }
+    LineInfo(level, time)
+}
+
+/// What a person types to name a time: "2024-03-01 12:30", "2024-03-01",
+/// "03-01 12:30" or "12:30". What is left out is taken from `near`.
+fn parseTimeInput(text: String, near: Int) -> Int? {
+    let t = text.trimmed()
+    let full = QRegularExpression(r"^(?:(?:(\d{4})-)?(\d{1,2})-(\d{1,2}))?[ T]*(?:(\d{1,2}):(\d{2})(?::(\d{2}))?)?$")
+    let m = full.match(t)
+    if t.isEmpty() || !m.hasMatch() { return null }
+    let base = civilFromDays(near / 86400)
+    let hasDate = !m.captured(2).isEmpty()
+    let year = m.captured(1).toInt() ?? base.year
+    let month = if hasDate { m.captured(2).toInt() ?? 0 } else { base.month }
+    let day = if hasDate { m.captured(3).toInt() ?? 0 } else { base.day }
+    let hour = m.captured(4).toInt() ?? 0
+    let minute = m.captured(5).toInt() ?? 0
+    let second = m.captured(6).toInt() ?? 0
+    seconds(year, month, day, hour, minute, second)
+}

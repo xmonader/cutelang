@@ -1,0 +1,75 @@
+// Whether a file is still the one that was read: it may have grown, been cut
+// short, been replaced by another one (as log rotation does), or be gone.
+
+let printBytes: Int = 256
+
+/// What the read part of a file looked like.
+struct Fingerprint {
+    head: QByteArray
+    /// The last bytes before `end`.
+    tail: QByteArray
+    end: Int
+    /// When the file was made, in milliseconds. 0 where the system cannot say.
+    birth: Int
+}
+
+enum Change {
+    Same
+    Grown
+    Replaced
+    Gone
+}
+
+struct Probe {
+    change: Change
+    size: Int
+}
+
+@background
+private fn birthOf(file: QFile) -> Int {
+    let time = file.fileTime(QFileDevice.FileBirthTime)
+    if time.isValid() { time.toMSecsSinceEpoch() } else { 0 }
+}
+
+@background
+private fn headOf(file: QFile, end: Int) -> QByteArray {
+    if !file.seek(0) { return QByteArray() }
+    file.read(min(end, printBytes))
+}
+
+@background
+private fn tailOf(file: QFile, end: Int) -> QByteArray {
+    let start = max(0, end - printBytes)
+    if !file.seek(start) { return QByteArray() }
+    file.read(end - start)
+}
+
+/// Whether an open file still begins with what `old` describes.
+@background
+fn startsAs(file: QFile, old: Fingerprint) -> Bool {
+    file.size() >= old.end && birthOf(file) == old.birth && headOf(file, old.end) == old.head && tailOf(file, old.end) == old.tail
+}
+
+/// Sets `reader`, which is to read on from `offset`, up as if it had read what
+/// is before.
+@background
+fn resumePrint(reader: LineReader, offset: Int) {
+    reader.head = headOf(reader.file, offset)
+    reader.tail = tailOf(reader.file, offset)
+}
+
+/// The print of what `reader` has read, which is `end` bytes. It is made of the
+/// bytes that were read, not of the file as it is now, so a change during the
+/// reading shows at the next look.
+@background
+fn printOf(reader: LineReader, end: Int) -> Fingerprint {
+    Fingerprint(reader.head, reader.tail, end, birthOf(reader.file))
+}
+
+fn probeFile(path: String, old: Fingerprint) -> Probe {
+    let file = QFile(path)
+    if refusal(path) != null || !file.open(QIODevice.ReadOnly) { return Probe(Change.Gone, 0) }
+    let size = file.size()
+    if !startsAs(file, old) { return Probe(Change.Replaced, size) }
+    Probe(if size > old.end { Change.Grown } else { Change.Same }, size)
+}

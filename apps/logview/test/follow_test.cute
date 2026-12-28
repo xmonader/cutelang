@@ -1,0 +1,188 @@
+test async fn opened(path: String) -> owned LogDocument {
+    let doc = LogDocument(path)
+    doc.load()
+    await until(|| !doc.loading)
+    doc
+}
+
+/// Lets the document look at the file and waits for what that starts.
+test async fn polled(doc: LogDocument) {
+    await doc.poll()
+    await until(|| !doc.loading && !doc.probing)
+}
+
+test async fn textOf(doc: LogDocument) -> [String] {
+    let page = await background readPage(doc.path, Marks(), 0, 100, doc.scanned)
+    let lines = page else { [] }
+    lines.map(|l| l.text)
+}
+
+@timeout(50000) async test "a file that grows" {
+    let path = logFile("one\ntw")
+    let doc = await opened(path)
+    assert doc.total() == 2
+    let restarts = Test.spy(doc.restarted)
+    appendFile(path, "o\nthree\n")
+    await polled(doc)
+    assert doc.total() == 3
+    assert await textOf(doc) == ["one", "two", "three"]
+    appendFile(path, "four\n")
+    await polled(doc)
+    assert doc.total() == 4
+    assert restarts.count == 0
+}
+
+@timeout(50000) async test "a file that did not change is left alone" {
+    let doc = await opened(logFile("one\n"))
+    let changes = Test.spy(doc.changed)
+    await polled(doc)
+    assert changes.count == 0
+}
+
+@timeout(50000) async test "a file that is cut short is read again" {
+    let path = logFile(sample(100))
+    let doc = await opened(path)
+    let restarts = Test.spy(doc.restarted)
+    writeFile(path, "new\n".toUtf8())
+    await polled(doc)
+    assert restarts.count == 1
+    assert doc.total() == 1
+    assert await textOf(doc) == ["new"]
+}
+
+@timeout(50000) async test "a file cut short and written past its old length is read again" {
+    let path = logFile("aaaa\n")
+    let doc = await opened(path)
+    writeFile(path, "bbbb\ncccc\n".toUtf8())
+    await polled(doc)
+    assert await textOf(doc) == ["bbbb", "cccc"]
+    assert doc.total() == 2
+}
+
+@timeout(50000) async test "a rotated file: moved away, and a new one of its name" {
+    let path = logFile("old line\n")
+    let doc = await opened(path)
+    assert QFile.rename(path, path + ".1")
+    await polled(doc)
+    assert doc.gone
+    assert doc.problem.contains("is gone")
+    // What was read stays shown until the file returns.
+    assert doc.total() == 1
+    writeFile(path, "old line\nand a longer new file\n".toUtf8())
+    let restarts = Test.spy(doc.restarted)
+    await polled(doc)
+    assert restarts.count == 1
+    assert !doc.gone
+    assert doc.problem == ""
+    assert await textOf(doc) == ["old line", "and a longer new file"]
+}
+
+@timeout(50000) async test "a replaced file of the same size and start" {
+    let path = logFile("same start\nAAA\n")
+    let doc = await opened(path)
+    writeFile(path, "same start\nBBB\n".toUtf8())
+    await polled(doc)
+    assert await textOf(doc) == ["same start", "BBB"]
+}
+
+@timeout(50000) async test "the histogram and the marks follow the file" {
+    let path = logFile(sample(30))
+    let doc = await opened(path)
+    appendFile(path, "2024-03-01 00:05:00 ERROR late\n")
+    await polled(doc)
+    var counted = 0
+    for key in doc.histogram.counts.keys() { counted += doc.histogram.counts[key]! }
+    assert counted == 31
+    assert doc.histogram.counts.size() == 2
+}
+
+@timeout(50000) async test "a file that cannot be read says so" {
+    let doc = await opened(Test.tempDir() + "/no-such.log")
+    assert doc.problem.contains("no-such.log")
+    assert doc.problem.contains("there is no such file")
+    let folder = await opened(Test.tempDir())
+    assert folder.problem.contains("folder")
+}
+
+@timeout(50000) async test "reload while the file is being read gives one reading only" {
+    let path = logFile(sample(60000))
+    let doc = LogDocument(path)
+    doc.load()
+    doc.reload()
+    doc.reload()
+    await until(|| !doc.loading)
+    assert doc.total() == 60000
+    var counted = 0
+    for key in doc.histogram.counts.keys() { counted += doc.histogram.counts[key]! }
+    assert counted == 60000
+}
+
+@timeout(50000) async test "a document deleted while it reads leaves nothing behind" {
+    let path = logFile(sample(60000))
+    for delay in [0, 1, 5, 20] {
+        let doc = LogDocument(path)
+        doc.open()
+        if delay > 0 { await sleep(delay) }
+    }
+    await sleep(50)
+}
+
+@timeout(50000) async test "a search follows the file, and a new one replaces the old" {
+    let path = logFile("needle 1\nhay\n")
+    let doc = await opened(path)
+    let scan = Scan(path)
+    scan.start(Query("needle"), doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [0]
+    appendFile(path, "needle 2\nneed")
+    await polled(doc)
+    scan.extend(doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [0, 2]
+    appendFile(path, "le 3\n")
+    await polled(doc)
+    scan.extend(doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [0, 2, 3]
+
+    scan.start(Query("hay"), doc.scanned)
+    scan.start(Query("needle 2"), doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [2]
+    assert scan.query.text == "needle 2"
+}
+
+@timeout(50000) async test "clearing a search cancels it and no late result arrives" {
+    let path = logFile(sample(60000))
+    let scan = Scan(path)
+    for delay in [0, 1, 3, 10, 30] {
+        scan.start(Query("request"), QFileInfo(path).size())
+        if delay > 0 { await sleep(delay) }
+        scan.clear()
+        await sleep(30)
+        assert scan.lines.isEmpty(), "{delay}"
+        assert !scan.running
+    }
+}
+
+@timeout(50000) async test "a bad expression is reported and runs nothing" {
+    let scan = Scan(logFile("a\n"))
+    scan.start(Query("(", true), 2)
+    await sleep(20)
+    assert scan.problem.contains("not valid")
+    assert !scan.active
+}
+
+@timeout(50000) async test "a match in a half line is not counted twice when the line is finished" {
+    let path = logFile("needle 1\nneedle ha")
+    let doc = await opened(path)
+    let scan = Scan(path)
+    scan.start(Query("needle"), doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [0, 1]
+    appendFile(path, "lf\nneedle 3\n")
+    await polled(doc)
+    scan.extend(doc.scanned)
+    await until(|| !scan.running)
+    assert scan.lines == [0, 1, 2]
+}

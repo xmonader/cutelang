@@ -1,0 +1,478 @@
+// A view of any number of lines of which only those on screen are in memory. A
+// job reads them; until it has, the rows are empty, so scrolling never waits
+// for the disk.
+
+import Qt.Widgets
+
+/// Rows read before and after the visible ones, so that small scrolls need no
+/// read.
+private let margin: Int = 60
+/// The most lines one selection copies.
+let copyLineLimit: Int = 100000
+
+/// Where a row was painted.
+private struct Painted {
+    row: Int
+    top: Int
+    height: Int
+}
+
+object LineView: QWidget {
+    var source: RowSource
+    child var vertical: QScrollBar
+    child var horizontal: QScrollBar
+    var top: Int = 0
+    var column: Int = 0
+    /// The row of the cursor, or -1, and where a selection was started.
+    var current: Int = -1
+    var anchor: Int = -1
+    var wrap: Bool = false
+    /// The view stays at the end while lines are added.
+    var following: Bool = false
+    /// Lines with a bookmark.
+    var bookmarks: Set<Int> = []
+    /// What a search looks for, to mark it in the text.
+    var marked: Query = Query()
+
+    var cache: [PageLine] = []
+    var cacheFirst: Int = 0
+    var reading: Job<Result<[PageLine], String>>? = null
+    var stale: Bool = false
+    var problem: String = ""
+    var copying: Job<Result<CopyText, String>>? = null
+    /// The last read that was asked for. It is not asked for again until the
+    /// view moves or the lines change: a file that cannot be read, or that has
+    /// become shorter, would otherwise be read over and over.
+    private var askedTop: Int = -1
+    private var askedRows: Int = -1
+    private var painted: [Painted] = []
+    private var lineHeight: Int = 16
+    private var charWidth: Int = 8
+    private var scrolling: Bool = false
+    private var dragging: Bool = false
+
+    /// The cursor moved to line `line` of the file.
+    signal moved(line: Int)
+    /// Lines that were read are on screen.
+    signal shown()
+    signal followingChanged(on: Bool)
+    /// Lines were put on the clipboard.
+    signal copied(lines: Int, cut: Bool)
+
+    init(source: RowSource, @parent parent: QWidget? = null) {
+        super.init(parent)
+        self.source = source
+        setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        vertical = QScrollBar(Qt.Vertical, parent: self)
+        horizontal = QScrollBar(Qt.Horizontal, parent: self)
+        setFocusPolicy(Qt.StrongFocus)
+        setMinimumSize(200, 80)
+        measure()
+    }
+
+    on vertical.valueChanged(value) {
+        if !scrolling {
+            top = value
+            if following && top < maxTop() { setFollowing(false) }
+            refresh()
+        }
+    }
+
+    on horizontal.valueChanged(value) {
+        if !scrolling {
+            column = value
+            update()
+        }
+    }
+
+    private fn measure() {
+        let metrics = QFontMetrics(self.font)
+        lineHeight = max(1, metrics.height())
+        charWidth = max(1, metrics.horizontalAdvance("0"))
+    }
+
+    // ----- where things are -----
+
+    fn textWidth() -> Int { max(1, width - vertical.sizeHint().width()) }
+    fn textHeight() -> Int { max(1, height - horizontal.sizeHint().height()) }
+    fn visibleRows() -> Int { max(1, textHeight() / lineHeight) }
+    /// The last row that can be at the top. Wrapped rows have any height, so
+    /// there it is the last row, and the screen is filled from below.
+    fn maxTop() -> Int { max(0, source.rows() - (if wrap { 1 } else { visibleRows() })) }
+
+    private fn gutterWidth() -> Int {
+        let digits = max(4, "{source.lineOf(max(0, source.rows() - 1)) + 1}".size())
+        (digits + 3) * charWidth
+    }
+
+    private fn textColumns() -> Int { max(1, (textWidth() - gutterWidth()) / charWidth) }
+
+    // ----- reading -----
+
+    /// The rows that must be in the cache for the screen to be complete.
+    private fn needed() -> Int { min(source.rows() - top, visibleRows() + 1) }
+
+    private fn covered() -> Bool { top >= cacheFirst && top + needed() <= cacheFirst + cache.size() }
+
+    /// Updates the scroll bars and reads what is missing.
+    fn refresh() {
+        if following { top = maxTop() }
+        top = max(0, min(top, maxTop()))
+        scrolling = true
+        vertical.setRange(0, maxTop())
+        vertical.setPageStep(visibleRows())
+        vertical.setValue(top)
+        var longest = 0
+        for line in cache { longest = max(longest, line.text.size()) }
+        let wide = if wrap { 0 } else { max(0, longest - textColumns()) }
+        column = min(column, wide)
+        horizontal.setRange(0, wide)
+        horizontal.setPageStep(textColumns())
+        horizontal.setValue(column)
+        scrolling = false
+        update()
+        read()
+    }
+
+    /// Lines were added, so what is shown may have changed.
+    fn invalidate() {
+        stale = true
+        refresh()
+    }
+
+    /// The lines are other ones now: nothing of what was read holds.
+    fn reset() {
+        reading?.cancel()
+        reading = null
+        copying?.cancel()
+        copying = null
+        cache = []
+        cacheFirst = 0
+        top = 0
+        current = -1
+        anchor = -1
+        problem = ""
+        stale = false
+        askedTop = -1
+        refresh()
+    }
+
+    /// Starts a read unless one is running: when it is done, it starts the next
+    /// one if the view has moved meanwhile.
+    private async fn read() {
+        if reading != null || source.rows() == 0 { return }
+        if !stale && (covered() || (top == askedTop && visibleRows() == askedRows)) { return }
+        stale = false
+        askedTop = top
+        askedRows = visibleRows()
+        let first = max(0, top - margin)
+        let job = source.fetch(first, visibleRows() + 2 * margin)
+        reading = job
+        let done = await job
+        // Null when `reset` cancelled it: another read may run by now.
+        if let result = done {
+            reading = null
+            match result {
+                Ok(lines) => {
+                    cache = lines
+                    cacheFirst = first
+                    problem = ""
+                }
+                // What was read before stays on screen.
+                Err(why) => problem = why
+            }
+            refresh()
+            shown()
+        }
+    }
+
+    fn setFollowing(on: Bool) {
+        if following == on { return }
+        following = on
+        followingChanged(on)
+        refresh()
+    }
+
+    fn setWrap(on: Bool) {
+        wrap = on
+        column = 0
+        refresh()
+    }
+
+    // ----- the cursor -----
+
+    /// Scrolls so that `row` is in the middle, when it is not on screen.
+    fn showRow(row: Int) {
+        if !wrap {
+            if row < top || row >= top + visibleRows() { top = max(0, row - visibleRows() / 2) }
+            return
+        }
+        layOut()
+        for p in painted {
+            if p.row == row && p.top >= 0 && p.top + p.height <= textHeight() { return }
+        }
+        // Heights of rows that are not read yet are not known: at the top it is
+        // on screen whatever they are.
+        top = max(0, min(row, source.rows() - 1))
+    }
+
+    /// Puts the cursor on `row`; with `extend` the selection grows to it.
+    fn moveTo(row: Int, extend: Bool = false) {
+        if source.rows() == 0 { return }
+        current = max(0, min(row, source.rows() - 1))
+        if !extend || anchor < 0 { anchor = current }
+        if following && current < source.rows() - 1 { setFollowing(false) }
+        showRow(current)
+        refresh()
+        moved(source.lineOf(current))
+    }
+
+    fn goToLine(line: Int) { moveTo(source.rowOf(line)) }
+
+    /// The line of the cursor, or of the top row without one.
+    fn currentLine() -> Int {
+        if source.rows() == 0 { return 0 }
+        source.lineOf(if current >= 0 { current } else { top })
+    }
+
+    fn selectionStart() -> Int { min(anchor, current) }
+    fn selectionSize() -> Int { if current < 0 { 0 } else { max(anchor, current) - min(anchor, current) + 1 } }
+
+    async fn copySelection() {
+        if current < 0 { return }
+        copying?.cancel()
+        let job = source.copy(selectionStart(), min(selectionSize(), copyLineLimit))
+        copying = job
+        // Null when a later copy took over.
+        if let done = await job {
+            match done {
+                Ok(text) => {
+                    QGuiApplication.clipboard().setText(text.text)
+                    copied(text.lines, text.cut || selectionSize() > copyLineLimit)
+                }
+                Err(why) => {
+                    problem = why
+                    update()
+                }
+            }
+        }
+    }
+
+    /// The text of the rows on screen, as painted last.
+    fn visibleText() -> [String] {
+        var out: [String] = []
+        for p in painted {
+            let i = p.row - cacheFirst
+            if i >= 0 && i < cache.size() { out.append(cache[i].text) }
+        }
+        out
+    }
+
+    /// The point in the middle of a row that is on screen, for a click.
+    fn pointOf(row: Int) -> QPoint? {
+        for p in painted {
+            if p.row == row { return QPoint(gutterWidth() + 2 * charWidth, p.top + min(p.height, lineHeight) / 2) }
+        }
+        null
+    }
+
+    // ----- painting -----
+
+    private fn rowsOf(row: Int) -> Int {
+        let i = row - cacheFirst
+        if !wrap || i < 0 || i >= cache.size() { return 1 }
+        max(1, (cache[i].text.size() + textColumns() - 1) / textColumns())
+    }
+
+    /// Which row is painted where. When a wrapped view runs out of rows before
+    /// the screen is full, the last row ends at the bottom instead, so that all
+    /// of it can be read.
+    private fn layOut() {
+        painted = []
+        let rows = source.rows()
+        if rows == 0 { return }
+        let bottom = textHeight()
+        var y = 0
+        var row = top
+        while row < rows && y < bottom {
+            let h = rowsOf(row) * lineHeight
+            painted.append(Painted(row, y, h))
+            y += h
+            row += 1
+        }
+        if !wrap || row < rows || top == 0 || (y >= bottom && top < maxTop()) { return }
+        painted = []
+        y = bottom
+        row = rows - 1
+        while row >= 0 && y > 0 {
+            let h = rowsOf(row) * lineHeight
+            y -= h
+            painted.prepend(Painted(row, y, h))
+            row -= 1
+        }
+    }
+
+    override fn paintEvent(event: QPaintEvent) {
+        measure()
+        layOut()
+        let painter = QPainter(self)
+        painter.setFont(self.font)
+        painter.fillRect(self.rect, QColor("#ffffff"))
+        let gutter = gutterWidth()
+        painter.fillRect(0, 0, gutter - charWidth / 2, textHeight(), QColor("#f0f0f0"))
+        for p in painted { paintRow(painter, p, gutter) }
+        if !problem.isEmpty() {
+            painter.fillRect(0, textHeight() - lineHeight, textWidth(), lineHeight, QColor("#ffe5e5"))
+            painter.setPen(QColor("#a00000"))
+            painter.drawText(4, textHeight() - lineHeight / 4, problem)
+        }
+    }
+
+    private fn colorOf(level: Level) -> QColor {
+        match level {
+            Level.Fatal => QColor("#8b0000")
+            Level.Error => QColor("#c01818")
+            Level.Warn => QColor("#9a5b00")
+            Level.Debug => QColor("#5f6b7a")
+            Level.Trace => QColor("#8a8f98")
+            _ => QColor("#151515")
+        }
+    }
+
+    private fn paintRow(painter: QPainter, p: Painted, gutter: Int) {
+        let selected = current >= 0 && p.row >= selectionStart() && p.row < selectionStart() + selectionSize()
+        if selected { painter.fillRect(gutter - charWidth / 2, p.top, textWidth(), p.height, QColor("#cfe2ff")) }
+        let ascent = QFontMetrics(self.font).ascent()
+        let i = p.row - cacheFirst
+        if i < 0 || i >= cache.size() { return }
+        let line = cache[i]
+        if bookmarks.contains(line.number) {
+            painter.fillRect(2, p.top + 2, charWidth, lineHeight - 4, QColor("#1f6feb"))
+        }
+        painter.setPen(QColor("#6e7781"))
+        let number = "{line.number + 1}"
+        painter.drawText(gutter - (number.size() + 2) * charWidth, p.top + ascent, number)
+        if line.level == Level.Fatal && !selected {
+            painter.fillRect(gutter - charWidth / 2, p.top, textWidth(), p.height, QColor("#ffe5e5"))
+        }
+        let columns = textColumns()
+        var from = column
+        var y = p.top
+        var text = line.text
+        if line.cut { text += " [...]" }
+        while true {
+            let part = text.mid(from, columns + 1)
+            paintMarks(painter, part, gutter, y)
+            painter.setPen(colorOf(line.level))
+            painter.drawText(gutter, y + ascent, part)
+            if !wrap { break }
+            from += columns
+            y += lineHeight
+            if from >= text.size() || y >= p.top + p.height { break }
+        }
+    }
+
+    /// Yellow behind each place where the search finds its text.
+    private fn paintMarks(painter: QPainter, part: String, x: Int, y: Int) {
+        if marked.text.isEmpty() { return }
+        let metrics = QFontMetrics(self.font)
+        var starts: [Int] = []
+        var lengths: [Int] = []
+        if marked.regex {
+            let fold = if marked.ignoreCase { "(?i)" } else { "" }
+            let found = QRegularExpression("(*LIMIT_MATCH={matchSteps}){fold}{marked.text}").globalMatch(part)
+            var each = found
+            while each.hasNext() && starts.size() < 50 {
+                let m = each.next()
+                if m.capturedLength() == 0 { continue }
+                starts.append(m.capturedStart())
+                lengths.append(m.capturedLength())
+            }
+        } else {
+            let sensitivity = if marked.ignoreCase { Qt.CaseInsensitive } else { Qt.CaseSensitive }
+            var at = part.indexOf(marked.text, 0, sensitivity)
+            while at >= 0 && starts.size() < 50 {
+                starts.append(at)
+                lengths.append(marked.text.size())
+                at = part.indexOf(marked.text, at + marked.text.size(), sensitivity)
+            }
+        }
+        for k in 0..starts.size() {
+            let before = metrics.horizontalAdvance(part.left(starts[k]))
+            let wide = metrics.horizontalAdvance(part.mid(starts[k], lengths[k]))
+            painter.fillRect(x + before, y, wide, lineHeight, QColor("#ffe066"))
+        }
+    }
+
+    // ----- events -----
+
+    override fn resizeEvent(event: QResizeEvent) {
+        super.resizeEvent(event)
+        let w = vertical.sizeHint().width()
+        let h = horizontal.sizeHint().height()
+        vertical.setGeometry(width - w, 0, w, height - h)
+        horizontal.setGeometry(0, height - h, width - w, h)
+        stale = true
+        refresh()
+    }
+
+    private fn rowAt(y: Int) -> Int {
+        for p in painted {
+            if y >= p.top && y < p.top + p.height { return p.row }
+        }
+        top + y / lineHeight
+    }
+
+    override fn mousePressEvent(event: QMouseEvent) {
+        setFocus()
+        if event.button() != Qt.LeftButton { return }
+        let row = rowAt(Int(event.position().y()))
+        if row >= source.rows() { return }
+        dragging = true
+        moveTo(row, (event.modifiers() & Qt.ShiftModifier) != Qt.NoModifier)
+    }
+
+    override fn mouseMoveEvent(event: QMouseEvent) {
+        if !dragging { return }
+        let row = rowAt(Int(event.position().y()))
+        if row != current && row >= 0 && row < source.rows() { moveTo(row, true) }
+    }
+
+    override fn mouseReleaseEvent(event: QMouseEvent) { dragging = false }
+
+    override fn wheelEvent(event: QWheelEvent) {
+        let steps = Int(event.angleDelta.y()) * 3 / 120
+        if steps == 0 { return }
+        if steps > 0 && following { setFollowing(false) }
+        top = max(0, min(top - steps, maxTop()))
+        refresh()
+    }
+
+    override fn keyPressEvent(event: QKeyEvent) {
+        let extend = (event.modifiers() & Qt.ShiftModifier) != Qt.NoModifier
+        let control = (event.modifiers() & Qt.ControlModifier) != Qt.NoModifier
+        let key = event.key()
+        let at = if current >= 0 { current } else { top }
+        if control && key == Qt.Key_C {
+            copySelection()
+        } else if key == Qt.Key_Up {
+            moveTo(at - 1, extend)
+        } else if key == Qt.Key_Down {
+            moveTo(at + 1, extend)
+        } else if key == Qt.Key_PageUp {
+            moveTo(at - visibleRows(), extend)
+        } else if key == Qt.Key_PageDown {
+            moveTo(at + visibleRows(), extend)
+        } else if key == Qt.Key_Home {
+            moveTo(0, extend)
+        } else if key == Qt.Key_End {
+            moveTo(source.rows() - 1, extend)
+        } else if key == Qt.Key_Left {
+            horizontal.setValue(max(0, column - 8))
+        } else if key == Qt.Key_Right {
+            horizontal.setValue(column + 8)
+        } else {
+            super.keyPressEvent(event)
+        }
+    }
+}

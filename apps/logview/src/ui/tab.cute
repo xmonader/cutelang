@@ -1,0 +1,540 @@
+// One open log: its view, the search and filter bars, the second view with what
+// the filter found, and the histogram.
+
+import Qt.Widgets
+
+private let levels: [Level] = [Level.Fatal, Level.Error, Level.Warn, Level.Info, Level.Debug, Level.Trace, Level.Unknown]
+
+object LogTab: QWidget {
+    let path: String
+    child var document: LogDocument
+    child var search: Scan
+    child var filter: Scan
+    child var histogram: HistogramView
+    child var view: LineView
+    child var found: LineView
+    child var split: QSplitter
+
+    child var searchField: QLineEdit
+    child var searchRegex: QCheckBox
+    child var searchCase: QCheckBox
+    child var previousButton: QPushButton
+    child var nextButton: QPushButton
+    child var stopButton: QPushButton
+    child var searchStatus: QLabel
+    child var follow: QCheckBox
+    child var wrap: QCheckBox
+
+    child var filterBar: QWidget
+    var levelBoxes: [child QCheckBox] = []
+    child var filterField: QLineEdit
+    child var filterRegex: QCheckBox
+    child var fromField: QLineEdit
+    child var toField: QLineEdit
+    child var applyButton: QPushButton
+    child var clearButton: QPushButton
+    child var exportButton: QPushButton
+    child var filterStatus: QLabel
+
+    child var progress: QProgressBar
+    child var status: QLabel
+    var exporting: Stream<Int, Result<Int, String>>? = null
+    var seeking: Job<Result<Int?, String>>? = null
+    /// A search that was started and has not yet moved to its first match.
+    var jumpPending: Bool = false
+    var message_: String = ""
+
+    /// Something to tell the user that belongs to this tab changed.
+    signal updated()
+    signal bookmarksChanged()
+
+    init(path: String, @parent parent: QWidget? = null) {
+        super.init(parent)
+        self.path = path
+        document = LogDocument(path, parent: self)
+        search = Scan(path, parent: self)
+        filter = Scan(path, parent: self)
+        let column = QVBoxLayout(self)
+        column.setContentsMargins(4, 4, 4, 4)
+
+        let searchRow = QHBoxLayout()
+        searchField = QLineEdit(parent: self)
+        searchField.setPlaceholderText("Search (Enter)")
+        searchField.setClearButtonEnabled(true)
+        searchRegex = QCheckBox("Regex", parent: self)
+        searchRegex.setToolTip("Read the text as a regular expression. It looks at the first 64 KiB of a line.")
+        searchCase = QCheckBox("Match case", parent: self)
+        previousButton = QPushButton("Previous", parent: self)
+        previousButton.setToolTip("Previous match (Shift+F3)")
+        nextButton = QPushButton("Next", parent: self)
+        nextButton.setToolTip("Next match (F3)")
+        stopButton = QPushButton("Stop", parent: self)
+        stopButton.setToolTip("Stop searching (Esc)")
+        searchStatus = QLabel(parent: self)
+        follow = QCheckBox("Follow", parent: self)
+        follow.setToolTip("Stay at the end while the file grows (Ctrl+Shift+F)")
+        wrap = QCheckBox("Wrap", parent: self)
+        wrap.setToolTip("Break long lines (Ctrl+Shift+W)")
+        searchRow.addWidget(searchField, 1)
+        for w in [searchRegex, searchCase] { searchRow.addWidget(w) }
+        for w in [previousButton, nextButton, stopButton] { searchRow.addWidget(w) }
+        searchRow.addWidget(searchStatus)
+        searchRow.addWidget(follow)
+        searchRow.addWidget(wrap)
+        column.addLayout(searchRow)
+
+        filterBar = QWidget(parent: self)
+        let rows = QVBoxLayout(filterBar)
+        rows.setContentsMargins(0, 0, 0, 0)
+        let levelRow = QHBoxLayout()
+        levelRow.addWidget(QLabel("Levels:"))
+        for level in levels {
+            let box = QCheckBox(levelName(level), parent: self)
+            box.setToolTip("Show lines of this level. With none checked, every level is shown.")
+            levelBoxes.append(box)
+            levelRow.addWidget(box)
+        }
+        levelRow.addStretch(1)
+        rows.addLayout(levelRow)
+        let textRow = QHBoxLayout()
+        filterField = QLineEdit(parent: self)
+        filterField.setPlaceholderText("Filter text")
+        filterRegex = QCheckBox("Regex", parent: self)
+        fromField = QLineEdit(parent: self)
+        fromField.setPlaceholderText("From (12:30)")
+        fromField.setToolTip("The first time to show, such as 12:30 or 2024-03-01 12:30")
+        toField = QLineEdit(parent: self)
+        toField.setPlaceholderText("To")
+        toField.setToolTip("The last time to show, such as 12:45 or 2024-03-01 12:45")
+        applyButton = QPushButton("Filter", parent: self)
+        clearButton = QPushButton("Clear", parent: self)
+        exportButton = QPushButton("Export...", parent: self)
+        exportButton.setToolTip("Write all lines that the filter finds to a file (Ctrl+E)")
+        filterStatus = QLabel(parent: self)
+        textRow.addWidget(filterField, 2)
+        textRow.addWidget(filterRegex)
+        textRow.addWidget(fromField, 1)
+        textRow.addWidget(toField, 1)
+        for w in [applyButton, clearButton, exportButton] { textRow.addWidget(w) }
+        textRow.addWidget(filterStatus)
+        rows.addLayout(textRow)
+        column.addWidget(filterBar)
+
+        histogram = HistogramView(parent: self)
+        column.addWidget(histogram)
+
+        split = QSplitter(Qt.Vertical, parent: self)
+        view = LineView(AllRows(document), parent: self)
+        found = LineView(FoundRows(filter), parent: self)
+        split.addWidget(view)
+        split.addWidget(found)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 1)
+        found.hide()
+        column.addWidget(split, 1)
+
+        let bottom = QHBoxLayout()
+        progress = QProgressBar(parent: self)
+        progress.setMaximumWidth(160)
+        progress.setMaximumHeight(14)
+        status = QLabel(parent: self)
+        status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        bottom.addWidget(progress)
+        bottom.addWidget(status, 1)
+        column.addLayout(bottom)
+        document.open()
+        describe()
+    }
+
+    on document.changed { documentChanged() }
+    on document.restarted(replaced) { documentRestarted(replaced) }
+    on search.changed { searchChanged() }
+    on filter.changed { filterChanged() }
+    on histogram.chosen(line) { histogramChosen(line) }
+    on searchField.returnPressed { startSearch() }
+    on previousButton.clicked { previousMatch() }
+    on nextButton.clicked { nextMatch() }
+    on stopButton.clicked { stopSearch() }
+    on follow.toggled(on) { setFollowing(on) }
+    on wrap.toggled(on) { setWrap(on) }
+    on view.followingChanged(on) { followingChanged(on) }
+    on view.copied(lines, cut) { copiedLines(lines, cut) }
+    on found.copied(lines, cut) { copiedLines(lines, cut) }
+    on view.moved(line) { lineChosen(line) }
+    on found.moved(line) { filteredLineChosen(line) }
+    on applyButton.clicked { applyFilter() }
+    on clearButton.clicked { clearFilter() }
+    on filterField.returnPressed { applyFilter() }
+    on fromField.returnPressed { applyFilter() }
+    on toField.returnPressed { applyFilter() }
+
+    // ----- the file -----
+
+    private fn documentChanged() {
+        histogram.show(document.histogram)
+        view.invalidate()
+        search.extend(document.scanned)
+        filter.extend(document.scanned)
+        settleJump()
+        describeSearch()
+        filterStatus.text = filterSummary()
+        describe()
+    }
+
+    private fn documentRestarted(replaced: Bool) {
+        seeking?.cancel()
+        search.forget()
+        filter.forget()
+        view.reset()
+        found.reset()
+        if replaced {
+            view.bookmarks = []
+            found.bookmarks = []
+            bookmarksChanged()
+            message_ = "The file was replaced or cut short; it was read again."
+        }
+        describe()
+    }
+
+    /// The line at the bottom: how much there is, and what is wrong.
+    private fn describe() {
+        progress.visible = document.loading
+        progress.value = document.percent()
+        var text = "{document.total()} lines, {sizeText(document.size)}"
+        if document.loading { text += ", reading {document.percent()}%" }
+        if !document.problem.isEmpty() { text = document.problem } else if !message_.isEmpty() { text += ". {message_}" }
+        status.text = text
+        updated()
+    }
+
+    fn say(text: String) {
+        message_ = text
+        describe()
+    }
+
+    // ----- search -----
+
+    fn searchQuery() -> Query {
+        Query(searchField.text, searchRegex.checked, !searchCase.checked)
+    }
+
+    fn startSearch() {
+        let query = searchQuery()
+        if query.text.isEmpty() {
+            search.clear()
+            view.marked = Query()
+            found.marked = Query()
+            view.update()
+            found.update()
+            return
+        }
+        jumpPending = true
+        // An expression that does not compile marks nothing.
+        view.marked = if query.problem() == null { query } else { Query() }
+        found.marked = view.marked
+        search.start(query, document.scanned)
+    }
+
+    fn stopSearch() {
+        jumpPending = false
+        search.stop()
+    }
+
+    private fn searchChanged() {
+        if jumpPending && search.size() > 0 {
+            jumpPending = false
+            let k = firstAtLeast(search.lines, view.currentLine())
+            view.goToLine(search.lines[if k < search.size() { k } else { 0 }])
+        }
+        search.extend(document.scanned)
+        settleJump()
+        describeSearch()
+    }
+
+    /// A search that ended without a match moves the cursor no more.
+    private fn settleJump() {
+        if search.active && !search.running && !document.loading { jumpPending = false }
+    }
+
+    private fn describeSearch() {
+        stopButton.enabled = search.running
+        previousButton.enabled = search.size() > 0
+        nextButton.enabled = search.size() > 0
+        searchStatus.text = searchSummary()
+    }
+
+    fn searchSummary() -> String {
+        if !search.problem.isEmpty() { return search.problem }
+        if !search.active { return "" }
+        let count = search.size()
+        let skipped = if search.gaveUp > 0 { ", {search.gaveUp} lines skipped: the expression took too long" } else { "" }
+        if search.running { return "searching {search.percent()}%, {count} so far{skipped}" }
+        if search.stopped { return "stopped, {count} matches so far{skipped}" }
+        if document.loading && !search.full { return "searching as the file is read, {count} so far{skipped}" }
+        if search.full { return "stopped at {count} matches{skipped}" }
+        if count == 0 { return "no match{skipped}" }
+        let k = firstAtLeast(search.lines, view.currentLine())
+        if view.current >= 0 && k < count && search.lines[k] == view.currentLine() {
+            return "{k + 1} of {count}{skipped}"
+        }
+        "{count} matches{skipped}"
+    }
+
+    fn nextMatch() {
+        if search.size() == 0 { return }
+        var k = firstAtLeast(search.lines, view.currentLine() + 1)
+        if view.current < 0 { k = firstAtLeast(search.lines, view.currentLine()) }
+        if k >= search.size() { k = 0 }
+        view.goToLine(search.lines[k])
+        describeSearch()
+    }
+
+    fn previousMatch() {
+        if search.size() == 0 { return }
+        var k = firstAtLeast(search.lines, view.currentLine()) - 1
+        if k < 0 { k = search.size() - 1 }
+        view.goToLine(search.lines[k])
+        describeSearch()
+    }
+
+    private fn lineChosen(line: Int) {
+        if search.active && !search.running { searchStatus.text = searchSummary() }
+    }
+
+    // ----- filter -----
+
+    /// What the filter fields ask for, or why they cannot be read.
+    fn filterQuery() -> Result<Query, String> {
+        var wanted: [Level] = []
+        for i in 0..levelBoxes.size() {
+            if levelBoxes[i].checked { wanted.append(levels[i]) }
+        }
+        var from: Int? = null
+        var to: Int? = null
+        let near = firstTime()
+        if !fromField.text.trimmed().isEmpty() {
+            from = parseTimeInput(fromField.text, near)
+            if from == null { return Err("\"{fromField.text}\" is not a time; write 12:30 or 2024-03-01 12:30") }
+        }
+        if !toField.text.trimmed().isEmpty() {
+            to = parseTimeInput(toField.text, near)
+            if to == null { return Err("\"{toField.text}\" is not a time; write 12:30 or 2024-03-01 12:30") }
+        }
+        Ok(Query(filterField.text, filterRegex.checked, true, wanted, from, to))
+    }
+
+    private fn firstTime() -> Int {
+        let keys = document.histogram.keys()
+        if keys.isEmpty() { 0 } else { keys[0] * document.histogram.width * 60 }
+    }
+
+    fn applyFilter() {
+        match filterQuery() {
+            Ok(query) => {
+                if query.isEmpty() {
+                    clearFilter()
+                    return
+                }
+                // The old results go first, so that the view does not read them.
+                filter.start(query, document.scanned)
+                found.reset()
+                found.show()
+            }
+            Err(why) => filterStatus.text = why
+        }
+    }
+
+    fn clearFilter() {
+        for box in levelBoxes { box.checked = false }
+        filterField.clear()
+        fromField.clear()
+        toField.clear()
+        filter.clear()
+        found.reset()
+        found.hide()
+    }
+
+    private fn filterChanged() {
+        found.invalidate()
+        filter.extend(document.scanned)
+        exportButton.enabled = filter.active
+        filterStatus.text = filterSummary()
+    }
+
+    fn filterSummary() -> String {
+        if !filter.problem.isEmpty() { return filter.problem }
+        if !filter.active { return "" }
+        let count = filter.size()
+        if filter.running { return "filtering {filter.percent()}%, {count} lines" }
+        if document.loading && !filter.full { return "filtering as the file is read, {count} lines" }
+        if filter.full { return "first {count} lines shown; an export has all of them" }
+        "{count} lines"
+    }
+
+    private fn filteredLineChosen(line: Int) {
+        view.goToLine(line)
+    }
+
+    /// Writes what the filter finds to `target`. Gives the number of lines, or
+    /// null when it was cancelled or failed.
+    async fn exportTo(target: String) -> Int? {
+        if !filter.active {
+            say("Apply a filter first: an export writes what the filter finds.")
+            return null
+        }
+        if exporting != null {
+            say("An export is running already.")
+            return null
+        }
+        let job = background exportLines(path, filter.query, document.scanned, target)
+        exporting = job
+        updated()
+        while let batch = await job.next() {
+            for percent in batch { say("Exporting {percent}%") }
+        }
+        let done = await job
+        exporting = null
+        if let result = done {
+            match result {
+                Ok(lines) => {
+                    say("Wrote {lines} lines to {target}.")
+                    return lines
+                }
+                Err(why) => {
+                    say("Export failed: {why}")
+                    return null
+                }
+            }
+        }
+        say("Export cancelled; {target} was not written.")
+        null
+    }
+
+    fn cancelExport() { exporting?.cancel() }
+
+    // ----- going places -----
+
+    fn goToLine(number: Int) {
+        let total = document.total()
+        if total == 0 { return }
+        view.goToLine(max(0, min(number - 1, total - 1)))
+        view.setFocus()
+    }
+
+    async fn goToTime(text: String) {
+        let near = firstTime()
+        if let time = parseTimeInput(text, near) {
+            seeking?.cancel()
+            let start = scanStartFor(time)
+            let job = background findTime(path, start, document.scanned, time)
+            seeking = job
+            say("Looking for {formatTime(time)}...")
+            if let done = await job {
+                match done {
+                    Ok(line) => {
+                        if let l = line {
+                            view.goToLine(l)
+                            view.setFocus()
+                            say("")
+                        } else {
+                            say("No line with a time was found.")
+                        }
+                    }
+                    Err(why) => say("{path}: {why}")
+                }
+            }
+        } else {
+            say("\"{text}\" is not a time; write 12:30 or 2024-03-01 12:30")
+        }
+    }
+
+    /// Where to start looking for a time: a mark at or before the first line of
+    /// the latest stretch of the histogram that is not after it.
+    private fn scanStartFor(time: Int) -> ScanState {
+        let h = document.histogram
+        let keys = h.keys()
+        var line = 0
+        let k = firstAtLeast(keys, time / 60 / h.width + 1) - 1
+        if k >= 0 { line = h.firstLines[keys[k]] ?? 0 }
+        let marks = document.state.marks
+        let m = marks.indexBefore(line)
+        ScanState(marks.lines[m], marks.offsets[m])
+    }
+
+    private fn histogramChosen(line: Int) {
+        view.goToLine(line)
+        view.setFocus()
+    }
+
+    // ----- bookmarks and view options -----
+
+    /// The view that has the keyboard: the filtered one, or else the main one.
+    fn focusedView() -> LineView { if found.hasFocus() { found } else { view } }
+
+    fn toggleBookmark() {
+        let from = focusedView()
+        if document.total() == 0 || (from.current < 0 && from.source.rows() == 0) { return }
+        let line = from.currentLine()
+        if view.bookmarks.contains(line) { view.bookmarks.remove(line) } else { view.bookmarks.insert(line) }
+        found.bookmarks = view.bookmarks
+        view.update()
+        found.update()
+        bookmarksChanged()
+    }
+
+    fn setBookmarks(lines: [Int]) {
+        var set: Set<Int> = []
+        for line in lines { set.insert(line) }
+        view.bookmarks = set
+        found.bookmarks = set
+        view.update()
+    }
+
+    fn bookmarkList() -> [Int] {
+        var lines = view.bookmarks.values()
+        lines.sort(|a, b| a < b)
+        lines
+    }
+
+    /// Goes to the next bookmark, or with `back` the previous one, around the
+    /// ends.
+    fn nextBookmark(back: Bool = false) {
+        let lines = bookmarkList()
+        if lines.isEmpty() {
+            say("No bookmarks. Ctrl+B sets one on the line of the cursor.")
+            return
+        }
+        let here = view.currentLine()
+        var k = if back { firstAtLeast(lines, here) - 1 } else { firstAtLeast(lines, here + 1) }
+        if view.current < 0 && !back { k = 0 }
+        if k < 0 { k = lines.size() - 1 }
+        if k >= lines.size() { k = 0 }
+        view.goToLine(lines[k])
+    }
+
+    fn setFollowing(on: Bool) {
+        view.setFollowing(on)
+        follow.checked = on
+    }
+
+    private fn followingChanged(on: Bool) { follow.checked = on }
+
+    fn setWrap(on: Bool) {
+        view.setWrap(on)
+        found.setWrap(on)
+        wrap.checked = on
+    }
+
+    private fn copiedLines(lines: Int, cut: Bool) {
+        let more = if cut { " (cut: at most {sizeText(headBytes)} of one line, {copyLineLimit} lines and {sizeText(copyBytesLimit)} in all)" } else { "" }
+        let word = if lines == 1 { "line" } else { "lines" }
+        say("Copied {lines} {word}{more}.")
+    }
+}
+
+fn sizeText(bytes: Int) -> String {
+    if bytes < 1024 { return "{bytes} bytes" }
+    if bytes < 1048576 { return "{bytes / 1024} KiB" }
+    if bytes < 1073741824 { return "{bytes / 1048576} MiB" }
+    "{bytes / 1073741824}.{(bytes % 1073741824) * 10 / 1073741824} GiB"
+}

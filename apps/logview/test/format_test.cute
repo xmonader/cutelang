@@ -1,0 +1,97 @@
+test fn read(line: String, year: Int = 2024) -> LineInfo {
+    let data = line.toUtf8()
+    parseLine(data, 0, data.size(), year)
+}
+
+test "an ISO time with a level" {
+    let a = read("2024-03-01 12:30:05.123 ERROR worker: it broke")
+    assert a.level == Level.Error
+    assert formatTime(a.time!) == "2024-03-01 12:30:05"
+    let b = read("2024-03-01T12:30:05+02:00 [WARN] slow")
+    assert b.level == Level.Warn
+    assert formatTime(b.time!) == "2024-03-01 10:30:05"
+    let c = read("[2024-03-01 12:30:05,9] info: started")
+    assert c.level == Level.Info
+    assert formatTime(c.time!) == "2024-03-01 12:30:05"
+}
+
+test "a time with no offset and with Z is the same" {
+    assert read("2024-03-01T12:30:05Z x").time == read("2024-03-01 12:30:05 x").time
+}
+
+test "syslog takes the year from the caller and its level from the priority" {
+    let a = read("Mar  1 12:30:05 host sshd[7]: error: no more sessions", 2023)
+    assert formatTime(a.time!) == "2023-03-01 12:30:05"
+    assert a.level == Level.Error
+    let b = read("<11>Mar 11 01:02:03 host app: it failed")
+    assert b.level == Level.Error
+    assert formatTime(b.time!) == "2024-03-11 01:02:03"
+    let c = read("<165>1 2024-03-01T01:02:03.003Z host app - ID47 - hello")
+    assert c.level == Level.Info
+    assert formatTime(c.time!) == "2024-03-01 01:02:03"
+}
+
+test "an access log takes its level from the status" {
+    let ok = read(r"""10.0.0.1 - - [01/Mar/2024:12:30:05 +0100] "GET /a HTTP/1.1" 200 12""")
+    assert ok.level == Level.Info
+    assert formatTime(ok.time!) == "2024-03-01 11:30:05"
+    assert read(r"""10.0.0.1 - - [01/Mar/2024:12:30:05 +0000] "GET /error HTTP/1.1" 404 12""").level == Level.Warn
+    assert read(r"""10.0.0.1 - - [01/Mar/2024:12:30:05 +0000] "GET /a\" HTTP/1.1" 503 0""").level == Level.Error
+}
+
+test "JSON lines" {
+    let a = read(r"""{"time":"2024-03-01T12:30:05Z","level":"warn","msg":"x"}""")
+    assert a.level == Level.Warn
+    assert formatTime(a.time!) == "2024-03-01 12:30:05"
+    let b = read(r"""{"ts": 1709296205123, "severity": "ERROR"}""")
+    assert b.level == Level.Error
+    assert formatTime(b.time!) == "2024-03-01 12:30:05"
+    assert read(r"""{"level":50,"time":1709296205}""").level == Level.Error
+    assert read(r"""{"msg":"no level"}""").level == Level.Unknown
+}
+
+test "a level word counts in capitals, or when it is marked" {
+    assert read("the request had an error in it").level == Level.Unknown
+    assert read("level=debug msg=x").level == Level.Debug
+    assert read("[fatal] gone").level == Level.Fatal
+    assert read("PANIC: out of memory").level == Level.Fatal
+    assert read("ERRORS were counted").level == Level.Unknown
+}
+
+test "lines that are cut short or are not text do not stop the program" {
+    for line in ["", "2", "2024-03-01", "2024-03-01 12:", "2024-13-99 99:99:99 x", "Mar", "Mar  1 12", "<", "<999999>", "\{", "\{\"level\":", "\{\"time\":\"2024", "[01/Mar/2024:12", "\u{1}\u{2}", "-------------"] {
+        let info = read(line)
+        assert info.time == null, "{line}"
+    }
+}
+
+test "only the head of a line is looked at" {
+    assert read("x".repeated(10000) + " ERROR").level == Level.Unknown
+}
+
+test "a part of a buffer" {
+    let data = "junk\n2024-03-01 00:00:00 ERROR x\nmore".toUtf8()
+    let info = parseLine(data, 5, 31, 2024)
+    assert info.level == Level.Error
+    assert formatTime(info.time!) == "2024-03-01 00:00:00"
+}
+
+test "calendar arithmetic goes both ways" {
+    assert daysFromCivil(1970, 1, 1) == 0
+    assert daysFromCivil(2024, 3, 1) - daysFromCivil(2024, 2, 28) == 2
+    for days in [0, 58, 59, 11016, 19000, 30000] {
+        let d = civilFromDays(days)
+        assert daysFromCivil(d.year, d.month, d.day) == days
+    }
+    assert formatTime(-1) == "1969-12-31 23:59:59"
+}
+
+test "times a person types" {
+    let near = stamp("2024-03-05 10:00:00")
+    assert formatTime(parseTimeInput("12:30", near)!) == "2024-03-05 12:30:00"
+    assert formatTime(parseTimeInput("03-09", near)!) == "2024-03-09 00:00:00"
+    assert formatTime(parseTimeInput("2023-01-02 03:04:05", near)!) == "2023-01-02 03:04:05"
+    for bad in ["", "soon", "25:00", "2024-13-01", "12"] {
+        assert parseTimeInput(bad, near) == null, "{bad}"
+    }
+}

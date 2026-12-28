@@ -1,0 +1,111 @@
+// Lines per stretch of time as bars, with the errors among them in red. A click
+// goes to the first line of the stretch.
+
+import Qt.Widgets
+
+object HistogramView: QWidget {
+    var histogram: Histogram = Histogram()
+
+    /// The first line of the clicked stretch.
+    signal chosen(line: Int)
+
+    init(@parent parent: QWidget? = null) {
+        super.init(parent)
+        setFixedHeight(68)
+        setMouseTracking(true)
+        setToolTip("Lines per minute. Click a bar to go there.")
+    }
+
+    fn show(data: Histogram) {
+        histogram = data
+        update()
+    }
+
+    private fn span() -> Int {
+        let keys = histogram.keys()
+        if keys.isEmpty() { 0 } else { keys[keys.size() - 1] - keys[0] + 1 }
+    }
+
+    /// The buckets that pixel column `x` stands for, as `first..<after`.
+    private fn bucketsAt(x: Int, keys: [Int]) -> [Int] {
+        let first = keys[0]
+        let all = keys[keys.size() - 1] - first + 1
+        let wide = max(1, width)
+        var a = first + x * all / wide
+        var b = first + (x + 1) * all / wide
+        if b <= a { b = a + 1 }
+        [a, b]
+    }
+
+    /// The bucket with lines under `x`, if any.
+    fn bucketUnder(x: Int) -> Int? {
+        let keys = histogram.keys()
+        if keys.isEmpty() || x < 0 || x >= width { return null }
+        let range = bucketsAt(x, keys)
+        let k = firstAtLeast(keys, range[0])
+        if k < keys.size() && keys[k] < range[1] { return keys[k] }
+        null
+    }
+
+    private fn describe(key: Int) -> String {
+        let start = key * histogram.width * 60
+        let minutes = if histogram.width == 1 { "1 minute" } else { "{histogram.width} minutes" }
+        "{formatTime(start)} ({minutes}): {histogram.counts[key] ?? 0} lines, {histogram.errors[key] ?? 0} errors"
+    }
+
+    override fn paintEvent(event: QPaintEvent) {
+        let painter = QPainter(self)
+        painter.fillRect(self.rect, QColor("#f6f8fa"))
+        let keys = histogram.keys()
+        if keys.isEmpty() {
+            painter.setPen(QColor("#6e7781"))
+            painter.drawText(self.rect, Qt.AlignCenter, "No times found yet")
+            return
+        }
+        var tallest = 1
+        for key in keys { tallest = max(tallest, histogram.counts[key] ?? 0) }
+        // The times of the ends and the height of the tallest bar, above the bars.
+        let top = 16
+        let room = height - top - 2
+        painter.setPen(QColor("#57606a"))
+        let start = formatTime(keys[0] * histogram.width * 60).left(16)
+        let finish = formatTime((keys[keys.size() - 1] + 1) * histogram.width * 60).left(16)
+        painter.drawText(QRect(4, 0, width - 8, top), Qt.AlignLeft | Qt.AlignVCenter, start)
+        painter.drawText(QRect(4, 0, width - 8, top), Qt.AlignRight | Qt.AlignVCenter, finish)
+        let per = if histogram.width == 1 { "minute" } else { "{histogram.width} minutes" }
+        painter.drawText(QRect(4, 0, width - 8, top), Qt.AlignCenter, "at most {tallest} lines a {per}, errors in red")
+        var k = 0
+        for x in 0..width {
+            let range = bucketsAt(x, keys)
+            while k < keys.size() && keys[k] < range[0] { k += 1 }
+            var j = k
+            var count = 0
+            var bad = 0
+            while j < keys.size() && keys[j] < range[1] {
+                count = max(count, histogram.counts[keys[j]] ?? 0)
+                bad = max(bad, histogram.errors[keys[j]] ?? 0)
+                j += 1
+            }
+            if count == 0 { continue }
+            let h = max(2, count * room / tallest)
+            painter.fillRect(x, height - h, 1, h, QColor("#8c959f"))
+            if bad > 0 {
+                let e = max(3, bad * room / tallest)
+                painter.fillRect(x, height - e, 1, e, QColor("#c01818"))
+            }
+        }
+    }
+
+    override fn mouseMoveEvent(event: QMouseEvent) {
+        if let key = bucketUnder(Int(event.position().x())) {
+            setToolTip(describe(key))
+        }
+    }
+
+    override fn mousePressEvent(event: QMouseEvent) {
+        if event.button() != Qt.LeftButton { return }
+        if let key = bucketUnder(Int(event.position().x())) {
+            if let line = histogram.firstLines[key] { chosen(line) }
+        }
+    }
+}

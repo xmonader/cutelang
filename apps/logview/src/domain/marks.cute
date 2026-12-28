@@ -1,0 +1,62 @@
+// Where some lines start. Every line of a file of 10 million lines would be 80
+// megabytes, so a mark is kept every few hundred lines or few hundred kilobytes,
+// and the steps double when there are too many. Finding a line means reading
+// forward from the mark before it, which is therefore a bounded amount.
+
+let markLimit: Int = 32768
+
+struct Marks {
+    lines: [Int] = [0]
+    offsets: [Int] = [0]
+    everyLines: Int = 256
+    everyBytes: Int = 262144
+
+    fn size() -> Int { lines.size() }
+
+    /// Whether the line that starts at `offset` needs a mark.
+    fn wants(line: Int, offset: Int) -> Bool {
+        line - lines[lines.size() - 1] >= everyLines || offset - offsets[offsets.size() - 1] >= everyBytes
+    }
+
+    /// Keeps a mark for a line start that `wants` one. Lines are offered in
+    /// order. Gives true when older marks were dropped to stay in bounds.
+    fn add(line: Int, offset: Int) -> Bool {
+        if !wants(line, offset) { return false }
+        lines.append(line)
+        offsets.append(offset)
+        if lines.size() <= markLimit { return false }
+        thin()
+        true
+    }
+
+    fn thin() {
+        everyLines *= 2
+        everyBytes *= 2
+        let oldLines = lines
+        let oldOffsets = offsets
+        lines = [0]
+        offsets = [0]
+        for i in 1..oldLines.size() {
+            if wants(oldLines[i], oldOffsets[i]) {
+                lines.append(oldLines[i])
+                offsets.append(oldOffsets[i])
+            }
+        }
+    }
+
+    /// The last mark at or before `line`, as its index.
+    fn indexBefore(line: Int) -> Int {
+        var low = 0
+        var high = lines.size() - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if lines[middle] <= line { low = middle } else { high = middle - 1 }
+        }
+        low
+    }
+
+    fn append(moreLines: [Int], moreOffsets: [Int]) {
+        lines.append(moreLines)
+        offsets.append(moreOffsets)
+    }
+}

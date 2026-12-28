@@ -7,10 +7,10 @@ Four review rounds ran, the last one with QML; fixes have tests in tests/run, te
 References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
 Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. All phases A to F are merged (checked and owned
 collections, function values, test framework, generic functions, interfaces, modules). Phase G, proof by real apps: `apps/editor`,
-`feeds`, `habits`, `ledger`, `tracker` (in modules), `gitview`, `diagram` and `sqlview` are done, `make run` and `make test` in each. The defects the
+`feeds`, `habits`, `ledger`, `tracker` (in modules), `gitview`, `diagram`, `sqlview` and `logview` are done, `make run` and `make test` in each. The defects the
 tracker found are fixed. `background` jobs are done
-(docs/design/background.md; gap: no directory walk in a job). Now: log viewer and the compiler findings of the
-last three apps; then plain Qt objects, HTTP client.
+(docs/design/background.md; gap: no directory walk in a job). Now: the compiler findings of the
+last four apps; then plain Qt objects, HTTP client.
 Open gap: Qt classes that are not QObjects (graphics items) cannot be subclassed or kept, and `removeItem` leaks:
 design in docs/design/plain-qt-objects.md, built after these findings; its three reproduced faults (user data, item group, highlighter constructor) first.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).

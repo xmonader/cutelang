@@ -1,0 +1,374 @@
+import Qt.Widgets
+
+test fn window(store: FakeStore, prompts: FakePrompts) -> owned LogWindow {
+    let w = LogWindow(store)
+    w.prompts = prompts
+    w.start()
+    w.resize(900, 600)
+    w.show()
+    w
+}
+
+test fn contents(path: String) -> String {
+    let file = QFile(path)
+    assert file.open(QIODevice.ReadOnly)
+    String.fromUtf8(file.readAll())
+}
+
+@timeout(50000) async test "a window with nothing open says so" {
+    let w = window(FakeStore(), FakePrompts())
+    assert w.welcome.isVisible()
+    assert w.welcome.text.contains("No log is open")
+    w.findNext()
+    w.toggleBookmark()
+    w.closeCurrent()
+    w.reload()
+}
+
+@timeout(50000) async test "opening a file shows its lines and remembers it" {
+    let path = logFile(sample(200))
+    let store = FakeStore()
+    let prompts = FakePrompts()
+    prompts.files = [path]
+    let w = window(store, prompts)
+    w.openDialog()
+    let tab = w.currentTab()!
+    await until(|| !tab.document.loading)
+    await until(|| painted(tab))
+    assert tab.view.visibleText()[0].contains("request 0 served")
+    assert tab.status.text.startsWith("200 lines")
+    assert store.settings.recent == [path]
+    // The same file again is the same tab.
+    w.openFile(path)
+    assert w.tabCount() == 1
+}
+
+@timeout(50000) async test "what cannot be opened is reported with its path" {
+    let prompts = FakePrompts()
+    let w = window(FakeStore(), prompts)
+    assert w.openFile("/no/such/file.log") == null
+    assert prompts.errors == ["/no/such/file.log: there is no such file"]
+    assert w.openFile(Test.tempDir()) == null
+    assert prompts.errors[1].contains("folder")
+    assert w.tabCount() == 0
+}
+
+@timeout(50000) async test "damaged settings are reported" {
+    let store = FakeStore()
+    store.broken = true
+    let prompts = FakePrompts()
+    let w = window(store, prompts)
+    assert prompts.errors[0].contains("damaged")
+}
+
+@timeout(50000) async test "searching from the field, next and previous" {
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(logFile(sample(500)))!
+    await ready(tab)
+    Test.type(tab.searchField, "request 25")
+    Test.key(tab.searchField, Qt.Key_Return)
+    await until(|| !tab.search.running && tab.search.size() == 11)
+    assert tab.view.currentLine() == 25
+    assert tab.searchStatus.text == "1 of 11", tab.searchStatus.text
+    Test.click(tab.nextButton)
+    assert tab.view.currentLine() == 250
+    Test.click(tab.previousButton)
+    Test.click(tab.previousButton)
+    assert tab.view.currentLine() == 259, "previous goes around the start"
+    Test.click(tab.nextButton)
+    assert tab.view.currentLine() == 25, "next goes around the end"
+    await until(|| painted(tab))
+    await until(|| tab.view.visibleText().join("\n").contains("request 25 served"))
+}
+
+@timeout(50000) async test "a search that finds nothing, a bad expression, and stop" {
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(logFile(sample(100)))!
+    await ready(tab)
+    Test.type(tab.searchField, "elephant")
+    Test.key(tab.searchField, Qt.Key_Return)
+    await until(|| !tab.search.running)
+    assert tab.searchStatus.text == "no match"
+    tab.searchRegex.checked = true
+    tab.searchField.text = "("
+    Test.key(tab.searchField, Qt.Key_Return)
+    assert tab.searchStatus.text.contains("not valid")
+    tab.searchField.text = ""
+    Test.key(tab.searchField, Qt.Key_Return)
+    assert tab.searchStatus.text == ""
+}
+
+@timeout(50000) async test "a filter shows its lines in the second view, and a click goes there" {
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(logFile(sample(300)))!
+    await ready(tab)
+    assert tab.found.isHidden()
+    let errorBox = tab.levelBoxes[1]
+    assert errorBox.text == "error"
+    Test.click(errorBox)
+    Test.click(tab.applyButton)
+    await until(|| !tab.filter.running && tab.filter.size() == 43)
+    assert tab.filterStatus.text == "43 lines"
+    await until(|| tab.found.reading == null && painted(tab) && tab.found.visibleText().size() > 0)
+    for text in tab.found.visibleText() { assert text.contains("ERROR") }
+    Test.click(tab.found, at: tab.found.pointOf(2)!)
+    assert tab.view.currentLine() == 17
+    Test.click(tab.clearButton)
+    assert tab.found.isHidden()
+    assert !errorBox.checked
+}
+
+@timeout(50000) async test "a filter by time and text, and what it says about a bad time" {
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(logFile(sample(600)))!
+    await ready(tab)
+    Test.type(tab.fromField, "00:05")
+    Test.type(tab.toField, "00:05:09")
+    Test.type(tab.filterField, "request 30")
+    Test.key(tab.filterField, Qt.Key_Return)
+    await until(|| !tab.filter.running)
+    assert tab.filter.lines == [300, 301, 302, 303, 304, 305, 306, 307, 308, 309]
+    tab.fromField.text = "yesterday"
+    Test.key(tab.fromField, Qt.Key_Return)
+    assert tab.filterStatus.text.contains("yesterday")
+}
+
+@timeout(50000) async test "export writes the filtered lines, and needs a filter" {
+    let prompts = FakePrompts()
+    let w = window(FakeStore(), prompts)
+    let tab = w.openFile(logFile(sample(300)))!
+    await ready(tab)
+    let out = Test.tempDir() + "/errors.log"
+    prompts.saveTo = out
+    await w.exportDialog()
+    assert !QFile.exists(out)
+    assert tab.status.text.contains("Apply a filter first")
+    tab.filterField.text = "ERROR"
+    Test.click(tab.applyButton)
+    await until(|| !tab.filter.running)
+    await w.exportDialog()
+    assert contents(out).split("\n", Qt.SkipEmptyParts).size() == 43
+    assert tab.status.text.contains("Wrote 43 lines")
+}
+
+@timeout(50000) async test "closing a tab or the window while exporting asks first" {
+    let prompts = FakePrompts()
+    let w = window(FakeStore(), prompts)
+    let tab = w.openFile(logFile(sample(80000)))!
+    await ready(tab)
+    tab.filterField.text = "request"
+    Test.click(tab.applyButton)
+    await until(|| !tab.filter.running)
+    let out = Test.tempDir() + "/out.log"
+    tab.exportTo(out)
+    assert tab.exporting != null
+    w.closeCurrent()
+    assert w.tabCount() == 1, "the answer was no"
+    assert !w.close()
+    assert prompts.asked.size() == 2
+    prompts.yes = true
+    w.closeCurrent()
+    assert w.tabCount() == 0
+    assert w.welcome.isVisible()
+    await sleep(100)
+    assert !QFile.exists(out)
+}
+
+@timeout(50000) async test "going to a line and to a time" {
+    let prompts = FakePrompts()
+    let w = window(FakeStore(), prompts)
+    let tab = w.openFile(logFile(sample(5000)))!
+    await ready(tab)
+    prompts.answer = "4000"
+    w.lineDialog()
+    assert tab.view.currentLine() == 3999
+    await until(|| tab.view.reading == null && painted(tab) && tab.view.visibleText().join("").contains("request 3999 "))
+    prompts.answer = "00:30:00"
+    w.timeDialog()
+    await until(|| tab.view.currentLine() == 1800)
+    prompts.answer = "soon"
+    w.timeDialog()
+    assert tab.status.text.contains("is not a time")
+    prompts.answer = "many"
+    w.lineDialog()
+    assert tab.status.text.contains("is not a line number")
+    prompts.answer = "99999999"
+    w.lineDialog()
+    assert tab.view.currentLine() == 4999
+}
+
+@timeout(50000) async test "bookmarks are set, visited and kept" {
+    let path = logFile(sample(200))
+    let store = FakeStore()
+    let w = window(store, FakePrompts())
+    let tab = w.openFile(path)!
+    await ready(tab)
+    tab.view.goToLine(50)
+    w.toggleBookmark()
+    tab.view.goToLine(150)
+    w.toggleBookmark()
+    assert store.settings.bookmarks[path] == [50, 150]
+    tab.view.goToLine(0)
+    w.nextBookmark()
+    assert tab.view.currentLine() == 50
+    w.nextBookmark()
+    assert tab.view.currentLine() == 150
+    w.nextBookmark()
+    assert tab.view.currentLine() == 50
+    w.previousBookmark()
+    assert tab.view.currentLine() == 150
+    w.toggleBookmark()
+    assert store.settings.bookmarks[path] == [50]
+    w.closeCurrent()
+    let again = w.openFile(path)!
+    await ready(again)
+    assert again.bookmarkList() == [50]
+}
+
+@timeout(50000) async test "selecting and copying lines with the keyboard and the mouse" {
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(logFile(sample(100)))!
+    await ready(tab)
+    Test.click(tab.view, at: tab.view.pointOf(1)!)
+    Test.key(tab.view, Qt.Key_Down, Qt.ShiftModifier)
+    Test.key(tab.view, Qt.Key_Down, Qt.ShiftModifier)
+    assert tab.view.selectionSize() == 3
+    Test.key(tab.view, Qt.Key_C, Qt.ControlModifier)
+    await until(|| QGuiApplication.clipboard().text().contains("request 3 "))
+    let lines = QGuiApplication.clipboard().text().split("\n")
+    assert lines.size() == 3
+    assert lines[0].contains("request 1 ")
+    Test.key(tab.view, Qt.Key_End)
+    assert tab.view.currentLine() == 99
+    Test.key(tab.view, Qt.Key_Home)
+    assert tab.view.currentLine() == 0
+}
+
+@timeout(50000) async test "a growing file is followed to its end" {
+    let path = logFile(sample(100))
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(path)!
+    await ready(tab)
+    w.toggleFollow()
+    assert tab.follow.checked
+    await until(|| painted(tab) && tab.view.visibleText().join("").contains("request 99 "))
+    appendFile(path, "2024-03-01 01:00:00 INFO the newest line\n")
+    await until(|| painted(tab) && tab.view.visibleText().join("").contains("the newest line"))
+    // Scrolling up stops the following.
+    Test.key(tab.view, Qt.Key_Home)
+    assert !tab.follow.checked
+}
+
+@timeout(50000) async test "a replaced file is read again, and its bookmarks and matches go" {
+    let path = logFile(sample(200))
+    let store = FakeStore()
+    let w = window(store, FakePrompts())
+    let tab = w.openFile(path)!
+    await ready(tab)
+    tab.view.goToLine(100)
+    w.toggleBookmark()
+    Test.type(tab.searchField, "request 1")
+    Test.key(tab.searchField, Qt.Key_Return)
+    await until(|| !tab.search.running)
+    writeFile(path, "request 1 of a new file\nother\n".toUtf8())
+    await until(|| tab.document.total() == 2 && !tab.document.loading && !tab.search.running && tab.search.size() == 1)
+    assert tab.bookmarkList() == []
+    assert !store.settings.bookmarks.contains(path)
+    assert tab.status.text.contains("replaced")
+    await until(|| painted(tab) && tab.view.visibleText() == ["request 1 of a new file", "other"])
+}
+
+@timeout(50000) async test "closing a tab at once cancels its jobs" {
+    let path = logFile(sample(60000))
+    let w = window(FakeStore(), FakePrompts())
+    for delay in [0, 1, 5, 20] {
+        let tab = w.openFile(path)!
+        tab.searchField.text = "request"
+        tab.startSearch()
+        if delay > 0 { await sleep(delay) }
+        w.closeCurrent()
+    }
+    assert w.tabCount() == 0
+    await sleep(100)
+}
+
+@timeout(50000) async test "an empty file" {
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(logFile(""))!
+    await until(|| !tab.document.loading)
+    assert tab.status.text.startsWith("0 lines")
+    tab.view.goToLine(3)
+    Test.key(tab.view, Qt.Key_Down)
+    w.toggleBookmark()
+    assert tab.bookmarkList() == []
+    w.toggleFollow()
+    w.toggleWrap()
+}
+
+@timeout(50000) async test "wrapped lines, and the end of a wrapped file" {
+    let path = logFile(("a long line " + "word ".repeated(200) + "\n").repeated(30) + "the last one\n")
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(path)!
+    await ready(tab)
+    w.toggleWrap()
+    assert tab.wrap.checked
+    Test.key(tab.view, Qt.Key_End)
+    await until(|| painted(tab) && tab.view.visibleText().join("").contains("the last one"))
+}
+
+@timeout(50000) async test "the histogram goes to the clicked minute" {
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(logFile(sample(600)))!
+    await ready(tab)
+    assert tab.histogram.histogram.counts.size() == 10
+    Test.click(tab.histogram, at: QPoint(tab.histogram.width * 55 / 100, 30))
+    assert tab.view.currentLine() == 300
+}
+
+@timeout(50000) async test "settings survive a round trip through the file" {
+    let dir = Test.tempDir()
+    let store = JsonStore(dir + "/sub/settings.json")
+    var settings = Settings()
+    settings.remember("/a")
+    settings.remember("/b")
+    settings.remember("/a")
+    settings.setBookmarks("/a", [1, 5])
+    assert store.save(settings) == Ok()
+    assert store.load() == Ok(settings)
+}
+
+@timeout(50000) async test "a damaged settings file is kept aside and reported" {
+    let path = logFile("\{\"recent\": [\"/a\"")
+    match JsonStore(path).load() {
+        Ok(_) => assert false
+        Err(why) => assert why.contains(path)
+    }
+    assert contents(path + ".bad") == "\{\"recent\": [\"/a\""
+    let odd = logFile("\{\"recent\": [1, \"/x\"], \"bookmarks\": \{\"/x\": [-1, \"a\", 3], \"/y\": 4\}\}")
+    match JsonStore(odd).load() {
+        Ok(loaded) => {
+            assert loaded.recent == ["/x"]
+            assert loaded.bookmarks["/x"] == [3]
+            assert !loaded.bookmarks.contains("/y")
+        }
+        Err(why) => assert false, why
+    }
+    assert JsonStore("/no/such/dir/s.json").load() == Ok(Settings())
+}
+
+@timeout(50000) async test "a file that is gone keeps its lines and is not read over and over" {
+    let path = logFile(sample(500))
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(path)!
+    await ready(tab)
+    let before = tab.view.visibleText()
+    QFile.remove(path)
+    tab.view.invalidate()
+    await until(|| !tab.view.problem.isEmpty())
+    assert tab.view.problem.contains(path)
+    let reads = Test.spy(tab.view.shown)
+    await sleep(200)
+    assert reads.count == 0, "{reads.count} reads"
+    assert painted(tab)
+    assert tab.view.visibleText() == before
+}

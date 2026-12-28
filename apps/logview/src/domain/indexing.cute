@@ -1,0 +1,138 @@
+// The index job: finds where lines start and counts them by the minute, a
+// block at a time, and sends what it found while it reads on. It is also how a
+// file that has grown is followed: it starts again where it stopped.
+
+/// Where the reading of a file stands.
+struct IndexState {
+    /// Lines that a line break ends.
+    lines: Int = 0
+    /// Where the line that has no line break yet starts, which is the end of
+    /// the file when there is none.
+    offset: Int = 0
+    marks: Marks = Marks()
+}
+
+struct IndexDelta {
+    /// New marks, or all of them when `replaceMarks`.
+    marks: Marks
+    replaceMarks: Bool
+    lines: Int
+    offset: Int
+    /// The bytes read so far, and the size of the file when the job started.
+    scanned: Int
+    size: Int
+    histogram: Histogram
+    /// With the last piece: what the read part of the file looks like.
+    print: Fingerprint? = null
+    /// The file is no longer the one that was read before; nothing else holds.
+    replaced: Bool = false
+}
+
+/// The year that a syslog line, which has none, is taken to be of.
+@background
+fn yearOf(path: String) -> Int {
+    QFileInfo(path).lastModified().date().year()
+}
+
+/// Why `path` cannot be read as a log, or null.
+@background
+fn refusal(path: String) -> String? {
+    let info = QFileInfo(path)
+    if !info.exists() { return "there is no such file" }
+    if info.isDir() { return "it is a folder" }
+    // A pipe or a device would block or never end.
+    if !info.isFile() { return "it is not an ordinary file" }
+    null
+}
+
+/// Reads on from `from`. `before` is the print of what was read until then; the
+/// file is looked at again here, on the handle that is read.
+fn indexFile(path: String, from: IndexState, before: Fingerprint?, out: Sink<IndexDelta>) -> Result<Unit, String> {
+    out.setLimit(8)
+    if let why = refusal(path) { return Err(why) }
+    let size = QFileInfo(path).size()
+    let year = yearOf(path)
+    let reader = LineReader(path)
+    if let why = reader.start(from.offset, size) { return Err(why) }
+    if let old = before {
+        if !startsAs(reader.file, old) {
+            out.send(IndexDelta(Marks(), false, 0, 0, 0, 0, Histogram(), null, true))
+            return Ok()
+        }
+    }
+    resumePrint(reader, from.offset)
+    if !reader.file.seek(from.offset) { return Err(reader.file.errorString()) }
+
+    var marks = from.marks
+    var lines = from.lines
+    var offset = from.offset
+    var sentMarks = marks.size()
+    var thinned = false
+    var histogram = Histogram()
+    // The minute being counted, so that the map is touched once per minute and
+    // not once per line.
+    var minute = -1
+    var count = 0
+    var bad = 0
+    var first = 0
+    var blockEnd = from.offset + blockBytes
+
+    while !cancelled() && reader.next() {
+        let start = reader.lineStart
+        let info = parseLine(reader.buf, reader.from, reader.textEnd(), year)
+        // Only a line that a break ends is finished; the last one may grow. A
+        // very long one is reported on while it is read.
+        while reader.open && !cancelled() {
+            reader.more()
+            if reader.offset() >= blockEnd {
+                blockEnd = reader.offset() + blockBytes * 16
+                out.send(IndexDelta(Marks([], [], marks.everyLines, marks.everyBytes), false, lines, offset, reader.offset(), size, Histogram()))
+            }
+        }
+        if !reader.terminated { break }
+        lines += 1
+        offset = reader.offset()
+        if marks.add(lines, offset) { thinned = true }
+        if let t = info.time {
+            let m = t / 60
+            if m != minute {
+                if count > 0 { histogram.add(minute, count, bad, first) }
+                minute = m
+                count = 0
+                bad = 0
+                first = lines - 1
+            }
+            count += 1
+            if info.level == Level.Error || info.level == Level.Fatal { bad += 1 }
+        }
+        if offset >= blockEnd {
+            blockEnd = offset + blockBytes
+            if count > 0 { histogram.add(minute, count, bad, first) }
+            minute = -1
+            count = 0
+            bad = 0
+            let sent = if thinned { marks } else { newMarks(marks, sentMarks) }
+            if !out.send(IndexDelta(sent, thinned, lines, offset, offset, size, histogram)) { return Ok() }
+            sentMarks = marks.size()
+            thinned = false
+            histogram = Histogram()
+        }
+    }
+    if cancelled() { return Ok() }
+    if reader.offset() < size && !reader.open {
+        // Less than the size was there: the file was cut short, or a read failed.
+        if QFileInfo(path).size() >= size { return Err("the file could not be read to its end") }
+    }
+    if count > 0 { histogram.add(minute, count, bad, first) }
+    let sent = if thinned { marks } else { newMarks(marks, sentMarks) }
+    let read = reader.offset()
+    let print = printOf(reader, read)
+    out.send(IndexDelta(sent, thinned, lines, offset, read, size, histogram, print))
+    Ok()
+}
+
+/// The marks from the one numbered `since` on.
+@background
+fn newMarks(marks: Marks, since: Int) -> Marks {
+    Marks(marks.lines.mid(since), marks.offsets.mid(since), marks.everyLines, marks.everyBytes)
+}
