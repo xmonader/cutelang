@@ -1,0 +1,9 @@
+import Qt.Core
+
+object A: QObject {
+    var items: [owned QTimer] = []
+    init() {
+        items.append(QTimer())
+        on items[0].timeout { print("t") }   // error: for a signal of an element, write `items[i].signal.connect(|| ...)`
+    }
+}

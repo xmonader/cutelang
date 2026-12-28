@@ -5845,6 +5845,18 @@ impl<'a> Lowerer<'a> {
                 if name == "assert" {
                     return self.fail(testing::ASSERT_PLACE, at);
                 }
+                if SIZED_INTS.iter().any(|(n, _)| *n == name) {
+                    let message = format!(
+                        "`{name}` is a type, not a function: an `Int` converts to `{name}` by itself where one is \
+                         expected, as in `let x: {name} = value`"
+                    );
+                    return self.fail(message, at);
+                }
+                if name == "Float32" {
+                    let message = "`Float32` is a type, not a function: a number converts to `Float32` by itself \
+                                   where one is expected, as in `let x: Float32 = value`";
+                    return self.fail(message, at);
+                }
                 self.fail(format!("undefined name `{name}`"), at)
             }
         }
