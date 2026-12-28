@@ -4373,7 +4373,7 @@ extern object QGraphicsScene: QObject {
     fn setSelectionArea(@ref path: QPainterPath, @ref deviceTransform: QTransform)
     fn setSelectionArea(@ref path: QPainterPath, @optional selectionOperation: Qt.ItemSelectionOperation, @optional mode: Qt.ItemSelectionMode, @optional @ref deviceTransform: QTransform)
     @lends fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
-    fn destroyItemGroup(group: QGraphicsItemGroup?)
+    @destroys fn destroyItemGroup(group: QGraphicsItemGroup)
     fn addItem(@transfer @releases item: QGraphicsItem?)
     @lends fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
     @lends fn addLine(@ref line: QLineF, @optional @ref pen: QPen) -> QGraphicsLineItem

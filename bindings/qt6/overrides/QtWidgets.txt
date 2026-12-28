@@ -292,6 +292,9 @@ QListWidget.clear @clears
 QTreeWidget.clear @clears
 QTableWidget.clear @clears
 QGraphicsScene.clear @clears
+# Deletes the group; its items move to what held the group.
+QGraphicsScene.destroyItemGroup @destroys
+QGraphicsScene.destroyItemGroup.group @nonnull
 
 # Items that leave their owner or move elsewhere. `@owned` results do already.
 QTreeWidgetItem.takeChildren @releases
