@@ -47,6 +47,20 @@ class LineReader {
         null
     }
 
+    /// Goes to a line that starts at `offset`. What is already in memory is used.
+    fn jump(offset: Int) -> Bool {
+        open = false
+        if offset >= blockStart && offset < blockStart + block.size() {
+            pos = offset - blockStart
+            return true
+        }
+        if !file.seek(offset) { return false }
+        blockStart = offset
+        block = QByteArray()
+        pos = 0
+        true
+    }
+
     /// The offset of the next byte to be read.
     fn offset() -> Int { blockStart + pos }
 

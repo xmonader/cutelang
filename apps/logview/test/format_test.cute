@@ -3,12 +3,6 @@ test fn read(line: String, year: Int = 2024) -> LineInfo {
     parseLine(data, 0, data.size(), year)
 }
 
-test fn stamp(text: String) -> Int {
-    let t = parseTimeInput(text, 0)
-    assert t != null, "bad time in the test: {text}"
-    t!
-}
-
 test "an ISO time with a level" {
     let a = read("2024-03-01 12:30:05.123 ERROR worker: it broke")
     assert a.level == Level.Error

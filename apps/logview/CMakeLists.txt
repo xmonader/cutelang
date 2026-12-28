@@ -14,10 +14,14 @@ cute_target_sources(logview
     src/domain/marks.cute
     src/domain/histogram.cute
     src/domain/indexing.cute
+    src/domain/query.cute
+    src/domain/scanning.cute
+    src/domain/paging.cute
     src/main.cute)
 target_link_libraries(logview PRIVATE Qt6::Widgets QCoro::Core)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
 cute_add_test(logview TARGET logview HELPERS test/support.cute FILES
     test/index_test.cute
+    test/jobs_test.cute
     test/format_test.cute)

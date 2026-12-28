@@ -27,3 +27,9 @@ test fn sample(count: Int) -> String {
     }
     lines.join("\n") + "\n"
 }
+
+test fn stamp(text: String) -> Int {
+    let t = parseTimeInput(text, 0)
+    assert t != null, "bad time in the test: {text}"
+    t!
+}

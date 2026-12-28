@@ -1,0 +1,123 @@
+// The jobs that read the lines a view shows or copies. The window never reads
+// the file itself.
+
+/// The bytes of one line that the view shows.
+let shownBytes: Int = 4096
+/// The most that one copy puts on the clipboard.
+let copyBytesLimit: Int = 8388608
+
+struct PageLine {
+    number: Int
+    offset: Int
+    text: String
+    level: Level
+    /// The line is longer than what `text` holds.
+    cut: Bool
+}
+
+struct CopyText {
+    text: String
+    lines: Int
+    /// Something was left out: a line is longer than 64 KiB, or the whole is
+    /// larger than the clipboard is given.
+    cut: Bool
+}
+
+/// The bytes `buf[from..to]` as text to show: no control characters, tabs as
+/// spaces, and U+FFFD for bytes that are not UTF-8.
+@background
+fn readable(bytes: QByteArray) -> String {
+    var text = String.fromUtf8(bytes)
+    text.replace("\t", "    ")
+    text.replace(QRegularExpression(r"[\x00-\x1F\x7F]"), "\u{B7}")
+    text
+}
+
+/// The line that `reader` stands on, as a view shows it.
+@background
+fn pageLine(reader: LineReader, number: Int, year: Int) -> PageLine {
+    var end = reader.textEnd()
+    var cut = reader.open
+    if end - reader.from > shownBytes {
+        end = reader.from + shownBytes
+        // Not in the middle of a character of UTF-8.
+        while end > reader.from && reader.buf.at(end) >= 128 && reader.buf.at(end) < 192 { end -= 1 }
+        cut = true
+    }
+    let info = parseLine(reader.buf, reader.from, reader.textEnd(), year)
+    PageLine(number, reader.lineStart, readable(reader.buf.mid(reader.from, end - reader.from)), info.level, cut)
+}
+
+/// `count` lines from line `first` on. `markLine` and `markOffset` are a mark at
+/// or before it.
+fn readPage(path: String, markLine: Int, markOffset: Int, first: Int, count: Int, end: Int) -> Result<[PageLine], String> {
+    let reader = LineReader(path)
+    if let why = reader.start(markOffset, end) { return Err(why) }
+    let year = yearOf(path)
+    var number = markLine
+    var out: [PageLine] = []
+    while out.size() < count && !cancelled() && reader.next() {
+        if number >= first { out.append(pageLine(reader, number, year)) }
+        number += 1
+    }
+    Ok(out)
+}
+
+/// The lines that start at `offsets`, numbered `lines`: the rows of a filter.
+fn readRows(path: String, lines: [Int], offsets: [Int], end: Int) -> Result<[PageLine], String> {
+    let reader = LineReader(path)
+    if let why = reader.start(0, end) { return Err(why) }
+    let year = yearOf(path)
+    var out: [PageLine] = []
+    for i in 0..offsets.size() {
+        if cancelled() { break }
+        if !reader.jump(offsets[i]) || !reader.next() { break }
+        out.append(pageLine(reader, lines[i], year))
+    }
+    Ok(out)
+}
+
+/// The lines `first..first + count` as text for the clipboard.
+fn copyPage(path: String, markLine: Int, markOffset: Int, first: Int, count: Int, end: Int) -> Result<CopyText, String> {
+    let reader = LineReader(path)
+    if let why = reader.start(markOffset, end) { return Err(why) }
+    var number = markLine
+    var parts: [String] = []
+    var used = 0
+    var cut = false
+    while parts.size() < count && !cancelled() && reader.next() {
+        if number >= first {
+            let size = reader.textEnd() - reader.from
+            if used + size > copyBytesLimit {
+                cut = true
+                break
+            }
+            used += size + 1
+            parts.append(String.fromUtf8(reader.buf.mid(reader.from, size)))
+            if reader.open { cut = true }
+        }
+        number += 1
+    }
+    Ok(CopyText(parts.join("\n"), parts.size(), cut))
+}
+
+/// The lines that start at `offsets` as text for the clipboard.
+fn copyRows(path: String, offsets: [Int], end: Int) -> Result<CopyText, String> {
+    let reader = LineReader(path)
+    if let why = reader.start(0, end) { return Err(why) }
+    var parts: [String] = []
+    var used = 0
+    var cut = false
+    for offset in offsets {
+        if cancelled() || !reader.jump(offset) || !reader.next() { break }
+        let size = reader.textEnd() - reader.from
+        if used + size > copyBytesLimit {
+            cut = true
+            break
+        }
+        used += size + 1
+        parts.append(String.fromUtf8(reader.buf.mid(reader.from, size)))
+        if reader.open { cut = true }
+    }
+    Ok(CopyText(parts.join("\n"), parts.size(), cut))
+}

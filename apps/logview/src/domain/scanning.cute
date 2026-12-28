@@ -1,0 +1,144 @@
+// The jobs that read a file through to find lines: search and filter, export,
+// and the way to a time.
+
+/// A search or a filter keeps at most this many lines. An export is not cut.
+let matchLimit: Int = 2000000
+
+/// What a scan found since the last piece.
+struct Found {
+    lines: [Int]
+    offsets: [Int]
+    /// Bytes read so far.
+    scanned: Int
+    gaveUp: Int
+    /// Where to go on when the file has grown: the start of the last line that
+    /// has no line break, or the end.
+    resume: ScanState
+}
+
+struct ScanEnd {
+    /// The limit of lines was reached, so there may be more.
+    full: Bool
+}
+
+/// The file between `from` and `end`, line by line.
+fn scanFile(path: String, query: Query, from: ScanState, end: Int, limit: Int, out: Sink<Found>) -> Result<ScanEnd, String> {
+    out.setLimit(4)
+    if let why = query.problem() { return Err(why) }
+    if let why = refusal(path) { return Err(why) }
+    let reader = LineReader(path)
+    if let why = reader.start(from.offset, end) { return Err(why) }
+    let matcher = Matcher(query, yearOf(path), from)
+    var lines: [Int] = []
+    var offsets: [Int] = []
+    var number = from.line
+    var resume = from
+    var found = 0
+    var sendAt = from.offset + blockBytes
+    var full = false
+
+    while !cancelled() && reader.next() {
+        let start = reader.lineStart
+        let before = ScanState(number, start, matcher.lastLevel, matcher.lastTime)
+        let wanted = matcher.matches(reader)
+        while reader.open && !cancelled() { reader.more() }
+        resume = if reader.terminated { ScanState(number + 1, reader.offset(), matcher.lastLevel, matcher.lastTime) } else { before }
+        if wanted {
+            lines.append(number)
+            offsets.append(start)
+            found += 1
+        }
+        number += 1
+        if matcher.gaveUp >= giveUpLimit {
+            return Err("the expression takes too long on these lines; make it simpler")
+        }
+        if found >= limit {
+            full = true
+            break
+        }
+        if reader.offset() >= sendAt || lines.size() >= 20000 {
+            sendAt = reader.offset() + blockBytes
+            if !out.send(Found(lines, offsets, reader.offset(), matcher.gaveUp, resume)) { return Ok(ScanEnd(false)) }
+            lines = []
+            offsets = []
+        }
+    }
+    if cancelled() { return Ok(ScanEnd(false)) }
+    out.send(Found(lines, offsets, reader.offset(), matcher.gaveUp, resume))
+    Ok(ScanEnd(full))
+}
+
+/// The first line at or after `time`, looking from the line at `from`. When
+/// there is none, the last line. Null when the file has no line with a time.
+fn findTime(path: String, from: ScanState, end: Int, time: Int) -> Result<Int?, String> {
+    let reader = LineReader(path)
+    if let why = reader.start(from.offset, end) { return Err(why) }
+    let year = yearOf(path)
+    var number = from.line
+    var last: Int? = null
+    while !cancelled() && reader.next() {
+        let info = parseLine(reader.buf, reader.from, reader.textEnd(), year)
+        if let t = info.time {
+            if t >= time { return Ok(number) }
+            last = number
+        }
+        number += 1
+    }
+    Ok(last)
+}
+
+/// Copies the bytes of `from..to` of `source` to `target`, a block at a time.
+@background
+fn copyBytes(source: QFile, target: QSaveFile, from: Int, to: Int) -> Bool {
+    if !source.seek(from) { return false }
+    var left = to - from
+    while left > 0 && !cancelled() {
+        let block = source.read(min(left, blockBytes))
+        if block.isEmpty() { return false }
+        if target.write(block) != block.size() { return false }
+        left -= block.size()
+    }
+    true
+}
+
+/// Writes every line that `query` asks for to `target`, whole and unchanged, and
+/// gives their number. The target is replaced only when all of it was written.
+fn exportLines(path: String, query: Query, end: Int, target: String, progress: Sink<Int>) -> Result<Int, String> {
+    if let why = query.problem() { return Err(why) }
+    if let why = refusal(path) { return Err("{path}: {why}") }
+    let existing = QFileInfo(target)
+    if existing.exists() && existing.canonicalFilePath() == QFileInfo(path).canonicalFilePath() {
+        return Err("{target} is the log itself, which is only read")
+    }
+    let reader = LineReader(path)
+    if let why = reader.start(0, end) { return Err("{path}: {why}") }
+    let source = QFile(path)
+    if !source.open(QIODevice.ReadOnly) { return Err("{path}: {source.errorString()}") }
+    let out = QSaveFile(target)
+    if !out.open(QIODevice.WriteOnly) { return Err("{target}: {out.errorString()}") }
+    let matcher = Matcher(query, yearOf(path), ScanState())
+    var written = 0
+    var percent = -1
+    while !cancelled() && reader.next() {
+        let start = reader.lineStart
+        let wanted = matcher.matches(reader)
+        while reader.open && !cancelled() { reader.more() }
+        if matcher.gaveUp >= giveUpLimit {
+            return Err("the expression takes too long on these lines; make it simpler")
+        }
+        if wanted {
+            if !copyBytes(source, out, start, reader.offset()) { return Err("{target}: {out.errorString()}") }
+            if !reader.terminated && out.write("\n".toUtf8()) != 1 { return Err("{target}: {out.errorString()}") }
+            written += 1
+        }
+        let now = reader.offset() * 100 / max(end, 1)
+        if now != percent {
+            percent = now
+            progress.send(now)
+        }
+    }
+    // A file that is not committed is thrown away.
+    if cancelled() { return Ok(written) }
+    if !out.commit() { return Err("{target}: {out.errorString()}") }
+    Ok(written)
+}
