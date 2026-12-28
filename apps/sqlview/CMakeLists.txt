@@ -39,4 +39,5 @@ target_link_libraries(sqlview PRIVATE Qt6::Widgets Qt6::Sql)
 cute_add_test(sqlview TARGET sqlview HELPERS test/support.cute FILES
     test/domain_test.cute
     test/storage_test.cute
-    test/window_test.cute)
+    test/window_test.cute
+    test/large_test.cute)
