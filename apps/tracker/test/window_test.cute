@@ -537,3 +537,21 @@ async test "moving a card keeps the text in the form" {
     assert window.workspace.session.project.task(3)!.notes == "Typed notes"
     assert window.editor.notes.toPlainText() == "Typed notes"
 }
+
+async test "the window closes while only the list is read after a save" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.listDelayMs = 300
+    window.workspace.store = slow
+    enterTask(window, "Saved")
+    window.save()
+    await sleep(50)
+    assert !window.isWindowModified(), "the save itself is done"
+    assert !window.workspace.isSaving()
+    assert window.close()
+}

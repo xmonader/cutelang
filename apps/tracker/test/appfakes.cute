@@ -6,6 +6,8 @@ import Qt.Widgets
 class FakePrompts: Prompts {
     var saveAnswer: SaveChoice = SaveChoice.Cancel
     var conflictAnswer: ConflictChoice = ConflictChoice.Cancel
+    /// Runs while the conflict question is open, as others do meanwhile.
+    var onConflict: (fn())? = null
     var yes: Bool = true
     var text: String? = null
     var path: String? = null
@@ -19,6 +21,10 @@ class FakePrompts: Prompts {
 
     fn askConflict(name: String, detail: String) -> ConflictChoice {
         asked.append("conflict {name}: {detail}")
+        if let meanwhile = onConflict {
+            onConflict = null
+            meanwhile()
+        }
         conflictAnswer
     }
 
@@ -92,7 +98,12 @@ class SlowStore: ProjectStore {
     }
 
     fn location() -> String { files.location() }
-    fn list() -> Result<Listing, StoreError> { files.list() }
+    var listDelayMs: Int = 0
+
+    async fn list() -> Result<Listing, StoreError> {
+        await sleep(listDelayMs)
+        files.list()
+    }
 
     async fn load(id: String) -> Result<Stored, StoreError> {
         await sleep(delayMs)

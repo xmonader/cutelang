@@ -194,6 +194,8 @@ object Workspace: QObject {
         let done = await write()
         saving = false
         busyChanged()
+        // The project is stored now; reading the list again holds up nothing.
+        if done { await refresh() }
         done
     }
 
@@ -221,7 +223,6 @@ object Workspace: QObject {
                         session.markSaved(number)
                     }
                     status("Saved {project.name}")
-                    await refresh()
                     return true
                 }
                 Err(problem) => match problem {
