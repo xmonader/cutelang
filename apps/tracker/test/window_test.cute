@@ -666,3 +666,24 @@ async test "a project is not saved while it is being deleted" {
     assert prompts.asked.size() == 1, prompts.asked.join("; ")
     assert !QFile.exists(folder + "/garden.json")
 }
+
+async test "text that cannot be applied stops a slow load from replacing the project" {
+    let folder = Test.tempDir()
+    stockTwo(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    window.workspace.store = SlowStore(folder)
+    window.select([3])
+    window.openItem("house")
+    window.editor.waitsFor.setText("seven")
+    await sleep(300)
+    assert window.workspace.session.project.id == "garden"
+    assert window.editor.waitsFor.text == "seven"
+    assert prompts.reports.size() == 1
+    window.editor.waitsFor.setText("2")
+    window.openItem("house")
+    await sleep(300)
+    assert window.workspace.session.project.id == "house"
+}

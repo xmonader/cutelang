@@ -15,14 +15,15 @@ object Workspace: QObject {
     signal listed()
     /// Another project is open, or none.
     signal opened()
-    /// The open project is about to give way to one that was just read; text
-    /// that was typed but not applied goes into it now.
-    signal replacing()
     signal busyChanged()
     signal status(message: String)
     child var session: Session
     var store: ProjectStore
     var prompts: Prompts
+    /// Puts what is typed but not applied into the open project, before that
+    /// gives way to another one. False when the text cannot be applied, and
+    /// then the project stays.
+    var takeForm: (fn() -> Bool)? = null
     var listing: Listing = Listing()
     /// The stored version of the open project; 0 when it is not stored yet.
     var version: Int = 0
@@ -90,10 +91,15 @@ object Workspace: QObject {
 
     // Opening.
 
+    private fn formTaken() -> Bool {
+        if let take = takeForm { return take() }
+        true
+    }
+
     /// Asks about unsaved changes. False when the user stays with the project.
     async fn settle() -> Bool {
         while hasProject() {
-            replacing()
+            if !formTaken() { return false }
             if !session.isDirty() { break }
             // "Discard" would be a false offer for what is already on its way.
             if saving {
@@ -130,7 +136,7 @@ object Workspace: QObject {
             Ok(stored) => {
                 // The window stays usable while the answer is on its way, so the
                 // project may have changed since the question about saving.
-                replacing()
+                if !formTaken() { return false }
                 if session.stateNumber() != before && !(await settle()) { return false }
                 if number != wanted { return false }
                 version = stored.version
