@@ -1,40 +1,5 @@
 import Qt.Widgets
 
-class FakeStore: SettingsStore {
-    var settings: Settings = Settings()
-    var saves: Int = 0
-    var broken: Bool = false
-
-    fn load() -> Result<Settings, String> {
-        if broken { return Err("/nowhere/settings.json: it is damaged") }
-        Ok(settings)
-    }
-
-    fn save(settings: Settings) -> Result<Unit, String> {
-        saves += 1
-        self.settings = settings
-        Ok()
-    }
-}
-
-class FakePrompts: Prompts {
-    var files: [String] = []
-    var saveTo: String = ""
-    var answer: String = ""
-    var yes: Bool = false
-    var errors: [String] = []
-    var asked: [String] = []
-
-    fn openFiles() -> [String] { files }
-    fn saveFile(suggested: String) -> String { saveTo }
-    fn text(title: String, label: String) -> String? { if answer.isEmpty() { null } else { answer } }
-    fn confirm(title: String, question: String) -> Bool {
-        asked.append(question)
-        yes
-    }
-    fn error(title: String, message: String) { errors.append(message) }
-}
-
 test fn window(store: FakeStore, prompts: FakePrompts) -> owned LogWindow {
     let w = LogWindow(store)
     w.prompts = prompts
@@ -42,17 +7,6 @@ test fn window(store: FakeStore, prompts: FakePrompts) -> owned LogWindow {
     w.resize(900, 600)
     w.show()
     w
-}
-
-/// Waits until the log of `tab` is read and its first rows are on screen.
-test async fn ready(tab: LogTab) {
-    await until(|| !tab.document.loading)
-    await until(|| painted(tab))
-}
-
-fn painted(tab: LogTab) -> Bool {
-    let picture = tab.view.grab()
-    !picture.isNull() && tab.view.reading == null && tab.view.visibleText().size() > 0
 }
 
 test fn contents(path: String) -> String {
@@ -400,4 +354,21 @@ async test "a damaged settings file is kept aside and reported" {
         Err(why) => assert false, why
     }
     assert JsonStore("/no/such/dir/s.json").load() == Ok(Settings())
+}
+
+async test "a file that is gone keeps its lines and is not read over and over" {
+    let path = logFile(sample(500))
+    let w = window(FakeStore(), FakePrompts())
+    let tab = w.openFile(path)!
+    await ready(tab)
+    let before = tab.view.visibleText()
+    QFile.remove(path)
+    tab.view.invalidate()
+    await until(|| !tab.view.problem.isEmpty())
+    assert tab.view.problem.contains(path)
+    let reads = Test.spy(tab.view.shown)
+    await sleep(200)
+    assert reads.count == 0, "{reads.count} reads"
+    assert painted(tab)
+    assert tab.view.visibleText() == before
 }

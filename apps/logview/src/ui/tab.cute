@@ -101,9 +101,11 @@ object LogTab: QWidget {
         filterField.setPlaceholderText("Filter text")
         filterRegex = QCheckBox("Regex", parent: self)
         fromField = QLineEdit(parent: self)
-        fromField.setPlaceholderText("From: 12:30 or 2024-03-01 12:30")
+        fromField.setPlaceholderText("From (12:30)")
+        fromField.setToolTip("The first time to show, such as 12:30 or 2024-03-01 12:30")
         toField = QLineEdit(parent: self)
         toField.setPlaceholderText("To")
+        toField.setToolTip("The last time to show, such as 12:45 or 2024-03-01 12:45")
         applyButton = QPushButton("Filter", parent: self)
         clearButton = QPushButton("Clear", parent: self)
         exportButton = QPushButton("Export...", parent: self)
@@ -223,8 +225,9 @@ object LogTab: QWidget {
             return
         }
         jumpPending = true
-        view.marked = query
-        found.marked = query
+        // An expression that does not compile marks nothing.
+        view.marked = if query.problem() == null { query } else { Query() }
+        found.marked = view.marked
         search.start(query, document.scanned)
     }
 

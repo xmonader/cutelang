@@ -31,7 +31,7 @@ cute_target_sources(logview
 target_link_libraries(logview PRIVATE Qt6::Widgets QCoro::Core)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
-cute_add_test(logview TARGET logview HELPERS test/support.cute FILES
+cute_add_test(logview TARGET logview HELPERS test/support.cute test/fakes.cute FILES
     test/index_test.cute
     test/jobs_test.cute
     test/follow_test.cute

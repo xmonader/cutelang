@@ -52,7 +52,7 @@ fn pageLine(reader: LineReader, number: Int, year: Int) -> PageLine {
 /// or before it.
 fn readPage(path: String, markLine: Int, markOffset: Int, first: Int, count: Int, end: Int) -> Result<[PageLine], String> {
     let reader = LineReader(path)
-    if let why = reader.start(markOffset, end) { return Err(why) }
+    if let why = reader.start(markOffset, end) { return Err("{path}: {why}") }
     let year = yearOf(path)
     var number = markLine
     var out: [PageLine] = []
@@ -66,7 +66,7 @@ fn readPage(path: String, markLine: Int, markOffset: Int, first: Int, count: Int
 /// The lines that start at `offsets`, numbered `lines`: the rows of a filter.
 fn readRows(path: String, lines: [Int], offsets: [Int], end: Int) -> Result<[PageLine], String> {
     let reader = LineReader(path)
-    if let why = reader.start(0, end) { return Err(why) }
+    if let why = reader.start(0, end) { return Err("{path}: {why}") }
     let year = yearOf(path)
     var out: [PageLine] = []
     for i in 0..offsets.size() {

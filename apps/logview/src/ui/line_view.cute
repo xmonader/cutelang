@@ -39,6 +39,11 @@ object LineView: QWidget {
     var reading: Job<Result<[PageLine], String>>? = null
     var stale: Bool = false
     var problem: String = ""
+    /// The last read that was asked for. It is not asked for again until the
+    /// view moves or the lines change: a file that cannot be read, or that has
+    /// become shorter, would otherwise be read over and over.
+    private var askedTop: Int = -1
+    private var askedRows: Int = -1
     private var painted: [Painted] = []
     private var lineHeight: Int = 16
     private var charWidth: Int = 8
@@ -143,6 +148,7 @@ object LineView: QWidget {
         anchor = -1
         problem = ""
         stale = false
+        askedTop = -1
         refresh()
     }
 
@@ -150,8 +156,10 @@ object LineView: QWidget {
     /// one if the view has moved meanwhile.
     private async fn read() {
         if reading != null || source.rows() == 0 { return }
-        if covered() && !stale { return }
+        if !stale && (covered() || (top == askedTop && visibleRows() == askedRows)) { return }
         stale = false
+        askedTop = top
+        askedRows = visibleRows()
         let first = max(0, top - margin)
         let job = source.fetch(first, visibleRows() + 2 * margin)
         reading = job
@@ -165,11 +173,8 @@ object LineView: QWidget {
                     cacheFirst = first
                     problem = ""
                 }
-                Err(why) => {
-                    problem = why
-                    cache = []
-                    cacheFirst = first
-                }
+                // What was read before stays on screen.
+                Err(why) => problem = why
             }
             refresh()
             shown()
