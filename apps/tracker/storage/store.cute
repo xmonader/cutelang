@@ -1,0 +1,64 @@
+// Where projects are kept. The window knows only this interface; a folder of
+// JSON files and an HTTP server implement it.
+
+import Models
+
+enum StoreError {
+    NotFound(what: String)
+    /// Somebody else saved first. `theirs` is their version, 0 if they deleted it.
+    Conflict(theirs: Int)
+    Damaged(reason: String)
+    /// The folder or the server cannot be reached.
+    Unavailable(reason: String)
+    /// The request itself is wrong, and trying again will not help.
+    Refused(reason: String)
+}
+
+fn describeError(problem: StoreError) -> String {
+    match problem {
+        StoreError.NotFound(what) => "{what} is not there."
+        StoreError.Conflict(theirs) => if theirs == 0 {
+            "Somebody else deleted this project."
+        } else {
+            "Somebody else saved this project (their version is {theirs})."
+        }
+        StoreError.Damaged(reason) => reason
+        StoreError.Unavailable(reason) => reason
+        StoreError.Refused(reason) => reason
+    }
+}
+
+struct ProjectInfo {
+    var id: String = ""
+    var name: String = ""
+    var version: Int = 0
+    var tasks: Int = 0
+    var open: Int = 0
+}
+
+struct Listing {
+    var projects: [ProjectInfo] = []
+    /// Projects that could not be read, each with the reason.
+    var problems: [String] = []
+}
+
+struct Stored {
+    var project: Project = Project()
+    var version: Int = 0
+}
+
+interface ProjectStore {
+    /// The folder or address, for messages.
+    fn location() -> String
+    async fn list() -> Result<Listing, StoreError>
+    async fn load(id: String) -> Result<Stored, StoreError>
+    /// Writes the project if the stored version still is `expected` (0: it must
+    /// not exist) and returns the new version. `token` names this attempt: saving
+    /// again with the same token succeeds once, so a lost answer can be retried.
+    async fn save(project: Project, expected: Int, token: String) -> Result<Int, StoreError>
+    async fn remove(id: String, expected: Int) -> Result<Unit, StoreError>
+}
+
+fn newToken() -> String {
+    QUuid.createUuid().toString(QUuid.WithoutBraces)
+}

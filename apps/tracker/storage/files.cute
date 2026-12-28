@@ -1,0 +1,135 @@
+// A folder with one JSON file per project. Writes go through QSaveFile, so a
+// crash leaves the old file; a lock file keeps two programs from writing at
+// once. A damaged file is reported and left as it is.
+
+import Models
+
+/// Writes the whole file or nothing. Returns what went wrong.
+fn writeAtomically(path: String, data: QByteArray) -> String? {
+    let file = QSaveFile(path)
+    if !file.open(QIODevice.WriteOnly) {
+        return "Cannot write {path}: {file.errorString()}."
+    }
+    if file.write(data) != data.size() || !file.commit() {
+        return "Cannot write {path}: {file.errorString()}."
+    }
+    null
+}
+
+fn readLimited(path: String) -> Result<QByteArray, String> {
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) {
+        return Err("Cannot read {path}: {file.errorString()}.")
+    }
+    if file.size() > maxDocumentBytes { return Err("{path}: larger than 16 MB.") }
+    let data = file.readAll()
+    Ok(data)
+}
+
+class FileStore: ProjectStore {
+    var folder: String = ""
+    /// How long to wait for another program that is writing.
+    var lockWaitMs: Int = 2000
+
+    init(folder: String) {
+        self.folder = folder
+    }
+
+    fn location() -> String { folder }
+
+    fn pathOf(id: String) -> String {
+        "{folder}/{id}.json"
+    }
+
+    private fn read(id: String) -> Result<Document, StoreError> {
+        if !isValidProjectId(id) { return Err(StoreError.Refused("\"{id}\" is not a project id.")) }
+        let path = pathOf(id)
+        if !QFile.exists(path) { return Err(StoreError.NotFound("The project {id}")) }
+        match readLimited(path) {
+            Ok(data) => match decodeDocument(data, path) {
+                Ok(document) => {
+                    if document.project.id != id {
+                        return Err(StoreError.Damaged("{path}: holds the project {document.project.id}."))
+                    }
+                    Ok(document)
+                }
+                Err(problem) => Err(StoreError.Damaged(problem))
+            }
+            Err(problem) => Err(StoreError.Unavailable(problem))
+        }
+    }
+
+    fn load(id: String) -> Result<Stored, StoreError> {
+        let document = read(id)?
+        Ok(Stored(document.project, document.version))
+    }
+
+    fn list() -> Result<Listing, StoreError> {
+        let dir = QDir(folder)
+        var listing = Listing()
+        if !dir.exists() { return Ok(listing) }
+        if !QFileInfo(folder).isReadable() {
+            return Err(StoreError.Unavailable("Cannot read the folder {folder}."))
+        }
+        for name in dir.entryList(["*.json"], QDir.Files, QDir.Name) {
+            let id = name.left(name.size() - 5)
+            if !isValidProjectId(id) { continue }
+            match read(id) {
+                Ok(d) => listing.projects.append(ProjectInfo(id, d.project.name, d.version,
+                    d.project.tasks.size(), d.project.openCount()))
+                Err(problem) => listing.problems.append(describeError(problem))
+            }
+        }
+        listing.projects.sort(|a, b| a.name.toLower() < b.name.toLower())
+        Ok(listing)
+    }
+
+    fn save(project: Project, expected: Int, token: String) -> Result<Int, StoreError> {
+        if !isValidProjectId(project.id) {
+            return Err(StoreError.Refused("\"{project.id}\" is not a project id."))
+        }
+        if !QDir(folder).mkpath(".") {
+            return Err(StoreError.Unavailable("Cannot create the folder {folder}."))
+        }
+        let lock = QLockFile(pathOf(project.id) + ".lock")
+        if !lock.tryLock(lockWaitMs) {
+            return Err(StoreError.Unavailable("Cannot lock {pathOf(project.id)}: another program is writing it."))
+        }
+        let result = writeChecked(project, expected, token)
+        lock.unlock()
+        result
+    }
+
+    private fn writeChecked(project: Project, expected: Int, token: String) -> Result<Int, StoreError> {
+        var current = 0
+        match read(project.id) {
+            Ok(there) => {
+                if !token.isEmpty() && there.token == token { return Ok(there.version) }
+                current = there.version
+            }
+            Err(problem) => match problem {
+                StoreError.NotFound(what) => {}
+                _ => { return Err(problem) }
+            }
+        }
+        if current != expected { return Err(StoreError.Conflict(current)) }
+        let data = encodeDocument(project, expected + 1, token)
+        if data.size() > maxDocumentBytes {
+            return Err(StoreError.Refused("The project is larger than 16 MB."))
+        }
+        if let problem = writeAtomically(pathOf(project.id), data) {
+            return Err(StoreError.Unavailable(problem))
+        }
+        Ok(expected + 1)
+    }
+
+    fn remove(id: String, expected: Int) -> Result<Unit, StoreError> {
+        let there = read(id)?
+        if there.version != expected { return Err(StoreError.Conflict(there.version)) }
+        let file = QFile(pathOf(id))
+        if !file.remove() {
+            return Err(StoreError.Unavailable("Cannot delete {pathOf(id)}: {file.errorString()}."))
+        }
+        Ok()
+    }
+}

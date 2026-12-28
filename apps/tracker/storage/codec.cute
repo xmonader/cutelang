@@ -1,0 +1,211 @@
+// Projects as JSON: the same text in the files, on the wire and in exports.
+// Reading checks everything, because the text may come from anywhere.
+
+import Models
+
+let formatVersion: Int = 1
+/// Larger documents are refused, in files and on the network.
+let maxDocumentBytes: Int = 16777216
+
+struct Document {
+    var project: Project = Project()
+    var version: Int = 0
+    var token: String = ""
+}
+
+fn taskToJson(task: Task) -> QJsonObject {
+    var o = QJsonObject()
+    o.insert("id", QJsonValue(task.id))
+    o.insert("title", task.title)
+    o.insert("notes", task.notes)
+    o.insert("state", stateKey(task.state))
+    o.insert("priority", priorityKey(task.priority))
+    o.insert("due", isoDate(task.due))
+    o.insert("created", isoDate(task.created))
+    o.insert("finished", isoDate(task.finished))
+    o.insert("estimate", QJsonValue(task.estimate))
+    var labels = QJsonArray()
+    for label in task.labels {
+        labels.append(QJsonValue(label))
+    }
+    o.insert("labels", QJsonValue(labels))
+    var dependencies = QJsonArray()
+    for d in task.dependencies {
+        dependencies.append(QJsonValue(d))
+    }
+    o.insert("dependencies", QJsonValue(dependencies))
+    o
+}
+
+fn projectToJson(project: Project) -> QJsonObject {
+    var tasks = QJsonArray()
+    for t in project.tasks {
+        tasks.append(QJsonValue(taskToJson(t)))
+    }
+    var log = QJsonArray()
+    for entry in project.log {
+        var o = QJsonObject()
+        o.insert("at", entry.at)
+        o.insert("text", entry.text)
+        log.append(QJsonValue(o))
+    }
+    var o = QJsonObject()
+    o.insert("id", project.id)
+    o.insert("name", project.name)
+    o.insert("nextId", QJsonValue(project.nextId))
+    o.insert("tasks", QJsonValue(tasks))
+    o.insert("log", QJsonValue(log))
+    o
+}
+
+fn encodeDocument(project: Project, version: Int, token: String) -> QByteArray {
+    var root = QJsonObject()
+    root.insert("format", QJsonValue(formatVersion))
+    root.insert("version", QJsonValue(version))
+    root.insert("token", token)
+    root.insert("project", QJsonValue(projectToJson(project)))
+    QJsonDocument(root).toJson()
+}
+
+private fn isWholeNumber(value: QJsonValue) -> Bool {
+    value.isDouble() && Float(value.toInteger()) == value.toDouble()
+}
+
+private fn dateField(o: QJsonObject, key: String, at: String) -> Result<QDate, String> {
+    let text = o.value(key).toString()
+    if text.isEmpty() { return Ok(QDate()) }
+    let date = parseIsoDate(text)
+    if !date.isValid() { return Err("{at}: {key} \"{text}\" is not a date.") }
+    Ok(date)
+}
+
+private fn textArray(o: QJsonObject, key: String) -> [String] {
+    let list = o.value(key).toArray()
+    var result: [String] = []
+    for i in 0..list.size() {
+        result.append(list.at(i).toString())
+    }
+    result
+}
+
+private fn taskFromJson(o: QJsonObject, at: String) -> Result<Task, String> {
+    var task = Task()
+    if !isWholeNumber(o.value("id")) || o.value("id").toInteger() < 1 {
+        return Err("{at}: a task has no number.")
+    }
+    task.id = o.value("id").toInteger()
+    let here = "{at}, task {task.id}"
+    task.title = o.value("title").toString()
+    if task.title.trimmed().isEmpty() || task.title.size() > maxTitleLength {
+        return Err("{here}: the title is empty or too long.")
+    }
+    task.notes = o.value("notes").toString()
+    if let state = parseState(o.value("state").toString()) {
+        task.state = state
+    } else {
+        return Err("{here}: unknown state \"{o.value("state").toString()}\".")
+    }
+    if let priority = parsePriority(o.value("priority").toString()) {
+        task.priority = priority
+    } else {
+        return Err("{here}: unknown priority \"{o.value("priority").toString()}\".")
+    }
+    task.due = dateField(o, "due", here)?
+    task.created = dateField(o, "created", here)?
+    task.finished = dateField(o, "finished", here)?
+    task.estimate = o.value("estimate").toInteger()
+    if task.estimate < 0 || task.estimate > maxEstimateHours {
+        return Err("{here}: the estimate is out of range.")
+    }
+    task.labels = cleanLabels(textArray(o, "labels"))
+    let dependencies = o.value("dependencies").toArray()
+    for i in 0..dependencies.size() {
+        let d = dependencies.at(i)
+        if !isWholeNumber(d) { return Err("{here}: a dependency is not a number.") }
+        task.dependencies.append(d.toInteger())
+    }
+    Ok(task)
+}
+
+/// `at` names the source in messages: a file or an address.
+fn projectFromJson(o: QJsonObject, at: String) -> Result<Project, String> {
+    var project = Project()
+    project.id = o.value("id").toString()
+    if !isValidProjectId(project.id) { return Err("{at}: \"{project.id}\" is not a project id.") }
+    project.name = o.value("name").toString()
+    if project.name.trimmed().isEmpty() { return Err("{at}: the project has no name.") }
+    if !o.value("tasks").isArray() { return Err("{at}: the list of tasks is missing.") }
+    let tasks = o.value("tasks").toArray()
+    var ids: Set<Int> = []
+    var highest = 0
+    for i in 0..tasks.size() {
+        let task = taskFromJson(tasks.at(i).toObject(), at)?
+        if ids.contains(task.id) { return Err("{at}: two tasks have the number {task.id}.") }
+        ids.insert(task.id)
+        highest = max(highest, task.id)
+        project.tasks.append(task)
+    }
+    for t in project.tasks {
+        for d in t.dependencies {
+            if !ids.contains(d) {
+                return Err("{at}: task {t.id} waits for task {d}, which does not exist.")
+            }
+        }
+    }
+    let cycle = findCycle(project)
+    if !cycle.isEmpty() {
+        let names = cycle.map(|n| "#{n}").join(", ")
+        return Err("{at}: the dependencies of {names} form a circle.")
+    }
+    project.nextId = max(o.value("nextId").toInteger(1), highest + 1)
+    let log = o.value("log").toArray()
+    for i in max(0, log.size() - maxLogEntries)..log.size() {
+        let entry = log.at(i).toObject()
+        project.log.append(LogEntry(entry.value("at").toString(), entry.value("text").toString()))
+    }
+    Ok(project)
+}
+
+fn decodeDocument(bytes: QByteArray, at: String) -> Result<Document, String> {
+    if bytes.size() > maxDocumentBytes { return Err("{at}: larger than 16 MB.") }
+    var error = QJsonParseError()
+    let json = QJsonDocument.fromJson(bytes, error)
+    if json.isNull() {
+        return Err("{at}: not valid JSON ({error.errorString()} at byte {error.offset}).")
+    }
+    if !json.isObject() { return Err("{at}: not a project file.") }
+    let root = json.object()
+    let format = root.value("format").toInteger()
+    if format < 1 { return Err("{at}: not a project file (no format number).") }
+    if format > formatVersion {
+        return Err("{at}: written by a newer version of the tracker (format {format}).")
+    }
+    let project = projectFromJson(root.value("project").toObject(), at)?
+    let version = root.value("version").toInteger()
+    if version < 0 { return Err("{at}: the version number is negative.") }
+    Ok(Document(project, version, root.value("token").toString()))
+}
+
+private fn csvField(text: String) -> String {
+    var field = text
+    // A spreadsheet would read these as a formula.
+    if !field.isEmpty() && "=+-@".contains(field.left(1)) {
+        field = "'" + field
+    }
+    if field.contains(",") || field.contains("\"") || field.contains("\n") {
+        field.replace("\"", "\"\"")
+        return "\"{field}\""
+    }
+    field
+}
+
+fn csvOf(project: Project) -> String {
+    var lines: [String] = ["number,title,state,priority,due,estimate,labels,waits for,notes"]
+    for t in project.tasks {
+        let waits = t.dependencies.map(|d| "{d}").join(" ")
+        let fields = ["{t.id}", t.title, stateKey(t.state), priorityKey(t.priority),
+            isoDate(t.due), "{t.estimate}", t.labels.join(" "), waits, t.notes]
+        lines.append(fields.map(|f| csvField(f)).join(","))
+    }
+    lines.join("\r\n") + "\r\n"
+}

@@ -1,0 +1,161 @@
+// The same store behind an HTTP server. Requests do not block; a request that
+// fails for a reason that may pass is tried again a few times, and every request
+// has a time limit.
+
+import Qt.Network
+import Models
+
+private struct Answer {
+    var status: Int = 0
+    var body: QByteArray = QByteArray()
+    /// How many requests it took.
+    var attempts: Int = 1
+}
+
+private struct Problem {
+    var error: StoreError = StoreError.Unavailable("")
+    var temporary: Bool = false
+}
+
+object HttpStore: QObject, ProjectStore {
+    signal retrying(attempt: Int, reason: String)
+    var address: String = ""
+    var timeoutMs: Int = 10000
+    /// Requests sent for one call, the first included.
+    var attempts: Int = 3
+    var retryDelayMs: Int = 300
+    child var manager: QNetworkAccessManager
+
+    init(address: String, @parent parent: QObject? = null) {
+        var clean = address.trimmed()
+        while clean.endsWith("/") {
+            clean = clean.left(clean.size() - 1)
+        }
+        self.address = clean
+        manager = QNetworkAccessManager(parent: self)
+    }
+
+    fn location() -> String { address }
+
+    async fn list() -> Result<Listing, StoreError> {
+        let answer = (await send("GET", "/projects", QByteArray()))?
+        if answer.status != 200 { return Err(statusError(answer, "the project list")) }
+        let root = parseObject(answer.body, "{address}/projects")?
+        var listing = Listing()
+        let projects = root.value("projects").toArray()
+        for i in 0..projects.size() {
+            let o = projects.at(i).toObject()
+            let info = ProjectInfo(o.value("id").toString(), o.value("name").toString(),
+                o.value("version").toInteger(), o.value("tasks").toInteger(), o.value("open").toInteger())
+            if isValidProjectId(info.id) { listing.projects.append(info) }
+        }
+        let problems = root.value("problems").toArray()
+        for i in 0..problems.size() {
+            listing.problems.append(problems.at(i).toString())
+        }
+        Ok(listing)
+    }
+
+    async fn load(id: String) -> Result<Stored, StoreError> {
+        if !isValidProjectId(id) { return Err(StoreError.Refused("\"{id}\" is not a project id.")) }
+        let answer = (await send("GET", "/projects/{id}", QByteArray()))?
+        if answer.status != 200 { return Err(statusError(answer, "the project {id}")) }
+        match decodeDocument(answer.body, "{address}/projects/{id}") {
+            Ok(d) => {
+                if d.project.id != id {
+                    return Err(StoreError.Damaged("{address}: sent another project than {id}."))
+                }
+                Ok(Stored(d.project, d.version))
+            }
+            Err(problem) => Err(StoreError.Damaged(problem))
+        }
+    }
+
+    async fn save(project: Project, expected: Int, token: String) -> Result<Int, StoreError> {
+        if !isValidProjectId(project.id) {
+            return Err(StoreError.Refused("\"{project.id}\" is not a project id."))
+        }
+        let body = encodeDocument(project, expected, token)
+        if body.size() > maxDocumentBytes {
+            return Err(StoreError.Refused("The project is larger than 16 MB."))
+        }
+        let answer = (await send("PUT", "/projects/{project.id}", body))?
+        if answer.status != 200 { return Err(statusError(answer, "the project {project.id}")) }
+        let root = parseObject(answer.body, address)?
+        let version = root.value("version").toInteger()
+        if version < 1 { return Err(StoreError.Damaged("{address}: the answer has no version.")) }
+        Ok(version)
+    }
+
+    async fn remove(id: String, expected: Int) -> Result<Unit, StoreError> {
+        if !isValidProjectId(id) { return Err(StoreError.Refused("\"{id}\" is not a project id.")) }
+        let answer = (await send("DELETE", "/projects/{id}?version={expected}", QByteArray()))?
+        // A repeated delete finds nothing when the first answer was lost.
+        if answer.status == 200 || (answer.status == 404 && answer.attempts > 1) { return Ok() }
+        Err(statusError(answer, "the project {id}"))
+    }
+
+    private async fn send(verb: String, path: String, body: QByteArray) -> Result<Answer, StoreError> {
+        var problem = Problem()
+        var attempt = 1
+        while attempt <= attempts {
+            var request = QNetworkRequest(QUrl(address + path))
+            request.setTransferTimeout(timeoutMs)
+            request.setRawHeader("User-Agent".toUtf8(), "CuteTracker/1.0".toUtf8())
+            request.setRawHeader("Content-Type".toUtf8(), "application/json".toUtf8())
+            let reply = manager.sendCustomRequest(request, verb.toUtf8(), body)
+            if !reply.isFinished() {
+                await reply.finished
+            }
+            let status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute).toInt()
+            let error = reply.error()
+            // An answer with a status is an answer, even when Qt calls it an error.
+            if status != 0 && status < 500 && (error != QNetworkReply.TimeoutError &&
+                    error != QNetworkReply.OperationCanceledError &&
+                    error != QNetworkReply.RemoteHostClosedError) {
+                    return Ok(Answer(status, reply.readAll(), attempt))
+                }
+            let reason = failureText(status, error, reply.errorString())
+            problem = Problem(StoreError.Unavailable("{address}: {reason}"),
+                status != 0 || isTemporary(error))
+            if !problem.temporary || attempt == attempts { break }
+            retrying(attempt, reason)
+            await sleep(retryDelayMs * attempt)
+            attempt += 1
+        }
+        Err(problem.error)
+    }
+
+    private fn failureText(status: Int, error: QNetworkReply.NetworkError, text: String) -> String {
+        if status >= 500 { return "the server failed ({status})" }
+        if error == QNetworkReply.TimeoutError || error == QNetworkReply.OperationCanceledError {
+            return "no answer within {timeoutMs} ms"
+        }
+        text
+    }
+
+    private fn statusError(answer: Answer, what: String) -> StoreError {
+        let root = QJsonDocument.fromJson(answer.body).object()
+        let reason = root.value("error").toString()
+        if answer.status == 404 { return StoreError.NotFound(what) }
+        if answer.status == 409 { return StoreError.Conflict(root.value("version").toInteger()) }
+        if answer.status == 422 { return StoreError.Damaged(reason) }
+        let text = if reason.isEmpty() { "status {answer.status}" } else { reason }
+        StoreError.Refused("{address}: {text}")
+    }
+
+    private fn parseObject(body: QByteArray, at: String) -> Result<QJsonObject, StoreError> {
+        var error = QJsonParseError()
+        let json = QJsonDocument.fromJson(body, error)
+        if !json.isObject() {
+            return Err(StoreError.Damaged("{at}: the answer is not valid JSON ({error.errorString()})."))
+        }
+        Ok(json.object())
+    }
+}
+
+private fn isTemporary(error: QNetworkReply.NetworkError) -> Bool {
+    error == QNetworkReply.TimeoutError || error == QNetworkReply.OperationCanceledError ||
+        error == QNetworkReply.ConnectionRefusedError || error == QNetworkReply.RemoteHostClosedError ||
+        error == QNetworkReply.TemporaryNetworkFailureError || error == QNetworkReply.UnknownNetworkError
+}

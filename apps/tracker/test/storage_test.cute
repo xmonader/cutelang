@@ -1,0 +1,202 @@
+// The files on disk: what is written, what a damaged file does, and two writers.
+
+import Models
+import Storage
+
+test fn saved(store: FileStore, project: Project, expected: Int) -> Int {
+    var version = 0
+    match store.save(project, expected, newToken()) {
+        Ok(v) => {
+            version = v
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    version
+}
+
+test fn loaded(store: FileStore, id: String) -> Stored {
+    var result = Stored()
+    match store.load(id) {
+        Ok(s) => {
+            result = s
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    result
+}
+
+test fn listed(store: FileStore) -> Listing {
+    var result = Listing()
+    match store.list() {
+        Ok(l) => {
+            result = l
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    result
+}
+
+test fn writeText(path: String, text: String) {
+    assert writeAtomically(path, text.toUtf8()) == null
+}
+
+test fn textAt(path: String) -> String {
+    let file = QFile(path)
+    assert file.open(QIODevice.ReadOnly)
+    let text = String.fromUtf8(file.readAll())
+    text
+}
+
+test "a project comes back as it was saved" {
+    let store = FileStore(Test.tempDir() + "/deep/er")
+    var p = sampleProject()
+    p.note("2026-03-10 12:00", "Start")
+    p.tasks[1].notes = "Line one\nLine \"two\" \u{1F600}"
+    assert saved(store, p, 0) == 1
+    let back = loaded(store, "garden")
+    assert back.version == 1
+    assert back.project == p
+    let listing = listed(store)
+    assert listing.projects.map(|i| i.name) == ["Garden"]
+    assert listing.projects[0].tasks == 3 && listing.projects[0].open == 2
+    assert listing.problems.isEmpty()
+}
+
+test "a second writer with an old version is refused" {
+    let folder = Test.tempDir()
+    let mine = FileStore(folder)
+    let theirs = FileStore(folder)
+    saved(mine, sampleProject(), 0)
+    var changed = sampleProject()
+    changed.name = "Theirs"
+    assert saved(theirs, changed, 1) == 2
+    assert mine.save(sampleProject(), 1, newToken()) == Err(StoreError.Conflict(2))
+    assert loaded(mine, "garden").project.name == "Theirs"
+    assert mine.save(sampleProject(), 0, newToken()) == Err(StoreError.Conflict(2))
+}
+
+test "saving again with the same token is not a conflict" {
+    let store = FileStore(Test.tempDir())
+    assert store.save(sampleProject(), 0, "one-attempt") == Ok(1)
+    assert store.save(sampleProject(), 0, "one-attempt") == Ok(1)
+    assert store.save(sampleProject(), 0, "another") == Err(StoreError.Conflict(1))
+}
+
+test "removing needs the current version" {
+    let store = FileStore(Test.tempDir())
+    saved(store, sampleProject(), 0)
+    assert store.remove("garden", 5) == Err(StoreError.Conflict(1))
+    assert store.remove("garden", 1) == Ok()
+    assert store.remove("garden", 1) == Err(StoreError.NotFound("The project garden"))
+    assert store.save(sampleProject(), 1, newToken()) == Err(StoreError.Conflict(0))
+}
+
+test "a damaged file is reported and kept" {
+    let folder = Test.tempDir()
+    let store = FileStore(folder)
+    saved(store, sampleProject(), 0)
+    let text = textAt(store.pathOf("garden"))
+    writeText(store.pathOf("garden"), text.left(text.size() / 2))
+    writeText(folder + "/notes.json", "[]")
+    let listing = listed(store)
+    assert listing.projects.isEmpty()
+    assert listing.problems.size() == 2
+    assert listing.problems[0].contains("garden.json: not valid JSON")
+    match store.load("garden") {
+        Ok(s) => {
+            assert false, "read a half file"
+        }
+        Err(problem) => {
+            assert describeError(problem).contains("garden.json")
+        }
+    }
+    let outcome = store.save(sampleProject(), 1, newToken())
+    assert outcome != Ok(2), "a damaged file is never overwritten"
+    assert textAt(store.pathOf("garden")) == text.left(text.size() / 2)
+}
+
+test "data that breaks the rules is refused with the reason" {
+    let store = FileStore(Test.tempDir())
+    var p = sampleProject()
+    p.tasks[0].dependencies = [3]
+    writeText(store.pathOf("garden"), String.fromUtf8(encodeDocument(p, 1, "")))
+    assert listed(store).problems[0].contains("form a circle")
+    p = sampleProject()
+    p.tasks[2].id = 1
+    writeText(store.pathOf("garden"), String.fromUtf8(encodeDocument(p, 1, "")))
+    assert listed(store).problems[0].contains("two tasks have the number 1")
+    writeText(store.pathOf("garden"), "\{\"format\": 2\}")
+    assert listed(store).problems[0].contains("newer version")
+    let good = String.fromUtf8(encodeDocument(sampleProject(), 1, ""))
+    var wrong = good
+    wrong.replace("\"doing\"", "\"sleeping\"")
+    writeText(store.pathOf("garden"), wrong)
+    assert listed(store).problems[0].contains("task 2: unknown state \"sleeping\"")
+    wrong = good
+    wrong.replace("2026-03-12", "2026-13-12")
+    writeText(store.pathOf("garden"), wrong)
+    assert listed(store).problems[0].contains("is not a date")
+}
+
+test "a file that cannot be read is reported" {
+    let store = FileStore(Test.tempDir())
+    saved(store, sampleProject(), 0)
+    let file = QFile(store.pathOf("garden"))
+    assert file.setPermissions(QFileDevice.WriteOwner)
+    let readable = QFile(store.pathOf("garden")).open(QIODevice.ReadOnly)
+    if !readable {
+        assert listed(store).problems[0].contains("Cannot read")
+    }
+    assert file.setPermissions(QFileDevice.ReadOwner | QFileDevice.WriteOwner)
+}
+
+test "a folder that cannot be written is reported" {
+    let folder = Test.tempDir()
+    writeText(folder + "/blocker", "not a folder")
+    let store = FileStore(folder + "/blocker/projects")
+    match store.save(sampleProject(), 0, newToken()) {
+        Ok(v) => {
+            assert false, "saved into a file"
+        }
+        Err(problem) => {
+            assert describeError(problem).contains("blocker/projects")
+        }
+    }
+}
+
+test "a missing folder is an empty list and ids stay inside it" {
+    let store = FileStore(Test.tempDir() + "/nothing")
+    assert listed(store) == Listing()
+    assert store.load("../secret") == Err(StoreError.Refused("\"../secret\" is not a project id."))
+}
+
+test "another program holding the lock is reported" {
+    let folder = Test.tempDir()
+    let store = FileStore(folder)
+    store.lockWaitMs = 50
+    let lock = QLockFile(store.pathOf("garden") + ".lock")
+    assert lock.tryLock(0)
+    match store.save(sampleProject(), 0, newToken()) {
+        Ok(v) => {
+            assert false, "wrote past a lock"
+        }
+        Err(problem) => {
+            assert describeError(problem).contains("another program")
+        }
+    }
+}
+
+test "the comma separated export quotes and defuses text" {
+    var p = sampleProject()
+    p.tasks[0].title = "=HYPERLINK(1)"
+    p.tasks[1].title = "a, \"b\""
+    let lines = csvOf(p).split("\r\n")
+    assert lines[1].startsWith("1,'=HYPERLINK(1),done,normal,,2,shopping,,")
+    assert lines[2].startsWith("2,\"a, \"\"b\"\"\",doing,high,2026-03-12,6,outdoor,1,")
+}
