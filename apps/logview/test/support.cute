@@ -1,0 +1,29 @@
+// Files for the tests, made in a folder that goes away with the test.
+
+test fn writeFile(path: String, data: QByteArray) {
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly), "cannot write {path}"
+    assert file.write(data) == data.size()
+}
+
+test fn appendFile(path: String, text: String) {
+    let file = QFile(path)
+    assert file.open(QIODevice.Append), "cannot write {path}"
+    file.write(text.toUtf8())
+}
+
+test fn logFile(text: String) -> String {
+    let path = Test.tempDir() + "/test.log"
+    writeFile(path, text.toUtf8())
+    path
+}
+
+/// `count` lines, one a second from midnight, every seventh an error.
+test fn sample(count: Int) -> String {
+    var lines: [String] = []
+    for i in 0..count {
+        let level = if i % 7 == 3 { "ERROR" } else if i % 7 == 5 { "WARN" } else { "INFO" }
+        lines.append("2024-03-01 {twoDigits(i / 3600)}:{twoDigits(i / 60 % 60)}:{twoDigits(i % 60)} {level} request {i} served")
+    }
+    lines.join("\n") + "\n"
+}

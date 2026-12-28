@@ -1,0 +1,229 @@
+struct Indexed {
+    state: IndexState
+    total: Int
+    histogram: Histogram
+    pieces: Int
+}
+
+/// Runs the index job over `path` from `from` and adds up what it sends.
+test async fn index(path: String, from: IndexState = IndexState()) -> Indexed {
+    let job = background indexFile(path, from)
+    var state = from
+    var histogram = Histogram()
+    var pieces = 0
+    var scanned = from.offset
+    while let batch = await job.next() {
+        for delta in batch {
+            pieces += 1
+            if delta.replaceMarks { state.marks = delta.marks } else {
+                state.marks.everyLines = delta.marks.everyLines
+                state.marks.everyBytes = delta.marks.everyBytes
+                state.marks.append(delta.marks.lines, delta.marks.offsets)
+            }
+            state.lines = delta.lines
+            state.offset = delta.offset
+            scanned = delta.scanned
+            histogram.merge(delta.histogram)
+        }
+    }
+    let end = await job
+    assert end != null
+    assert end! == Ok()
+    let total = state.lines + (if scanned > state.offset { 1 } else { 0 })
+    Indexed(state, total, histogram, pieces)
+}
+
+struct Seen {
+    start: Int
+    head: String
+    terminated: Bool
+}
+
+test fn readAll(path: String, offset: Int = 0) -> [Seen] {
+    let reader = LineReader(path)
+    assert reader.start(offset, QFileInfo(path).size()) == null
+    var out: [Seen] = []
+    while reader.next() {
+        let head = String.fromLatin1(reader.buf.mid(reader.from, reader.textEnd() - reader.from))
+        while reader.open { reader.more() }
+        out.append(Seen(reader.lineStart, head, reader.terminated))
+    }
+    out
+}
+
+test "lines and their ends" {
+    let lines = readAll(logFile("a\nbb\r\n\nlast"))
+    assert lines.map(|l| l.head) == ["a", "bb", "", "last"]
+    assert lines.map(|l| l.start) == [0, 2, 6, 7]
+    assert lines.map(|l| l.terminated) == [true, true, true, false]
+}
+
+test "an empty file has no lines, one line break has one" {
+    assert readAll(logFile("")).size() == 0
+    assert readAll(logFile("\n")).size() == 1
+    assert readAll(logFile("x")).map(|l| l.head) == ["x"]
+}
+
+test "a line much longer than a block is one line, and its head is bounded" {
+    let path = logFile("start\n" + "y".repeated(3000000) + "\nafter\n")
+    let reader = LineReader(path)
+    assert reader.start(0, QFileInfo(path).size()) == null
+    assert reader.next()
+    assert reader.next()
+    assert reader.to - reader.from == headBytes
+    var total = reader.to - reader.from
+    var largest = 0
+    while reader.more() {
+        total += reader.to - reader.from
+        largest = max(largest, reader.to - reader.from)
+    }
+    assert total == 3000000
+    assert largest <= blockBytes
+    assert reader.next()
+    assert reader.lineStart == 6 + 3000001
+    assert String.fromLatin1(reader.buf.mid(reader.from, reader.textEnd() - reader.from)) == "after"
+    assert !reader.next()
+}
+
+test "a line break at every distance around the head limit" {
+    for extra in [-2, -1, 0, 1, 2] {
+        let length = headBytes + extra
+        let path = logFile("z".repeated(length) + "\nnext\n")
+        let lines = readAll(path)
+        assert lines.size() == 2, "{extra}"
+        assert lines[0].terminated, "{extra}"
+        assert lines[1].start == length + 1, "{extra}"
+        assert lines[1].head == "next", "{extra}"
+    }
+}
+
+test "a line across the edge of a block" {
+    for shift in [-3, -1, 0, 1] {
+        let first = blockBytes - 5 + shift
+        let lines = readAll(logFile("a".repeated(first) + "\nacross the edge\nz\n"))
+        assert lines.map(|l| l.start) == [0, first + 1, first + 17]
+        assert lines[1].head == "across the edge"
+    }
+}
+
+test "bytes that are not text" {
+    let path = Test.tempDir() + "/bin"
+    var data = QByteArray.fromHex("000102ff0a fe fe 00 0a".toUtf8())
+    writeFile(path, data)
+    assert readAll(path).size() == 2
+}
+
+test "marks stay within their limit" {
+    var marks = Marks()
+    for i in 1..20000000 {
+        if i % 1000 == 0 { marks.add(i, i * 3) }
+    }
+    assert marks.size() <= markLimit
+    var all = Marks()
+    all.everyLines = 1
+    for i in 1..100000 { all.add(i, i * 10) }
+    assert all.size() <= markLimit
+    assert all.everyLines > 1
+    for line in [0, 1, 5000, 99999, 100000000] {
+        let k = all.indexBefore(line)
+        assert all.lines[k] <= line
+        if k + 1 < all.size() { assert all.lines[k + 1] > line }
+    }
+}
+
+test "a histogram grows its buckets instead of itself" {
+    var h = Histogram()
+    for m in 0..10000 { h.add(m, 2, 1, m) }
+    assert h.counts.size() <= bucketLimit
+    assert h.width == 8
+    var total = 0
+    for key in h.counts.keys() { total += h.counts[key]! }
+    assert total == 20000
+    assert h.firstLines[h.bucketOf(8000)] == 8000
+    var other = Histogram()
+    other.add(5, 1, 0, 7)
+    h.merge(other)
+    assert h.counts[0] == 17
+    assert h.keys()[0] == 0
+}
+
+async test "the index counts lines and marks their starts" {
+    let path = logFile(sample(5000))
+    let found = await index(path)
+    assert found.total == 5000
+    assert found.state.offset == QFileInfo(path).size()
+    let marks = found.state.marks
+    assert marks.size() > 1
+    for k in 0..marks.size() {
+        let lines = readAll(path, marks.offsets[k])
+        assert lines[0].head.contains("request {marks.lines[k]} served"), "mark {k}"
+    }
+    var counted = 0
+    for key in found.histogram.counts.keys() { counted += found.histogram.counts[key]! }
+    assert counted == 5000
+    assert found.histogram.firstLines[found.histogram.keys()[1]] == 60
+}
+
+async test "a last line without a line break is shown but not yet counted as finished" {
+    let found = await index(logFile("one\ntwo"))
+    assert found.total == 2
+    assert found.state.lines == 1
+    assert found.state.offset == 4
+}
+
+async test "an index goes on where it stopped" {
+    let path = logFile("2024-03-01 00:00:00 a\n2024-03-01 00:00:01 half")
+    let first = await index(path)
+    assert first.total == 2
+    appendFile(path, " and the rest\n2024-03-01 00:00:02 c\n")
+    let second = await index(path, first.state)
+    assert second.total == 3
+    var counted = first.histogram
+    counted.merge(second.histogram)
+    assert counted.counts[counted.keys()[0]] == 3
+}
+
+async test "hostile files" {
+    assert (await index(logFile(""))).total == 0
+    assert (await index(logFile("x".repeated(5000000)))).total == 1
+    assert (await index(logFile("\n".repeated(3000000)))).total == 3000000
+    let path = Test.tempDir() + "/random"
+    var noise = QByteArray()
+    for i in 0..4096 { noise.append("\u{0}\u{1}\n\r{i}".toUtf8()) }
+    writeFile(path, noise)
+    assert (await index(path)).total == 4097
+}
+
+async test "what cannot be read says why" {
+    let folder = Test.tempDir()
+    for path in [folder, folder + "/missing"] {
+        let job = background indexFile(path, IndexState())
+        while let batch = await job.next() { assert batch.isEmpty() }
+        let end = await job
+        assert end != Ok(), "{path}"
+    }
+    let secret = logFile("x\n")
+    QFile.setPermissions(secret, QFileDevice.WriteOwner)
+    let job = background indexFile(secret, IndexState())
+    while let batch = await job.next() { assert batch.isEmpty() }
+    // The root user may read any file, so only assert for others.
+    let end = (await job)!
+    match end {
+        Ok() => assert qEnvironmentVariable("USER") == "root", "a file without permissions was read"
+        Err(why) => assert !why.isEmpty()
+    }
+}
+
+async test "an index cancelled at every point gives nothing afterwards" {
+    let path = logFile(sample(60000))
+    for pieces in [0, 1, 2, 3] {
+        let job = background indexFile(path, IndexState())
+        var seen = 0
+        if pieces == 0 { job.cancel() }
+        while let batch = await job.next() {
+            seen += batch.size()
+            if seen >= pieces { job.cancel() }
+        }
+        assert await job == null, "{pieces}"
+    }
+}

@@ -1,0 +1,127 @@
+// Reads a file line by line with a bounded amount of memory, for lines of any
+// length: a line's head is at most `headBytes`, and what follows of a longer
+// one comes in pieces of at most one block.
+//
+// Nothing here writes. The file may change while it is read: a read that comes
+// back empty ends the lines.
+
+let blockBytes: Int = 1048576
+let headBytes: Int = 65536
+
+private let newline: String = "\n"
+
+class LineReader {
+    owned var file: QFile
+    /// Reading stops at this offset, also when the file has grown past it.
+    var end: Int = 0
+
+    /// What was read last and where it is in the file.
+    var block: QByteArray = QByteArray()
+    var blockStart: Int = 0
+    var pos: Int = 0
+
+    /// The line that `next` found. Its head is `buf[from..to]`, without the
+    /// line break.
+    var lineStart: Int = 0
+    var buf: QByteArray = QByteArray()
+    var from: Int = 0
+    var to: Int = 0
+    /// Whether a line break ends the line. False until it has been reached.
+    var terminated: Bool = false
+    /// Whether part of the line is still to be read.
+    var open: Bool = false
+
+    init(path: String) {
+        file = QFile(path)
+    }
+
+    /// Opens the file. Gives the reason when that does not work.
+    fn start(offset: Int, limit: Int) -> String? {
+        if !file.open(QIODevice.ReadOnly) { return file.errorString() }
+        if !file.seek(offset) { return file.errorString() }
+        blockStart = offset
+        block = QByteArray()
+        pos = 0
+        end = limit
+        open = false
+        null
+    }
+
+    /// The offset of the next byte to be read.
+    fn offset() -> Int { blockStart + pos }
+
+    /// Loads the next block. False at the end of what may be read.
+    private fn refill() -> Bool {
+        blockStart += block.size()
+        pos = 0
+        let wanted = min(blockBytes, end - blockStart)
+        block = if wanted > 0 { file.read(wanted) } else { QByteArray() }
+        !block.isEmpty()
+    }
+
+    /// Goes to the next line. False when there is none.
+    fn next() -> Bool {
+        while open { more() }
+        if pos >= block.size() && !refill() { return false }
+        lineStart = offset()
+        open = true
+        terminated = false
+        let at = block.indexOf(newline.toUtf8(), pos)
+        if at >= 0 && at - pos <= headBytes {
+            buf = block
+            from = pos
+            to = at
+            pos = at + 1
+            open = false
+            terminated = true
+            return true
+        }
+        // The head goes over two blocks, or the line is longer than a head.
+        var head = QByteArray()
+        while open && head.size() < headBytes {
+            take(headBytes - head.size())
+            head.append(buf.mid(from, to - from))
+        }
+        buf = head
+        from = 0
+        to = head.size()
+        true
+    }
+
+    /// The next piece of a line that is longer than its head, in
+    /// `buf[from..to]`. False when the line has no more.
+    fn more() -> Bool {
+        if !open { return false }
+        take(blockBytes)
+        true
+    }
+
+    /// Up to `count` bytes of the current line into `buf[from..to]`.
+    private fn take(count: Int) {
+        buf = QByteArray()
+        from = 0
+        to = 0
+        if pos >= block.size() && !refill() {
+            open = false
+            return
+        }
+        let stop = min(block.size(), pos + count)
+        let at = block.indexOf(newline.toUtf8(), pos)
+        buf = block
+        from = pos
+        if at >= 0 && at <= stop {
+            to = at
+            pos = at + 1
+            open = false
+            terminated = true
+        } else {
+            to = stop
+            pos = stop
+        }
+    }
+
+    /// The length of the head without the carriage return of a CRLF.
+    fn textEnd() -> Int {
+        if terminated && to > from && buf.at(to - 1) == 13 { to - 1 } else { to }
+    }
+}

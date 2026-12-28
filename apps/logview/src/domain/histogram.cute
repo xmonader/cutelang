@@ -1,0 +1,57 @@
+// Lines per stretch of time. A stretch is one minute and grows when a log spans
+// more of them than `bucketLimit`, so the size of this does not depend on the
+// size of the file.
+
+let bucketLimit: Int = 1500
+
+struct Histogram {
+    /// The minutes that one bucket stands for.
+    width: Int = 1
+    /// By bucket number, which is minutes since 1970 divided by `width`.
+    counts: [Int: Int] = [:]
+    /// The lines that are errors or worse.
+    errors: [Int: Int] = [:]
+    /// The first line of each bucket.
+    firstLines: [Int: Int] = [:]
+
+    fn isEmpty() -> Bool { counts.isEmpty() }
+
+    fn bucketOf(minute: Int) -> Int { minute / width }
+
+    fn add(minute: Int, lines: Int, bad: Int, first: Int) {
+        let key = minute / width
+        counts[key] = (counts[key] ?? 0) + lines
+        if bad > 0 { errors[key] = (errors[key] ?? 0) + bad }
+        let known = firstLines[key] ?? first
+        firstLines[key] = min(known, first)
+        while counts.size() > bucketLimit { coarsen() }
+    }
+
+    fn coarsen() {
+        let oldWidth = width
+        let oldCounts = counts
+        let oldErrors = errors
+        let oldFirst = firstLines
+        width = oldWidth * 2
+        counts = [:]
+        errors = [:]
+        firstLines = [:]
+        for key in oldCounts.keys() {
+            add(key * oldWidth, oldCounts[key] ?? 0, oldErrors[key] ?? 0, oldFirst[key] ?? 0)
+        }
+    }
+
+    fn merge(other: Histogram) {
+        while width < other.width { coarsen() }
+        for key in other.counts.keys() {
+            add(key * other.width, other.counts[key] ?? 0, other.errors[key] ?? 0, other.firstLines[key] ?? 0)
+        }
+    }
+
+    /// The bucket numbers in order of time.
+    fn keys() -> [Int] {
+        var all = counts.keys()
+        all.sort(|a, b| a < b)
+        all
+    }
+}
