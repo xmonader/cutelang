@@ -1,7 +1,7 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CUTEC := $(ROOT)/target/release/cutec
 
-.PHONY: build test lint examples testing bindings check-bindings variants verify clean
+.PHONY: background build test lint examples testing bindings check-bindings variants verify clean
 
 build: $(CUTEC)
 
@@ -12,6 +12,10 @@ test: build
 	cd $(ROOT) && cargo test --release
 	$(ROOT)/scripts/test.sh
 	python3 $(ROOT)/scripts/test_lsp.py
+
+# The runtime of `background` from C++, also under ThreadSanitizer.
+background:
+	$(ROOT)/scripts/test_background.sh
 
 lint:
 	cd $(ROOT) && cargo fmt --check
@@ -38,7 +42,7 @@ variants: build
 	CUTE_CXX=clang++ $(ROOT)/scripts/run_examples.sh
 	CUTE_CHECKED=1 $(ROOT)/scripts/run_examples.sh
 
-verify: test check-bindings examples testing variants
+verify: test check-bindings examples testing variants background
 
 clean:
 	cd $(ROOT) && cargo clean

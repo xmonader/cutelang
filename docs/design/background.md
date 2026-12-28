@@ -229,8 +229,8 @@ The lambda holds copies. It never holds a `Checked`, a `Weak` or `this`.
 
 - a job state holding the flag, queue, result, mutex and condition variable;
 - `Job<R>`, `Stream<P, R>` (handles that share that state) and `Sink<P>`;
-- submission with `QThreadPool::start` from Qt Core, so no new CMake component is needed;
-- completion through a mutex-guarded ready list, followed by a queued call with no captures to an object on the main thread that is never destroyed.
+- submission through a `std::mutex`-guarded list of jobs and `QThreadPool::start` of one runnable that is reused, so no new CMake component is needed;
+- completion through a mutex-guarded ready list, followed by an event without content, posted to an object on the main thread that is never destroyed.
 
 A coroutine always resumes on the main thread. No Cute frame moves between threads.
 
@@ -269,7 +269,12 @@ uses any of these today.
 - `tests/run`: result, stream with a full queue, cancel before start, during `send` and during a wait, object deleted while waiting, quit with a job running, quit with a job that ignores cancel, a failed check in a job (`abort_` directory).
 - A variant of the run tests built with `-fsanitize=thread`.
 
-Qt is not instrumented, so the sanitizer does not see `QMutex` or Qt's event queue. Every handoff of Cute data therefore goes through `std::mutex`, which it does see, including the list of jobs to start and the list of jobs that are ready. The queued calls carry nothing. Run with `TSAN_OPTIONS=ignore_noninstrumented_modules=1:halt_on_error=1`. A suppression is added only for one named function with a written reason, never for a whole Qt library.
+Qt is not instrumented, so the sanitizer does not see `QMutex` or Qt's event queue. Every handoff of Cute data therefore goes through `std::mutex`, which it does see, including the list of jobs to start and the list of jobs that are ready. Step 2 showed that giving
+`QThreadPool::start` a function, or `invokeMethod` one, is already a reported race: each makes an
+object in instrumented code on one thread and reads it on another through Qt's lock. Hence the
+reused runnable and the empty event. The same blindness works the other way too: an access that
+happens inside a Qt library, such as `QByteArray::count`, is not seen at all, so a clean run says
+nothing about races inside Qt. Run with `TSAN_OPTIONS=ignore_noninstrumented_modules=1:halt_on_error=1`. A suppression is added only for one named function with a written reason, never for a whole Qt library.
 
 Two canary programs with deliberate races, one on a plain variable and one on the buffer of a shared container, must be reported. If they are not, the other results mean nothing and the suite fails.
 

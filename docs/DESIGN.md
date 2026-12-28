@@ -714,6 +714,22 @@ handler (`on ... { }`) or slot cannot return a `Result`: errors must be handled
 before control returns to the event loop, and the checker enforces that.
 An unused `Result` is a compile error.
 
+## Background jobs
+
+`runtime/cute/background.h` runs jobs on a `QThreadPool` of its own
+(`max(2, idealThreadCount)` threads, 8 MB stacks). A job's state (flag, result,
+queue of a stream, waiting coroutines) is shared by the job and its handles. The
+job's thread never resumes a coroutine: it puts the state on a list and posts an
+event without content to an object on the main thread, which resumes those that
+wait. Every handoff goes through `std::mutex`, which ThreadSanitizer sees; Qt's
+own locks and queues it does not. Cancelling is a flag the job looks at
+(`cancelled()`, `send`). The last handle dropped cancels, and so does the
+deletion of an object the awaiting function works on. Before the application
+object is destroyed, every job is cancelled and given two seconds; then the
+process ends with `std::_Exit`. `tests/background` drives this from C++ and
+`scripts/test_background.sh` also runs it under ThreadSanitizer, with two races
+made on purpose that have to be reported.
+
 ## Constants
 
 `let name: T = value` at the top level becomes a function in the namespace
