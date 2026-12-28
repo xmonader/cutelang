@@ -6610,7 +6610,19 @@ impl<'a> Lowerer<'a> {
         let given = std::mem::take(&mut self.given);
         let container = matches!(ty, Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Class(..));
         if container && !is_const && (ty.holds_object() || self.sym.carries_interface(ty)) {
-            self.stored_in(obj, &given, span);
+            // Said of the argument, when that is what is wrong.
+            let temporary = args.iter().find(|a| self.is_new_object(&a.value));
+            match temporary.filter(|_| matches!(ty, Ty::Class(..)) && given.depth() == TEMPORARY) {
+                Some(arg) => {
+                    let message = format!(
+                        "`{}` is deleted at the end of its statement, and `{}`, an instance of a class, may keep it: keep it in a `let` first",
+                        expr_text(&arg.value),
+                        expr_text(obj)
+                    );
+                    self.error(message, arg.value.span);
+                }
+                None => self.stored_in(obj, &given, span),
+            }
         }
         if grows && !matches!(ty, Ty::Class(..)) {
             for a in args {

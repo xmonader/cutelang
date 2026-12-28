@@ -1,0 +1,17 @@
+// An instance of a class may keep what a method of it was given, so a
+// temporary cannot be passed. The message has to name the argument.
+object Job: QObject { var n: Int = 0 }
+interface Runner { async fn run(job: Job) -> Int }
+object Process: QObject, Runner {
+    async fn run(job: Job) -> Int { job.n }
+}
+class Repo {
+    var runner: Runner
+    init(runner: Runner) { self.runner = runner }
+    async fn status(job: Job) { print("{await runner.run(job)}") }
+}
+async fn main() {
+    let process = Process()
+    let repo = Repo(process)
+    await repo.status(Job()) // error: `Job()` is deleted at the end of its statement, and `repo`, an instance of a class, may keep it: keep it in a `let` first
+}
