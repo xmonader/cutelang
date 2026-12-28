@@ -28,6 +28,7 @@ object Workspace: QObject {
     var version: Int = 0
     var running: Int = 0
     private var saving: Bool = false
+    private var deleting: Bool = false
     private var wanted: Int = 0
     private var lastAttempt: Attempt = Attempt()
 
@@ -191,6 +192,11 @@ object Workspace: QObject {
             status("Still saving; try again in a moment")
             return false
         }
+        // Saving now would bring back what is being deleted.
+        if deleting {
+            status("Still deleting; try again in a moment")
+            return false
+        }
         if !session.isDirty() {
             status("No changes to save")
             return true
@@ -277,7 +283,12 @@ object Workspace: QObject {
     }
 
     async fn deleteProject() -> Bool {
-        if !hasProject() { return false }
+        if !hasProject() || deleting { return false }
+        // The save would write the project again after it was deleted.
+        if saving {
+            status("Still saving; try again in a moment")
+            return false
+        }
         let name = session.project.name
         let id = session.project.id
         if !prompts.confirm("Delete project", "Delete {name} with all its tasks? This cannot be undone.") {
@@ -285,7 +296,9 @@ object Workspace: QObject {
         }
         if version > 0 {
             begin("Deleting {name}")
+            deleting = true
             let result = await store.remove(id, version)
+            deleting = false
             end()
             match result {
                 Ok(_) => {}

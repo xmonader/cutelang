@@ -612,3 +612,57 @@ async test "text typed while theirs is fetched can still be saved" {
     let asked = prompts.asked.join("; ")
     assert asked.count("conflict") == 2, asked
 }
+
+async test "a project is not deleted while it is being saved" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.saveDelayMs = 200
+    slow.delayMs = 20
+    window.workspace.store = slow
+    enterTask(window, "On its way")
+    window.save()
+    assert !(await window.workspace.deleteProject())
+    await sleep(500)
+    assert prompts.asked.isEmpty(), prompts.asked.join("; ")
+    assert prompts.reports.isEmpty(), prompts.reports.join("; ")
+    assert await window.workspace.deleteProject()
+    assert !QFile.exists(folder + "/garden.json")
+}
+
+async test "a new project that is being saved cannot be deleted and come back" {
+    let folder = Test.tempDir()
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    let slow = SlowStore(folder)
+    slow.saveDelayMs = 150
+    window.workspace.store = slow
+    window.workspace.create("Shed")
+    assert !(await window.workspace.deleteProject())
+    await sleep(400)
+    assert window.workspace.session.project.id == "shed"
+    assert QFile.exists(folder + "/shed.json")
+}
+
+async test "a project is not saved while it is being deleted" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.delayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "Too late")
+    window.workspace.deleteProject()
+    assert !(await window.workspace.save())
+    await sleep(400)
+    assert prompts.reports.isEmpty(), prompts.reports.join("; ")
+    assert prompts.asked.size() == 1, prompts.asked.join("; ")
+    assert !QFile.exists(folder + "/garden.json")
+}
