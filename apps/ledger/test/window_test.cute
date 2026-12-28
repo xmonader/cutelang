@@ -120,8 +120,8 @@ test "a transaction is entered through the dialog" {
     let r = sample()
     let w = r.window!
     assert shown(r) == ["Cinema", "Bakery", "Grocer"], "newest first"
-    assert cellText_(r, 0, amountColumn()) == "-12.00"
-    assert cellText_(r, 0, dateColumn()) == "3/12/2026"
+    assert cellText_(r, 0, amountColumn) == "-12.00"
+    assert cellText_(r, 0, dateColumn) == "3/12/2026"
     assert w.accounts.item(1)!.text() == "Checking\n44.25"
     assert w.accounts.item(0)!.text() == "All accounts\n44.25"
     assert w.transactions.table.isVisible()
@@ -168,16 +168,16 @@ test "a transfer and an income through the dialog" {
     // Seen from the savings account the transfer is money coming in.
     w.accounts.setCurrentRow(2)
     assert shown(r) == [""]
-    assert cellText_(r, 0, amountColumn()) == "20.00"
-    assert cellText_(r, 0, payeeColumn()) == "Transfer"
-    assert cellText_(r, 0, accountColumn()) == "Checking \u{2192} Savings"
+    assert cellText_(r, 0, amountColumn) == "20.00"
+    assert cellText_(r, 0, payeeColumn) == "Transfer"
+    assert cellText_(r, 0, accountColumn) == "Checking \u{2192} Savings"
 }
 
 test "a cell is edited in the table with validation" {
     let r = sample()
     let w = r.window!
     let table = w.transactions.table
-    let cell = w.transactions.proxy.index(0, amountColumn())
+    let cell = w.transactions.proxy.index(0, amountColumn)
     table.setCurrentIndex(cell)
     table.edit(cell)
     // The offscreen window may not be the active one, so ask it for its focus.
@@ -187,17 +187,17 @@ test "a cell is edited in the table with validation" {
     Test.type(editor, "-99.99")
     Test.key(editor, Qt.Key_Return)
     closeEditor()
-    assert cellText_(r, 0, amountColumn()) == "-99.99"
+    assert cellText_(r, 0, amountColumn) == "-99.99"
     assert w.undoAction.text == "&Undo edit transaction"
 
-    let again = w.transactions.proxy.index(0, amountColumn())
+    let again = w.transactions.proxy.index(0, amountColumn)
     assert !w.transactions.proxy.setData(again, QVariant("twelve"))
     assert w.statusBar().currentMessage().contains("not an amount")
-    assert !w.transactions.proxy.setData(w.transactions.proxy.index(0, payeeColumn()), QVariant("  "))
-    assert cellText_(r, 0, payeeColumn()) == "Cinema"
-    assert w.transactions.proxy.setData(w.transactions.proxy.index(0, accountColumn()), QVariant("Savings"))
+    assert !w.transactions.proxy.setData(w.transactions.proxy.index(0, payeeColumn), QVariant("  "))
+    assert cellText_(r, 0, payeeColumn) == "Cinema"
+    assert w.transactions.proxy.setData(w.transactions.proxy.index(0, accountColumn), QVariant("Savings"))
     assert r.session.ledger.entries[1].account == 2
-    assert w.transactions.proxy.setData(w.transactions.proxy.index(0, dateColumn()), QVariant(QDate(2026, 1, 1)))
+    assert w.transactions.proxy.setData(w.transactions.proxy.index(0, dateColumn), QVariant(QDate(2026, 1, 1)))
     // The table is sorted by date, so the edited row moved to the end.
     assert shown(r) == ["Bakery", "Grocer", "Cinema"]
 }
@@ -256,9 +256,9 @@ test "filter by text, category, account and date, and sort" {
     w.accounts.setCurrentRow(0)
     page.category.setCurrentIndex(0)
     page.applyFilter()
-    page.table.sortByColumn(amountColumn(), Qt.AscendingOrder)
+    page.table.sortByColumn(amountColumn, Qt.AscendingOrder)
     assert shown(r) == ["Grocer", "Cinema", "Bakery"]
-    page.table.sortByColumn(payeeColumn(), Qt.AscendingOrder)
+    page.table.sortByColumn(payeeColumn, Qt.AscendingOrder)
     assert shown(r) == ["Bakery", "Cinema", "Grocer"]
     // A new entry takes its place in the order.
     addEntry(r, "Cafe", "Food", "2")

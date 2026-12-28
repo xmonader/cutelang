@@ -1,0 +1,54 @@
+class Box {
+    let label: String
+    let inner: Tag
+    var note: String? = "note"
+    init(label: String) {
+        self.label = label
+        inner = Tag(label)
+    }
+    deinit { print("free {label}") }
+}
+
+class Tag {
+    let name: String
+    init(name: String) { self.name = "tag of {name}" }
+}
+
+object Holder: QObject {
+    owned var part: QObject? = QObject()
+    var items: [String] = ["one", "two"]
+    deinit { print("free holder") }
+}
+
+fn box(label: String) -> Box { Box(label) }
+fn maybe(label: String) -> Box? { Box(label) }
+fn holder() -> owned Holder { Holder() }
+fn length(b: Box, more: Int) -> Int { b.label.size() + more }
+fn one() -> Int { 1 }
+
+fn early(yes: Bool) -> String {
+    let s = box("early").inner.name
+    if yes { return s }
+    "no"
+}
+
+fn main() {
+    let a = box("a").label
+    print("after a")
+    let t = box("b").inner
+    print("after b, {t.name}")
+    let c = maybe("c")?.label ?? "none"
+    print("after {c}")
+    var n = length(box("d"), one())
+    print("after d, {n}")
+    n = box("e").inner.name.size()
+    print("after e, {n}")
+    let has = holder().part != null
+    print("after holder, {has}")
+    for i in holder().items { print(i) }
+    print("after loop")
+    let l = if n > 2 { box("f").inner.name } else { box("g").note ?? "none" }
+    print("after f, {l}")
+    print(early(true))
+    print(a)
+}

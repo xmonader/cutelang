@@ -11,7 +11,7 @@
 // Version 2 gives accounts and rules ids, writes amounts as whole cents, and
 // has transfers, budgets per month and recurring rules.
 
-fn currentVersion() -> Int { 2 }
+let currentVersion: Int = 2
 
 fn toJson(data: Snapshot) -> QByteArray {
     var accounts = QJsonArray()
@@ -44,7 +44,7 @@ fn toJson(data: Snapshot) -> QByteArray {
         rules.append(o)
     }
     var root = QJsonObject()
-    root.insert("version", currentVersion())
+    root.insert("version", currentVersion)
     root.insert("nextId", data.nextId)
     root.insert("accounts", accounts)
     root.insert("transactions", entries)
@@ -83,10 +83,10 @@ fn fromJson(bytes: QByteArray) -> Result<Snapshot, String> {
     if version == 1 {
         return fromVersion1(root)
     }
-    if version == currentVersion() {
+    if version == currentVersion {
         return fromVersion2(root)
     }
-    if version > currentVersion() {
+    if version > currentVersion {
         return Err("it was written by a newer version of Ledger (file version {version})")
     }
     Err("it has no version number")
@@ -112,7 +112,7 @@ fn wholeIn(o: QJsonObject, key: String) -> Result<Int, String> {
 
 fn moneyIn(o: QJsonObject, key: String) -> Result<Money, String> {
     let cents = wholeIn(o, key)?
-    if abs(cents) > maxCents() {
+    if abs(cents) > maxCents {
         return Err("\"{key}\" is too large")
     }
     Ok(Money(cents))

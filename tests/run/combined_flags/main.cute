@@ -1,0 +1,18 @@
+// Combined flags go wherever C++ takes the flags or an `int`.
+import Qt.Widgets
+
+fn number(n: Int32) -> Int32 { n }
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let corner = Qt.AlignRight | Qt.AlignBottom
+    let v = QVariant(Qt.AlignRight | Qt.AlignVCenter)
+    let w = QVariant(corner)
+    let n: Int = corner
+    var image = QImage(40, 20, QImage.Format_ARGB32)
+    image.fill(Qt.white)
+    let painter = QPainter(image)
+    painter.drawText(QRect(0, 0, 40, 20), Qt.AlignRight | Qt.AlignVCenter, "x")
+    painter.end()
+    print("{v.toInt()} {w.toInt()} {n} {number(corner)} {Qt.UserRole + 1}")
+}

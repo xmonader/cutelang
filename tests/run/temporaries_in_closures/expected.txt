@@ -1,0 +1,26 @@
+free x
+free yy
+sizes 8 9
+free closure
+r 8
+not yet
+free stored
+got tag of stored
+free handler 7
+tag of handler 7
+free zero
+tag of zero
+free one
+one
+free deep
+tag of deep
+free next
+k 4
+free in loop
+end of round
+free w
+free w
+kept kept 2
+free l1
+free l2
+free kept

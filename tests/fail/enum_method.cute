@@ -1,0 +1,6 @@
+enum Color {
+    Red
+    fn name() -> String { "red" }   // error: an `enum` has no methods
+}
+
+fn main() {}

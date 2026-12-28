@@ -171,7 +171,7 @@ test "addresses as people type them" {
     for bad in ["", "   ", "file:///etc/passwd", "ftp://site.test", "http://", "not a url"] {
         match normalizeAddress(bad) {
             Ok(a) => assert false, "{bad} became {a}"
-            Err(why) => assert why != ""     // `assert !x` here is broken by `cutec fmt`
+            Err(why) => assert !why.isEmpty()
         }
     }
 }

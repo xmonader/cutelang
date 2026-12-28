@@ -1,0 +1,83 @@
+class Box {
+    let label: String
+    let inner: Tag
+    var note: String? = "note"
+    init(label: String) {
+        self.label = label
+        inner = Tag(label)
+    }
+    deinit { print("free {label}") }
+}
+
+class Tag {
+    let name: String
+    init(name: String) { self.name = "tag of {name}" }
+}
+
+object Holder: QObject {
+    owned var part: QObject? = QObject()
+    var items: [String] = ["one", "two"]
+    deinit { print("free holder") }
+}
+
+fn box(label: String) -> Box { Box(label) }
+fn maybe(label: String) -> Box? { Box(label) }
+fn holder() -> owned Holder { Holder() }
+fn length(b: Box, more: Int) -> Int { b.label.size() + more }
+fn one() -> Int { 1 }
+
+object Button: QObject {
+    signal clicked(n: Int)
+}
+
+struct Counter {
+    var total: Int = 0
+    fn next() -> Int { total + box("next").label.size() }
+}
+
+fn apply(f: fn(Int) -> Int) -> Int { f(1) }
+
+fn choose(n: Int) -> String {
+    let text = match n {
+        0 => box("zero").inner.name
+        1 => maybe("one")?.label ?? "none"
+        _ => {
+            let deep = box("deep").inner.name
+            deep
+        }
+    }
+    text
+}
+
+fn main() {
+    let sizes = ["x", "yy"].map(|s| box(s).inner.name.size())
+    print("sizes {sizes[0]} {sizes[1]}")
+    let r = apply(|n| maybe("closure")!.label.size() + n)
+    print("r {r}")
+    let f: fn() -> String = || box("stored").inner.name
+    print("not yet")
+    let got = f()
+    print("got {got}")
+    let b = Button()
+    b.clicked.connect(|n| {
+        let t = box("handler {n}").inner.name
+        print(t)
+    })
+    b.clicked(7)
+    print(choose(0))
+    print(choose(1))
+    print(choose(2))
+    let c = Counter()
+    let k = c.next()
+    print("k {k}")
+    var i = 0
+    while box("w").label.size() > i {
+        let q = maybe("in loop")?.label ?? "none"
+        i += 1
+        if q == "none" { continue }
+        print("end of round")
+    }
+    let kept = box("kept")
+    let all = [box("l1"), box("l2")]
+    print("kept {kept.label} {all.size()}")
+}

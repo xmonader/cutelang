@@ -1,0 +1,17 @@
+import Qt.Widgets
+
+class Holder {
+    owned var w: QWidget? = null
+    fn drop() { w = null }
+}
+
+fn main() {
+    let app = QApplication([])
+    let h = Holder()
+    h.w = QLineEdit()
+    print("start")
+    if let e = h.w as? QLineEdit {
+        h.drop()
+        print(e.text)
+    }
+}

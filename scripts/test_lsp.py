@@ -173,7 +173,7 @@ doc = {"uri": URI, "languageId": "cute", "version": 1, "text": item_source}
 send("textDocument/didOpen", {"textDocument": doc})
 expect("a file of a library", receive()["params"], {"uri": URI, "diagnostics": []})
 found = change(item_source.replace("{ i.name }", "{ i.nme }"), 2)
-expect("error in a library", [d["message"] for d in found], ["`Item` has no member `nme`"])
+expect("error in a library", [d["message"] for d in found], ["`Item` has no member `nme`; did you mean `name`?"])
 # The importer is checked with the text that is open, not the one on disk.
 URI = MAIN.as_uri()
 published = []

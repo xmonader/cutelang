@@ -1,0 +1,5 @@
+let limit: Int = 3
+
+fn main() {
+    limit = 4   // error: cannot change `limit`: it is a constant
+}

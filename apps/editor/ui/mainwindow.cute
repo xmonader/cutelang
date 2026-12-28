@@ -179,14 +179,7 @@ object EditorWindow: QMainWindow {
     // ----- tabs -----
 
     /// The editor in the tab at `index`, which changes when tabs are moved.
-    fn editorAt(index: Int) -> CodeEditor? {
-        for e in editors.live() {
-            if tabs.indexOf(e) == index {
-                return e
-            }
-        }
-        null
-    }
+    fn editorAt(index: Int) -> CodeEditor? { tabs.widget(index) as? CodeEditor }
 
     fn current() -> CodeEditor? { editorAt(tabs.currentIndex) }
 
@@ -541,7 +534,7 @@ object EditorWindow: QMainWindow {
             let tab = last.tabs[i]
             var editor: CodeEditor? = null
             if backups.contains(tab.id) {
-                editor = recover(backups.value(tab.id, emptyBackup()))
+                editor = recover(backups.value(tab.id, emptyBackup))
                 backups.remove(tab.id)
                 recovered += 1
             } else if !tab.path.isEmpty() && findOpen(tab.path) == null {
@@ -567,7 +560,7 @@ object EditorWindow: QMainWindow {
         // Backups that no session entry names, after a crash before it was written.
         for id in order {
             if backups.contains(id) {
-                recover(backups.value(id, emptyBackup()))
+                recover(backups.value(id, emptyBackup))
                 recovered += 1
             }
         }
@@ -821,4 +814,4 @@ fn sameFileKey(path: String) -> String {
     real
 }
 
-fn emptyBackup() -> Backup { Backup("", "", "", "", false, "\n", "") }
+let emptyBackup: Backup = Backup("", "", "", "", false, "\n", "")

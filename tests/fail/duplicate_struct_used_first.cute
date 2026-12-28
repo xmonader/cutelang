@@ -1,0 +1,16 @@
+struct Habit {
+    id: Int
+    name: String
+}
+
+fn make() -> Habit {
+    Habit(id: 1, name: "a")
+}
+
+struct Habit {   // error: `Habit` is already declared
+    name: String
+}
+
+fn main() {
+    print(make().name)
+}

@@ -1,0 +1,23 @@
+object Worker: QObject { var name: String = "a long enough worker name"
+    deinit { print("free worker") } }
+object Holder: QObject { owned var worker: Worker? = Worker()
+    var names: [String] = ["first long enough name", "second"]
+    let tag: String = "a long enough tag here" }
+class Box { var h: [owned Worker] = [Worker()]
+    var t: String = "text that is long enough" }
+fn holding() -> owned Holder { Holder() }
+fn box() -> Box { Box() }
+fn main() {
+    print("{holding().worker != null}")
+    print("{holding().worker!.name}")
+    print(holding().names[0])
+    print(holding().tag)
+    print(box().t)
+    print("{box().h.size()} {box().h[0].name}")
+    let n = holding().worker?.name ?? "none"
+    print(n)
+    for x in holding().names { print(x) }
+    match holding().worker { null => print("null")
+        w => print("some {w!.name}") }
+    if let w = holding().worker { print(w.name) }
+}

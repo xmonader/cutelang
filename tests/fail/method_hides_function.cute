@@ -1,0 +1,13 @@
+fn total(xs: [Int], scale: Int, extra: Int) -> Int { xs.size() * scale + extra }
+
+object Box: QObject {
+    var xs: [Int] = []
+
+    fn total(scale: Int) -> Int {
+        total(xs, scale, 1)   // error: `Box.total` does not take 3 arguments, and it hides the function `total`
+    }
+}
+
+fn main() {
+    print("{Box().total(1)}")
+}

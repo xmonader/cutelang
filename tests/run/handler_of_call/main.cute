@@ -1,0 +1,29 @@
+// The sender of a handler may be reached through a call.
+import Qt.Widgets
+
+object Panel: QWidget {
+    var moved: Int = 0
+    var picked: Int = 0
+
+    tree {
+        QVBoxLayout {
+            QListWidget as list {}
+        }
+    }
+
+    on list.selectionModel()!.currentRowChanged(now, before) { moved += 1 }
+    on self.list.model()!.rowsInserted(parent, first, last) { picked += last - first + 1 }
+
+    fn fill() {
+        list.addItem("a")
+        list.addItem("b")
+        list.setCurrentRow(1)
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let p = Panel()
+    p.fill()
+    print("{p.moved > 0} {p.picked}")
+}

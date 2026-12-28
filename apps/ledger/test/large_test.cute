@@ -55,7 +55,7 @@ test "loading, filtering, sorting and scrolling 100,000 rows" {
     QCoreApplication.processEvents()
     print("clear the filter: {clock.restart()} ms")
 
-    for column in [amountColumn(), payeeColumn(), accountColumn(), dateColumn()] {
+    for column in [amountColumn, payeeColumn, accountColumn, dateColumn] {
         page.table.sortByColumn(column, Qt.AscendingOrder)
         QCoreApplication.processEvents()
         print("sort by column {column}: {clock.restart()} ms")
@@ -86,7 +86,7 @@ test "changing, reporting and CSV with 100,000 rows" {
     let page = window.transactions
     var clock = QElapsedTimer()
     clock.start()
-    let index = page.proxy.index(50, amountColumn())
+    let index = page.proxy.index(50, amountColumn)
     assert page.proxy.setData(index, QVariant("1.00"))
     QCoreApplication.processEvents()
     print("edit one cell: {clock.restart()} ms")

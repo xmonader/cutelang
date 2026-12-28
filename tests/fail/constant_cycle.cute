@@ -1,0 +1,5 @@
+let limit: Int = next()   // error: the constant `limit` needs itself: limit uses next uses limit
+
+fn next() -> Int { limit + 1 }
+
+fn main() {}

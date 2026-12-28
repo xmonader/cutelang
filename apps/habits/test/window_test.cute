@@ -128,6 +128,7 @@ test "the theme is applied, stored and there at the next start" {
     ui.key(Qt.Key_T, Qt.ControlModifier)
     assert preferences.theme
     assert ui.grab().pixelColor(2, 300).name() != light
-    let again = shown(opened(MemoryStore(), ManualClock(), preferences))
+    let next = opened(MemoryStore(), ManualClock(), preferences)
+    let again = shown(next)
     assert again.grab().pixelColor(2, 300).name() == "#1b1d22"
 }

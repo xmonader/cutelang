@@ -1,0 +1,5 @@
+2 row *a 1 1 1 entry model
+2 row **a 2 2 2 entry model
+4 4 model
+2 row *a 1 1 1 entry model / 1
+120x21 1

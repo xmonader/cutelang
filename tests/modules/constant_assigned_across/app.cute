@@ -1,0 +1,5 @@
+import Models
+
+fn main() {
+    Models.limit = 2   // error: cannot change `Models.limit`: it is a constant
+}

@@ -1,0 +1,40 @@
+import Qt.Core
+import Lang
+import Echo
+
+object Counting: Table {
+    var extra: Int = 0
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        extra += 1
+        QVariant("{super.data(index, role: role).toString()} +{extra}")
+    }
+}
+
+fn plus(n: Int = Lang.limit) -> Int { n + 1 }
+
+fn read(m: QAbstractItemModel) -> String {
+    "{m.rowCount()} {m.data(m.index(0, 0)).toString()}"
+}
+
+fn main() {
+    print("{Lang.title} {Echo.title} {shout} {limit} {Lang.range.high}")
+    print("{columns.size()} {padded(7)} {withDefault()} {plus()}")
+
+    let root = QObject()
+    let o = anItem(root)
+    if let item = o as? Item {
+        print("{item.label()} {item.note}")
+    }
+    let base = o as? Lang.Base
+    print("{base != null} {(root as? Base) == null}")
+
+    let t = Table()
+    print(read(t))
+    let c = Counting()
+    print(read(c))
+
+    let list = QJsonArray.fromStringList(["a", "b"])
+    print(names(list).join(","))
+    print(block())
+}

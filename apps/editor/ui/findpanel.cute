@@ -151,7 +151,7 @@ object FindPanel: QWidget {
                 text += ", {job.totals.skipped} skipped (binary, too large or unreadable)"
             }
             if job.totals.truncated {
-                text += ". Only the first {mostHits()} matches are listed."
+                text += ". Only the first {mostHits} matches are listed."
             }
             status.text = text
         }

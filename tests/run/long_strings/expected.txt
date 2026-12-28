@@ -1,0 +1,13 @@
+usage:
+  tool 2 "files"
+
+{done}
+^(\d+)\s*\{x\}$
+{"name": "a\tb", "list": [1]}
+  indented
+{"one": 1}
+say "true" a "quote"
+3 items, \n and in
+tail	.
+[][]
+20

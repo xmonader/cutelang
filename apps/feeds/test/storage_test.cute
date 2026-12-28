@@ -44,8 +44,8 @@ test "an empty folder is a first start" {
 
 test "damaged files are set aside and reported" {
     let dir = Test.tempDir()
-    put(dir + "/subscriptions.json", "\{\"feeds\":[\{\"id\":1,\"url\":\"http://a.test/f\"\},\{\"id\":1,\"url\":\"dup\"\},\{\"url\":\"noid\"\},5]\}")
-    put(dir + "/articles-1.json", "\{\"articles\":[\{\"id\":\"ha")
+    put(dir + "/subscriptions.json", r"""{"feeds":[{"id":1,"url":"http://a.test/f"},{"id":1,"url":"dup"},{"url":"noid"},5]}""")
+    put(dir + "/articles-1.json", r"""{"articles":[{"id":"ha""")
     put(dir + "/downloads.json", "garbage")
     let loaded = JsonStorage(dir).load()
     assert loaded.library.feeds.size() == 1

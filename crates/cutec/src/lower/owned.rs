@@ -130,12 +130,23 @@ impl Lowerer<'_> {
         self.emit(format!("{word} {out};"));
     }
 
+    /// Notes that the variable `tmp` holds a new value, which goes at the end
+    /// of the statement when it is or contains an object.
+    pub(super) fn keep(&mut self, tmp: &str, ty: &Ty) {
+        let whole = ty.non_null();
+        let whole = whole.as_ref().unwrap_or(ty);
+        if whole.is_owner() || whole.owns_elements() || matches!(whole, Ty::Class(..) | Ty::Owned(_)) {
+            self.temporaries.push(tmp.to_string());
+        }
+    }
+
     /// Puts an owned list that nothing names into a variable. What is read
     /// from it may be used by later statements, such as the test of `?.`.
     pub(super) fn keep_temporary(&mut self, mut val: Val) -> Val {
         if !val.lvalue {
             let tmp = self.fresh();
             self.emit(format!("auto {tmp} = {};", val.code));
+            self.keep(&tmp, &val.ty);
             val.code = tmp;
             val.atom = true;
             val.borrow.add(&Borrow::temporary());
@@ -584,7 +595,7 @@ impl Lowerer<'_> {
     fn element_of(&mut self, e: &Expr) -> Option<(String, bool)> {
         let from = match &e.kind {
             ExprKind::Index(from, _) => from,
-            ExprKind::Force(inner) => return self.element_of(inner),
+            ExprKind::Force(inner) | ExprKind::Cast(inner, _) => return self.element_of(inner),
             ExprKind::Call(callee, _) => match &callee.kind {
                 ExprKind::Member { obj, name, .. } if matches!(&*name.text, "first" | "last" | "value" | "at") => obj,
                 _ => return None,

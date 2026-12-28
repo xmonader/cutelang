@@ -1,0 +1,21 @@
+free a
+after a
+free b
+after b, tag of b
+free c
+after c
+free d
+after d, 2
+free e
+after e, 8
+free holder
+after holder, true
+one
+two
+free holder
+after loop
+free f
+after f, tag of f
+free early
+tag of early
+a

@@ -1,0 +1,6 @@
+import Models
+
+fn main() {
+    print("{limit}")
+    print("{step}")   // error: `step` is private to module `Models`
+}

@@ -1,0 +1,6 @@
+import Models
+
+fn main() {
+    let i = Item("a")
+    print(i.nmee)   // error: `Models.Item` has no member `nmee`
+}

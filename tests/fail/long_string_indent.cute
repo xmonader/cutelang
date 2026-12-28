@@ -1,0 +1,6 @@
+fn main() {
+    print("""
+        first
+      second   // error: this line is indented less than the closing
+        """)
+}

@@ -1,0 +1,21 @@
+import Qt.Widgets
+
+struct Point {
+    x: Int = 0
+    fn label() -> String { "p{x}" }
+}
+
+enum Shade {
+    Dark
+    Light(level: Int)
+}
+
+let name: String = "limits"
+let columns: Int = 4
+let total: Int = columns * sizes.size() + words.size()
+let sizes: [String: Int] = ["narrow": 1, "wide": columns * 20]
+let origin: Point = Point(3)
+let shade: Shade = Shade.Light(columns)
+let doubled: [Int] = [1, 2].map(|x| x * columns)
+let accent: QColor = QColor(255, 0, 0)
+let font: QFont = QFont("Sans", 10)

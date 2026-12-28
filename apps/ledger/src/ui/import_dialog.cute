@@ -3,7 +3,7 @@
 
 import Qt.Widgets
 
-fn previewRows() -> Int { 20 }
+let previewRows: Int = 20
 
 object ImportDialog: QDialog {
     weak var ledger: Ledger? = null
@@ -126,7 +126,7 @@ object ImportDialog: QDialog {
 
     private fn showPreview(width: Int) {
         let first = if header.isChecked() { 1 } else { 0 }
-        let count = max(0, min(table.rows.size() - first, previewRows()))
+        let count = max(0, min(table.rows.size() - first, previewRows))
         preview.setRowCount(0)
         preview.setColumnCount(width + 1)
         var titles = ["Line"]

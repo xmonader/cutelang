@@ -1,0 +1,3 @@
+fn main() {
+    let a = Qt.AlignRight + Qt.AlignVCenter   // error: combine flags with `|`, not `+`
+}

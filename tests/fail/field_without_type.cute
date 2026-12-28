@@ -1,0 +1,5 @@
+class Flags {
+    var usable = false   // error: a field is declared with its type: `usable: Bool = ..`
+}
+
+fn main() {}

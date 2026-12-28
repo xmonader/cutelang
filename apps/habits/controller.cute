@@ -2,9 +2,7 @@
 // Each change first saves a copy of the list for undo, then writes the file.
 // The store and the clock come in through the constructor, so tests pass fakes.
 
-fn undoLimit() -> Int {
-    30
-}
+let undoLimit: Int = 30
 
 fn phaseName(p: Phase) -> String {
     match p {
@@ -123,7 +121,7 @@ object HabitController: QAbstractListModel {
     // Saves the list as it is before a change, so that undo can bring it back.
     fn rememberForUndo(label: String) {
         undoStack.append(Snapshot(label: label, habits: habits))
-        if undoStack.size() > undoLimit() {
+        if undoStack.size() > undoLimit {
             undoStack.removeAt(0)
         }
         undoLabel = label

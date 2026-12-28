@@ -7,7 +7,7 @@ interface Storage {
 }
 
 // A file larger than this is not a ledger.
-fn mostBytes() -> Int { 512 * 1024 * 1024 }
+let mostBytes: Int = 512 * 1024 * 1024
 
 class FileStorage: Storage {
     fn load(path: String) -> Result<Snapshot?, String> {
@@ -40,7 +40,7 @@ fn readFile(path: String) -> Result<QByteArray, String> {
         let reason = if QFileInfo(path).isDir() { "it is a folder" } else { file.errorString() }
         return Err("Cannot read {path}: {reason}.")
     }
-    if file.size() > mostBytes() {
+    if file.size() > mostBytes {
         return Err("Cannot read {path}: it is larger than 512 MB.")
     }
     Ok(file.readAll())

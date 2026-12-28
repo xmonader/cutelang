@@ -1,0 +1,6 @@
+fn main() {
+    let o = QJsonObject()
+    for key in o {   // error: iterate over `.keys()` of a `QJsonObject`
+        print("{key}")
+    }
+}

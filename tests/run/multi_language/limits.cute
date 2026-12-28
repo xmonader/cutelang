@@ -1,0 +1,8 @@
+struct Range {
+    low: Int
+    high: Int
+}
+
+private let step: Int = 5
+let limit: Int = step * 8
+let range: Range = Range(1, limit)

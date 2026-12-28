@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, PResult};
-use crate::lexer::{Lexer, Tok, Token};
+use crate::lexer::{self, Lexer, Tok, Token};
 
 /// Words that cannot name anything. `init`, `on`, `tree`, `prop` and the other
 /// member introducers stay usable as names because Qt has `on`-like members.
@@ -286,6 +286,15 @@ impl<'a> Parser<'a> {
             _ => return self.fail("a declaration"),
         };
         match kind.as_str() {
+            "let" => self.constant(m),
+            "var" => Err(Diagnostic::new(
+                "a variable cannot be declared outside a function; a constant is `let name: T = value`",
+                self.span(),
+            )),
+            "const" => Err(Diagnostic::new(
+                "a constant is written `let name: T = value`",
+                self.span(),
+            )),
             "test" | "setup" | "cleanup" => self.test_item(&kind, m),
             "fn" => {
                 if m.is_override || m.is_slot {
@@ -299,8 +308,32 @@ impl<'a> Parser<'a> {
             "object" => self.type_decl(TypeKind::Object, m).map(|t| Item::Type(Box::new(t))),
             "enum" => self.enum_decl(m).map(Item::Enum),
             "interface" => self.type_decl(TypeKind::Interface, m).map(|t| Item::Type(Box::new(t))),
-            _ => self.fail("`fn`, `struct`, `class`, `object`, `interface`, `enum` or `import`"),
+            _ => self.fail("`fn`, `let`, `struct`, `class`, `object`, `interface`, `enum` or `import`"),
         }
+    }
+
+    /// `let name: T = value`.
+    fn constant(&mut self, m: Modifiers) -> PResult<Item> {
+        let start = self.bump().span;
+        if m.is_extern || m.is_override || m.is_slot || m.is_async || !m.attrs.is_empty() {
+            return Err(Diagnostic::new("a constant takes `private` and nothing else", start));
+        }
+        let name = self.name("a name")?;
+        if !self.at(":") {
+            let message = format!("a constant is declared with its type: `let {}: T = value`", name.text);
+            return Err(Diagnostic::new(message, self.span()));
+        }
+        self.bump();
+        let ty = self.type_ref()?;
+        self.expect("=")?;
+        let value = self.expr()?;
+        self.end_of_statement()?;
+        Ok(Item::Const(Box::new(ConstDecl {
+            name,
+            is_private: m.is_private,
+            ty,
+            value,
+        })))
     }
 
     /// `test "name" { }`, `test fn`, `test async fn`, `setup { }`, `cleanup { }`.
@@ -560,6 +593,12 @@ impl<'a> Parser<'a> {
         let mut cases = Vec::new();
         self.skip_separators();
         while !self.at("}") {
+            if self.at_word("fn") && matches!(self.peek(1), Tok::Ident(_)) {
+                return Err(Diagnostic::new(
+                    "an `enum` has no methods: write a function that takes it, `fn name(value: E)`",
+                    self.span(),
+                ));
+            }
             let name = self.member_name()?;
             let fields = if self.eat("(") {
                 let mut index = 0;
@@ -833,6 +872,17 @@ impl<'a> Parser<'a> {
         } else {
             self.name("a field name")?
         };
+        if self.at("=") {
+            let ty = match self.peek(1) {
+                Tok::Int(_) => "Int",
+                Tok::Float(_) => "Float",
+                Tok::Str(_) => "String",
+                Tok::Ident(w) if w == "true" || w == "false" => "Bool",
+                _ => "Type",
+            };
+            let message = format!("a field is declared with its type: `{}: {ty} = ..`", name.text);
+            return Err(Diagnostic::new(message, self.span()));
+        }
         self.expect(":")?;
         let mut ty = self.type_ref()?;
         if ref_kind != RefKind::Plain {
@@ -852,6 +902,25 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Whether `.` or `!` follows the parenthesis that closes the one here.
+    fn group_is_followed_by_member(&self) -> bool {
+        let mut depth = 0;
+        for (n, token) in self.tokens[self.pos..].iter().enumerate() {
+            match token.tok {
+                Tok::Punct("(") => depth += 1,
+                Tok::Punct(")") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(self.peek(n + 1), Tok::Punct("." | "!"));
+                    }
+                }
+                Tok::Eof => break,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn handler(&mut self) -> PResult<Handler> {
         let start = self.bump().span;
         let mut sender: Option<Expr> = None;
@@ -863,13 +932,13 @@ impl<'a> Parser<'a> {
             self.member_name()?
         };
         loop {
-            let forced = self.eat("!");
-            if forced {
-                self.expect(".")?;
-            } else if !self.eat(".") {
+            // `on view.selectionModel()!.currentRowChanged(a, b)`: parentheses
+            // that a `.` or `!` follows are a call, not the parameters.
+            let call = self.at("(") && self.group_is_followed_by_member();
+            if !call && !self.at("!") && !self.at(".") {
                 break;
             }
-            let span = sender.as_ref().map_or(part.span, |s| s.span.to(part.span));
+            let mut span = sender.as_ref().map_or(part.span, |s| s.span.to(part.span));
             let kind = match sender.take() {
                 None => ExprKind::Ident(part.text.clone(), Vec::new()),
                 Some(obj) => ExprKind::Member {
@@ -879,6 +948,17 @@ impl<'a> Parser<'a> {
                 },
             };
             let mut object = Expr { kind, span };
+            if call {
+                self.expect("(")?;
+                let args = self.list(")", Self::argument)?;
+                span = span.to(self.prev_span());
+                object = Expr {
+                    kind: ExprKind::Call(Box::new(object), args),
+                    span,
+                };
+            }
+            let forced = self.eat("!");
+            self.expect(".")?;
             if forced {
                 object = Expr {
                     kind: ExprKind::Force(Box::new(object)),
@@ -1160,6 +1240,21 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// One argument of a call: `value` or `name: value`.
+    fn argument(&mut self) -> PResult<Arg> {
+        let name = if matches!(self.tok(), Tok::Ident(_)) && matches!(self.peek(1), Tok::Punct(":")) {
+            let name = self.member_name()?;
+            self.bump();
+            Some(name)
+        } else {
+            None
+        };
+        Ok(Arg {
+            name,
+            value: self.expr()?,
+        })
+    }
+
     fn postfix(&mut self) -> PResult<Expr> {
         let mut expr = self.primary()?;
         for length in 0.. {
@@ -1193,16 +1288,7 @@ impl<'a> Parser<'a> {
                     },
                 }
             } else if self.eat("(") {
-                let args = self.list(")", |p| {
-                    let name = if matches!(p.tok(), Tok::Ident(_)) && matches!(p.peek(1), Tok::Punct(":")) {
-                        let name = p.member_name()?;
-                        p.bump();
-                        Some(name)
-                    } else {
-                        None
-                    };
-                    Ok(Arg { name, value: p.expr()? })
-                })?;
+                let args = self.list(")", Self::argument)?;
                 ExprKind::Call(Box::new(expr), args)
             } else if self.eat("[") {
                 let index = self.expr()?;
@@ -1212,6 +1298,19 @@ impl<'a> Parser<'a> {
                 ExprKind::Try(Box::new(expr))
             } else if self.eat("!") {
                 ExprKind::Force(Box::new(expr))
+            } else if self.at_word("as") && matches!(self.peek(1), Tok::Punct("?")) {
+                self.bump();
+                self.bump();
+                let ty = self.type_ref()?;
+                if matches!(ty.base, TypeBase::Optional(_)) || ty.kind != RefKind::Plain {
+                    return Err(Diagnostic::new("`as?` takes the class alone, and gives `T?`", ty.span));
+                }
+                // What follows the class is not part of it: `(x as? T)?.f()`.
+                let span = start.to(self.prev_span());
+                return Ok(Expr {
+                    kind: ExprKind::Cast(Box::new(expr), ty),
+                    span,
+                });
             } else {
                 return Ok(expr);
             };
@@ -1484,10 +1583,78 @@ impl<'a> Parser<'a> {
 
     /// Decodes the literal whose token covers `span`, quotes included.
     fn string_parts(&self, span: Span) -> PResult<Vec<StringPart>> {
-        let end = span.end - 1;
-        let mut pos = span.start + 1;
+        let text = &self.src[span.start..span.end];
+        let raw = text.starts_with('r');
+        let body = &text[usize::from(raw)..];
+        let long = body.len() >= 6 && body.starts_with("\"\"\"");
+        let quotes = if long { 3 } else { 1 };
+        let (from, to) = (span.start + usize::from(raw) + quotes, span.end - quotes);
+        let inside = &self.src[from..to];
+        let lines = if long && (inside.starts_with('\n') || inside.starts_with("\r\n")) {
+            self.indented_lines(from, to)?
+        } else {
+            vec![(from, to)]
+        };
         let mut parts = Vec::new();
         let mut lit = String::new();
+        for (i, (from, to)) in lines.into_iter().enumerate() {
+            if i > 0 {
+                lit.push('\n');
+            }
+            if raw {
+                lit.push_str(&self.src[from..to]);
+            } else {
+                self.escaped(from, to, &mut parts, &mut lit)?;
+            }
+        }
+        if !lit.is_empty() {
+            parts.push(StringPart::Lit(lit));
+        }
+        Ok(parts)
+    }
+
+    /// The text of each line of a string between `"""` that are on lines of
+    /// their own, without the indentation of the closing one.
+    fn indented_lines(&self, from: usize, to: usize) -> PResult<Vec<(usize, usize)>> {
+        let blank = |c: char| c == ' ' || c == '\t';
+        let inside = &self.src[from..to];
+        let last = inside.rfind('\n').unwrap_or(0) + 1;
+        let indent = &inside[last..];
+        let at = |start: usize, len: usize| Span {
+            file: self.file,
+            start,
+            end: start + len,
+        };
+        if !indent.chars().all(blank) {
+            let message = "the closing `\"\"\"` of a string over several lines starts its own line";
+            return Err(Diagnostic::new(message, at(to, 3)));
+        }
+        let mut lines = Vec::new();
+        let mut start = from;
+        // The first piece is the rest of the opening line, the last the indentation.
+        for (i, line) in inside[..last - 1].split('\n').enumerate() {
+            let next = start + line.len() + 1;
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if i > 0 {
+                match line.strip_prefix(indent) {
+                    Some(rest) => {
+                        let begin = start + line.len() - rest.len();
+                        lines.push((begin, begin + rest.len()));
+                    }
+                    None if line.chars().all(blank) => lines.push((start, start)),
+                    None => {
+                        let message = "this line is indented less than the closing `\"\"\"`";
+                        return Err(Diagnostic::new(message, at(start, line.len())));
+                    }
+                }
+            }
+            start = next;
+        }
+        Ok(lines)
+    }
+
+    /// Escapes and interpolations of the text from `pos` to `end`.
+    fn escaped(&self, mut pos: usize, end: usize, parts: &mut Vec<StringPart>, lit: &mut String) -> PResult<()> {
         while pos < end {
             let c = self.src[pos..].chars().next().unwrap_or('\0');
             let at = |len: usize| Span {
@@ -1497,7 +1664,7 @@ impl<'a> Parser<'a> {
             };
             if c == '{' {
                 if !lit.is_empty() {
-                    parts.push(StringPart::Lit(std::mem::take(&mut lit)));
+                    parts.push(StringPart::Lit(std::mem::take(lit)));
                 }
                 let (expr, next) = self.interpolation(pos, end)?;
                 parts.push(StringPart::Expr(expr));
@@ -1535,10 +1702,7 @@ impl<'a> Parser<'a> {
             });
             pos += 2;
         }
-        if !lit.is_empty() {
-            parts.push(StringPart::Lit(lit));
-        }
-        Ok(parts)
+        Ok(())
     }
 
     /// Parses `{expr}` starting at `open`; returns the offset after `}`.
@@ -1570,9 +1734,15 @@ impl<'a> Parser<'a> {
             }
         }
         let Some(close) = close else {
-            return Err(Diagnostic::new("unterminated `{` in string", whole));
+            return Err(Diagnostic::new(lexer::OPEN_BRACE, whole));
         };
-        let tokens = Lexer::range(self.src, self.file, open + 1, close).tokenize()?;
+        // `"{\"x\"}"` is meant as text, and does not lex as an expression.
+        let tokens = Lexer::range(self.src, self.file, open + 1, close)
+            .tokenize()
+            .map_err(|d| match d.message.ends_with("`\\`") {
+                true => Diagnostic::new(lexer::OPEN_BRACE, d.span),
+                false => d,
+            })?;
         let mut sub = Parser {
             src: self.src,
             file: self.file,
@@ -1582,10 +1752,15 @@ impl<'a> Parser<'a> {
             depth: self.depth + 1,
             in_interface: false,
         };
-        let expr = sub.expr()?;
-        if !matches!(sub.tok(), Tok::Eof) {
-            return sub.fail("`}`");
-        }
+        // `"{}"` and `"{x: 1}"` are meant as text too.
+        let expr = sub.expr().and_then(|expr| match sub.tok() {
+            Tok::Eof => Ok(expr),
+            _ => sub.fail("`}`"),
+        });
+        let expr = expr.map_err(|d| {
+            let message = format!("{}; `{{` starts an interpolation, write `\\{{` for a brace", d.message);
+            Diagnostic::new(message, d.span)
+        })?;
         Ok((expr, close + 1))
     }
 }

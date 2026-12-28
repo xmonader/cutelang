@@ -142,6 +142,41 @@ Qt API names keep their C++ spelling (`addWidget`, `setText`), so every Qt
 documentation page applies to Cute unchanged. For properties, Cute code uses
 the property (`label.text = "x"`), not the setter.
 
+### `const` in the generated C++
+
+Cute has no `const` to write. The compiler decides it in two places.
+
+A method of a `struct` is a `const` member unless it assigns to a field, calls
+a method that changes a field (looked up on the field's own type, so
+`text.isEmpty()` does not count and `text.append("x")` does), or calls a method
+of its own that does. The same answer decides whether it can be called on a
+`let`.
+
+Methods of objects and classes are never `const`. An override has to repeat the
+`const` of the Qt function (`data`, `rowCount`, `sizeHint`, `lessThan`), and its
+body must still be able to do what any method does. The compiler emits
+
+```cpp
+QVariant data(const QModelIndex &index, int role) const override
+{ return const_cast<Model *>(this)->cute_body_data(std::move(index), std::move(role)); }
+QVariant cute_body_data(const QModelIndex &index, int role);
+```
+
+and writes the body into `cute_body_data`. The cast is defined behaviour here:
+a Cute object is created with `new` and never declared `const`, so the pointer
+being converted refers to a non-const object. It is what a C++ programmer does
+with `mutable` for a cache. Deriving `const` through the call graph was the
+other choice. It would have refused a `data` that fills a cache or emits a
+signal, and it would have had to follow handlers, closures, interface methods
+and generic classes to give an answer.
+
+Qt's `const` no longer says that such a call changes nothing. Where a Cute type
+of the module, or of one it uses, overrides a `const` method of Qt, a call of
+that name is treated like a call of a Cute method, also through the Qt base
+type: operands keep their order, and the caller checks that it still exists.
+Not covered: an override written by an unknown importer of a library, and one
+that Qt calls from inside another of its own methods (`index` calls `rowCount`).
+
 ## Ownership model
 
 GObject-style reference counting does not apply here: QObject is not
@@ -156,6 +191,12 @@ Reference kinds for QObject types:
 | `child Foo` | field whose object has `self` as its Qt parent (from `tree ... as name` or `child` declarations) | `cute::Child<Foo>`: aborts with a message when the object is gone | fields only |
 | `weak Foo?` | does not keep it alive, reads as null after deletion | `QPointer<Foo>` | locals, fields |
 | `Foo` | borrowed for the current call | `cute::Checked<Foo>` | locals, parameters, containers that are not fields |
+
+A downcast is written `x as? Editor` and compiles to `qobject_cast`. It gives
+the same object or nothing, so the checker treats its result exactly as `x`:
+it cannot outlive what `x` is borrowed from, and a cast of a temporary object
+cannot be kept. There is no unchecked `as`; `(x as? Editor)!` stops with a
+message when the object is of another class.
 
 Rules the checker enforces:
 
@@ -654,6 +695,32 @@ Lowering: `cute::Result<T, E>` (a small header-only type in `runtime/`, since
 handler (`on ... { }`) or slot cannot return a `Result`: errors must be handled
 before control returns to the event loop, and the checker enforces that.
 An unused `Result` is a compile error.
+
+## Constants
+
+`let name: T = value` at the top level becomes a function in the namespace
+`cute_const` that returns a reference:
+
+```cpp
+const QString &cute_const::title() {
+    static const QString *const value = new QString([]() -> QString { ... }());
+    return *value;
+}
+```
+
+The value is made on first use, so there is no order of initialisation between
+files to get wrong, and `QFont` or `QColor` are made after the application. The
+object is never destroyed, so no destructor runs after the application is gone.
+A `static` local that needs itself would be undefined behaviour, so the compiler
+refuses every way from a constant back to itself, over the names used by
+initialisers, functions, methods and field defaults. Constants hold no objects,
+which keeps them out of the ownership rules: a read is a value like any other.
+
+In a named module the function is `::Name::cute_const::title`, declared with the
+module's export macro in the header of its file. The value is in the `.cute.cpp`,
+so changing it recompiles no importer; inline and template code of the library
+calls the function like everyone else. An importer includes the header and
+declares nothing itself.
 
 ## Named modules
 

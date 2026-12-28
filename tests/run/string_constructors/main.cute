@@ -1,0 +1,8 @@
+// The constructors of `String` make a `String`.
+fn join(a: String, b: String) -> String { a + b }
+
+fn main() {
+    let s = String(QChar(65, 0))
+    let t: String = join(s, String()) + String("B")
+    print("{t} {t.size()} {String().isEmpty()}")
+}

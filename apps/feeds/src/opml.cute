@@ -13,8 +13,8 @@ struct Outline {
 }
 
 fn parseOpml(bytes: QByteArray, path: String) -> Result<Outline, String> {
-    if bytes.size() > maxFeedBytes() {
-        return Err("{path}: the file is larger than {maxFeedBytes() / 1048576} MB.")
+    if bytes.size() > maxFeedBytes {
+        return Err("{path}: the file is larger than {maxFeedBytes / 1048576} MB.")
     }
     let text = repairEntities(swapText(decodeDocument(bytes), "\r\n", "\n").trimmed())
     let xml = QXmlStreamReader(text)

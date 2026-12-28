@@ -1,0 +1,39 @@
+// `x as? T` gives the object as a `T`, or `null` when it is not one.
+import Qt.Widgets
+
+object Editor: QPlainTextEdit {
+    var path: String = ""
+}
+
+object Window: QTabWidget {
+    fn current() -> Editor? { currentWidget() as? Editor }
+    fn path_at(i: Int) -> String {
+        if let editor = widget(i) as? Editor { editor.path } else { "-" }
+    }
+    fn open(path: String) {
+        let e = Editor()
+        e.path = path
+        addTab(e, path)
+    }
+}
+
+fn describe(w: QObject?) -> String {
+    let button = w as? QPushButton
+    if let b = button { return "button {b.text}" }
+    "{(w as? Editor)?.path ?? "other"}"
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let win = Window()
+    win.open("a.txt")
+    win.addTab(QPushButton("go"), "b")
+    print("{win.path_at(0)} {win.path_at(1)} {win.path_at(9)} {win.current()?.path ?? "none"}")
+    print("{describe(win.widget(1))} {describe(win.widget(0))} {describe(null)}")
+    let owned = Editor()
+    owned.path = "o"
+    let base: QWidget = owned
+    print((base as? Editor)!.path)
+    let w: weak QWidget? = base
+    print((w as? Editor)?.path ?? "gone")
+}

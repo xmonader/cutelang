@@ -2,7 +2,7 @@
 // editor widget; this keeps what is needed to write it back and to notice that
 // somebody else changed the file.
 
-fn largestOpenedFile() -> Int { 16 * 1024 * 1024 }
+let largestOpenedFile: Int = 16 * 1024 * 1024
 
 enum DiskState {
     Same
@@ -37,8 +37,8 @@ class Document {
     /// Reads `from` and returns the text to edit.
     fn load(fs: FileSystem, from: String) -> Result<String, String> {
         let stamp = fs.stamp(from)
-        if stamp.size > largestOpenedFile() {
-            return Err("Could not open {from}: it is larger than {largestOpenedFile() / 1024 / 1024} MiB.")
+        if stamp.size > largestOpenedFile {
+            return Err("Could not open {from}: it is larger than {largestOpenedFile / 1024 / 1024} MiB.")
         }
         match fs.read(from) {
             Ok(data) => match decodeText(data) {

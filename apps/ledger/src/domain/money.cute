@@ -33,7 +33,7 @@ struct Money {
 
 // The largest amount accepted: a hundred thousand billion cents. Sums of a
 // million such amounts still fit in an Int.
-fn maxCents() -> Int { 100_000_000_000_000 }
+let maxCents: Int = 100_000_000_000_000
 
 // Reads an amount typed by a person in `locale`. Group separators are optional,
 // but one that is there has to stand where a group ends, so that "1.5" in a

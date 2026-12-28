@@ -171,6 +171,7 @@ pub fn check(
     sym.adapt_owned_params();
     sym.adapt_raw_returns();
     sym.check_conforming_signatures();
+    sym.check_constants(&programs);
     let (mut result, facts) = emit_module(&sym, &programs, checked);
     shorten(&mut result.errors, ctx.module.as_deref());
     let files = sym.files.clone();

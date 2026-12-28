@@ -7,13 +7,33 @@ rules they follow so the parser and checker have one place to look.
 
 - Comments: `// line` and `/* block */` (block comments nest).
 - Statements end at a newline. A line continues when it ends with a binary
-  operator, `,`, `(`, `[` or `{`, or when the next line starts with `.`.
+  operator, `,`, `(`, `[` or `{`, or when the next line starts with `.`, `?.`,
+  `&&` or `??`. A next line that starts with `||` continues only when it is
+  indented further than the line the expression began on, because `|| x` is also
+  a closure without parameters.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. `_` alone is the discard pattern.
 - Integer literals: `42`, `0x2A`, `1_000`. Float literals need a digit on both
   sides of the point: `1.0`, `2.5e3`.
 - Strings: `"..."` with escapes `\n \t \\ \" \{ \} \u{1F600}`. `{expr}` inside a
   string interpolates; `\{` and `\}` are literal braces. An interpolated expression may
-  contain string literals: `"{m["a"] ?? 1}"`.
+  contain string literals: `"{m["a"] ?? 1}"`. There are no character literals:
+  a one-letter string does where Qt takes a string, and `QChar(97, 0)` (the low
+  byte, then the high byte) makes a `QChar`.
+- `"""..."""` may contain quotes. When the opening quotes end their line, the
+  string goes over several lines: it starts on the next one and ends before the
+  line break in front of the closing quotes, which stand on their own line. The
+  indentation of that last line is removed from every line, and a line indented
+  less is an error (blank lines are fine). Escapes and `{expr}` work as in
+  `"..."`.
+- `r"..."` and `r"""..."""` are raw: no escapes and no interpolation, for
+  regular expressions, JSON and paths. `r"..."` ends at the next quote.
+
+  ```cute
+  let digits: String = r"(\d+)-(\d+)"
+  let sample: String = r"""
+      {"name": "a", "tags": []}
+      """
+  ```
 - Reserved words: `fn let var if else for in while break continue return match
   struct enum class object import extern async await true false null self
   super`. The words that introduce members (`prop signal on tree init deinit
@@ -94,7 +114,8 @@ fn main() {
 ### Public and private
 
 A top-level declaration is public unless it says `private`: `private fn`,
-`private struct`, `private enum`, `private class`, `private object`. A private
+`private struct`, `private enum`, `private class`, `private object`,
+`private let`. A private
 one is visible to its module and to the tests of the module. `private` on a
 member keeps its meaning: the declaring type only.
 
@@ -151,7 +172,9 @@ checks that target and what it uses. The language server finds
 or returning `int` convert implicitly at the call boundary; `--checked` builds
 assert the value fits. Unscoped Qt enums (`Qt.DisplayRole`) compare and match
 against `Int`. `+ - * / %` between a Qt enum and an integer give an `Int`, so
-model roles can be written `Qt.UserRole + 1`.
+model roles can be written `Qt.UserRole + 1`. Flags are combined with `|` and
+masked with `&`, as in `Qt.AlignRight | Qt.AlignVCenter`; the result goes where
+C++ takes the flags or an `int`. `+` on flags is refused.
 
 ### Objects in containers
 
@@ -238,6 +261,10 @@ a method of it stops the program. The same goes for a call whose arguments
 delete the object it is made on, as in `item?.show(clearAll())`; an instance of
 a `class` is kept alive until such a call returns.
 
+A new object that a statement does not store, as in `let n = load().name`, is
+deleted at the end of that statement. One made in the header of a `for`, `if let`
+or `match` lives until the end of it.
+
 When an object is deleted, its `deinit` runs, then what its lists and `owned`
 fields hold is deleted, all while every field is still there, also those of a
 derived class. The `deinit` of a base class follows that of the derived class,
@@ -286,6 +313,8 @@ list, then deletes nothing: Qt does.
 ```
 import Qt.Widgets                       // makes bindings/qt6/QtWidgets.qapi visible
 
+let name: T = value                     // a constant; `private let` as for `private fn`
+
 fn name(a: T, b: U = default) -> R { ... }
 async fn name() -> R { ... }
 
@@ -308,7 +337,28 @@ object Name: QBase {
     slot fn s2() { ... }
     on s(a) { ... }                     // handler for own signal
     on child.sig(x) { ... }
+    on list.selectionModel()!.currentRowChanged(now, before) { ... }
     tree { ... }
+}
+```
+
+A constant is a value without objects: numbers, strings, lists, maps, sets,
+structs, enums and Qt value types such as `QColor`. It cannot hold a QObject, a
+class instance or a function. Its type is always written. The value may call
+functions and name other constants, of this file or another, in any order; it
+is computed the first time the constant is read. A constant that needs itself,
+directly or through a function, is an error. The check follows names, so it can
+also refuse a function that only looks as if it led back. A constant cannot be
+assigned or changed (`var copy = names` makes a copy that can), and it cannot
+be a `match` pattern. There are no top-level variables.
+
+```cute
+let title: String = "Ledger"
+let columns: [String] = ["Date", "Payee", "Amount"]
+private let width: Int = columns.size() * 120
+
+fn main() {
+    print("{title} {width}")
 }
 ```
 
@@ -317,6 +367,18 @@ Children named with `as` in a tree are readable from outside, not
 reassignable.
 
 ### Initialisation
+
+- A method cannot set a field for `init`: the compiler does not follow the call,
+  and no method of the type can be called while a field is unset. A `child`
+  field that a helper fills is declared nullable:
+
+  ```cute
+  object Window: QMainWindow {
+      child var open: QAction?
+      init() { actions() }
+      fn actions() { open = QAction("Open", parent: self) }
+  }
+  ```
 
 - A field whose type has no zero value (a class, a struct, an enum, a `Result`,
   an object) and no default must be set by `init` on every path. Until then it
@@ -448,6 +510,25 @@ methods can still hand it to QML.
 - An `async fn` of a `class` keeps its object alive while it runs.
 - A `struct` cannot have an `async fn`, and an `async fn` cannot borrow a list of
   objects or an object that is not a QObject.
+- `await obj.signal` sees only an emission that happens after the `await` has
+  started. A method that emits before it returns is therefore missed, and the
+  wait never ends. Emit from the event loop:
+
+  ```cute
+  object Job: QObject {
+      signal done()
+      fn start() {
+          QTimer.singleShot(0, self, || done())   // not `done()` here
+      }
+  }
+
+  async fn main() {
+      let job = Job()
+      job.start()
+      await job.done
+      print("done")
+  }
+  ```
 
 ## Generics
 
@@ -654,7 +735,8 @@ object that a value takes over and that holds that value again.
   setter, which emits the change signal when the value differs).
 - `if c { } else if c { } else { }`, `if let x = optional { }`.
 - `for x in iterable { }`, `for i in a..b` (exclusive), `a..=b` (inclusive),
-  `while c { }`. A map is iterated through `.keys()` or `.values()`. `break`, `continue`, `return e`.
+  `while c { }`. A map is iterated through `.keys()` or `.values()`, a
+  `QJsonObject` through `.keys()`; a `QJsonArray` gives its `QJsonValue`s. `break`, `continue`, `return e`.
 - `while let x = optional { }` evaluates `optional` before every round, binds the
   value to `x` and ends when it is `null`.
 - Blocks are expressions: the last expression without a trailing statement is
@@ -669,7 +751,8 @@ object that a value takes over and that holds that value again.
   when null). `?.` covers the one member or call after it, so a longer chain
   writes it at every step: `a?.name?.size()`.
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
-  `Result<Unit, E>` is made with `Ok()` or `Err(e)`.
+  `Result<Unit, E>` is made with `Ok()` or `Err(e)`, and matched with `Ok()` or
+  `Ok(_)`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
   type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
   one side takes its type from the other, as in `r == Ok(6)`, and so does a list
@@ -681,8 +764,71 @@ object that a value takes over and that holds that value again.
   ones, are equal when they are the same object. An `Ok(..)` or `Err(..)`
   cannot stand for a value that the result owns: use `match` for that.
 - Closures: `|a, b| expr` or `|a| { stmts }`. See Function values.
+- `x as? Editor` is `qobject_cast`: the object `x` as an `Editor`, or `null`
+  when it is not one (or `x` is `null`). `x` is a QObject and `Editor` a
+  subclass of its type; the result has type `Editor?` and is borrowed from the
+  same owner as `x`. To reach a member at once, write `(x as? Editor)?.path`.
+
+  ```cute
+  if let editor = tabs.widget(i) as? Editor {
+      print(editor.path)
+  }
+  ```
+
 - `super.method(args)` in an override calls the base class.
+- A method of an object or a class may change it, so there is nothing to
+  declare. That holds too for an override of a function that is `const` in C++,
+  such as `data`, `rowCount` or `sizeHint`: it may call any method and fill a
+  cache. A method of a `struct` changes the value when it assigns to a field,
+  changes a field through a method, or calls such a method of its own. Only the
+  other methods can be called on a `let`.
 - `Int` arithmetic wraps around on overflow.
+- There are no bit operators on `Int` (`|` and `&` are for Qt flags), no `<<`
+  and no `>>`: use `*`, `/` and `%`. Text is repeated with `repeated` and padded
+  with `rightJustified`:
+
+  ```cute
+  fn main() {
+      print("-".repeated(10))                              // ----------
+      let day = 7
+      print("{day}".rightJustified(2, QChar(48, 0)))       // 07
+      let bits = 6
+      print("{(bits / 2) % 2 == 1}")                       // true: bit 1 is set
+  }
+  ```
+
+- `String.replace` changes the string it is called on and returns nothing, so
+  it needs a `var` and cannot be chained:
+
+  ```cute
+  fn main() {
+      var path = "a\\b"
+      path.replace("\\", "/")
+      print(path)          // a/b
+  }
+  ```
+
+- A field of a struct inside a container is changed in place, through `var`
+  variables, fields and props (a prop emits its change signal). A list element
+  is `xs[i].done = true`, also nested as in `groups[0].items[0].done = true`. A
+  map value may be missing, so it takes `!`, which stops the program when it is:
+
+  ```cute
+  struct Item {
+      done: Bool = false
+  }
+
+  fn main() {
+      var items = [Item()]
+      items[0].done = true
+      var named: [String: Item] = ["a": Item()]
+      named["a"]!.done = true
+      print("{items[0].done} {named["a"]!.done}")     // true true
+  }
+  ```
+
+- `Float` does not turn into `Int` by itself: `Int(x)` cuts off the fraction,
+  and `Float(n)` goes the other way.
 - `a!.b = v` and `m[k]!.b = v` change the value in place.
 - Operands and arguments are evaluated left to right. The generated C++ stores
   intermediate values where C++ would leave the order open.
@@ -700,7 +846,7 @@ object that a value takes over and that holds that value again.
 - What an `async fn` returns is a copy of what it names, as in a plain `fn`: a
   field, a list element or a captured variable keeps its value. A local that
   ends with the function may be moved, and an `owned` value is moved.
-- Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.`),
+- Operator precedence, high to low: postfix (`.` `()` `[]` `?` `!` `?.` `as?`),
   unary (`-` `!`), `* / %`, `+ -`, `..` `..=`, `< <= > >=`, `== !=`, `&&`,
   `||`, `??`, `|` (flags), assignment.
 
@@ -1117,5 +1263,6 @@ it. A list of `T?` or `weak T?` of
 objects also has `live()`, which gives a `[T]`. `sleep(ms)` inside `async fn`.
 A list literal with
 `null` in it, such as `[1, null]`, is a list of `T?`. An empty set is written
-`[]` where a `Set<T>` is expected. The methods of the
+`[]` where a `Set<T>` is expected, as in `var seen: Set<Int> = []`; `Set<Int>()`
+is not a constructor. The methods of the
 built-in types are declared in `bindings/qt6/Cute.qapi`.

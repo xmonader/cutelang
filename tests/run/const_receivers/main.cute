@@ -1,0 +1,35 @@
+// A struct method that only reads its fields can be called on a `let`.
+struct Inner {
+    text: String = "abc"
+    fn blank() -> Bool { text.isEmpty() }
+    fn push(s: String) { text.append(s) }
+}
+
+struct Outer {
+    var inner: Inner = Inner()
+    var xs: [Int] = [3, 1, 2]
+    var m: [String: Int] = ["a": 1]
+    var s: Set<Int> = []
+    var t: String = "a,b"
+    var maybe: Inner? = Inner()
+    var all: [Inner] = [Inner()]
+
+    fn empty() -> Bool { inner.blank() || xs.isEmpty() || m.isEmpty() || s.isEmpty() || t.isEmpty() }
+    fn reading() -> String {
+        let a = xs.contains(1) && m.contains("a") && !s.contains(1) && t.startsWith("a")
+        "{a} {xs.first() ?? 0} {m.keys().size()} {t.split(",").size()} {t.toUpper()} {t.indexOf(",")} {all[0].blank()} {maybe!.blank()} {all.isEmpty()} {t.trimmed().size()}"
+    }
+    fn grow() { maybe!.push("d") }
+    fn grow_element() { all[0].push("e") }
+    fn sort_them() { xs.sort(|a, b| a < b) }
+}
+
+fn main() {
+    let o = Outer()
+    print("{o.empty()} {o.reading()}")
+    var v = Outer()
+    v.grow()
+    v.grow_element()
+    v.sort_them()
+    print("{v.maybe!.text} {v.all[0].text} {v.xs[0]}")
+}

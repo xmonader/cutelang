@@ -1,0 +1,12 @@
+import Qt.Core
+
+object Table: QAbstractListModel {
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant { QVariant() }
+
+    override async fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 {   // error: `rowCount` cannot be `async`
+        await sleep(1)
+        1
+    }
+}
+
+fn main() {}

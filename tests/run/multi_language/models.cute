@@ -1,0 +1,52 @@
+import Qt.Core
+
+let title: String = "models"
+let columns: [String] = ["name", "size"]
+
+// Inline and template code of a library names its constants.
+fn padded<T: Printable>(x: T) -> String { "{x}/{limit}" }
+
+fn withDefault(n: Int = limit) -> Int { n + range.low }
+
+object Base: QObject {
+    @virtual
+    fn label() -> String { "base of {title}" }
+}
+
+object Item: Base {
+    var note: String = r"C:\new\table"
+}
+
+fn anItem(parent: QObject) -> QObject { Item(parent: parent) }
+
+object Table: QAbstractListModel {
+    var reads: Int = 0
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        count()
+        2
+    }
+
+    @virtual
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        count()
+        QVariant("{title} {reads}")
+    }
+
+    fn count() { reads += 1 }
+}
+
+fn names(list: QJsonArray) -> [String] {
+    var out: [String] = []
+    for v in list {
+        out.append(v.toString())
+    }
+    out
+}
+
+fn block() -> String {
+    """
+    one {title}
+      two
+    """
+}

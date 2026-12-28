@@ -26,7 +26,7 @@ struct BudgetLine {
     }
 }
 
-fn uncategorized() -> String { "(no category)" }
+let uncategorized: String = "(no category)"
 
 // Income and spending in each of the `count` months that end with `last`.
 fn monthlyTotals(entries: [Entry], last: String, count: Int) -> [MonthTotal] {
@@ -66,7 +66,7 @@ fn spentByCategory(entries: [Entry], month: String) -> [CategoryTotal] {
         if e.isTransfer() || monthKey(e.date) != month {
             continue
         }
-        let name = if e.category.isEmpty() { uncategorized() } else { e.category }
+        let name = if e.category.isEmpty() { uncategorized } else { e.category }
         net.insert(name, net.value(name, 0) - e.amount.cents)
         if e.amount.isNegative() {
             spending.insert(name)

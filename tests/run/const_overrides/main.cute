@@ -1,0 +1,103 @@
+// An override that is `const` in C++ may do what any method does.
+import Qt.Widgets
+
+interface Named {
+    fn label() -> String
+}
+
+struct Format {
+    var prefix: String = "row "
+    fn blank() -> Bool { prefix.isEmpty() }
+    fn mark() { prefix.append("*") }
+}
+
+class Counter {
+    var n: Int = 0
+    fn next() -> Int {
+        n += 1
+        n
+    }
+}
+
+class Box<T> {
+    var items: [T] = []
+    fn put(v: T) { items.append(v) }
+    fn size() -> Int { items.size() }
+}
+
+object Entry: QObject {
+    var title: String = "entry"
+    fn label() -> String { title }
+}
+
+object Model: QAbstractListModel, Named {
+    var format: Format = Format()
+    var counter: Counter = Counter()
+    var box: Box<String> = Box<String>()
+    var entries: [owned Entry] = []
+    var names: [String] = ["a", "b"]
+    var asked: Int = 0
+    var seen: [Int] = []
+    signal counted(n: Int)
+
+    on counted(n) { seen.append(n) }
+
+    fn helper(row: Int) -> String { "{format.prefix}{names[row]}" }
+    fn label() -> String { "model" }
+    fn note() {
+        asked += 1
+        counted(asked)
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        note()
+        if format.blank() { 0 } else { names.size() }
+    }
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if role != Qt.DisplayRole { return QVariant() }
+        format.mark()
+        box.put("x")
+        entries.append(Entry())
+        let n = counter.next()
+        QVariant("{helper(index.row())} {n} {box.size()} {entries.size()} {entries[0].label()} {label()}")
+    }
+}
+
+object Deeper: Model {
+    var depth: Int = 0
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        depth += 1
+        QVariant("{super.data(index, role).toString()} / {depth}")
+    }
+}
+
+object Wide: QWidget {
+    var measured: Int = 0
+    fn width_wanted() -> Int {
+        measured += 1
+        120
+    }
+    override fn sizeHint() -> QSize { QSize(width_wanted(), 20 + measured) }
+}
+
+fn show(model: QAbstractListModel) {
+    let index = model.index(0, 0)
+    print("{model.rowCount()} {model.data(index).toString()}")
+}
+
+fn describe(n: Named) -> String { n.label() }
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let m = Model()
+    show(m)
+    show(m)
+    print("{m.asked} {m.seen.size()} {describe(m)}")
+    let d = Deeper()
+    show(d)
+    let w = Wide()
+    let h = w.sizeHint()
+    print("{h.width()}x{h.height()} {w.measured}")
+}

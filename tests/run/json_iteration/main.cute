@@ -1,0 +1,21 @@
+// `for` over a `QJsonArray`, and over the keys of a `QJsonObject`.
+fn main() {
+    var table = QJsonObject()
+    table.insert("b", QJsonValue(2))
+    table.insert("a", QJsonValue(1))
+    for key in table.keys() {
+        print("{key} {table.value(key).toInt()}")
+    }
+    var array = QJsonArray()
+    array.append(QJsonValue("x"))
+    array.append(QJsonValue("y"))
+    for value in array {
+        print(value.toString())
+        // The loop goes over what the array held when it began.
+        array.append(QJsonValue("z"))
+    }
+    print("{array.size()}")
+    for unused in QJsonArray() {
+        print("never")
+    }
+}

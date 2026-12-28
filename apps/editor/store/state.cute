@@ -26,13 +26,13 @@ struct Backup {
     base: String
 }
 
-fn mostRecent() -> Int { 12 }
+let mostRecent: Int = 12
 
 /// The newest first, each once.
 fn addRecent(recent: [String], path: String) -> [String] {
     var out = [path]
     for other in recent {
-        if other != path && out.size() < mostRecent() {
+        if other != path && out.size() < mostRecent {
             out.append(other)
         }
     }
@@ -124,7 +124,7 @@ class StateStore {
             let list = o.value("files").toArray()
             for i in 0..list.size() {
                 let path = list.at(i).toString()
-                if !path.isEmpty() && out.size() < mostRecent() {
+                if !path.isEmpty() && out.size() < mostRecent {
                     out.append(path)
                 }
             }

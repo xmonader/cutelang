@@ -481,3 +481,4 @@ Whole-program properties, as implemented:
 | `uses_qml` | per module; importing a module that uses QML counts |
 | Qt types that must be QObjects, made by Qt | per compile, with no effect on a used module's C++ |
 | Qt imports | union of the used modules' |
+| Constants | name and type from the used module's symbol table; the cycle check is the declaring module's, since a module cannot reach back into its importers without an object |

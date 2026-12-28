@@ -59,6 +59,9 @@ inline QString owned_text(const char *text) { return QString::fromUtf8(text); }
 /// The address of an argument that a Qt function only reads.
 template <class T> const T *address(const T &value) { return &value; }
 
+/// Ends the life of a value whose C++ variable goes on.
+template <class T> void drop(T &value) { [[maybe_unused]] const T gone = std::move(value); }
+
 /// Stops the program with a message: the Cute code broke a rule that can only
 /// be checked at run time.
 [[noreturn]] inline void fail(const char *what) {

@@ -125,7 +125,7 @@ fn languageFor(all: [Language], path: String) -> Language? {
 }
 
 /// Longer lines are left plain: matching them would stall typing.
-fn longestColouredLine() -> Int { 20000 }
+let longestColouredLine: Int = 20000
 
 /// The place where a pattern matches next, at or after `from`.
 struct Found {
@@ -146,7 +146,7 @@ fn findFrom(pattern: QRegularExpression, group: Int32, line: String, from: Int) 
 /// A region state is `(index + 1) * 1000 + depth`.
 fn highlightLine(language: Language, line: String, state: Int) -> LineStyles {
     var spans: [Span] = []
-    if line.size() > longestColouredLine() {
+    if line.size() > longestColouredLine {
         return LineStyles(spans, state)
     }
     var current = state

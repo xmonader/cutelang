@@ -8,12 +8,13 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::diag::{Diagnostic, SourceFile};
 use crate::generics::Kind;
-use crate::lower::FUNCTIONS;
+use crate::lower::{CONSTANTS, FUNCTIONS};
 use crate::modules::{self, Context};
 use crate::parser;
 use crate::resolve;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
+mod constants;
 mod interfaces;
 
 /// Importable modules: name, binding file, modules it re-exports.
@@ -174,6 +175,13 @@ pub struct Method {
     pub def: Span,
 }
 
+impl Method {
+    /// Whether a call with `args` arguments fills the parameters.
+    pub fn takes(&self, args: usize) -> bool {
+        args <= self.params.len() && self.params[args..].iter().all(|p| p.default.is_some() || p.optional)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Field {
     pub name: String,
@@ -251,6 +259,13 @@ pub struct TypeInfo {
     pub def: Span,
 }
 
+#[derive(Debug)]
+pub struct ConstInfo {
+    pub name: String,
+    pub ty: Ty,
+    pub def: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct Case {
     pub name: String,
@@ -296,6 +311,10 @@ pub struct Symbols {
     /// Every first half of a key in `constants`.
     scopes: HashSet<String>,
     pub functions: HashMap<String, Rc<Method>>,
+    /// The constants of the module, `let name: T = value`.
+    pub consts: HashMap<String, Rc<ConstInfo>>,
+    /// The names of the `const` methods of Qt that are overridden.
+    pub const_overrides: HashSet<String>,
     /// Methods of interfaces that have a body, as `(interface, method)`.
     pub defaults: HashSet<(String, String)>,
     /// Names that mean something else inside some class: nested Qt types and
@@ -379,6 +398,48 @@ pub fn capitalize(s: &str) -> String {
         Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
         None => String::new(),
     }
+}
+
+/// The closest of `names` to `word`: one that differs in case only, adds a
+/// short ending (`trim`, `trimmed`), or is a typing mistake away.
+fn nearest<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let allowed = (word.len() / 4).max(1);
+    let score = |name: &str| {
+        if name.eq_ignore_ascii_case(word) {
+            return Some(0);
+        }
+        if word.len() < 3 {
+            return None;
+        }
+        let distance = edit_distance(word, name);
+        let longer = name.len().saturating_sub(word.len());
+        (distance <= allowed || name.starts_with(word) && longer <= 3).then_some(distance)
+    };
+    names
+        .filter_map(|name| score(name).map(|score| (score, name)))
+        .min()
+        .map(|(_, name)| name)
+}
+
+/// Letters to add, remove, replace or swap to turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    rows[0] = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let replaced = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = replaced.min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
+        }
+    }
+    rows[a.len()][b.len()]
 }
 
 /// C++ keywords and macros a Cute name could collide with.
@@ -588,6 +649,7 @@ impl Symbols {
         sym.find_qobject_bases();
         sym.find_qt_made();
         sym.check_moc_types();
+        sym.find_const_overrides();
         sym.find_replaced(&all);
         sym.check_public(programs);
         Ok(sym)
@@ -611,6 +673,7 @@ impl Symbols {
         of_type
             .or_else(|| self.enums.get(name).filter(|e| !e.is_extern).map(|e| e.def))
             .or_else(|| self.functions.get(name).filter(|f| !f.is_extern).map(|f| f.def))
+            .or_else(|| self.consts.get(name).map(|c| c.def))
     }
 
     /// Whether `name` is private to a module that is used, so that no message
@@ -620,6 +683,7 @@ impl Symbols {
         items.any(|i| match i {
             Item::Fn(f) => f.is_private && f.name.text == name,
             Item::Type(t) => t.is_private && t.name.text == name,
+            Item::Const(c) => c.is_private && c.name.text == name,
             _ => false,
         })
     }
@@ -659,6 +723,31 @@ impl Symbols {
         }
     }
 
+    /// How C++ calls what gives the constant of this name.
+    pub fn constant_ref(&self, name: &str) -> String {
+        match name.split_once('.') {
+            Some((module, rest)) => format!("::{module}::{CONSTANTS}::{}", cpp_name(rest)),
+            None => format!("{CONSTANTS}::{}", cpp_name(name)),
+        }
+    }
+
+    /// The `const` methods of Qt that a Cute type overrides. A call of one may
+    /// run Cute code, which unlike Qt's own can change or delete things.
+    fn find_const_overrides(&mut self) {
+        let found = self.types.values().filter(|t| !t.is_extern).flat_map(|t| {
+            let qt = self.ancestors(&t.name).into_iter().filter(|a| a.is_extern);
+            let qt: Vec<&TypeInfo> = qt.collect();
+            t.methods
+                .keys()
+                .filter(move |m| {
+                    qt.iter()
+                        .any(|a| a.methods.get(*m).is_some_and(|all| all.iter().any(|m| m.is_const)))
+                })
+                .cloned()
+        });
+        self.const_overrides = found.collect();
+    }
+
     /// The declarations of the modules used, as their own checks left them.
     fn take_imported(&mut self) {
         for dep in self.ctx.deps.clone() {
@@ -673,6 +762,9 @@ impl Symbols {
             }
             for (name, f) in dep.sym.functions.iter().filter(|(_, f)| !f.is_extern && own(f.def)) {
                 self.functions.insert(name.clone(), f.clone());
+            }
+            for (name, c) in dep.sym.consts.iter().filter(|(_, c)| own(c.def)) {
+                self.consts.insert(name.clone(), c.clone());
             }
         }
     }
@@ -741,6 +833,12 @@ impl Symbols {
         };
         for item in programs.iter().flat_map(|p| &p.items) {
             match item {
+                Item::Const(c) if !c.is_private => {
+                    if let Some(info) = self.consts.get(&c.name.text) {
+                        let what = format!("public constant `{}`", c.name.text);
+                        show(&[&info.ty], c.name.span, what);
+                    }
+                }
                 Item::Fn(f) if !f.is_private => {
                     let Some(m) = self.functions.get(&f.name.text) else {
                         continue;
@@ -814,7 +912,7 @@ impl Symbols {
     fn declare_names(&mut self, program: &Program) {
         for item in &program.items {
             match item {
-                Item::Fn(_) | Item::Test(_) => {}
+                Item::Fn(_) | Item::Const(_) | Item::Test(_) => {}
                 Item::Type(t) => {
                     if !t.is_extern {
                         self.check_type_name(&t.name);
@@ -1047,7 +1145,7 @@ impl Symbols {
         fn root_of(e: &Expr) -> Option<&str> {
             match &e.kind {
                 ExprKind::Ident(n, _) => Some(n),
-                ExprKind::Index(e, _) | ExprKind::Force(e) => root_of(e),
+                ExprKind::Index(e, _) | ExprKind::Force(e) | ExprKind::Cast(e, _) => root_of(e),
                 _ => None,
             }
         }
@@ -1055,7 +1153,7 @@ impl Symbols {
             match &e.kind {
                 ExprKind::Ident(n, _) => Some(n),
                 ExprKind::Member { name, .. } => Some(&name.text),
-                ExprKind::Index(e, _) | ExprKind::Force(e) => name_of(e),
+                ExprKind::Index(e, _) | ExprKind::Force(e) | ExprKind::Cast(e, _) => name_of(e),
                 _ => None,
             }
         }
@@ -1171,7 +1269,7 @@ impl Symbols {
                         bodies.extend(init.body.iter().map(|b| (t.name.text.as_str(), b, false, false)));
                     }
                 }
-                Item::Enum(_) | Item::Test(_) => {}
+                Item::Enum(_) | Item::Const(_) | Item::Test(_) => {}
             }
         }
         for f in functions {
@@ -1280,7 +1378,7 @@ impl Symbols {
                     bodies.extend(blocks.map(|b| ("", b)));
                 }
                 Item::Test(t) => bodies.push(("", &t.body)),
-                Item::Enum(_) => {}
+                Item::Enum(_) | Item::Const(_) => {}
             }
         }
         // A name that is not one of a function, method, type or case calls a value.
@@ -1401,7 +1499,10 @@ impl Symbols {
                 }
                 Item::Fn(f) => {
                     const BUILTINS: &[&str] = &["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"];
-                    if self.functions.contains_key(&f.name.text) || self.types.contains_key(&f.name.text) {
+                    if self.functions.contains_key(&f.name.text)
+                        || self.types.contains_key(&f.name.text)
+                        || self.consts.contains_key(&f.name.text)
+                    {
                         self.duplicate(&f.name);
                     } else if BUILTINS.contains(&f.name.text.as_str()) {
                         let message = format!("`{}` is a built-in function", f.name.text);
@@ -1410,8 +1511,13 @@ impl Symbols {
                         self.functions.insert(f.name.text.clone(), Rc::new(m));
                     }
                 }
+                // The members of a second declaration would replace those of the
+                // first, and every use would then be reported too.
+                Item::Type(t) if !t.is_extern && self.def_of(&t.name.text).is_some_and(|d| d != t.name.span) => {}
                 Item::Type(t) => self.declare_type_members(t),
+                Item::Const(c) => self.declare_constant(c),
                 Item::Test(_) => {}
+                Item::Enum(e) if !e.is_extern && self.def_of(&e.name.text).is_some_and(|d| d != e.name.span) => {}
                 Item::Enum(e) => {
                     let mut cases: Vec<Case> = Vec::new();
                     for c in &e.cases {
@@ -1439,6 +1545,28 @@ impl Symbols {
                 }
             }
         }
+    }
+
+    fn declare_constant(&mut self, c: &ConstDecl) {
+        let name = &c.name.text;
+        let taken = self.functions.contains_key(name) || self.consts.contains_key(name);
+        if taken || self.types.contains_key(name) || self.enums.contains_key(name) {
+            return self.duplicate(&c.name);
+        }
+        if ["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"].contains(&resolve::local(name)) {
+            let message = format!("`{}` is a built-in function", resolve::local(name));
+            return self.errors.push(Diagnostic::new(message, c.name.span));
+        }
+        let ty = self.resolve(&c.ty, &[]).unwrap_or_else(|d| {
+            self.errors.push(d);
+            Ty::Error
+        });
+        let info = ConstInfo {
+            name: name.clone(),
+            ty,
+            def: c.name.span,
+        };
+        self.consts.insert(name.clone(), Rc::new(info));
     }
 
     fn declare_type_members(&mut self, t: &TypeDecl) {
@@ -2192,13 +2320,13 @@ impl Symbols {
                             changes |= match node {
                                 Node::Assign(target) => self.root_is_field(target, t),
                                 Node::Expr(Expr {
-                                    kind: ExprKind::Call(callee, _),
+                                    kind: ExprKind::Call(callee, args),
                                     ..
                                 }) => match &callee.kind {
                                     ExprKind::Ident(name, _) => changing.contains(&(t.name.text.clone(), name.clone())),
-                                    ExprKind::Member { obj, name, .. } if self.root_is_field(obj, t) => {
-                                        self.may_change(&name.text, changing)
-                                    }
+                                    ExprKind::Member { obj, name, .. } if self.root_is_field(obj, t) => self
+                                        .field_ty(obj, t)
+                                        .is_some_and(|ty| self.call_changes(&ty, &name.text, args.len(), changing)),
                                     _ => false,
                                 },
                                 _ => false,
@@ -2248,21 +2376,64 @@ impl Symbols {
         match &e.kind {
             ExprKind::SelfExpr => true,
             ExprKind::Ident(name, _) => t.fields.iter().any(|f| f.name.text == *name),
-            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) => self.root_is_field(obj, t),
+            ExprKind::Member { obj, .. } | ExprKind::Index(obj, _) | ExprKind::Force(obj) => self.root_is_field(obj, t),
             _ => false,
         }
     }
 
-    fn may_change(&self, method: &str, changing: &HashSet<(String, String)>) -> bool {
-        changing.iter().any(|(_, m)| m == method)
-            || self
-                .types
-                .values()
-                .filter(|t| t.is_extern && t.kind == TypeKind::Struct)
-                .any(|t| {
-                    let overloads = t.methods.get(method);
-                    overloads.is_some_and(|ms| ms.iter().all(|m| !m.is_const && !m.is_static))
-                })
+    /// The declared type of a place inside the struct `t`: `self`, a field, or
+    /// an element or field of one.
+    fn field_ty(&self, e: &Expr, t: &TypeDecl) -> Option<Ty> {
+        let field = |owner: &str, name: &str| {
+            let fields = &self.types.get(owner)?.fields;
+            fields.iter().find(|f| f.name == name).map(|f| f.ty.clone())
+        };
+        let mut ty = match &e.kind {
+            ExprKind::SelfExpr => Ty::Struct(t.name.text.clone()),
+            ExprKind::Ident(name, _) => field(&t.name.text, name)?,
+            ExprKind::Member { obj, name, .. } => match self.field_ty(obj, t)? {
+                Ty::Struct(owner) => field(&owner, &name.text)?,
+                _ => return None,
+            },
+            ExprKind::Index(obj, _) => match self.field_ty(obj, t)? {
+                Ty::List(element) => *element,
+                Ty::Map(_, value) => *value,
+                _ => return None,
+            },
+            ExprKind::Force(obj) => self.field_ty(obj, t)?,
+            _ => return None,
+        };
+        while let Ty::Optional(inner) = ty {
+            ty = *inner;
+        }
+        Some(ty)
+    }
+
+    /// Whether `value.method(..)` changes a value of type `ty` held in a struct.
+    /// An object or an instance of a class is only pointed to.
+    fn call_changes(&self, ty: &Ty, method: &str, args: usize, changing: &HashSet<(String, String)>) -> bool {
+        let class = match ty {
+            Ty::Struct(n) if self.types.get(n).is_some_and(|t| !t.is_extern) => {
+                return changing.contains(&(n.clone(), method.to_string()));
+            }
+            Ty::Struct(n) => n.as_str(),
+            Ty::String => "String",
+            Ty::List(_) => "List",
+            Ty::Set(_) => "Set",
+            Ty::Map(..) => "Map",
+            _ => return false,
+        };
+        self.changes_receiver(class, method, args)
+    }
+
+    /// Whether the bound method changes the value it is called on: every member
+    /// overload that takes `args` arguments is non-const in C++.
+    pub fn changes_receiver(&self, class: &str, method: &str, args: usize) -> bool {
+        let methods = self.methods_of(class, method);
+        let members = || methods.iter().filter(|m| !m.is_static);
+        let any_fits = members().any(|m| m.takes(args));
+        let mut chosen = members().filter(|m| !any_fits || m.takes(args)).peekable();
+        chosen.peek().is_some() && chosen.all(|m| !m.is_const)
     }
 
     /// Every base exists, is an object, and there are no cycles.
@@ -2772,6 +2943,28 @@ impl Symbols {
             .iter()
             .find_map(|t| t.methods.get(name).cloned())
             .unwrap_or_default()
+    }
+
+    /// The member of `ty` that `word` was probably meant to be, as a
+    /// `; did you mean ..` to put after a message, or nothing.
+    pub fn did_you_mean(&self, ty: &str, word: &str, methods_only: bool) -> String {
+        let names = self.ancestors(ty).into_iter().flat_map(|t| {
+            // A private member of another module is not named in messages.
+            let theirs = !t.is_extern && !self.is_own(t.def);
+            let shown = move |private: bool| !(theirs && private);
+            let fields = t
+                .fields
+                .iter()
+                .filter(move |f| !methods_only && shown(f.is_private))
+                .map(|f| f.name.as_str());
+            let methods = t
+                .methods
+                .iter()
+                .filter(move |(_, all)| all.iter().any(|m| shown(m.is_private)))
+                .map(|(name, _)| name.as_str());
+            methods.chain(fields)
+        });
+        nearest(word, names).map_or_else(String::new, |name| format!("; did you mean `{name}`?"))
     }
 
     pub fn signals_of(&self, ty: &str, name: &str) -> Vec<Rc<Signal>> {

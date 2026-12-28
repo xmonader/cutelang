@@ -74,6 +74,7 @@ fn declared(item: &Item) -> Option<(&Name, bool)> {
         Item::Fn(f) => Some((&f.name, f.is_private)),
         Item::Type(t) if !t.is_extern => Some((&t.name, t.is_private)),
         Item::Enum(e) if !e.is_extern => Some((&e.name, e.is_private)),
+        Item::Const(c) => Some((&c.name, c.is_private)),
         _ => None,
     }
 }
@@ -390,6 +391,13 @@ impl Resolver<'_> {
                     case.fields.iter_mut().for_each(|(_, t)| self.type_ref(t));
                 }
             }
+            Item::Const(c) => {
+                if let Some(canonical) = self.own.get(&c.name.text) {
+                    c.name.text.clone_from(canonical);
+                }
+                self.type_ref(&mut c.ty);
+                self.expr(&mut c.value);
+            }
             Item::Test(t) => self.block(&mut t.body),
         }
     }
@@ -589,6 +597,10 @@ impl Resolver<'_> {
                 }
             }
             ExprKind::Member { obj, .. } => self.expr(obj),
+            ExprKind::Cast(e, ty) => {
+                self.expr(e);
+                self.type_ref(ty);
+            }
             ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Coalesce(a, b) => {
                 self.expr(a);
                 self.expr(b);

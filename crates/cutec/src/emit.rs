@@ -7,7 +7,7 @@ use crate::ast::*;
 use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
-use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
+use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, CONSTANTS, FUNCTIONS, LINE_MARK};
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
 use crate::resolve;
@@ -474,6 +474,7 @@ fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic
                     }
                 }
                 Item::Test(_) => {}
+                Item::Const(c) => passed.extend(sym.consts.get(&c.name.text).map(|c| c.ty.clone())),
                 Item::Enum(e) => types.extend(stored_types(sym, &e.name.text)),
                 Item::Type(t) => {
                     // An interface only declares what mentions its types.
@@ -740,18 +741,24 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
     // An application file never names a type of a test or helper file.
     let base = sym.ctx.own.start;
     let seen = |i: usize| !sym.files[base + i].is_test || sym.files[file].is_test;
-    let visible = || programs.iter().enumerate().filter(|(i, _)| seen(*i)).map(|(_, p)| p);
+    let visible = || programs.iter().enumerate().filter(|(i, _)| seen(*i));
     if let Some(module) = namespace {
         h.push(format!("#include \"{module}.export.h\""));
     }
-    h.extend(parts.imports.iter().map(|f| include_of(sym, *f)));
+    let constants = header_constants(sym, file, &em);
+    let imports = parts.imports.iter().chain(&constants.imports);
+    let imports: BTreeSet<usize> = imports.copied().collect();
+    h.extend(imports.iter().map(|f| include_of(sym, *f)));
     let own_includes = parts
         .includes
         .iter()
         .map(|i| format!("#include \"{}.cute.h\"", stems[*i]));
     // Pointers and shared pointers only need the names.
     let mut names = Vec::new();
-    for program in visible() {
+    for (i, program) in visible() {
+        // Another header may have defined the type already, and C++ does not
+        // take an export mark after that: only this file's own carry it.
+        let api = if i == index { api.as_str() } else { "" };
         for item in &program.items {
             let Item::Type(t) = item else { continue };
             let name = decl_name(&t.name.text);
@@ -771,6 +778,11 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
         h.push(String::new());
         h.extend(open.clone());
         h.extend(names);
+        if !constants.decls.is_empty() {
+            // Their types may be defined in a header that does not come first.
+            h.extend(value_names(sym, visible(), index));
+            h.extend(constants.decls);
+        }
         h.push(String::new());
     } else {
         // A conforming type derives from its interface, so the interfaces of a
@@ -779,7 +791,8 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
         h.push(String::new());
         h.extend(open.clone());
         h.extend(names);
-        h.extend(value_names(sym, visible()));
+        h.extend(value_names(sym, visible(), index));
+        h.extend(constants.decls);
         h.push(String::new());
         h.extend(em.interfaces);
         h.extend(close.clone());
@@ -789,6 +802,8 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
     }
     for name in parts.ahead {
         let plain = sym.enums.get(name).is_some_and(|e| e.is_plain());
+        let own = sym.def_of(name).is_some_and(|d| d.file == file);
+        let api = if own { api.as_str() } else { "" };
         if sym.enums.contains_key(name) && plain {
             h.push(format!("enum class {};", decl_name(name)));
         } else if sym.enums.contains_key(name) || sym.types[name].kind == TypeKind::Struct {
@@ -899,6 +914,45 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
         source: print_lines(sym, file, &c, &format!("{stem}.cute.cpp")),
         templates,
     }
+}
+
+/// What the header of a file needs for the constants.
+struct HeaderConstants {
+    /// Declarations of the module's own: those of this file, and those that
+    /// its declarations name.
+    decls: Vec<String>,
+    /// Files of other modules that declare a constant, or the type of one.
+    imports: BTreeSet<usize>,
+}
+
+fn header_constants(sym: &Symbols, file: usize, em: &Emitter) -> HeaderConstants {
+    let named = |call: &str| {
+        let call = format!("{call}(");
+        em.decls.iter().chain(&em.interfaces).any(|line| line.contains(&call))
+    };
+    let mut decls = Vec::new();
+    let mut imports = BTreeSet::new();
+    let mut all: Vec<&ConstInfo> = sym.consts.values().map(|c| &**c).collect();
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    for c in all {
+        let call = sym.constant_ref(&c.name);
+        let used = named(&call);
+        if !sym.is_own(c.def) {
+            if used {
+                imports.insert(c.def.file);
+            }
+            continue;
+        }
+        if c.def.file != file && !used {
+            continue;
+        }
+        decls.extend(em.lw.constants.get(&call).cloned());
+        let mut types = Vec::new();
+        referenced_types(&c.ty, &mut types);
+        let theirs = types.iter().filter_map(|n| sym.def_of(n));
+        imports.extend(theirs.filter(|d| !sym.is_own(*d)).map(|d| d.file));
+    }
+    HeaderConstants { decls, imports }
 }
 
 /// Indents by brace depth and turns source marks into `#line` directives.
@@ -1019,23 +1073,27 @@ fn runs_code(sym: &Symbols, ty: &Ty, seen: &mut HashSet<String>) -> bool {
 }
 
 /// Declares the structs and enums of the module without defining them.
-fn value_names<'a>(sym: &Symbols, programs: impl Iterator<Item = &'a Program>) -> Vec<String> {
+fn value_names<'a>(sym: &Symbols, programs: impl Iterator<Item = (usize, &'a Program)>, index: usize) -> Vec<String> {
     let module = sym.ctx.module.as_deref();
-    let api = module.map(|m| format!("CUTE_API_{m} ")).unwrap_or_default();
-    let items = programs.flat_map(|p| &p.items);
+    let exported = module.map(|m| format!("CUTE_API_{m} ")).unwrap_or_default();
+    let items = programs.flat_map(|(i, p)| p.items.iter().map(move |item| (i, item)));
     items
-        .filter_map(|item| match item {
-            Item::Type(t) if t.kind == TypeKind::Struct => Some(format!("struct {api}{};", decl_name(&t.name.text))),
-            Item::Enum(e) => sym.enums.get(&e.name.text).map(|info| {
-                let name = decl_name(&info.name);
-                if info.is_plain() {
-                    format!("enum class {name};")
-                } else {
-                    format!("struct {api}{name};")
+        .filter_map(
+            |(i, item)| match (item, if i == index { exported.as_str() } else { "" }) {
+                (Item::Type(t), api) if t.kind == TypeKind::Struct => {
+                    Some(format!("struct {api}{};", decl_name(&t.name.text)))
                 }
-            }),
-            _ => None,
-        })
+                (Item::Enum(e), api) => sym.enums.get(&e.name.text).map(|info| {
+                    let name = decl_name(&info.name);
+                    if info.is_plain() {
+                        format!("enum class {name};")
+                    } else {
+                        format!("struct {api}{name};")
+                    }
+                }),
+                _ => None,
+            },
+        )
         .collect()
 }
 
@@ -1045,6 +1103,11 @@ fn template_head(params: &[Name]) -> String {
 }
 
 /// Defaults that can sit in the class body: no names, no statements.
+/// The member that holds the body of an override of a `const` function of Qt.
+fn const_body_name(name: &str) -> String {
+    format!("cute_body_{name}")
+}
+
 fn is_constant(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Null => true,
@@ -1106,9 +1169,11 @@ impl<'a> Emitter<'a> {
         let mut classes: Vec<&TypeDecl> = Vec::new();
         let mut functions: Vec<&FnDecl> = Vec::new();
         let mut interfaces: Vec<&TypeDecl> = Vec::new();
+        let mut constants: Vec<&ConstDecl> = Vec::new();
         for item in &program.items {
             match item {
                 Item::Fn(f) => functions.push(f),
+                Item::Const(c) => constants.push(c),
                 Item::Test(_) => {}
                 Item::Enum(e) => values.push((&e.name.text, item)),
                 Item::Type(t) => match t.kind {
@@ -1135,6 +1200,9 @@ impl<'a> Emitter<'a> {
         objects.sort_by_key(|t| (self.sym.ancestors(&t.name.text).len(), t.name.span.start));
         for t in &objects {
             self.object_decl(t);
+        }
+        for c in &constants {
+            self.constant_decl(c);
         }
         let mut main = None;
         for f in &functions {
@@ -1163,6 +1231,9 @@ impl<'a> Emitter<'a> {
         for t in &objects {
             self.object_bodies(t);
             self.forward_bodies(t);
+        }
+        for c in &constants {
+            self.constant_body(c);
         }
         for f in functions.iter().filter(|f| f.name.text != "main") {
             self.free_function_body(f);
@@ -1477,8 +1548,23 @@ impl<'a> Emitter<'a> {
                 if info.is_async {
                     ret = format!("QCoro::Task<{ret}>");
                 }
-                let suffix = if base.is_const { " const" } else { "" };
-                return format!("{invokable}{ret} {name}({}){suffix} override;", params.join(", "));
+                let params = params.join(", ");
+                if !base.is_const {
+                    return format!("{invokable}{ret} {name}({params}) override;");
+                }
+                // A method of a Cute object may change it, so the body is a
+                // plain member and the `const` function Qt calls forwards to it.
+                let class = decl_name(&t.name.text);
+                let body = const_body_name(&name);
+                let args: Vec<String> = info
+                    .params
+                    .iter()
+                    .map(|p| format!("std::move({})", cpp_name(&p.name)))
+                    .collect();
+                let args = args.join(", ");
+                return format!(
+                    "{invokable}{ret} {name}({params}) const override {{ return const_cast<{class} *>(this)->{body}({args}); }}\n{ret} {body}({params});"
+                );
             }
             return String::new();
         }
@@ -1621,7 +1707,7 @@ impl<'a> Emitter<'a> {
                     .zip(&info.params)
                     .all(|(b, own)| same_shape(&b.ty, &own.ty))
         });
-        let Some(base) = matching.cloned() else {
+        let Some(mut base) = matching.cloned() else {
             let list: Vec<String> = bases[0]
                 .params
                 .iter()
@@ -1642,7 +1728,30 @@ impl<'a> Emitter<'a> {
             );
             return None;
         };
+        // Qt's `const` and `const &` hold for an override of a Cute override too.
+        let same: Vec<&Method> = bases
+            .iter()
+            .filter(|b| b.params.len() == info.params.len())
+            .filter(|b| {
+                b.params
+                    .iter()
+                    .zip(&info.params)
+                    .all(|(b, own)| same_shape(&b.ty, &own.ty))
+            })
+            .collect();
+        base.is_const = same.iter().any(|b| b.is_const);
+        for (i, p) in base.params.iter_mut().enumerate() {
+            p.by_ref = same.iter().any(|b| b.params[i].by_ref);
+        }
         let gives_away = base.ret_ownership != Ownership::Borrowed;
+        if info.is_async && !base.is_async {
+            let message = format!(
+                "`{}` cannot be `async`: the caller of the method it overrides does not wait",
+                m.name.text
+            );
+            self.lw.error(message, m.name.span);
+            return None;
+        }
         if !same_shape(&base.ret, &info.ret)
             || base.is_async != info.is_async
             || gives_away != (info.ret_ownership != Ownership::Borrowed)
@@ -1698,6 +1807,7 @@ impl<'a> Emitter<'a> {
         let mut by_ref = vec![false; params.len()];
         // Parameters that Qt passes as pointers and the body owns.
         let mut adopted = Vec::new();
+        let mut forwarded = false;
         if m.is_override {
             for (i, (own, written)) in params.iter_mut().zip(&m.params).enumerate() {
                 if own.transfer && written.ty.kind == RefKind::Owned {
@@ -1719,7 +1829,8 @@ impl<'a> Emitter<'a> {
                 if ret.is_int() || ret.is_float() {
                     ret = base.ret.clone();
                 }
-                suffix = if base.is_const { " const" } else { "" };
+                forwarded = base.is_const;
+                suffix = "";
             }
         }
         if m.is_slot && matches!(ret, Ty::Result(..)) {
@@ -1780,6 +1891,7 @@ impl<'a> Emitter<'a> {
         } else {
             cpp_name(&m.name.text)
         };
+        let name = if forwarded { const_body_name(&name) } else { name };
         let head = format!("{cpp_ret} {class}::{name}({}){suffix} {{", plist.join(", "));
         self.define(t, head, body);
         if let Some(a) = self.adapter(t, m) {
@@ -1967,6 +2079,44 @@ impl<'a> Emitter<'a> {
             lines.push(format!("const cute::Guard cute_guard{{{}}};", watched.join(", ")));
         }
         lines
+    }
+
+    /// Notes the declaration that every header naming the constant starts with.
+    fn constant_decl(&mut self, c: &ConstDecl) {
+        let Some(info) = self.sym.consts.get(&c.name.text).cloned() else {
+            return;
+        };
+        self.lw.declare_constant(&info);
+    }
+
+    /// A constant is made when it is first read, so no order of initialisation
+    /// between files matters. It is never destroyed, so none at exit does.
+    fn constant_body(&mut self, c: &ConstDecl) {
+        let Some(info) = self.sym.consts.get(&c.name.text).cloned() else {
+            return;
+        };
+        let value = Stmt {
+            kind: StmtKind::Expr(c.value.clone()),
+            span: c.value.span,
+        };
+        let body = Block {
+            stmts: vec![value],
+            span: c.value.span,
+        };
+        let (lines, _) = self.function_body(&[], &[], &info.ty, false, &body, c.name.span);
+        let ty = self.lw.cpp(&info.ty);
+        self.defs.push(format!(
+            "const {ty} &{CONSTANTS}::{}() {{",
+            cpp_name(resolve::local(&c.name.text))
+        ));
+        self.defs
+            .push(format!("static const {ty} *const value = new {ty}([]() -> {ty} {{"));
+        self.defs.extend(lines);
+        self.defs.push(LINE_RESET.into());
+        self.defs.push("}());".into());
+        self.defs.push("return *value;".into());
+        self.defs.push("}".into());
+        self.defs.push(String::new());
     }
 
     fn free_function(&mut self, f: &FnDecl) {

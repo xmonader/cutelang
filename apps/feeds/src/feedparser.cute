@@ -3,9 +3,7 @@
 // break. Anything else is refused with a reason.
 
 /// The largest document that is parsed.
-fn maxFeedBytes() -> Int {
-    16 * 1024 * 1024
-}
+let maxFeedBytes: Int = 16 * 1024 * 1024
 
 /// Most feeds are UTF-8; the rest say what they are in the XML declaration or
 /// with a byte order mark.
@@ -75,8 +73,8 @@ fn parseFeed(bytes: QByteArray, url: String) -> Result<ParsedFeed, String> {
     if bytes.isEmpty() {
         return Err("{url}: the server sent an empty document, not a feed.")
     }
-    if bytes.size() > maxFeedBytes() {
-        return Err("{url}: the document is larger than {maxFeedBytes() / 1048576} MB.")
+    if bytes.size() > maxFeedBytes {
+        return Err("{url}: the document is larger than {maxFeedBytes / 1048576} MB.")
     }
     let text = swapText(decodeDocument(bytes), "\r\n", "\n").trimmed()
     let start = text.left(2000).toLower()

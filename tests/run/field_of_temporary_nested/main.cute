@@ -1,0 +1,25 @@
+object Leaf: QObject { var name: String = "a long enough leaf name"
+    deinit { print("free leaf") } }
+object Mid: QObject { owned var leaf: Leaf = Leaf()
+    owned var maybe: Leaf? = null }
+object Top: QObject { owned var mid: Mid = Mid()
+    owned var other: Mid? = Mid() }
+struct Pair { var name: String = "a long enough pair name"
+    var items: [String] = ["one long enough item", "two"] }
+class Box { var pair: Pair = Pair() }
+fn top() -> owned Top { Top() }
+fn maybe(yes: Bool) -> owned Top? { if yes { return Top() }
+    return null }
+fn box() -> Box { Box() }
+fn show(l: Leaf) { print("show {l.name}") }
+fn main() {
+    print(top().mid.leaf.name)
+    print("{top().mid.maybe == null}")
+    print(top().other?.leaf?.name ?? "none")
+    print(maybe(true)?.mid?.leaf?.name ?? "none")
+    print(maybe(false)?.mid?.leaf?.name ?? "none")
+    print(box().pair.items[1])
+    for i in box().pair.items { print(i) }
+    show(top().mid.leaf)
+    print("{top().mid.leaf.name.size() + box().pair.name.size()}")
+}

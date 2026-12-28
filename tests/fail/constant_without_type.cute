@@ -1,0 +1,3 @@
+let limit = 3   // error: a constant is declared with its type: `let limit: T = value`
+
+fn main() {}

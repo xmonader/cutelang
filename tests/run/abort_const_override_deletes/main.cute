@@ -1,0 +1,32 @@
+// `data()` is const for Qt; a helper it calls deletes the model.
+import Qt.Core
+
+class Holder {
+    owned var model: Table? = null
+
+    fn drop() { model = null }
+}
+
+object Table: QAbstractListModel {
+    weak var holder: Holder? = null
+    var reads: Int = 0
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 { 1 }
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        forget()
+        reads += 1
+        QVariant(reads)
+    }
+
+    fn forget() { holder?.drop() }
+}
+
+fn main() {
+    let h = Holder()
+    h.model = Table()
+    h.model!.holder = h
+    print("start")
+    let m = h.model!
+    print(m.data(m.index(0, 0)).toString())
+}

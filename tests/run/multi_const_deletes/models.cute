@@ -1,0 +1,16 @@
+import Qt.Core
+
+object Table: QAbstractListModel {
+    var reads: Int = 0
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 { 1 }
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        forget()
+        reads += 1
+        QVariant(reads)
+    }
+
+    @virtual
+    fn forget() {}
+}

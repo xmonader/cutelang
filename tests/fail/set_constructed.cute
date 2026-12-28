@@ -1,0 +1,4 @@
+fn main() {
+    let s = Set<Int>()   // error: write `var s: Set<Int> = []`
+    print("{s.size()}")
+}

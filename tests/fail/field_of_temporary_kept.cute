@@ -1,0 +1,13 @@
+object Worker: QObject { var name: String = "w" }
+
+object Holder: QObject { owned var worker: Worker = Worker() }
+
+fn holding() -> owned Holder {
+    Holder()
+}
+
+fn main() {
+    print(holding().worker.name)
+    let w = holding().worker  // error: `w` would refer to a new object, which is deleted at the end of its statement
+    print(w.name)
+}

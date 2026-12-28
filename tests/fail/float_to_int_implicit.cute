@@ -1,0 +1,5 @@
+fn main() {
+    let f = 1.5
+    let i: Int = f   // error: expected `Int`, found `Float`; `Int(x)` converts it
+    print("{i}")
+}
