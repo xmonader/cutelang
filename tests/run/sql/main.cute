@@ -1,0 +1,73 @@
+// Qt SQL with the SQLite driver: values that are bound, the types that come
+// back, transactions, errors with their reason, a model, and a connection that
+// is removed once nothing uses it.
+
+/// An empty string that is not null. `""` is a null QString, and the driver
+/// stores a null QString as NULL.
+fn emptyText() -> String { "-".left(0) }
+
+fn describe(v: QVariant) -> String {
+    if v.isNull() {
+        return "NULL"
+    }
+    if v.typeId() == 4 {
+        return "integer {v.toLongLong()}"
+    }
+    if v.typeId() == 6 {
+        return "real {v.toDouble()}"
+    }
+    if v.typeId() == 12 {
+        return "blob of {v.toByteArray().size()} bytes"
+    }
+    "text [{v.toString()}]"
+}
+
+fn work() {
+    var db = QSqlDatabase.addDatabase("QSQLITE", "test")
+    db.setDatabaseName(":memory:")
+    if !db.open() {
+        print(db.lastError().text())
+        return
+    }
+    var query = QSqlQuery(db)
+    query.exec("create table item(id integer primary key, value)")
+    query.prepare("insert into item(value) values(?)")
+    let values: [QVariant] = [QVariant(), QVariant(emptyText()), QVariant(9223372036854775807), QVariant(1.5),
+        QVariant("12"), QVariant("two\nlines"), QVariant(QByteArray.fromHex("00ff".toUtf8()))]
+    for v in values {
+        query.addBindValue(v)
+        if !query.exec() {
+            print(query.lastError().text())
+        }
+    }
+    query.exec("select value from item order by id")
+    print(query.record().fieldName(0))
+    while query.next() {
+        print(describe(query.value(0)))
+    }
+
+    print("transaction {db.transaction()}")
+    query.exec("delete from item")
+    print("deleted {query.numRowsAffected()}")
+    print("rollback {db.rollback()}")
+    query.exec("select count(*) from item")
+    query.next()
+    print("rows {query.value(0).toLongLong()}")
+
+    print("exec {query.exec("select * from missing")}")
+    print(query.lastError().databaseText())
+
+    print("tables {db.tables().join(",")}")
+    var model = QSqlQueryModel()
+    model.setQuery("select id, value from item where id < 4", db)
+    print("model {model.rowCount()}x{model.columnCount()}")
+}
+
+fn main() {
+    let app = QCoreApplication([])
+    print("driver {QSqlDatabase.isDriverAvailable("QSQLITE")}")
+    work()
+    // The queries and the database value of `work` have ended.
+    QSqlDatabase.removeDatabase("test")
+    print("connections {QSqlDatabase.connectionNames().size()}")
+}
