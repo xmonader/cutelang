@@ -131,6 +131,8 @@ struct Var {
     group: usize,
     /// A C++ reference to what `match` looks at: moving it moves that.
     part_of: Option<String>,
+    /// It names part of a value that another still has: it cannot be moved.
+    stays: bool,
     /// Stored as a reference that reads as null after deletion.
     weak: bool,
     child_of_self: bool,
@@ -1090,6 +1092,7 @@ impl<'a> Lowerer<'a> {
                 is_param: false,
                 group: self.counter,
                 part_of: None,
+                stays: false,
                 weak,
                 child_of_self: false,
                 lent: false,
@@ -1121,6 +1124,7 @@ impl<'a> Lowerer<'a> {
                 is_param: false,
                 group: 0,
                 part_of: None,
+                stays: false,
                 weak: false,
                 child_of_self: false,
                 lent: false,
@@ -1627,6 +1631,10 @@ impl<'a> Lowerer<'a> {
                 if v.is_param && v.ty.is_local_fn() {
                     return format!("{unused}{} {}", self.cpp(&v.ty), v.cname);
                 }
+                // Passed by reference: what cannot be copied stays with the caller.
+                if v.is_param && self.sym.is_move_only(&v.ty) {
+                    return format!("{unused}const {} &{}", self.cpp(&v.ty), v.cname);
+                }
                 let ty = if self.is_weak(&v.ty) && !v.weak {
                     self.cpp(&v.ty)
                 } else {
@@ -2000,8 +2008,13 @@ impl<'a> Lowerer<'a> {
     /// Converts `val` to `to`, reporting a mismatch at `span`.
     pub fn coerce(&mut self, val: Val, to: &Ty, span: Span) -> Val {
         if val.ty == *to {
-            if to.is_unique() && val.lvalue {
+            if self.is_unique(to) && val.lvalue {
                 return self.move_out(val, to.clone(), span);
+            }
+            // A temporary that was stored under a name is given away by it.
+            if self.sym.is_move_only(to) && val.code.starts_with("cute_t") && is_word(&val.code) {
+                let code = format!("std::move({})", val.code);
+                return Val { code, ..val };
             }
             return val;
         }
@@ -2138,7 +2151,28 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// A value of this type is moved where it is named, not copied.
+    fn is_unique(&self, ty: &Ty) -> bool {
+        ty.is_unique() || self.sym.is_move_only(ty)
+    }
+
+    /// Whether what `val` names is a local variable that may give its value
+    /// away. A field or a parameter would be copied in C++ instead.
+    fn can_give(&self, val: &Val) -> bool {
+        let place = if val.root.is_empty() { &val.code } else { &val.root };
+        let mut vars = self.scopes.iter().rev().flat_map(|s| s.vars.iter().rev());
+        vars.find(|v| v.cname == *place)
+            .is_some_and(|v| !v.is_param && !v.stays)
+    }
+
     fn move_out(&mut self, val: Val, ty: Ty, span: Span) -> Val {
+        if self.sym.is_move_only(&ty) && !self.can_give(&val) {
+            let message = format!(
+                "a `{ty}` cannot be copied, and only a local variable can give its own away: \
+                 a field, a parameter or part of another value keeps it"
+            );
+            return self.fail(message, span);
+        }
         if self.cannot_move(&val, &ty, span) {
             return Val::error();
         }
@@ -2357,6 +2391,11 @@ impl<'a> Lowerer<'a> {
                 (self.coerce(val, &ty, init.span), ty)
             }
         };
+        // A function or method name takes this path without `expr`.
+        if let (Ty::Fn(_) | Ty::LocalFn(_), Some(held)) = (&ty, self.sym.held_move_only(&ty).cloned()) {
+            let message = format!("a function value cannot take a `{held}`, which cannot be copied");
+            self.error(message, init.span);
+        }
         if name.text == "_" {
             self.emit(format!("(void){};", val.op()));
             return false;
@@ -2982,13 +3021,15 @@ impl<'a> Lowerer<'a> {
         };
         let ty = val.ty.clone();
         let name = self.fresh();
-        let reference = if val.lvalue && ty.holds_object() && !ty.is_pointer() {
+        let move_only = self.sym.is_move_only(&ty);
+        let kept = move_only && val.lvalue && !self.can_give(&val);
+        let reference = if val.lvalue && (ty.holds_object() && !ty.is_pointer() || move_only) {
             "&"
         } else {
             ""
         };
         // An arm may move an owned object out of the value.
-        let constant = if ty.is_unique() { "" } else { "const " };
+        let constant = if self.is_unique(&ty) { "" } else { "const " };
         self.emit(format!(
             "[[maybe_unused]] {constant}auto {reference}{name} = {};",
             val.code
@@ -3036,12 +3077,13 @@ impl<'a> Lowerer<'a> {
                 self.declared_here();
                 let decl = match &ty {
                     _ if self.is_guarded(&ty) => self.cpp_local(&ty),
-                    t if t.is_unique() => "auto &".into(),
+                    t if self.is_unique(t) => "auto &".into(),
                     _ => "const auto &".into(),
                 };
                 if decl == "auto &" || reference == "&" {
                     if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
                         var.part_of = Some(val.code.clone());
+                        var.stays = kept;
                     }
                 }
                 if decl.starts_with("cute::Weak<") {
@@ -3944,7 +3986,7 @@ impl<'a> Lowerer<'a> {
         let outer = self.borrow.clone();
         let val = self.expr(e, Some(ty));
         let val = self.coerce(val, ty, e.span);
-        if ty.is_unique() {
+        if self.is_unique(ty) {
             // The object moves; the result does not depend on where it was.
             self.borrow = outer;
         }
@@ -4084,8 +4126,10 @@ impl<'a> Lowerer<'a> {
         // A copy, so that later code cannot change it. An owner cannot be
         // copied, and a picture passed for painting must stay the same one.
         let paintable = |n: &String| self.sym.ancestors(n).iter().any(|t| t.kind == TypeKind::Object);
+        let move_only = self.sym.is_move_only(&val.ty);
         let by_name = val.lvalue
             && match &val.ty {
+                _ if move_only => true,
                 Ty::Struct(n) => paintable(n),
                 t if t.is_owner() => true,
                 _ => false,
@@ -4101,7 +4145,7 @@ impl<'a> Lowerer<'a> {
         if !val.lvalue {
             self.keep(&tmp, &val.ty);
         }
-        val.code = if (val.ty.is_owner() || matches!(val.ty, Ty::Task(_))) && !val.lvalue {
+        val.code = if (val.ty.is_owner() || move_only || matches!(val.ty, Ty::Task(_))) && !val.lvalue {
             format!("std::move({tmp})")
         } else if weak {
             format!("{tmp}.data()")
@@ -4116,6 +4160,14 @@ impl<'a> Lowerer<'a> {
         let mut outer = std::mem::take(&mut self.borrow);
         let mut val = self.expr_value(e, expected);
         self.job_type(&val.ty);
+        if let Some(held) = self.sym.held_move_only(&val.ty).cloned() {
+            let message = if matches!(val.ty, Ty::Fn(_) | Ty::LocalFn(_)) {
+                format!("a function value cannot take a `{held}`, which cannot be copied")
+            } else {
+                format!("a list, set or map cannot hold a `{held}`, which cannot be copied")
+            };
+            val = self.fail(message, e.span);
+        }
         let depends = std::mem::take(&mut self.borrow);
         if matches!(
             val.ty,
@@ -5106,7 +5158,9 @@ impl<'a> Lowerer<'a> {
 
     fn coalesce(&mut self, l: &Expr, r: &Expr, expected: Option<&Ty>) -> Val {
         let mut left = self.expr(l, None);
-        if left.lvalue && matches!((&left.ty, expected), (Ty::Owned(_), Some(Ty::Owned(_)))) {
+        // What cannot be copied moves out of the local that has it.
+        let move_only = self.sym.is_move_only(&left.ty);
+        if left.lvalue && (move_only || matches!((&left.ty, expected), (Ty::Owned(_), Some(Ty::Owned(_))))) {
             let ty = left.ty.clone();
             left = self.move_out(left, ty, l.span);
         }
@@ -5136,6 +5190,7 @@ impl<'a> Lowerer<'a> {
         let is_std = matches!(&left.ty, Ty::Optional(t) if !t.is_pointer());
         let present = match &inner {
             _ if is_generic(&left.ty) => Val::new(format!("cute::held({tmp})"), inner.clone()),
+            _ if move_only => Val::new(format!("std::move(*{tmp})"), inner.clone()),
             _ if is_std => Val::new(format!("*{tmp}"), inner.clone()),
             Ty::Owned(_) => Val::new(format!("std::move({tmp})"), inner.clone()),
             _ if matches!(left.ty, Ty::Owned(_)) => Val::new(format!("{tmp}.get()"), inner.clone()),
@@ -5285,7 +5340,7 @@ impl<'a> Lowerer<'a> {
     /// A result to take apart. One that owns an object has to be moved.
     fn taken(&mut self, e: &Expr) -> Val {
         let val = self.expr(e, None);
-        if val.lvalue && val.ty.is_unique() {
+        if val.lvalue && self.is_unique(&val.ty) {
             let ty = val.ty.clone();
             return self.move_out(val, ty, e.span);
         }
@@ -7331,6 +7386,9 @@ impl<'a> Lowerer<'a> {
                     &param.ty,
                     arg.value.span,
                 )
+            } else if val.ty == param.ty && self.sym.is_move_only(&val.ty) {
+                // Passed by reference: the caller keeps it.
+                val
             } else {
                 self.coerce(val, &param.ty, arg.value.span)
             };

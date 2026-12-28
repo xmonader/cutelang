@@ -175,6 +175,15 @@ checks that target and what it uses. The language server finds
 | `weak C?` of a class | `std::weak_ptr<C>`, read as `C?` |
 | `owned T`, `child T`, `weak T?`, `T` | see ownership in `DESIGN.md` |
 
+A `QSqlQuery` cannot be copied: Qt deprecates it, so Cute moves it. Naming a
+local one where its value is needed (`let b = a`, `return q`, `Ok(q)`, storing
+it in a field) gives it away, and the local cannot be read afterwards. A field
+or a parameter keeps its query: it can be used and passed to a parameter, which
+only refers to it, but not returned or stored elsewhere. A list, set, map,
+`struct`, `enum` case, `prop`, signal, constant, stored closure, function value,
+generic declaration and `async fn` cannot hold or take one, since each would
+copy it.
+
 `Int` is 64-bit because Qt 6 container sizes are `qsizetype`. Qt APIs taking
 or returning `int` convert implicitly at the call boundary; `--checked` builds
 assert the value fits. Unscoped Qt enums (`Qt.DisplayRole`) compare and match

@@ -1650,7 +1650,12 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .map(|p| {
                     let ty = self.method_type(info, &p.ty);
-                    format!("{ty} {}", cpp_name(&p.name))
+                    // What cannot be copied stays with the caller.
+                    if self.sym.is_move_only(&p.ty) {
+                        format!("const {ty} &{}", cpp_name(&p.name))
+                    } else {
+                        format!("{ty} {}", cpp_name(&p.name))
+                    }
                 })
                 .collect(),
             suffix: if info.is_const { " const" } else { "" },
@@ -1910,7 +1915,7 @@ impl<'a> Emitter<'a> {
             .zip(&info.params)
             .map(|(b, own)| {
                 let ty = self.method_type(info, &b.ty);
-                if b.by_ref {
+                if b.by_ref || self.sym.is_move_only(&b.ty) {
                     format!("const {ty} &{}", cpp_name(&own.name))
                 } else {
                     format!("{ty} {}", cpp_name(&own.name))
@@ -2556,6 +2561,7 @@ impl<'a> Emitter<'a> {
                 // The parent goes to the base class, and is a plain pointer.
                 let ty = match &p.ty {
                     t if p.parent && t.non_null().is_some() => self.lw.cpp(t),
+                    t if self.sym.is_move_only(t) => format!("const {} &", self.lw.cpp(t)),
                     t if t.is_local_fn() => self.lw.cpp(t),
                     t => self.lw.cpp_local(t),
                 };

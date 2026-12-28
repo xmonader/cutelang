@@ -1,0 +1,11 @@
+// A closure that is kept holds copies.
+
+import Qt.Sql
+
+fn f() -> fn() -> Bool {
+    let q = QSqlQuery()
+    let ask: fn() -> Bool = || q.isActive() // error: a stored closure cannot capture `q`: a `QSqlQuery` cannot be copied
+    ask
+}
+
+fn main() {}

@@ -34,6 +34,12 @@ template <class T> constexpr long cute_traits =
     (std::is_base_of_v<QPaintDevice, T> ? 1024 : 0) | (std::is_copy_assignable_v<T> ? 2048 : 0);
 "#;
 
+/// A value type that Qt deprecated copying, or forbids it: Cute only moves it.
+fn copy_is_refused(class: Cursor) -> bool {
+    let copies = |m: &Cursor| m.kind() == CXCursor_Constructor && m.is_copy_constructor();
+    class.children().iter().filter(|m| copies(m)).any(|m| m.is_deprecated() || m.is_deleted())
+}
+
 struct Bits(i64);
 
 impl Bits {
@@ -706,6 +712,11 @@ impl Extractor<'_> {
         }
         out.attrs.clear();
         let result = c.result().canonical();
+        // Cute holds what a call returns by value, which would copy it.
+        if result.kind() == CXType_LValueReference && self.is_move_only(result.pointee()) {
+            self.skip(c, "returns a reference to a value that cannot be copied");
+            return None;
+        }
         let returns_self = result.kind() == CXType_LValueReference
             && !result.pointee().is_const()
             && result.pointee().declaration().qualified() == owner.qualified();
@@ -814,6 +825,9 @@ impl Extractor<'_> {
             name: name.clone(),
         };
         if kind == Kind::Struct {
+            if copy_is_refused(c) {
+                out.attrs.push("move_only".into());
+            }
             for (attr, bit) in [("eq", 32), ("ordered", 128), ("add", 256), ("sub", 512)] {
                 if bits.has(bit) {
                     out.attrs.push(attr.into());
@@ -921,6 +935,11 @@ impl Extractor<'_> {
             out.attrs.push("abstract".into());
         }
         self.api.classes.insert(name, out);
+    }
+
+    fn is_move_only(&self, t: Type) -> bool {
+        let class = t.canonical().declaration().qualified();
+        self.classes.get(&class).is_some_and(|c| copy_is_refused(*c))
     }
 
     fn derives_from(&self, c: Cursor, base: &str) -> bool {

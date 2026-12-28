@@ -245,6 +245,8 @@ pub struct Ops {
     pub ordered: bool,
     pub add: bool,
     pub sub: bool,
+    /// `@move_only`: Qt deprecates or forbids copying it.
+    pub move_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -292,6 +294,7 @@ impl TypeInfo {
         self.ops.ordered |= attr(&t.attrs, "ordered").is_some();
         self.ops.add |= attr(&t.attrs, "add").is_some();
         self.ops.sub |= attr(&t.attrs, "sub").is_some();
+        self.ops.move_only |= attr(&t.attrs, "move_only").is_some();
         self.also.extend(attr_values(&t.attrs, "also"));
     }
 }
@@ -684,6 +687,7 @@ impl Symbols {
         sym.find_replaced(&all);
         sym.check_public(programs);
         sym.check_marks(programs);
+        sym.check_copies(programs);
         Ok(sym)
     }
 
@@ -842,6 +846,69 @@ impl Symbols {
         let message = "`@unchecked` goes on an `object`, a method or a function";
         self.errors
             .extend(wrong.into_iter().map(|at| Diagnostic::new(message, at)));
+    }
+
+    /// Where a declaration would make the program copy a value that cannot be.
+    fn check_copies(&mut self, programs: &[Program]) {
+        let mut wrong = Vec::new();
+        let mut refuse = |sym: &Symbols, tr: &TypeRef, params: &[Name], what: &str| {
+            let params: Vec<String> = params.iter().map(|p| p.text.clone()).collect();
+            let Ok(ty) = sym.resolve(tr, &params) else { return };
+            if sym.is_move_only(&ty) {
+                let message = format!("{what} cannot be a `{ty}`, which cannot be copied");
+                wrong.push(Diagnostic::new(message, tr.span));
+            }
+        };
+        let function = |sym: &Symbols,
+                        refuse: &mut dyn FnMut(&Symbols, &TypeRef, &[Name], &str),
+                        f: &FnDecl,
+                        outer: &[Name],
+                        meta: bool| {
+            let params: Vec<Name> = outer.iter().chain(f.type_params.iter().map(|p| &p.name)).cloned().collect();
+            for p in &f.params {
+                if f.is_async {
+                    refuse(sym, &p.ty, &params, "a parameter of an `async fn`");
+                } else if meta {
+                    refuse(sym, &p.ty, &params, "a parameter of a slot or invokable method");
+                }
+            }
+            if let Some(ret) = &f.ret {
+                if f.is_async {
+                    refuse(sym, ret, &params, "the result of an `async fn`");
+                } else if meta {
+                    refuse(sym, ret, &params, "the result of a slot or invokable method");
+                }
+            }
+        };
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Type(t) if !t.is_extern => {
+                    for f in &t.fields {
+                        if t.kind == TypeKind::Struct {
+                            refuse(self, &f.ty, &t.type_params, "a field of a `struct`");
+                        } else if f.kind == FieldKind::Prop {
+                            refuse(self, &f.ty, &t.type_params, "a `prop`");
+                        }
+                    }
+                    for p in t.signals.iter().flat_map(|s| &s.params) {
+                        refuse(self, &p.ty, &t.type_params, "a parameter of a signal");
+                    }
+                    for m in &t.methods {
+                        let meta = m.is_slot || attr(&m.attrs, "invokable").is_some();
+                        function(self, &mut refuse, m, &t.type_params, meta);
+                    }
+                }
+                Item::Enum(e) if !e.is_extern => {
+                    for (_, ty) in e.cases.iter().flat_map(|c| &c.fields) {
+                        refuse(self, ty, &[], "a value of an `enum` case");
+                    }
+                }
+                Item::Fn(f) => function(self, &mut refuse, f, &[], false),
+                Item::Const(c) => refuse(self, &c.ty, &[], "a constant"),
+                _ => {}
+            }
+        }
+        self.errors.extend(wrong);
     }
 
     /// A public declaration of a named module cannot show a private type: an
@@ -1046,6 +1113,7 @@ impl Symbols {
                                 ordered: attr(&t.attrs, "ordered").is_some(),
                                 add: attr(&t.attrs, "add").is_some(),
                                 sub: attr(&t.attrs, "sub").is_some(),
+                                move_only: attr(&t.attrs, "move_only").is_some(),
                             },
                             def: t.name.span,
                         },
@@ -2609,6 +2677,10 @@ impl Symbols {
                     if ty == Ty::Unit {
                         return Err(Diagnostic::new("a parameter cannot be `Unit`", p.span));
                     }
+                    if self.is_move_only(&ty) {
+                        let message = format!("a function value cannot take a `{ty}`, which cannot be copied");
+                        return Err(Diagnostic::new(message, p.span));
+                    }
                     types.push(ty);
                 }
                 let ret = match ret {
@@ -2676,7 +2748,35 @@ impl Symbols {
     }
 
     /// What a list or the values of a map may be, as far as ownership goes.
+    /// A value that is moved and never copied, also inside `T?` or a `Result`.
+    pub fn is_move_only(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Struct(name) => self.types.get(name).is_some_and(|t| t.ops.move_only),
+            Ty::Optional(t) => self.is_move_only(t),
+            Ty::Result(ok, err) => self.is_move_only(ok) || self.is_move_only(err),
+            _ => false,
+        }
+    }
+
+    /// The value that cannot be copied which a list, set or map in `ty` holds.
+    pub fn held_move_only<'t>(&self, ty: &'t Ty) -> Option<&'t Ty> {
+        match ty {
+            Ty::List(t) | Ty::Set(t) => self.held_move_only(t).or_else(|| self.is_move_only(t).then_some(&**t)),
+            Ty::Map(k, v) => [&**k, &**v]
+                .into_iter()
+                .find_map(|t| self.held_move_only(t).or_else(|| self.is_move_only(t).then_some(t))),
+            Ty::Optional(t) => self.held_move_only(t),
+            Ty::Result(ok, err) => self.held_move_only(ok).or_else(|| self.held_move_only(err)),
+            // A function value copies its arguments.
+            Ty::Fn(sig) | Ty::LocalFn(sig) => sig.params.iter().find(|t| self.is_move_only(t)),
+            _ => None,
+        }
+    }
+
     fn check_element(&self, elem: &Ty, container: &str) -> Result<(), String> {
+        if self.is_move_only(elem) {
+            return Err(format!("a {container} cannot hold a `{elem}`, which cannot be copied"));
+        }
         if elem.owns_elements() {
             return Err(format!(
                 "a {container} cannot hold a list that owns objects; put it in a `class`"

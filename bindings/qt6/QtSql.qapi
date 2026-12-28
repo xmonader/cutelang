@@ -282,7 +282,7 @@ extern struct QSqlIndex: QSqlRecord {
     fn setDescending(i: Int32, desc: Bool)
 }
 
-@cpp(header: "QtSql/QSqlQuery")
+@cpp(header: "QtSql/QSqlQuery") @move_only
 extern struct QSqlQuery {
     init(@transfer r: QSqlResult?)
     init(@ref query: String = "", @optional @ref db: QSqlDatabase)
@@ -346,7 +346,6 @@ extern object QSqlQueryModel: QAbstractTableModel {
     @virtual fn removeColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
     fn setQuery(@ref query: String, @optional @ref db: QSqlDatabase)
     fn refresh()
-    @const fn query(@optional arg1: Qt.Disambiguated_t) -> QSqlQuery
     @virtual fn clear()
     @const fn lastError() -> QSqlError
     @virtual fn fetchMore(@optional @ref parent: QModelIndex)

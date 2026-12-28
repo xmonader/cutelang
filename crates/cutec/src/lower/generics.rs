@@ -116,6 +116,10 @@ impl Lowerer<'_> {
 
     /// Records a use of a generic declaration with these type arguments.
     pub(super) fn record_use(&mut self, target: Body, args: Vec<Ty>, span: Span) {
+        if let Some(ty) = args.iter().find(|t| self.sym.is_move_only(t)) {
+            let message = format!("generic code cannot take a `{ty}`, which cannot be copied");
+            self.error(message, span);
+        }
         if let Some(module) = self.sym.module_of(&target.decl) {
             self.used_templates.insert(module.to_string());
         }

@@ -1,0 +1,17 @@
+// A binding of a `match` on a field names part of what the field keeps.
+
+import Qt.Sql
+
+object Keeper: QObject {
+    var query: Result<QSqlQuery, String>
+
+    init() { query = Err("none") }
+    fn get() -> QSqlQuery? {
+        match query {
+            Ok(q) => q, // error: a `QSqlQuery` cannot be copied, and only a local variable can give its own away
+            Err(_) => null,
+        }
+    }
+}
+
+fn main() {}

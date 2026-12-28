@@ -1,0 +1,12 @@
+// Generic code copies its values.
+
+import Qt.Sql
+
+fn id<T>(x: T) -> T { x }
+
+fn f() {
+    let q = QSqlQuery()
+    let again = id(q) // error: generic code cannot take a `QSqlQuery`, which cannot be copied
+}
+
+fn main() {}
