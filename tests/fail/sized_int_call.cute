@@ -1,0 +1,8 @@
+fn take(a: Int32, b: UInt8, c: Float32) {}
+
+fn main() {
+    let n = 3
+    let a = Int32(n)     // error: `Int32` is a type, not a function: an `Int` converts to `Int32` by itself
+    let b = UInt8(n)     // error: `UInt8` is a type, not a function: an `Int` converts to `UInt8` by itself
+    let c = Float32(n)   // error: `Float32` is a type, not a function: a number converts to `Float32` by itself
+}

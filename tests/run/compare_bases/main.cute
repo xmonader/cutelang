@@ -1,0 +1,55 @@
+import Qt.Widgets
+
+// `==` and `!=` between a subclass and a base class, in both orders.
+
+object Shape {
+    var n: Int = 0
+    fn isThe(other: Circle) -> Bool { self == other || other == self }
+}
+
+object Circle: Shape {}
+
+object Holder {
+    owned var circle: Circle? = null
+    weak var seen: Circle? = null
+    weak var shape: Shape? = null
+}
+
+fn main() {
+    let app = QApplication([])
+    let box = QMessageBox()
+    let ok = box.addButton("Ok", QMessageBox.AcceptRole)!
+    let other = box.addButton("Other", QMessageBox.RejectRole)!
+    // A base that may be null, against a subclass that is not.
+    print("{box.clickedButton() == ok} {ok == box.clickedButton()}")
+    print("{box.clickedButton() != ok} {ok != box.clickedButton()}")
+    ok.click()
+    print("{box.clickedButton() == ok} {ok == box.clickedButton()} {box.clickedButton() == other}")
+    print("{box.clickedButton() != ok} {ok != box.clickedButton()} {other != box.clickedButton()}")
+
+    // QWidget is a QObject and a QPaintDevice, which is its second base.
+    let w = QWidget()
+    let asObject: QObject = w
+    let device: QPaintDevice = w
+    print("{w == asObject} {asObject == w} {w == device} {device == w} {w != device} {device != w}")
+
+    let holder = Holder()
+    holder.circle = Circle()
+    holder.seen = holder.circle
+    holder.shape = holder.circle
+    let c = holder.circle!
+    let s: Shape = c
+    let owned = Circle()
+    let base: Shape = owned
+    print("{c == s} {s == c} {c != s} {s != c}")
+    print("{holder.circle == s} {s == holder.circle} {holder.circle != s} {s != holder.circle}")
+    print("{holder.seen == s} {s == holder.seen} {holder.shape == c} {c == holder.shape}")
+    print("{holder.seen == holder.shape} {holder.shape == holder.seen} {holder.circle == holder.shape} {holder.shape == holder.circle}")
+    print("{owned == base} {base == owned} {owned == s} {s == owned}")
+
+    print("{c.isThe(c)} {s.isThe(owned)}")
+
+    // A deleted object is equal to no live one, and comparing does not stop.
+    holder.circle = null
+    print("{holder.seen == base} {base == holder.seen} {holder.shape != base}")
+}

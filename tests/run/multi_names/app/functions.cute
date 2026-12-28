@@ -1,0 +1,3 @@
+import Shelf
+
+fn apply(f: fn(Store) -> Int, store: Store) -> Int { f(store) }

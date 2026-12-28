@@ -1,0 +1,7 @@
+import Qt.Qml
+
+@qml object Dial: QObject {
+    prop turns: Int = 0
+
+    @invokable fn turn() { turns += 1 }
+}

@@ -1,0 +1,7 @@
+import Dials
+
+fn main() {
+    let dial = Dial()
+    dial.turn()
+    print("{dial.turns}")
+}

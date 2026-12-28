@@ -1,0 +1,6 @@
+import Shelf
+
+object Sender {
+    signal changed(store: Store)
+    fn send(store: Store) { changed(store) }
+}

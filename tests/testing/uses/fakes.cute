@@ -1,0 +1,3 @@
+struct Clock {
+    var hour: Int = 9
+}

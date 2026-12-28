@@ -1,0 +1,15 @@
+import Qt.Widgets
+
+// `==` is for one class and its bases. `QWidget` is both a `QObject` and a
+// `QPaintDevice`, and those two are not related to each other.
+
+object A {}
+object B {}
+
+fn same(a: A, b: B, w: QWidget, t: QTimer, o: QObject, p: QPaintDevice, n: A?) {
+    print("{a == b}")   // error: cannot compare `A` with `B`
+    print("{a != b}")   // error: cannot compare `A` with `B`
+    print("{n == b}")   // error: cannot compare `A?` with `B`
+    print("{w == t}")   // error: cannot compare `QWidget` with `QTimer`
+    print("{p == o}")   // error: cannot compare `QPaintDevice` with `QObject`
+}

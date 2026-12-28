@@ -1,0 +1,5 @@
+import Meter
+
+fn run(dial: Dial, times: Int) {
+    for i in 0..times { dial.add(2) }
+}

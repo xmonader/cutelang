@@ -1,0 +1,10 @@
+import Paint
+
+struct Stroke {
+    var brush: Brush = Brush()
+    var length: Int = 1
+}
+
+private struct Guide {
+    var color: Color = Color.Green
+}

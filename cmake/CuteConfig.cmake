@@ -7,13 +7,15 @@
 #
 #   enable_testing()
 #   cute_add_test(<name> TARGET <target> FILES test/window_test.cute ...
-#                 [HELPERS test/fakes.cute ...])
+#                 [HELPERS test/fakes.cute ...] [USES <library>...])
 #
 # Each file of FILES becomes a Qt Test executable `<name>.<file>`, built with the
 # files of HELPERS. For an executable the .cute files of the executable, without
 # its `fn main`, are compiled once for all of them. For a library with a MODULE
 # they link the library, and also see the private declarations of the module.
 # Every `test` is a CTest test `<name>.<file>.<test>`;
+# USES lists libraries with a MODULE that the test files may import besides
+# those of the tested target.
 # `cmake --build <dir> --target check` builds and runs all of them. Call it after
 # `target_link_libraries` and `qt_add_qml_module`.
 # -DCUTE_CHECKED=ON adds run-time checks for deleted objects and narrowing.
@@ -63,6 +65,30 @@ function(_cute_precompile target sources)
   list(LENGTH sources _count)
   if(CUTE_PRECOMPILE_HEADERS AND _count GREATER_EQUAL 4)
     target_precompile_headers(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<cute/runtime.h$<ANGLE-R>>")
+  endif()
+endfunction()
+
+# The QML plugin that whoever links `lib` has to link too: only a static one,
+# which registers the types of a static library. The plugin of a shared library
+# is a MODULE library that QML loads by itself and CMake refuses to link.
+function(_cute_static_plugin out lib)
+  set(${out} "" PARENT_SCOPE)
+  if(TARGET ${lib}plugin)
+    get_target_property(_type ${lib}plugin TYPE)
+    if(_type STREQUAL "STATIC_LIBRARY")
+      set(${out} ${lib}plugin PARENT_SCOPE)
+    endif()
+  endif()
+endfunction()
+
+# A shared library registers its QML types and files when it is loaded, and the
+# linker leaves out a library that no symbol is taken from, as when only QML
+# uses it. This keeps it for `target`.
+function(_cute_keep_qml target scope lib)
+  get_target_property(_type ${lib} TYPE)
+  get_target_property(_uri ${lib} QT_QML_MODULE_URI)
+  if(_type STREQUAL "SHARED_LIBRARY" AND _uri)
+    target_link_options(${target} ${scope} "$<$<PLATFORM_ID:Linux>:LINKER:--no-as-needed>")
   endif()
 endfunction()
 
@@ -197,13 +223,14 @@ function(cute_target_sources target)
   # The properties and not `target_link_libraries`, which the caller may use
   # without PUBLIC or PRIVATE.
   foreach(_lib IN LISTS _arg_USES)
-    set(_links ${_lib})
-    if(TARGET ${_lib}plugin)
-      list(APPEND _links ${_lib}plugin)
-    endif()
+    _cute_static_plugin(_plugin ${_lib})
+    set(_links ${_lib} ${_plugin})
     set_property(TARGET ${target} APPEND PROPERTY LINK_LIBRARIES ${_links})
     if(NOT _type STREQUAL "EXECUTABLE")
       set_property(TARGET ${target} APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${_links})
+      _cute_keep_qml(${target} PUBLIC ${_lib})
+    else()
+      _cute_keep_qml(${target} PRIVATE ${_lib})
     endif()
   endforeach()
   get_target_property(_all ${target} CUTE_SOURCES)

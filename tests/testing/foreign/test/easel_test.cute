@@ -1,0 +1,18 @@
+import Paint
+import Canvas
+
+test "an enum" {
+    assert Color.Red == Color.Green
+}
+
+test "an enum with fields" {
+    assert Shape.Square(3) == Shape.Dot
+}
+
+test "a struct" {
+    assert Brush() == Brush(color: Color.Green)
+}
+
+test "a struct of another library in a list" {
+    assert [Stroke()] == [Stroke(length: 2)]
+}

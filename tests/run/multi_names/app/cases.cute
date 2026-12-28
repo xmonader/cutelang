@@ -1,0 +1,6 @@
+import Shelf
+
+enum Held {
+    One(store: Store)
+    Nothing
+}

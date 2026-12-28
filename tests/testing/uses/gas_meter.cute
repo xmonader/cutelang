@@ -1,0 +1,7 @@
+import Meter
+
+fn main() {
+    let dial = Dial()
+    dial.add(1)
+    print("{dial.total}")
+}

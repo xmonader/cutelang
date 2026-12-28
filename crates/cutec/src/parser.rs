@@ -968,6 +968,14 @@ impl<'a> Parser<'a> {
             sender = Some(object);
             part = self.member_name()?;
         }
+        if self.at("[") {
+            let name = &part.text;
+            let message = format!(
+                "`on` takes a path of names, as in `on button.clicked`; for a signal of an element, \
+                 write `{name}[i].signal.connect(|| ...)` with the signal's name"
+            );
+            return Err(Diagnostic::new(message, self.span()));
+        }
         let args = if self.eat("(") {
             self.list(")", |p| p.name("a parameter name"))?
         } else {

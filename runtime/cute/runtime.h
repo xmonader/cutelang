@@ -968,7 +968,11 @@ public:
     template <class U> bool is(const Checked<U> &other) const {
         return object_ == other.object_ && watch_.same(other.watch_);
     }
-    bool is(const T *object) const { return object == nullptr ? !alive() : alive() && object_ == object; }
+    /// `object` may be of a base class of `T`, which `==` between pointers
+    /// converts to. It is only converted while the object is alive.
+    template <class U> bool is(const U *object) const {
+        return object == nullptr ? !alive() : alive() && object_ == object;
+    }
     friend size_t qHash(const Checked &value, size_t seed = 0) { return ::qHash(value.object_, seed); }
 
 private:

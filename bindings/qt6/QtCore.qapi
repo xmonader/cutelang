@@ -6615,6 +6615,7 @@ extern struct QItemSelection {
     init(size: Int, @ref t: QItemSelectionRange)
     init(size: Int)
     init(@ref topLeft: QModelIndex, @ref bottomRight: QModelIndex)
+    init()
     fn select(@ref topLeft: QModelIndex, @ref bottomRight: QModelIndex)
     @const fn contains(@ref index: QModelIndex) -> Bool
     @const fn indexes() -> [QModelIndex]
@@ -7735,6 +7736,7 @@ extern struct QOperatingSystemVersionBase {
 extern struct QOperatingSystemVersionUnexported: QOperatingSystemVersionBase {
     init(osType: QOperatingSystemVersionBase.OSType, vmajor: Int32, vminor: Int32 = -1, vmicro: Int32 = -1)
     @implicit init(other: QOperatingSystemVersionBase)
+    init()
 }
 
 @cpp(header: "QtCore/QParallelAnimationGroup")

@@ -1,0 +1,9 @@
+import Paint
+
+test "its own struct, with one of another module inside" {
+    assert Stroke() == Stroke(length: 2)
+}
+
+test "a private struct of its own module" {
+    assert Guide() == Guide(color: Color.Red)
+}

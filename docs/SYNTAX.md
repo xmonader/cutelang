@@ -1140,6 +1140,14 @@ The `.cute` files of the application are compiled once for all the tests of the
 target. A test file that would need different C++ for one of them is refused,
 with the name of the file.
 
+`USES` names libraries with a module name whose modules the test files and
+helper files may `import` although the tested target does not use them, such as
+fakes in a library of their own. They may use the tested library themselves.
+
+```cmake
+cute_add_test(todo TARGET todo USES todo_fakes FILES test/sync_test.cute)
+```
+
 ### QML
 
 A test file that imports `Qt.Quick` can load the QML of a `qt_add_qml_module`
