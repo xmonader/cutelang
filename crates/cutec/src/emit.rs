@@ -353,11 +353,11 @@ fn element_types(ty: &Ty, out: &mut Vec<String>) {
     }
 }
 
-/// Objects and classes that `ty` refers to, which a header can name before
-/// they are defined.
+/// Objects, classes and interfaces that `ty` refers to, which a header can name
+/// before they are defined.
 fn referenced_types<'a>(ty: &'a Ty, out: &mut Vec<&'a str>) {
     match ty {
-        Ty::Object(n) | Ty::Weak(n) => out.push(n),
+        Ty::Object(n) | Ty::Weak(n) | Ty::Interface(n) => out.push(n),
         Ty::Class(n, args) => {
             out.push(n);
             args.iter().for_each(|t| referenced_types(t, out));
@@ -366,7 +366,9 @@ fn referenced_types<'a>(ty: &'a Ty, out: &mut Vec<&'a str>) {
             sig.params.iter().for_each(|t| referenced_types(t, out));
             referenced_types(&sig.ret, out);
         }
-        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) | Ty::WeakClass(t) => referenced_types(t, out),
+        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) | Ty::WeakClass(t) | Ty::Task(t) => {
+            referenced_types(t, out)
+        }
         Ty::Map(a, b) | Ty::Result(a, b) => {
             referenced_types(a, out);
             referenced_types(b, out);
@@ -396,7 +398,8 @@ fn referenced_files(sym: &Symbols, program: &Program) -> BTreeSet<usize> {
     names
         .iter()
         .filter_map(|n| sym.types.get(*n))
-        .filter(|t| !t.is_extern && sym.is_own(t.def))
+        // An interface of the module is declared by every header of it.
+        .filter(|t| !t.is_extern && t.kind != TypeKind::Interface && sym.is_own(t.def))
         .map(|t| t.def.file - sym.ctx.own.start)
         .collect()
 }

@@ -1,0 +1,3 @@
+import Shelf
+
+fn firstOf(all: [Store]) -> [Store?] { [all.first()] }

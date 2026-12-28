@@ -1,0 +1,13 @@
+import Shelf
+
+object Holder {
+    var store: Store? = null
+}
+
+object Exposed {
+    prop store: Store? = null
+}
+
+struct Row {
+    var stores: [Store?] = []
+}

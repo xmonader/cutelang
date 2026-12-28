@@ -1,0 +1,22 @@
+import Shelf
+
+fn main() {
+    let store = Memory()
+    print("{countOf(store)} {noStore() == null} {firstOf([store]).size()}")
+    let holder = Holder()
+    holder.store = store
+    let exposed = Exposed()
+    exposed.store = store
+    print("{holder.store!.count()} {exposed.store!.count()} {Row().stores.size()}")
+    let sender = Sender()
+    sender.changed.connect(|s| print("changed {s.count()}"))
+    sender.send(store)
+    print("{apply(|s| s.count() + 1, store)}")
+    match Held.One(store) {
+        One(s) => print("held {s.count()}")
+        Nothing => print("nothing")
+    }
+    let slot = Slot<Int>()
+    print("{slot.store == null} {slot.item == null}")
+    print("{origin.x} {paints.size()} {pick()! == Color.Green} {boxes()[0].n}")
+}

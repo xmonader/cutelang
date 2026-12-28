@@ -1,0 +1,3 @@
+import Shelf
+
+fn countOf(store: Store) -> Int { store.count() }

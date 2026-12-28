@@ -1,0 +1,4 @@
+import Shelf
+
+fn noStore() -> Store? { null }
+async fn storeLater() -> Store? { null }

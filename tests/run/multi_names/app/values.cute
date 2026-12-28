@@ -1,0 +1,7 @@
+import Shelf
+
+let origin: Point = Point(x: 7)
+let paints: [Color] = [Color.Green, Color.Red]
+
+fn pick() -> Color? { Color.Green }
+fn boxes() -> [Box] { [Box()] }

@@ -1,0 +1,3 @@
+class Box {
+    var n: Int = 5
+}

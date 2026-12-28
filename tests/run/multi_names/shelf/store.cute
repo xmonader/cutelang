@@ -1,0 +1,8 @@
+interface Store {
+    fn count() -> Int
+}
+
+class Memory: Store {
+    var n: Int = 3
+    fn count() -> Int { n }
+}

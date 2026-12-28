@@ -1,0 +1,6 @@
+import Shelf
+
+class Slot<T> {
+    var store: Store? = null
+    var item: T? = null
+}
