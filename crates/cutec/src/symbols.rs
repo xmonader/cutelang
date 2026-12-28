@@ -2847,6 +2847,28 @@ impl Symbols {
             || self.types.get(owner).is_some_and(marked)
     }
 
+    /// Each method that the interfaces of `ty` require, with the one a call
+    /// through the interface runs: the type's own or an inherited one. `None`
+    /// is a default method of the interface.
+    pub fn implementations(&self, ty: &str) -> Vec<(&str, &str, Option<Rc<Method>>)> {
+        let mut out = Vec::new();
+        for interface in self.ancestors(ty).iter().flat_map(|a| &a.interfaces) {
+            let Some(info) = self.types.get(interface) else {
+                continue;
+            };
+            for (name, required) in &info.methods {
+                let Some(method) = self.methods_of(ty, name).into_iter().next() else {
+                    out.push((interface.as_str(), name.as_str(), None));
+                    continue;
+                };
+                // A given default is declared where the interface declares it.
+                let default = required.iter().any(|r| r.def == method.def);
+                out.push((interface.as_str(), name.as_str(), (!default).then_some(method)));
+            }
+        }
+        out
+    }
+
     fn is_built_in_name(&self, name: &str) -> bool {
         !self.types.contains_key(name) && !self.enums.contains_key(name)
     }

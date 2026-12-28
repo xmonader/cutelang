@@ -303,10 +303,6 @@ fn job_overrides(
         Item::Type(t) if t.kind != TypeKind::Interface => Some(&**t),
         _ => None,
     });
-    let declared: HashSet<(&str, &str)> = types
-        .clone()
-        .flat_map(|t| t.methods.iter().map(|m| (t.name.text.as_str(), m.name.text.as_str())))
-        .collect();
     for t in types {
         let name = &t.name.text;
         let ancestors = sym.ancestors(name);
@@ -317,20 +313,12 @@ fn job_overrides(
                     .push(key(name, &m.name.text));
             }
         }
-        for interface in ancestors.iter().flat_map(|a| &a.interfaces) {
-            let Some(info) = sym.types.get(interface) else { continue };
-            for method in info.methods.keys() {
-                // The nearest type that has one; without any, the default, and
-                // without that something that was not looked at.
-                let has = ancestors
-                    .iter()
-                    .find(|a| declared.contains(&(a.name.as_str(), method.as_str())));
-                let version = match has {
-                    Some(a) => key(&a.name, method),
-                    None if sym.defaults.contains(&(interface.clone(), method.clone())) => continue,
-                    None => key(name, method),
-                };
-                out.entry(key(interface, method)).or_default().push(version);
+        for (interface, method, runs) in sym.implementations(name) {
+            // A default is what the interface's own key stands for.
+            if let Some(runs) = runs {
+                out.entry(key(interface, method))
+                    .or_default()
+                    .push(key(&runs.owner, method));
             }
         }
     }
@@ -367,10 +355,37 @@ fn marked_roots(sym: &Symbols, programs: &[Program]) -> Vec<crate::background::L
                         },
                         claim: MARKED,
                     }));
+                    if t.kind != TypeKind::Interface {
+                        out.extend(inherited_roots(sym, t));
+                    }
                 }
                 _ => {}
             }
         }
+    }
+    out
+}
+
+/// The methods that `t` only inherits and that meet a `@background`
+/// requirement. A used module checked those it marked; its others cannot be.
+fn inherited_roots(sym: &Symbols, t: &TypeDecl) -> Vec<crate::background::Launch> {
+    use crate::background::{BodyKey, Launch, MARKED};
+    let mut out = Vec::new();
+    for (interface, name, runs) in sym.implementations(&t.name.text) {
+        let Some(runs) = runs else { continue };
+        let inherited = runs.owner != t.name.text && sym.marked_background(interface, name);
+        let checked = !sym.is_own(runs.def) && sym.marked_background(&runs.owner, name);
+        if !inherited || checked {
+            continue;
+        }
+        out.push(Launch {
+            at: if sym.is_own(runs.def) { runs.def } else { t.name.span },
+            target: BodyKey {
+                owner: Some(runs.owner.clone()),
+                name: name.to_string(),
+            },
+            claim: MARKED,
+        });
     }
     out
 }

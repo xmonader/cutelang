@@ -1,0 +1,5 @@
+import Models
+
+object Impl: Base, Named {} // error: `Base.name` is `@background`, but cannot run in the background: it is not analysed in a job yet
+
+fn main() {}

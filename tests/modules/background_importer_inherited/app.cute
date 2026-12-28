@@ -1,0 +1,11 @@
+import Models
+import Qt.Core
+
+// The requirement is met by a method that the type only inherits.
+object Base: QObject {
+    fn name() -> String { QDir.currentPath() } // error: `Base.name` is `@background`, but cannot run in the background: it calls `QDir.currentPath`, which is not marked safe there
+}
+
+object Impl: Base, Named {}
+
+fn main() {}

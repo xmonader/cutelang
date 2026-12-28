@@ -1,0 +1,10 @@
+import Qt.Core
+
+interface Named {
+    @background fn name() -> String
+}
+
+// Not marked, so nothing has checked it.
+object Base: QObject {
+    fn name() -> String { QDir.currentPath() }
+}

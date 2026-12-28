@@ -746,7 +746,7 @@ pub fn analyse(
         let mut reason = String::new();
         let mut at = &launch.target;
         if !bodies.contains_key(at) {
-            reason = unknown.to_string();
+            reason = format!("it {unknown}");
         } else if !why.contains_key(at) {
             continue;
         } else {
