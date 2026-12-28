@@ -1,0 +1,386 @@
+// The window as a user drives it, with projects in a folder of files.
+
+import Qt.Widgets
+import Models
+import Storage
+
+test fn opened(folder: String, prompts: FakePrompts) -> owned MainWindow {
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), prompts)
+    window.openItem("never")
+    prompts.reports = []
+    window
+}
+
+async test "the list, a project and its tasks appear" {
+    let folder = Test.tempDir()
+    stock(folder)
+    var preferences = folderPreferences(folder)
+    preferences.lastProject = "garden"
+    let prompts = FakePrompts()
+    let window = windowOn(preferences, prompts)
+    await window.start()
+    assert window.projects.count == 1
+    assert window.projects.item(0)!.text() == "Garden (2/3)"
+    assert titlesInTable(window) == ["Order soil", "Dig the beds", "Plant tomatoes"]
+    assert window.windowTitle == "Garden[*] - Tracker"
+    assert !window.isWindowModified()
+    assert prompts.reports.isEmpty()
+}
+
+async test "an empty folder says how to begin and a project is created" {
+    let folder = Test.tempDir() + "/fresh"
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    assert window.projects.count == 0
+    assert !window.newTitle.isEnabled()
+    assert window.newTitle.placeholderText.contains("Ctrl+Shift+N")
+    prompts.text = "Kitchen move"
+    window.askNewProject()
+    assert window.projects.count == 1
+    assert storedProject(folder, "kitchen-move").name == "Kitchen move"
+    assert window.newTitle.isEnabled()
+    enterTask(window, "Pack plates")
+    assert titlesInTable(window) == ["Pack plates"]
+    assert window.isWindowModified()
+    await window.save()
+    assert !window.isWindowModified()
+    assert storedProject(folder, "kitchen-move").tasks.map(|t| t.title) == ["Pack plates"]
+}
+
+async test "a task is edited in the form and saved with Ctrl+S" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.select([3])
+    assert window.editor.title.text == "Plant tomatoes"
+    assert window.editor.waitsFor.text == "2"
+    window.editor.title.setText("Plant peppers")
+    window.editor.labels.setText("Seeds, warm")
+    window.editor.estimate.setValue(3)
+    window.editor.hasDue.setChecked(false)
+    Test.click(window.editor.apply)
+    let task = window.workspace.session.project.task(3)!
+    assert task.title == "Plant peppers"
+    assert task.labels == ["seeds", "warm"]
+    assert task.estimate == 3
+    assert !task.due.isValid()
+    assert window.isWindowModified()
+    await window.save()
+    assert storedProject(folder, "garden").task(3)! == task
+}
+
+async test "the form says why a dependency is refused and keeps the text" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.select([1])
+    window.editor.waitsFor.setText("3")
+    Test.click(window.editor.apply)
+    assert window.editor.error.text.startsWith("That would close a circle")
+    assert window.editor.waitsFor.text == "3"
+    assert window.workspace.session.project.task(1)!.dependencies.isEmpty()
+    window.editor.waitsFor.setText("seven")
+    Test.click(window.editor.apply)
+    assert window.editor.error.text == "\"seven\" is not a task number."
+    Test.click(window.editor.revert)
+    assert window.editor.error.text.isEmpty()
+    assert window.editor.waitsFor.text.isEmpty()
+}
+
+async test "text in the form is applied when another task is picked" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.select([2])
+    window.editor.title.setText("Dig two beds")
+    window.select([3])
+    assert window.workspace.session.project.task(2)!.title == "Dig two beds"
+    assert window.editor.title.text == "Plant tomatoes"
+}
+
+async test "undo and redo from the menu and the history" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    enterTask(window, "Water")
+    enterTask(window, "Weed")
+    assert window.undoAction.text == "&Undo Add #5 Weed"
+    window.undoAction.trigger()
+    assert titlesInTable(window).size() == 4
+    window.redoAction.trigger()
+    assert titlesInTable(window).size() == 5
+    window.workspace.session.undoSteps(2)
+    assert titlesInTable(window).size() == 3
+    assert !window.isWindowModified()
+}
+
+async test "tasks are deleted together and come back" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.select([1, 2])
+    assert window.summary.text.endsWith("2 selected")
+    window.deleteAction.trigger()
+    assert titlesInTable(window) == ["Plant tomatoes"]
+    window.undoAction.trigger()
+    assert titlesInTable(window).size() == 3
+}
+
+async test "the query narrows the table and explains its mistakes" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    Test.type(window.queryField, "label:outdoor due<7d")
+    assert titlesInTable(window) == ["Dig the beds", "Plant tomatoes"]
+    assert window.summary.text.startsWith("2 of 3 tasks shown")
+    window.queryField.setText("state:nope")
+    assert window.queryProblem.isVisible()
+    assert window.queryProblem.text.startsWith("state:nope:")
+    assert titlesInTable(window).size() == 2, "the last good query stays"
+    window.queryField.setText("")
+    assert !window.queryProblem.isVisible()
+    assert titlesInTable(window).size() == 3
+}
+
+async test "the board shows the states and moves cards" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.tabs.setCurrentIndex(1)
+    let board = window.board
+    assert board.columns[0].count == 1
+    assert board.columns[1].count == 1
+    assert board.columns[3].count == 1
+    board.columns[0].item(0)!.setSelected(true)
+    assert window.selectedIds() == [3]
+    window.activateWindow()
+    board.columns[0].setFocus()
+    let timer = QTimer()
+    timer.start(100)
+    await timer.timeout
+    assert window.isActiveWindow
+    assert board.columns[0].hasFocus()
+    Test.key(board.columns[0], Qt.Key_Right, Qt.ControlModifier)
+    assert stateKey(window.workspace.session.project.task(3)!.state) == "doing"
+    assert board.columns[1].count == 2
+    assert window.selectedIds() == [3], "the card stays selected"
+    board.moveRequested([2, 3], 3)
+    assert board.columns[3].count == 3
+    assert window.workspace.session.undoTitles()[0] == "Move 2 tasks to Done"
+}
+
+async test "the sorting of the table follows the column" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.table.sortByColumn(4, Qt.AscendingOrder)
+    assert titlesInTable(window) == ["Plant tomatoes", "Dig the beds", "Order soil"]
+    window.table.sortByColumn(3, Qt.DescendingOrder)
+    assert titlesInTable(window)[0] == "Dig the beds"
+}
+
+async test "a conflict asks and keeping mine replaces theirs" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    enterTask(window, "Mine")
+    var theirs = sampleProject()
+    theirs.name = "Their garden"
+    assert FileStore(folder).save(theirs, 1, newToken()) == Ok(2)
+
+    await window.save()
+    assert prompts.asked == ["conflict Garden: Somebody else saved this project (their version is 2)."]
+    assert window.isWindowModified(), "cancel keeps the work"
+    assert storedProject(folder, "garden").name == "Their garden"
+
+    prompts.conflictAnswer = ConflictChoice.KeepMine
+    await window.save()
+    assert !window.isWindowModified()
+    assert storedProject(folder, "garden").tasks.size() == 4
+    assert window.workspace.version == 3
+}
+
+async test "a conflict can be settled by taking theirs" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    enterTask(window, "Mine")
+    var theirs = sampleProject()
+    theirs.name = "Their garden"
+    assert FileStore(folder).save(theirs, 1, newToken()) == Ok(2)
+    prompts.conflictAnswer = ConflictChoice.TakeTheirs
+    await window.save()
+    assert window.windowTitle == "Their garden[*] - Tracker"
+    assert titlesInTable(window).size() == 3
+    assert !window.isWindowModified()
+}
+
+async test "closing with unsaved work asks first" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    enterTask(window, "Keep me")
+    assert !window.close(), "cancel keeps the window"
+    assert window.isVisible()
+    assert prompts.asked == ["save Garden"]
+    prompts.saveAnswer = SaveChoice.Save
+    window.close()
+    let timer = QTimer()
+    timer.start(50)
+    await timer.timeout
+    assert !window.isVisible()
+    assert storedProject(folder, "garden").tasks.size() == 4
+}
+
+async test "closing can throw the changes away" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.saveAnswer = SaveChoice.Discard
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    enterTask(window, "Drop me")
+    window.close()
+    let timer = QTimer()
+    timer.start(50)
+    await timer.timeout
+    assert !window.isVisible()
+    assert storedProject(folder, "garden").tasks.size() == 3
+}
+
+async test "a folder that cannot be written keeps the work in the window" {
+    let folder = Test.tempDir()
+    let blocker = folder + "/file"
+    assert writeAtomically(blocker, "x".toUtf8()) == null
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(blocker + "/inside"), prompts)
+    await window.start()
+    prompts.text = "Nowhere"
+    window.askNewProject()
+    assert prompts.reports.size() == 1
+    assert prompts.reports[0].startsWith("Saving Nowhere failed: Cannot create the folder")
+    assert window.workspace.hasProject()
+    assert window.isWindowModified()
+}
+
+async test "a damaged file is named and the others still open" {
+    let folder = Test.tempDir()
+    stock(folder)
+    assert writeAtomically(folder + "/broken.json", "\{".toUtf8()) == null
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    assert window.projects.count == 1
+    assert prompts.reports[0].contains("broken.json: not valid JSON")
+}
+
+async test "export and import" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    prompts.path = folder + "/out.csv"
+    window.askExport()
+    assert QFile(folder + "/out.csv").size() > 50
+    let copy = Test.tempDir() + "/copy.json"
+    prompts.path = copy
+    window.askExport()
+    window.askImport()
+    assert window.projects.count == 2
+    assert window.workspace.session.project.id == "garden-2"
+    assert storedProject(folder, "garden-2").tasks == sampleProject().tasks
+    prompts.path = folder + "/out.csv"
+    window.askImport()
+    assert prompts.reports[0].startsWith("Import failed: ")
+    assert window.projects.count == 2
+}
+
+async test "a project is deleted only after a yes" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    prompts.yes = false
+    await window.workspace.deleteProject()
+    assert window.projects.count == 1
+    prompts.yes = true
+    await window.workspace.deleteProject()
+    assert window.projects.count == 0
+    assert !QFile.exists(folder + "/garden.json")
+    assert window.windowTitle == "Tracker[*]"
+}
+
+test "the settings dialog refuses what cannot work" {
+    let dialog = SettingsDialog(folderPreferences(Test.tempDir()))
+    Test.click(dialog.serverChoice)
+    assert !dialog.folder.isEnabled()
+    dialog.address.setText("example")
+    dialog.tryAccept()
+    assert dialog.error.text.startsWith("The server address is written like")
+    dialog.address.setText("http://127.0.0.1:9000")
+    dialog.tryAccept()
+    assert dialog.value.useServer && dialog.value.address == "http://127.0.0.1:9000"
+    Test.click(dialog.folderChoice)
+    dialog.folder.setText("  ")
+    dialog.tryAccept()
+    assert dialog.error.text == "Choose a folder for the projects."
+}
+
+test "settings are kept in a file" {
+    let path = Test.tempDir() + "/tracker.ini"
+    var p = folderPreferences("/somewhere")
+    p.useServer = true
+    p.address = "http://127.0.0.1:9000"
+    p.timeoutSeconds = 5
+    p.lastProject = "garden"
+    assert savePreferences(path, p) == null
+    assert loadPreferences(path, "/default") == p
+    assert loadPreferences(path + ".none", "/default") == folderPreferences("/default")
+}
+
+async test "the dashboard follows the project" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    window.openDashboard()
+    assert !window.dashboard.isOpen(), "no project yet"
+    await window.workspace.open("garden")
+    window.openDashboard()
+    assert window.dashboard.isOpen()
+    assert window.dashboard.data.total == 3
+    enterTask(window, "One more")
+    assert window.dashboard.data.total == 4
+}

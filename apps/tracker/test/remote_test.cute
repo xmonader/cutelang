@@ -1,0 +1,111 @@
+// The window on a server: the real `tracker-server` program, and a server that
+// does not answer.
+
+import Qt.Widgets
+import Models
+import Storage
+
+fn serverProgram() -> String {
+    QCoreApplication.applicationDirPath() + "/../server/tracker-server"
+}
+
+test fn freePort() -> Int {
+    let probe = QTcpServer()
+    assert probe.listen(QHostAddress(QHostAddress.LocalHost), 0)
+    let port = probe.serverPort()
+    probe.close()
+    port
+}
+
+test fn startServer(process: QProcess, folder: String, port: Int) {
+    process.start(serverProgram(), ["--port", "{port}", folder])
+    assert process.waitForStarted(5000), process.errorString()
+    assert process.waitForReadyRead(5000), "the server says where it listens"
+}
+
+fn serverPreferences(address: String) -> Preferences {
+    var p = Preferences()
+    p.useServer = true
+    p.address = address
+    p.timeoutSeconds = 1
+    p
+}
+
+test async fn pause(ms: Int) {
+    let timer = QTimer()
+    timer.setSingleShot(true)
+    timer.start(ms)
+    await timer.timeout
+}
+
+test async fn waitUntilIdle(window: MainWindow) {
+    for i in 0..600 {
+        if !window.workspace.isBusy() { return }
+        await pause(20)
+    }
+    assert false, "still busy"
+}
+
+@timeout(20000) async test "work goes to the real server program and survives its stop" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let port = freePort()
+    let process = QProcess()
+    startServer(process, folder, port)
+    let prompts = FakePrompts()
+    let window = windowOn(serverPreferences("http://127.0.0.1:{port}"), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    assert titlesInTable(window).size() == 3
+    enterTask(window, "Over the wire")
+    await window.save()
+    assert !window.isWindowModified()
+    assert storedProject(folder, "garden").tasks.size() == 4
+
+    process.kill()
+    assert process.waitForFinished(5000)
+    enterTask(window, "While it is down")
+    await window.save()
+    assert window.isWindowModified()
+    assert prompts.reports[0].startsWith("Saving Garden failed: http://127.0.0.1:{port}")
+
+    let again = QProcess()
+    startServer(again, folder, port)
+    await window.save()
+    assert !window.isWindowModified()
+    assert storedProject(folder, "garden").tasks.size() == 5
+    again.kill()
+    again.waitForFinished(5000)
+}
+
+@timeout(20000) async test "a slow server does not block the window" {
+    let odd = OddServer()
+    let prompts = FakePrompts()
+    let window = windowOn(serverPreferences(odd.address()), prompts)
+    window.start()
+    assert window.workspace.isBusy()
+    assert window.busy.isVisible()
+    // The window answers while the request waits.
+    window.queryField.setText("state:open")
+    assert window.queryProblem.isHidden()
+    await waitUntilIdle(window)
+    assert odd.requests.size() == 3
+    assert prompts.reports[0].contains("no answer within 1000 ms")
+    assert window.projects.count == 0
+}
+
+@timeout(20000) async test "settings move the window from files to a server" {
+    let folder = Test.tempDir()
+    let served = Test.tempDir()
+    stock(served)
+    let port = freePort()
+    let process = QProcess()
+    startServer(process, served, port)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    assert window.projects.count == 0
+    assert await window.applyPreferences(serverPreferences("http://127.0.0.1:{port}"))
+    assert window.projects.count == 1
+    process.kill()
+    process.waitForFinished(5000)
+}

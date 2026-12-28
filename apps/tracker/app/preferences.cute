@@ -1,0 +1,58 @@
+// Where the projects are kept and how long to wait for the server, in an INI file.
+
+import Models
+import Storage
+
+let defaultAddress: String = "http://127.0.0.1:8713"
+
+struct Preferences {
+    var useServer: Bool = false
+    var folder: String = ""
+    var address: String = defaultAddress
+    var timeoutSeconds: Int = 10
+    /// The project that was open last.
+    var lastProject: String = ""
+
+    /// Why these settings cannot be used, or null.
+    fn problem() -> String? {
+        if useServer {
+            let url = QUrl(address.trimmed())
+            if url.scheme() != "http" || url.host().isEmpty() {
+                return "The server address is written like {defaultAddress}."
+            }
+        } else if folder.trimmed().isEmpty() {
+            return "Choose a folder for the projects."
+        }
+        if timeoutSeconds < 1 || timeoutSeconds > 600 {
+            return "The waiting time is between 1 and 600 seconds."
+        }
+        null
+    }
+}
+
+fn loadPreferences(path: String, defaultFolder: String) -> Preferences {
+    let file = QSettings(path, QSettings.IniFormat)
+    var p = Preferences()
+    p.useServer = file.value("storage/server", QVariant(false)).toBool()
+    p.folder = file.value("storage/folder", QVariant(defaultFolder)).toString()
+    p.address = file.value("storage/address", QVariant(defaultAddress)).toString()
+    p.timeoutSeconds = max(1, min(600, file.value("storage/timeout", QVariant(10)).toInt()))
+    p.lastProject = file.value("window/project", QVariant("")).toString()
+    if p.folder.isEmpty() { p.folder = defaultFolder }
+    p
+}
+
+/// Returns what went wrong, or null.
+fn savePreferences(path: String, p: Preferences) -> String? {
+    let file = QSettings(path, QSettings.IniFormat)
+    file.setValue("storage/server", QVariant(p.useServer))
+    file.setValue("storage/folder", QVariant(p.folder))
+    file.setValue("storage/address", QVariant(p.address))
+    file.setValue("storage/timeout", QVariant(p.timeoutSeconds))
+    file.setValue("window/project", QVariant(p.lastProject))
+    file.sync()
+    if file.status() != QSettings.NoError {
+        return "Cannot write the settings to {path}."
+    }
+    null
+}

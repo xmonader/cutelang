@@ -1,0 +1,320 @@
+// What the window does with projects: list, open, save, import and export, and
+// what happens when somebody else saved first. No widgets here.
+
+import Models
+import Storage
+
+private struct Attempt {
+    var token: String = ""
+    var number: Int = 0
+    var version: Int = 0
+}
+
+object Workspace: QObject {
+    /// The list of projects changed.
+    signal listed()
+    /// Another project is open, or none.
+    signal opened()
+    signal busyChanged()
+    signal status(message: String)
+    child var session: Session
+    var store: ProjectStore
+    var prompts: Prompts
+    var listing: Listing = Listing()
+    /// The stored version of the open project; 0 when it is not stored yet.
+    var version: Int = 0
+    var running: Int = 0
+    private var saving: Bool = false
+    private var wanted: Int = 0
+    private var lastAttempt: Attempt = Attempt()
+
+    init(store: ProjectStore, prompts: Prompts, clock: Clock, @parent parent: QObject? = null) {
+        self.store = store
+        self.prompts = prompts
+        session = Session(clock, parent: self)
+    }
+
+    fn isBusy() -> Bool { running > 0 }
+
+    fn isSaving() -> Bool { saving }
+
+    fn hasProject() -> Bool { !session.project.id.isEmpty() }
+
+    private fn begin(what: String) {
+        running += 1
+        status(what)
+        busyChanged()
+    }
+
+    private fn end() {
+        running -= 1
+        busyChanged()
+    }
+
+    private fn fail(what: String, problem: StoreError) {
+        let message = describeError(problem)
+        status("{what} failed: {message}")
+        prompts.report("{what} failed", message)
+    }
+
+    // The list.
+
+    async fn refresh() -> Bool {
+        begin("Reading {store.location()}")
+        let result = await store.list()
+        end()
+        match result {
+            Ok(found) => {
+                listing = found
+                listed()
+                if found.problems.isEmpty() {
+                    status("{counted(found.projects.size(), "project")} in {store.location()}")
+                } else {
+                    status("{counted(found.problems.size(), "file")} could not be read")
+                    prompts.report("Some projects could not be read", found.problems.join("\n\n"))
+                }
+                true
+            }
+            Err(problem) => {
+                listing = Listing()
+                listed()
+                fail("Reading the projects", problem)
+                false
+            }
+        }
+    }
+
+    // Opening.
+
+    /// Asks about unsaved changes. False when the user stays with the project.
+    async fn settle() -> Bool {
+        if !hasProject() || !session.isDirty() { return true }
+        match prompts.askSave(session.project.name) {
+            SaveChoice.Save => await save()
+            SaveChoice.Discard => true
+            SaveChoice.Cancel => false
+        }
+    }
+
+    async fn open(id: String) -> Bool {
+        if !(await settle()) { return false }
+        await load(id)
+    }
+
+    private async fn load(id: String) -> Bool {
+        // Of several clicks the last one wins, whatever the order of the answers.
+        wanted += 1
+        let number = wanted
+        begin("Opening {id}")
+        let result = await store.load(id)
+        end()
+        if number != wanted { return false }
+        match result {
+            Ok(stored) => {
+                version = stored.version
+                lastAttempt = Attempt()
+                session.open(stored.project)
+                opened()
+                status("Opened {stored.project.name}")
+                true
+            }
+            Err(problem) => {
+                fail("Opening {id}", problem)
+                false
+            }
+        }
+    }
+
+    fn close() {
+        wanted += 1
+        version = 0
+        lastAttempt = Attempt()
+        session.close()
+        opened()
+    }
+
+    async fn create(name: String) -> Bool {
+        let clean = name.simplified()
+        if clean.isEmpty() || clean.size() > maxTitleLength {
+            prompts.report("New project", "A project needs a name of at most {maxTitleLength} characters.")
+            return false
+        }
+        if !(await settle()) { return false }
+        var project = Project()
+        project.id = projectIdFor(clean, takenIds())
+        project.name = clean
+        adopt(project)
+        await save()
+    }
+
+    private fn takenIds() -> [String] {
+        listing.projects.map(|p| p.id)
+    }
+
+    /// Takes a project that is not stored yet.
+    private fn adopt(project: Project) {
+        wanted += 1
+        version = 0
+        lastAttempt = Attempt()
+        session.open(project)
+        session.markUnsaved()
+        opened()
+    }
+
+    // Saving.
+
+    /// True when the project as it was at the call is stored.
+    async fn save() -> Bool {
+        if !hasProject() { return true }
+        if saving {
+            status("Still saving; try again in a moment")
+            return false
+        }
+        if !session.isDirty() {
+            status("No changes to save")
+            return true
+        }
+        saving = true
+        let done = await write()
+        saving = false
+        busyChanged()
+        done
+    }
+
+    private async fn write() -> Bool {
+        let id = session.project.id
+        var expected = version
+        while true {
+            let project = session.project
+            let number = session.stateNumber()
+            // The same content gets the same token, so trying again after a lost
+            // answer is not a conflict with oneself.
+            if lastAttempt.number != number || lastAttempt.version != expected || lastAttempt.token.isEmpty() {
+                lastAttempt = Attempt(newToken(), number, expected)
+            }
+            begin("Saving {project.name}")
+            let result = await store.save(project, expected, lastAttempt.token)
+            end()
+            let stillOpen = session.project.id == id
+            match result {
+                Ok(newVersion) => {
+                    if stillOpen {
+                        version = newVersion
+                        lastAttempt = Attempt()
+                        session.markSaved(number)
+                    }
+                    status("Saved {project.name}")
+                    await refresh()
+                    return true
+                }
+                Err(problem) => match problem {
+                    StoreError.Conflict(theirs) => {
+                        if !stillOpen { return false }
+                        match prompts.askConflict(project.name, describeError(problem)) {
+                            ConflictChoice.KeepMine => {
+                                expected = theirs
+                            }
+                            ConflictChoice.TakeTheirs => {
+                                return await takeTheirs(id, theirs)
+                            }
+                            ConflictChoice.Cancel => {
+                                status("Not saved")
+                                return false
+                            }
+                        }
+                    }
+                    _ => {
+                        fail("Saving {project.name}", problem)
+                        return false
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    private async fn takeTheirs(id: String, theirs: Int) -> Bool {
+        if theirs == 0 {
+            close()
+            await refresh()
+            return true
+        }
+        await load(id)
+    }
+
+    async fn deleteProject() -> Bool {
+        if !hasProject() { return false }
+        let name = session.project.name
+        let id = session.project.id
+        if !prompts.confirm("Delete project", "Delete {name} with all its tasks? This cannot be undone.") {
+            return false
+        }
+        if version > 0 {
+            begin("Deleting {name}")
+            let result = await store.remove(id, version)
+            end()
+            match result {
+                Ok(_) => {}
+                Err(problem) => {
+                    fail("Deleting {name}", problem)
+                    return false
+                }
+            }
+        }
+        close()
+        status("Deleted {name}")
+        await refresh()
+        true
+    }
+
+    /// Another place for the projects. The open one is settled first.
+    async fn useStore(other: ProjectStore) -> Bool {
+        if !(await settle()) { return false }
+        store = other
+        close()
+        await refresh()
+    }
+
+    // Import and export.
+
+    /// Writes the open project; `.csv` gives a table, anything else the project file.
+    fn exportTo(path: String) -> Bool {
+        if !hasProject() { return false }
+        let data = if path.toLower().endsWith(".csv") {
+            csvOf(session.project).toUtf8()
+        } else {
+            encodeDocument(session.project, version, "")
+        }
+        if let problem = writeAtomically(path, data) {
+            status("Export failed: {problem}")
+            prompts.report("Export failed", problem)
+            return false
+        }
+        status("Exported to {path}")
+        true
+    }
+
+    /// Takes an exported project file in as a new project.
+    async fn importFrom(path: String) -> Bool {
+        var found = Project()
+        match readLimited(path) {
+            Ok(data) => match decodeDocument(data, path) {
+                Ok(document) => {
+                    found = document.project
+                }
+                Err(problem) => {
+                    prompts.report("Import failed", problem)
+                    return false
+                }
+            }
+            Err(problem) => {
+                prompts.report("Import failed", problem)
+                return false
+            }
+        }
+        if !(await settle()) { return false }
+        found.id = projectIdFor(found.name, takenIds())
+        adopt(found)
+        await save()
+    }
+}

@@ -1,0 +1,83 @@
+// The answers that a test gives instead of the dialogs, and helpers to drive
+// the window.
+
+import Qt.Widgets
+
+class FakePrompts: Prompts {
+    var saveAnswer: SaveChoice = SaveChoice.Cancel
+    var conflictAnswer: ConflictChoice = ConflictChoice.Cancel
+    var yes: Bool = true
+    var text: String? = null
+    var path: String? = null
+    var asked: [String] = []
+    var reports: [String] = []
+
+    fn askSave(name: String) -> SaveChoice {
+        asked.append("save {name}")
+        saveAnswer
+    }
+
+    fn askConflict(name: String, detail: String) -> ConflictChoice {
+        asked.append("conflict {name}: {detail}")
+        conflictAnswer
+    }
+
+    fn confirm(title: String, question: String) -> Bool {
+        asked.append(question)
+        yes
+    }
+
+    fn askText(title: String, label: String, value: String) -> String? { text }
+
+    fn openFile(title: String, filter: String) -> String? { path }
+
+    fn saveFile(title: String, suggestion: String, filter: String) -> String? { path }
+
+    fn report(title: String, message: String) {
+        reports.append("{title}: {message}")
+    }
+}
+
+fn folderPreferences(folder: String) -> Preferences {
+    var p = Preferences()
+    p.folder = folder
+    p
+}
+
+test fn windowOn(preferences: Preferences, prompts: FakePrompts) -> owned MainWindow {
+    let window = MainWindow(prompts, FixedClock(), preferences, "")
+    window.show()
+    window
+}
+
+/// Puts the sample project of `fakes.cute` into the folder.
+test fn stock(folder: String) {
+    assert FileStore(folder).save(sampleProject(), 0, newToken()) == Ok(1)
+}
+
+test fn storedProject(folder: String, id: String) -> Project {
+    var project = Project()
+    match FileStore(folder).load(id) {
+        Ok(stored) => {
+            project = stored.project
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    project
+}
+
+/// Types into the field for new tasks and presses Return.
+test fn enterTask(window: MainWindow, title: String) {
+    Test.type(window.newTitle, title)
+    Test.key(window.newTitle, Qt.Key_Return)
+}
+
+fn titlesInTable(window: MainWindow) -> [String] {
+    var result: [String] = []
+    for row in 0..window.proxy.rowCount() {
+        result.append(window.proxy.data(window.proxy.index(row, 1)).toString())
+    }
+    result
+}

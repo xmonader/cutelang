@@ -1,0 +1,113 @@
+// One column for each state. Cards are moved by dragging them to another column
+// or with Ctrl+Left and Ctrl+Right.
+
+import Qt.Widgets
+import Models
+
+object BoardColumn: QListWidget {
+    signal dropped(ids: [Int], state: Int)
+    signal picked()
+    var state: Int = 0
+
+    init(state: Int, @parent parent: QWidget? = null) {
+        self.state = state
+        setSelectionMode(QAbstractItemView.ExtendedSelection)
+        setDragDropMode(QAbstractItemView.DragDrop)
+        setDefaultDropAction(Qt.MoveAction)
+        setWordWrap(true)
+        setSpacing(2)
+        setToolTip("Drag a card to another column, or press Ctrl+Left and Ctrl+Right")
+        on itemSelectionChanged { picked() }
+    }
+
+    fn selectedIds() -> [Int] {
+        var result: [Int] = []
+        for item in selectedItems() {
+            result.append(item.data(Qt.UserRole).toInt())
+        }
+        result
+    }
+
+    override fn dropEvent(event: QDropEvent) {
+        if let from = event.source() as? BoardColumn {
+            let ids = from.selectedIds()
+            // The lists are rebuilt from the project, so Qt must not move items.
+            event.setDropAction(Qt.IgnoreAction)
+            event.accept()
+            if from.state != state {
+                QTimer.singleShot(0, self, || dropped(ids, state))
+            }
+        }
+    }
+}
+
+object Board: QWidget {
+    signal moveRequested(ids: [Int], state: Int)
+    signal selectionChanged()
+    var columns: [child BoardColumn] = []
+    private var headings: [child QLabel] = []
+
+    init(@parent parent: QWidget? = null) {
+        let layout = QHBoxLayout()
+        for i in 0..allStates.size() {
+            let heading = QLabel(parent: self)
+            heading.setStyleSheet("font-weight: bold")
+            headings.append(heading)
+            let column = BoardColumn(i, parent: self)
+            on column.dropped(ids, target) in self { moveRequested(ids, target) }
+            on column.picked in self { pickedIn(i) }
+            columns.append(column)
+            let box = QVBoxLayout()
+            box.addWidget(headings[i])
+            box.addWidget(columns[i])
+            layout.addLayout(box, 1)
+        }
+        setLayout(layout)
+    }
+
+    /// A selection lives in one column at a time.
+    private fn pickedIn(index: Int) {
+        if columns[index].selectedItems().isEmpty() { return }
+        for i in 0..columns.size() {
+            if i != index { columns[i].clearSelection() }
+        }
+        selectionChanged()
+    }
+
+    fn selectedIds() -> [Int] {
+        for column in columns {
+            let ids = column.selectedIds()
+            if !ids.isEmpty() { return ids }
+        }
+        []
+    }
+
+    fn show(tasks: [Task], blocked: Set<Int>, today: QDate) {
+        let keep = selectedIds()
+        for column in columns {
+            column.blockSignals(true)
+            column.clear()
+        }
+        for t in tasks {
+            var lines: [String] = ["#{t.id} {t.title}"]
+            var facts: [String] = []
+            if t.priority != Priority.Normal { facts.append(priorityLabel(t.priority)) }
+            if t.due.isValid() { facts.append("due {isoDate(t.due)}") }
+            if blocked.contains(t.id) { facts.append("blocked") }
+            if !t.labels.isEmpty() { facts.append(t.labels.join(", ")) }
+            if !facts.isEmpty() { lines.append(facts.join(" | ")) }
+            let index = stateRank(t.state)
+            let column = columns[index]
+            column.addItem(lines.join("\n"))
+            let item = column.item(column.count - 1)!
+            item.setData(Qt.UserRole, QVariant(t.id))
+            item.setToolTip(t.notes.left(300))
+            if t.isOverdue(today) { item.setForeground(QBrush(QColor("#b3261e"))) }
+            if keep.contains(t.id) { item.setSelected(true) }
+        }
+        for i in 0..columns.size() {
+            columns[i].blockSignals(false)
+            headings[i].setText("{stateLabel(allStates[i])} ({columns[i].count})")
+        }
+    }
+}

@@ -1,0 +1,87 @@
+// Where the projects are kept.
+
+import Qt.Widgets
+
+object SettingsDialog: QDialog {
+    child var folderChoice: QRadioButton
+    child var serverChoice: QRadioButton
+    child var folder: QLineEdit
+    child var browse: QPushButton
+    child var address: QLineEdit
+    child var timeout: QSpinBox
+    child var error: QLabel
+    child var buttons: QDialogButtonBox
+    var value: Preferences
+
+    init(current: Preferences, @parent parent: QWidget? = null) {
+        value = current
+        setWindowTitle("Settings")
+        folderChoice = QRadioButton("Files in a folder", parent: self)
+        serverChoice = QRadioButton("A tracker server", parent: self)
+        folder = QLineEdit(current.folder, parent: self)
+        browse = QPushButton("Browse...", parent: self)
+        address = QLineEdit(current.address, parent: self)
+        timeout = QSpinBox(parent: self)
+        timeout.setRange(1, 600)
+        timeout.setSuffix(" s")
+        timeout.setValue(current.timeoutSeconds)
+        timeout.setToolTip("How long to wait for the server before trying again")
+        error = QLabel(parent: self)
+        error.setWordWrap(true)
+        error.setStyleSheet("color: #b3261e")
+        buttons = QDialogButtonBox(parent: self)
+        buttons.addButton(QDialogButtonBox.Ok)
+        buttons.addButton(QDialogButtonBox.Cancel)
+
+        let folderRow = QHBoxLayout()
+        folderRow.addWidget(folder, 1)
+        folderRow.addWidget(browse)
+        let form = QFormLayout()
+        form.addRow(folderChoice)
+        form.addRow("Folder", folderRow)
+        form.addRow(serverChoice)
+        form.addRow("Address", address)
+        form.addRow("Time limit", timeout)
+        let layout = QVBoxLayout()
+        layout.addLayout(form)
+        layout.addWidget(error)
+        layout.addWidget(buttons)
+        setLayout(layout)
+        resize(480, 260)
+
+        folderChoice.setChecked(!current.useServer)
+        serverChoice.setChecked(current.useServer)
+        enableFields()
+        on folderChoice.toggled(on_) { enableFields() }
+        on browse.clicked { choose() }
+        on buttons.accepted { tryAccept() }
+        on buttons.rejected { reject() }
+    }
+
+    private fn enableFields() {
+        let files = folderChoice.isChecked()
+        folder.setEnabled(files)
+        browse.setEnabled(files)
+        address.setEnabled(!files)
+        timeout.setEnabled(!files)
+    }
+
+    private fn choose() {
+        let found = QFileDialog.getExistingDirectory(self, "Folder for the projects", folder.text)
+        if !found.isEmpty() { folder.setText(found) }
+    }
+
+    fn tryAccept() {
+        var chosen = value
+        chosen.useServer = serverChoice.isChecked()
+        chosen.folder = folder.text.trimmed()
+        chosen.address = address.text.trimmed()
+        chosen.timeoutSeconds = timeout.value
+        if let problem = chosen.problem() {
+            error.setText(problem)
+            return
+        }
+        value = chosen
+        accept()
+    }
+}

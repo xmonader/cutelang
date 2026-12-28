@@ -1,0 +1,524 @@
+// The main window: projects on the left, the tasks as a table or a board in the
+// middle, the form of the selected task on the right.
+
+import Qt.Widgets
+import Models
+import Storage
+import Dashboard
+
+object MainWindow: QMainWindow {
+    child var workspace: Workspace
+    var preferences: Preferences
+    var settingsPath: String = ""
+    child var projects: QListWidget
+    child var queryField: QLineEdit
+    child var queryProblem: QLabel
+    child var tabs: QTabWidget
+    child var table: QTableView
+    child var model: TaskModel
+    child var proxy: QSortFilterProxyModel
+    child var board: Board
+    child var editor: TaskEditor
+    child var newTitle: QLineEdit
+    child var summary: QLabel
+    child var busy: QProgressBar
+    child var dashboard: DashboardWindow
+    child var saveAction: QAction
+    child var undoAction: QAction
+    child var redoAction: QAction
+    child var deleteAction: QAction
+    child var historyMenu: QMenu
+    private var query: Query = Query()
+    /// Set while the views are filled, so that their signals are not taken as clicks.
+    private var filling: Bool = false
+    /// The window may close once the save that was started for it has ended.
+    private var closing: Bool = false
+
+    init(prompts: Prompts, clock: Clock, preferences: Preferences, settingsPath: String,
+        @parent parent: QWidget? = null) {
+            workspace = Workspace(storeAt(preferences.useServer, preferences.folder, preferences.address, preferences.timeoutSeconds * 1000), prompts, clock, parent: self)
+            self.preferences = preferences
+            self.settingsPath = settingsPath
+
+            projects = QListWidget(parent: self)
+            projects.setMinimumWidth(160)
+            queryField = QLineEdit(parent: self)
+            queryField.setPlaceholderText("Search: state:open due<7d label:bug text")
+            queryField.setClearButtonEnabled(true)
+            queryField.setToolTip("state:todo|doing|review|done|open  priority>=high  label:name\n" +
+                    "due<7d  due:overdue  is:blocked  is:ready  estimate>4  #12  -word excludes")
+            queryProblem = QLabel(parent: self)
+            queryProblem.setStyleSheet("color: #b3261e")
+            queryProblem.setWordWrap(true)
+            queryProblem.hide()
+
+            model = TaskModel(parent: self)
+            proxy = QSortFilterProxyModel(parent: self)
+            proxy.setSourceModel(model)
+            proxy.setSortRole(sortRole)
+            table = QTableView(parent: self)
+            table.setModel(proxy)
+            table.setSelectionBehavior(QAbstractItemView.SelectRows)
+            table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+            table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            table.setSortingEnabled(true)
+            table.sortByColumn(0, Qt.AscendingOrder)
+            table.verticalHeader().hide()
+            table.horizontalHeader().setStretchLastSection(true)
+            table.setColumnWidth(0, 40)
+            table.setColumnWidth(1, 260)
+            table.setColumnWidth(2, 120)
+            table.setColumnWidth(3, 70)
+            table.setColumnWidth(4, 90)
+            table.setColumnWidth(5, 50)
+            table.setColumnWidth(6, 120)
+
+            board = Board(parent: self)
+            tabs = QTabWidget(parent: self)
+            tabs.addTab(table, "Table")
+            tabs.addTab(board, "Board")
+
+            newTitle = QLineEdit(parent: self)
+            newTitle.setPlaceholderText("New task: type a title and press Return")
+
+            editor = TaskEditor(workspace.session, parent: self)
+            editor.setMinimumWidth(300)
+
+            summary = QLabel(parent: self)
+            busy = QProgressBar(parent: self)
+            busy.setRange(0, 0)
+            busy.setMaximumWidth(100)
+            busy.setMaximumHeight(14)
+            busy.hide()
+
+            dashboard = DashboardWindow(parent: self)
+            saveAction = QAction("&Save", parent: self)
+            undoAction = QAction("&Undo", parent: self)
+            redoAction = QAction("&Redo", parent: self)
+            deleteAction = QAction("&Delete tasks", parent: self)
+            historyMenu = QMenu("Undo &back to", parent: self)
+
+            let middle = QVBoxLayout()
+            middle.setContentsMargins(0, 0, 0, 0)
+            middle.addWidget(queryField)
+            middle.addWidget(queryProblem)
+            middle.addWidget(tabs, 1)
+            middle.addWidget(newTitle)
+            let center = QWidget(parent: self)
+            center.setLayout(middle)
+            let splitter = QSplitter(parent: self)
+            splitter.addWidget(projects)
+            splitter.addWidget(center)
+            splitter.addWidget(editor)
+            splitter.setStretchFactor(1, 1)
+            setCentralWidget(splitter)
+            statusBar().addPermanentWidget(busy)
+            statusBar().addPermanentWidget(summary)
+            resize(1180, 660)
+
+            makeActions()
+            connectViews()
+            refreshViews()
+        }
+
+    private fn action(menu: QMenu, text: String, key: String = "") -> QAction {
+        let a = QAction(text, parent: self)
+        place(menu, a, key)
+        a
+    }
+
+    private fn place(menu: QMenu, a: QAction, key: String) {
+        if !key.isEmpty() { a.setShortcut(QKeySequence(key)) }
+        menu.addAction(a)
+    }
+
+    private fn makeActions() {
+        let file = menuBar().addMenu("&Project")
+        let newProject = action(file, "&New project...", "Ctrl+Shift+N")
+        on newProject.triggered { askNewProject() }
+        let rename = action(file, "&Rename...")
+        on rename.triggered { askRename() }
+        place(file, saveAction, "Ctrl+S")
+        on saveAction.triggered { save() }
+        let reload = action(file, "Re&load the list", "F5")
+        on reload.triggered { workspace.refresh() }
+        let drop = action(file, "&Delete project...")
+        on drop.triggered { workspace.deleteProject() }
+        file.addSeparator()
+        let importing = action(file, "&Import...", "Ctrl+I")
+        on importing.triggered { askImport() }
+        let exporting = action(file, "&Export...", "Ctrl+E")
+        on exporting.triggered { askExport() }
+        file.addSeparator()
+        let settings = action(file, "Se&ttings...", "Ctrl+,")
+        on settings.triggered { askSettings() }
+        let quit = action(file, "&Quit", "Ctrl+Q")
+        on quit.triggered { close() }
+
+        let edit = menuBar().addMenu("&Edit")
+        place(edit, undoAction, "Ctrl+Z")
+        on undoAction.triggered { workspace.session.undo() }
+        place(edit, redoAction, "Ctrl+Shift+Z")
+        on redoAction.triggered { workspace.session.redo() }
+        edit.addMenu(historyMenu)
+        on historyMenu.aboutToShow { fillHistory() }
+        edit.addSeparator()
+        let add = action(edit, "&New task", "Ctrl+N")
+        on add.triggered { newTitle.setFocus() }
+        place(edit, deleteAction, "Ctrl+Delete")
+        on deleteAction.triggered { deleteSelected() }
+        let search = action(edit, "&Search", "Ctrl+F")
+        on search.triggered { queryField.setFocus() }
+        edit.addSeparator()
+        let back = action(edit, "Move to the &previous state", "Ctrl+Left")
+        on back.triggered { moveSelected(-1) }
+        let forward = action(edit, "Move to the n&ext state", "Ctrl+Right")
+        on forward.triggered { moveSelected(1) }
+
+        let view = menuBar().addMenu("&View")
+        let asTable = action(view, "&Table", "Ctrl+1")
+        on asTable.triggered { tabs.setCurrentIndex(0) }
+        let asBoard = action(view, "&Board", "Ctrl+2")
+        on asBoard.triggered { tabs.setCurrentIndex(1) }
+        let statsAction = action(view, "&Dashboard...", "Ctrl+D")
+        on statsAction.triggered { openDashboard() }
+    }
+
+    private fn connectViews() {
+        on workspace.listed() { fillProjects() }
+        on workspace.opened() { showOpened() }
+        on workspace.busyChanged() { showBusy() }
+        on workspace.status(message) { statusBar().showMessage(message) }
+        on workspace.session.changed() { refreshViews() }
+        on projects.itemClicked(item) { openItem(item.data(Qt.UserRole).toString()) }
+        on projects.itemActivated(item) { openItem(item.data(Qt.UserRole).toString()) }
+        on queryField.textChanged(text) { applyQuery(text) }
+        on newTitle.returnPressed { addTask() }
+        on table.selectionModel()!.selectionChanged(a, b) { showSelected() }
+        on board.selectionChanged() { showSelected() }
+        on board.moveRequested(ids, state) { workspace.session.setState(ids, allStates[state]) }
+        on tabs.currentChanged(index) { showSelected() }
+    }
+
+    // Projects.
+
+    private fn fillProjects() {
+        filling = true
+        projects.clear()
+        for p in workspace.listing.projects {
+            projects.addItem("{p.name} ({p.open}/{p.tasks})")
+            let item = projects.item(projects.count - 1)!
+            item.setData(Qt.UserRole, QVariant(p.id))
+            item.setToolTip("{p.open} open of {counted(p.tasks)}, version {p.version}")
+            if p.id == workspace.session.project.id { projects.setCurrentItem(item) }
+        }
+        filling = false
+        refreshViews()
+    }
+
+    fn openItem(id: String) {
+        if filling || id == workspace.session.project.id { return }
+        if !editor.commit() {
+            workspace.prompts.report("Task not applied", editor.error.text)
+            return
+        }
+        workspace.open(id)
+    }
+
+    private fn showOpened() {
+        editor.show(0, true)
+        filling = true
+        projects.clearSelection()
+        for i in 0..projects.count {
+            if projects.item(i)!.data(Qt.UserRole).toString() == workspace.session.project.id {
+                projects.setCurrentRow(i)
+            }
+        }
+        filling = false
+        preferences.lastProject = workspace.session.project.id
+        refreshViews()
+    }
+
+    async fn save() {
+        if !editor.commit() {
+            workspace.prompts.report("Not saved", editor.error.text)
+            return
+        }
+        await workspace.save()
+    }
+
+    fn askNewProject() {
+        if let name = workspace.prompts.askText("New project", "Name", "") {
+            workspace.create(name)
+        }
+    }
+
+    fn askRename() {
+        if !workspace.hasProject() { return }
+        if let name = workspace.prompts.askText("Rename project", "Name", workspace.session.project.name) {
+            match workspace.session.rename(name) {
+                Ok(_) => {}
+                Err(problem) => workspace.prompts.report("Rename", problem)
+            }
+        }
+    }
+
+    fn askImport() {
+        if let path = workspace.prompts.openFile("Import a project", "Project files (*.json)") {
+            workspace.importFrom(path)
+        }
+    }
+
+    fn askExport() {
+        if !workspace.hasProject() { return }
+        if !editor.commit() { return }
+        let suggestion = workspace.session.project.id + ".json"
+        if let path = workspace.prompts.saveFile("Export the project", suggestion,
+            "Project file (*.json);;Table (*.csv)") {
+                workspace.exportTo(path)
+            }
+    }
+
+    fn askSettings() {
+        let dialog = SettingsDialog(preferences, parent: self)
+        if dialog.exec() == QDialog.Accepted {
+            applyPreferences(dialog.value)
+        }
+        dialog.deleteLater()
+    }
+
+    async fn applyPreferences(chosen: Preferences) -> Bool {
+        if !editor.commit() { return false }
+        let moved = chosen.useServer != preferences.useServer || chosen.folder != preferences.folder ||
+            chosen.address != preferences.address || chosen.timeoutSeconds != preferences.timeoutSeconds
+        if !moved { return true }
+        let last = preferences.lastProject
+        preferences = chosen
+        preferences.lastProject = last
+        let done = await workspace.useStore(storeAt(chosen.useServer, chosen.folder, chosen.address, chosen.timeoutSeconds * 1000))
+        remember()
+        done
+    }
+
+    private fn remember() {
+        if settingsPath.isEmpty() { return }
+        if let problem = savePreferences(settingsPath, preferences) {
+            statusBar().showMessage(problem)
+        }
+    }
+
+    // Tasks.
+
+    fn addTask() {
+        let title = newTitle.text.trimmed()
+        if title.isEmpty() { return }
+        if !workspace.hasProject() {
+            workspace.prompts.report("New task", "Open or create a project first.")
+            return
+        }
+        match workspace.session.add(title) {
+            Ok(id) => {
+                newTitle.clear()
+                select([id])
+            }
+            Err(problem) => workspace.prompts.report("New task", problem)
+        }
+    }
+
+    fn selectedIds() -> [Int] {
+        if tabs.currentWidget() == board { return board.selectedIds() }
+        var ids: [Int] = []
+        for index in table.selectionModel()!.selectedRows() {
+            ids.append(proxy.data(index, idRole).toInt())
+        }
+        ids
+    }
+
+    /// Selects the tasks in the view on top, where the query shows them.
+    fn select(ids: [Int]) {
+        let selection = table.selectionModel()!
+        selection.clearSelection()
+        for row in 0..proxy.rowCount() {
+            let index = proxy.index(row, 0)
+            if ids.contains(proxy.data(index, idRole).toInt()) {
+                selection.select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+            }
+        }
+        for column in board.columns {
+            for i in 0..column.count {
+                let item = column.item(i)!
+                item.setSelected(ids.contains(item.data(Qt.UserRole).toInt()))
+            }
+        }
+        showSelected()
+    }
+
+    private fn showSelected() {
+        if filling { return }
+        let ids = selectedIds()
+        let id = if ids.size() == 1 { ids[0] } else { 0 }
+        if id != editor.taskId() && !editor.commit() {
+            workspace.prompts.report("Task not applied", editor.error.text)
+        }
+        editor.show(id)
+        updateSummary()
+    }
+
+    fn deleteSelected() {
+        let ids = selectedIds()
+        if ids.isEmpty() { return }
+        editor.show(0, true)
+        let n = workspace.session.remove(ids)
+        statusBar().showMessage("Deleted {counted(n)}; Ctrl+Z brings them back")
+    }
+
+    fn moveSelected(step: Int) {
+        let ids = selectedIds()
+        if ids.isEmpty() || !editor.commit() { return }
+        let first = workspace.session.project.task(ids[0])
+        if first == null { return }
+        let target = stateRank(first!.state) + step
+        if target < 0 || target >= allStates.size() { return }
+        workspace.session.setState(ids, allStates[target])
+    }
+
+    private fn applyQuery(text: String) {
+        match parseQuery(text) {
+            Ok(parsed) => {
+                query = parsed
+                queryProblem.hide()
+                refreshViews()
+            }
+            Err(problem) => {
+                queryProblem.setText(problem)
+                queryProblem.show()
+            }
+        }
+    }
+
+    private fn fillHistory() {
+        historyMenu.clear()
+        let titles = workspace.session.undoTitles()
+        for i in 0..min(titles.size(), 20) {
+            let steps = i + 1
+            let entry = historyMenu.addAction(titles[i])
+            on entry.triggered { workspace.session.undoSteps(steps) }
+        }
+        if titles.isEmpty() {
+            let none = historyMenu.addAction("Nothing to undo")
+            none.setEnabled(false)
+        }
+    }
+
+    // Showing.
+
+    fn refreshViews() {
+        let session = workspace.session
+        let project = session.project
+        let today = session.clock.today()
+        let keep = selectedIds()
+        let shown = query.run(project, today)
+        let blocked = blockedIds(project)
+        filling = true
+        model.show(shown, blocked, today)
+        board.show(shown, blocked, today)
+        filling = false
+        select(keep)
+        editor.show(editor.taskId())
+        if workspace.hasProject() {
+            setWindowTitle("{project.name}[*] - Tracker")
+        } else {
+            setWindowTitle("Tracker[*]")
+        }
+        setWindowModified(workspace.hasProject() && session.isDirty())
+        newTitle.setEnabled(workspace.hasProject())
+        newTitle.setPlaceholderText(if workspace.hasProject() {
+            "New task: type a title and press Return"
+        } else {
+            "Create a project with Ctrl+Shift+N, or pick one on the left"
+        })
+        undoAction.setEnabled(session.canUndo())
+        undoAction.setText(if session.canUndo() { "&Undo {session.undoTitles()[0]}" } else { "&Undo" })
+        redoAction.setEnabled(session.canRedo())
+        redoAction.setText(if session.canRedo() { "&Redo {session.redoTitles()[0]}" } else { "&Redo" })
+        saveAction.setEnabled(workspace.hasProject())
+        updateSummary()
+        dashboard.update(project, today)
+    }
+
+    private fn updateSummary() {
+        if !workspace.hasProject() {
+            summary.setText("No project open")
+            return
+        }
+        let project = workspace.session.project
+        let selected = selectedIds().size()
+        var text = "{model.rowCount()} of {counted(project.tasks.size())} shown, {project.openCount()} open"
+        if selected > 1 { text += ", {selected} selected" }
+        summary.setText(text)
+    }
+
+    private fn showBusy() {
+        busy.setVisible(workspace.isBusy())
+    }
+
+    fn openDashboard() {
+        if !workspace.hasProject() {
+            statusBar().showMessage("Open a project first")
+            return
+        }
+        let session = workspace.session
+        if let problem = dashboard.open(session.project, session.clock.today()) {
+            workspace.prompts.report("Dashboard", problem)
+        }
+    }
+
+    // Start and end.
+
+    /// Reads the list and opens the project that was open last.
+    async fn start() {
+        if !(await workspace.refresh()) { return }
+        let last = preferences.lastProject
+        for p in workspace.listing.projects {
+            if p.id == last {
+                await workspace.open(last)
+                return
+            }
+        }
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        if closing {
+            remember()
+            dashboard.close()
+            event.accept()
+            return
+        }
+        if !editor.commit() {
+            workspace.prompts.report("Task not applied", editor.error.text)
+            event.ignore()
+            return
+        }
+        if workspace.isSaving() {
+            statusBar().showMessage("Still saving; the window closes when you try again afterwards")
+            event.ignore()
+            return
+        }
+        if workspace.hasProject() && workspace.session.isDirty() {
+            event.ignore()
+            settleAndClose()
+            return
+        }
+        remember()
+        dashboard.close()
+        event.accept()
+    }
+
+    private async fn settleAndClose() {
+        if await workspace.settle() {
+            closing = true
+            // Not from inside the close event that started this.
+            QTimer.singleShot(0, self, || close())
+        }
+    }
+}

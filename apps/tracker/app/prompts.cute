@@ -1,0 +1,86 @@
+// Every question the program asks the user, behind one interface, so that tests
+// answer without a dialog on the screen.
+
+import Qt.Widgets
+
+enum SaveChoice {
+    Save
+    Discard
+    Cancel
+}
+
+enum ConflictChoice {
+    KeepMine
+    TakeTheirs
+    Cancel
+}
+
+interface Prompts {
+    fn askSave(name: String) -> SaveChoice
+    fn askConflict(name: String, detail: String) -> ConflictChoice
+    fn confirm(title: String, question: String) -> Bool
+    fn askText(title: String, label: String, value: String) -> String?
+    fn openFile(title: String, filter: String) -> String?
+    fn saveFile(title: String, suggestion: String, filter: String) -> String?
+    fn report(title: String, message: String)
+}
+
+class DialogPrompts: Prompts {
+    weak var window: QWidget? = null
+
+    fn askSave(name: String) -> SaveChoice {
+        let answer = QMessageBox.question(window, "Unsaved changes",
+            "Save the changes to {name}?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if answer == QMessageBox.Save { return SaveChoice.Save }
+        if answer == QMessageBox.Discard { return SaveChoice.Discard }
+        SaveChoice.Cancel
+    }
+
+    fn askConflict(name: String, detail: String) -> ConflictChoice {
+        let box = QMessageBox()
+        box.setWindowModality(Qt.ApplicationModal)
+        box.setWindowTitle("Saved by somebody else")
+        box.setText("{name}: {detail}")
+        box.setInformativeText("Keep your version and replace theirs, or take theirs and lose your unsaved changes?")
+        let mine = box.addButton("Keep mine", QMessageBox.DestructiveRole)!
+        let theirs = box.addButton("Take theirs", QMessageBox.AcceptRole)!
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        // Compared as `QPushButton`: `==` between a button and its base class
+        // is accepted by cutec and refused by the C++ compiler.
+        let clicked = box.clickedButton() as? QPushButton
+        let result = if clicked == mine {
+            ConflictChoice.KeepMine
+        } else if clicked == theirs {
+            ConflictChoice.TakeTheirs
+        } else {
+            ConflictChoice.Cancel
+        }
+        result
+    }
+
+    fn confirm(title: String, question: String) -> Bool {
+        QMessageBox.question(window, title, question, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+    }
+
+    fn askText(title: String, label: String, value: String) -> String? {
+        var ok = false
+        let text = QInputDialog.getText(window, title, label, QLineEdit.Normal, value, ok)
+        if ok { text } else { null }
+    }
+
+    fn openFile(title: String, filter: String) -> String? {
+        let path = QFileDialog.getOpenFileName(window, title, "", filter)
+        if path.isEmpty() { null } else { path }
+    }
+
+    fn saveFile(title: String, suggestion: String, filter: String) -> String? {
+        let path = QFileDialog.getSaveFileName(window, title, suggestion, filter)
+        if path.isEmpty() { null } else { path }
+    }
+
+    fn report(title: String, message: String) {
+        QMessageBox.warning(window, title, message)
+    }
+}

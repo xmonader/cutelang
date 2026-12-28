@@ -1,0 +1,178 @@
+// The form for one task. It holds what the user typed until it is applied, and
+// shows why the project refused it.
+
+import Qt.Widgets
+import Models
+
+object TaskEditor: QWidget {
+    signal problemChanged()
+    child var title: QLineEdit
+    child var state: QComboBox
+    child var priority: QComboBox
+    child var hasDue: QCheckBox
+    child var due: QDateEdit
+    child var estimate: QSpinBox
+    child var labels: QLineEdit
+    child var waitsFor: QLineEdit
+    child var notes: QPlainTextEdit
+    child var apply: QPushButton
+    child var revert: QPushButton
+    child var error: QLabel
+    weak var session: Session? = null
+    /// The task on show, as it was read; 0 when none.
+    private var loaded: Task = Task()
+
+    init(session: Session, @parent parent: QWidget? = null) {
+        self.session = session
+        title = QLineEdit(parent: self)
+        title.setMaxLength(maxTitleLength)
+        state = QComboBox(parent: self)
+        for s in allStates {
+            state.addItem(stateLabel(s))
+        }
+        priority = QComboBox(parent: self)
+        for p in allPriorities {
+            priority.addItem(priorityLabel(p))
+        }
+        hasDue = QCheckBox("Due on", parent: self)
+        due = QDateEdit(parent: self)
+        due.setCalendarPopup(true)
+        due.setDisplayFormat("yyyy-MM-dd")
+        estimate = QSpinBox(parent: self)
+        estimate.setRange(0, maxEstimateHours)
+        estimate.setSuffix(" h")
+        estimate.setToolTip("Hours of work; 0 when not estimated")
+        labels = QLineEdit(parent: self)
+        labels.setPlaceholderText("bug, ui")
+        waitsFor = QLineEdit(parent: self)
+        waitsFor.setPlaceholderText("task numbers, such as 3, 7")
+        waitsFor.setToolTip("These tasks must be done before this one")
+        notes = QPlainTextEdit(parent: self)
+        notes.setTabChangesFocus(true)
+        apply = QPushButton("Apply", parent: self)
+        apply.setToolTip("Put these fields into the task (Ctrl+Return)")
+        apply.setShortcut(QKeySequence("Ctrl+Return"))
+        revert = QPushButton("Revert", parent: self)
+        error = QLabel(parent: self)
+        error.setWordWrap(true)
+        error.setStyleSheet("color: #b3261e")
+
+        let form = QFormLayout()
+        form.addRow("Title", title)
+        form.addRow("State", state)
+        form.addRow("Priority", priority)
+        let dueRow = QHBoxLayout()
+        dueRow.addWidget(hasDue)
+        dueRow.addWidget(due, 1)
+        form.addRow("Due", dueRow)
+        form.addRow("Estimate", estimate)
+        form.addRow("Labels", labels)
+        form.addRow("Waits for", waitsFor)
+        form.addRow("Notes", notes)
+        let buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(revert)
+        buttons.addWidget(apply)
+        let layout = QVBoxLayout()
+        layout.addLayout(form)
+        layout.addWidget(error)
+        layout.addLayout(buttons)
+        setLayout(layout)
+
+        on hasDue.toggled(checked) { due.setEnabled(checked) }
+        on apply.clicked { commit() }
+        on revert.clicked { show(loaded.id, true) }
+        on title.returnPressed { commit() }
+        show(0, true)
+    }
+
+    fn taskId() -> Int { loaded.id }
+
+    /// Shows the task, or an empty disabled form. Without `discard`, what the
+    /// user typed is kept while the stored task stays the same.
+    fn show(id: Int, discard: Bool = false) {
+        let found = session!.project.task(id)
+        if found == null {
+            loaded = Task()
+        } else {
+            if !discard && id == loaded.id && found! == loaded { return }
+            loaded = found!
+        }
+        setEnabled(loaded.id != 0)
+        title.setText(loaded.title)
+        state.setCurrentIndex(stateRank(loaded.state))
+        priority.setCurrentIndex(priorityRank(loaded.priority))
+        hasDue.setChecked(loaded.due.isValid())
+        due.setEnabled(loaded.due.isValid())
+        due.setDate(if loaded.due.isValid() { loaded.due } else { session!.clock.today() })
+        estimate.setValue(loaded.estimate)
+        labels.setText(loaded.labels.join(", "))
+        waitsFor.setText(loaded.dependencies.map(|d| "{d}").join(", "))
+        notes.setPlainText(loaded.notes)
+        setProblem("")
+    }
+
+    fn setProblem(text: String) {
+        error.setText(text)
+        problemChanged()
+    }
+
+    private fn formTask() -> Result<Task, String> {
+        var t = loaded
+        t.title = title.text
+        t.state = allStates[state.currentIndex]
+        t.priority = allPriorities[priority.currentIndex]
+        t.due = if hasDue.isChecked() { due.date } else { QDate() }
+        t.estimate = estimate.value
+        t.labels = parseLabels(labels.text)
+        t.notes = notes.toPlainText()
+        var numbers: [Int] = []
+        var text = waitsFor.text
+        text.replace(",", " ")
+        text.replace("#", " ")
+        for part in text.simplified().split(" ") {
+            if part.isEmpty() { continue }
+            if let n = part.toInt() {
+                numbers.append(n)
+            } else {
+                return Err("\"{part}\" is not a task number.")
+            }
+        }
+        numbers.sort(|a, b| a < b)
+        t.dependencies = numbers
+        Ok(t)
+    }
+
+    /// Whether the fields differ from the task.
+    fn isModified() -> Bool {
+        if loaded.id == 0 { return false }
+        match formTask() {
+            Ok(t) => t != loaded
+            Err(_) => true
+        }
+    }
+
+    /// Applies the fields. False when the project refuses them.
+    fn commit() -> Bool {
+        if loaded.id == 0 || !isModified() {
+            setProblem("")
+            return true
+        }
+        match formTask() {
+            Ok(t) => match session!.update(t) {
+                Ok(_) => {
+                    show(t.id, true)
+                    true
+                }
+                Err(problem) => {
+                    setProblem(problem)
+                    false
+                }
+            }
+            Err(problem) => {
+                setProblem(problem)
+                false
+            }
+        }
+    }
+}

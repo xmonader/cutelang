@@ -1,0 +1,38 @@
+// Start-up: the settings, the store, the window.
+//
+//   tracker [--data FOLDER | --server ADDRESS] [--settings FILE]
+
+import Qt.Widgets
+import Models
+import Storage
+import Dashboard
+
+fn option(args: [String], name: String) -> String? {
+    let i = args.indexOf(name)
+    if i >= 0 && i + 1 < args.size() { args[i + 1] } else { null }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    app.setApplicationName("tracker")
+    let data = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+    let settingsPath = option(args, "--settings") ?? "{data}/tracker.ini"
+    var preferences = loadPreferences(settingsPath, "{data}/projects")
+    if let folder = option(args, "--data") {
+        preferences.useServer = false
+        preferences.folder = folder
+    }
+    if let address = option(args, "--server") {
+        preferences.useServer = true
+        preferences.address = address
+    }
+    let prompts = DialogPrompts()
+    let window = MainWindow(prompts, SystemClock(), preferences, settingsPath)
+    prompts.window = window
+    if let problem = preferences.problem() {
+        prompts.report("Settings", problem)
+    }
+    window.show()
+    window.start()
+    app.exec()
+}

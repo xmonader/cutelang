@@ -26,7 +26,8 @@ object HttpStore: QObject, ProjectStore {
     var retryDelayMs: Int = 300
     child var manager: QNetworkAccessManager
 
-    init(address: String, @parent parent: QObject? = null) {
+    init(address: String, timeoutMs: Int = 10000, @parent parent: QObject? = null) {
+        self.timeoutMs = timeoutMs
         var clean = address.trimmed()
         while clean.endsWith("/") {
             clean = clean.left(clean.size() - 1)

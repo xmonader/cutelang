@@ -1,0 +1,89 @@
+// The tasks that the query lets through, as a table.
+
+import Qt.Widgets
+import Models
+
+/// Data roles beside what is shown.
+let sortRole: Int = 256
+let idRole: Int = 257
+
+let columnTitles: [String] = ["#", "Title", "State", "Priority", "Due", "Hours", "Labels", "Waits for"]
+
+object TaskModel: QAbstractTableModel {
+    private var tasks: [Task] = []
+    private var blocked: Set<Int> = []
+    var today: QDate = QDate()
+
+    fn show(shown: [Task], blocked: Set<Int>, today: QDate) {
+        beginResetModel()
+        tasks = shown
+        self.blocked = blocked
+        self.today = today
+        endResetModel()
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { tasks.size() }
+    }
+
+    override fn columnCount(parent: QModelIndex = QModelIndex()) -> Int {
+        if parent.isValid() { 0 } else { columnTitles.size() }
+    }
+
+    override fn headerData(section: Int32, orientation: Qt.Orientation, role: Int = Qt.DisplayRole) -> QVariant {
+        if orientation == Qt.Horizontal && role == Qt.DisplayRole && section >= 0 && section < columnTitles.size() {
+            return QVariant(columnTitles[section])
+        }
+        QVariant()
+    }
+
+    override fn data(index: QModelIndex, role: Int = Qt.DisplayRole) -> QVariant {
+        if !index.isValid() || index.row() >= tasks.size() { return QVariant() }
+        let t = tasks[index.row()]
+        if role == idRole { return QVariant(t.id) }
+        if role == sortRole { return sortKey(t, index.column()) }
+        if role == Qt.DisplayRole { return QVariant(cellText(t, index.column())) }
+        if role == Qt.ToolTipRole { return QVariant(tip(t)) }
+        if role == Qt.TextAlignmentRole && (index.column() == 0 || index.column() == 5) {
+            return QVariant(Qt.AlignRight | Qt.AlignVCenter)
+        }
+        if role == Qt.ForegroundRole {
+            if t.isOverdue(today) { return QVariant(QColor("#b3261e")) }
+            if t.state == State.Done { return QVariant(QColor("#6b6f76")) }
+        }
+        QVariant()
+    }
+
+    private fn cellText(t: Task, column: Int) -> String {
+        match column {
+            0 => "{t.id}"
+            1 => t.title
+            2 => if blocked.contains(t.id) { "{stateLabel(t.state)} (blocked)" } else { stateLabel(t.state) }
+            3 => priorityLabel(t.priority)
+            4 => isoDate(t.due)
+            5 => if t.estimate == 0 { "" } else { "{t.estimate}" }
+            6 => t.labels.join(", ")
+            _ => t.dependencies.map(|d| "#{d}").join(" ")
+        }
+    }
+
+    private fn sortKey(t: Task, column: Int) -> QVariant {
+        match column {
+            0 => QVariant(t.id)
+            2 => QVariant(stateRank(t.state))
+            3 => QVariant(priorityRank(t.priority))
+            // Tasks without a date go after the dated ones.
+            4 => QVariant(if t.due.isValid() { isoDate(t.due) } else { "9999" })
+            5 => QVariant(t.estimate)
+            _ => QVariant(cellText(t, column).toLower())
+        }
+    }
+
+    private fn tip(t: Task) -> String {
+        var lines: [String] = ["#{t.id} {t.title}"]
+        if t.isOverdue(today) { lines.append("Overdue since {isoDate(t.due)}") }
+        if blocked.contains(t.id) { lines.append("Waits for a task that is not done") }
+        if !t.notes.isEmpty() { lines.append(t.notes.left(300)) }
+        lines.join("\n")
+    }
+}
