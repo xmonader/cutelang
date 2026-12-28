@@ -1,0 +1,169 @@
+// The core of a log viewer, as a console program: index where lines start,
+// search with results that arrive while the file is still read, and cancel.
+//
+//   logview              makes a small file and works on that
+//   logview FILE NEEDLE  works on a file and reports times
+import Qt.Core
+
+// The offset of every 1024th line. Every offset of a large file would take
+// hundreds of megabytes.
+struct Index {
+    marks: [Int]
+    lines: Int
+}
+
+struct Match {
+    line: Int
+    text: String
+}
+
+enum LogError {
+    Open(String)
+    Read(String)
+}
+
+fn indexLines(path: String, progress: Sink<Int>) -> Result<Index, LogError> {
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) { return Err(LogError.Open(file.errorString())) }
+    let newline = "\n".toUtf8()
+    let size = file.size()
+    var marks: [Int] = [0]
+    var lines = 0
+    var offset = 0
+    var partial = false
+    while !cancelled() {
+        let block = file.read(1048576)
+        if block.isEmpty() { break }
+        var at = block.indexOf(newline)
+        while at >= 0 {
+            lines += 1
+            if lines % 1024 == 0 { marks.append(offset + at + 1) }
+            at = block.indexOf(newline, at + 1)
+        }
+        offset += block.size()
+        partial = !block.endsWith(newline)
+        progress.send(offset * 100 / max(size, 1))
+    }
+    if !cancelled() && offset < size { return Err(LogError.Read(file.errorString())) }
+    if partial { lines += 1 }
+    Ok(Index(marks, lines))
+}
+
+fn searchFile(path: String, needle: String, out: Sink<Match>) -> Result<Unit, LogError> {
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) { return Err(LogError.Open(file.errorString())) }
+    var number = 0
+    while !file.atEnd() && !cancelled() {
+        let text = String.fromUtf8(file.readLine())
+        number += 1
+        if text.contains(needle) {
+            if !out.send(Match(number, text.trimmed().left(500))) { break }
+        }
+    }
+    Ok()
+}
+
+fn describe(e: LogError) -> String {
+    match e {
+        Open(why) => "cannot open: {why}"
+        Read(why) => "cannot read: {why}"
+    }
+}
+
+// Ticks every millisecond while the work runs, and keeps the longest time
+// between two ticks: how long the event loop was held at most.
+object Ticker: QObject {
+    var running: Bool = true
+    var longest: Int = 0
+
+    async fn run() {
+        var clock = QElapsedTimer()
+        clock.start()
+        var last = 0
+        while running {
+            await sleep(1)
+            let now = clock.elapsed()
+            longest = max(longest, now - last)
+            last = now
+        }
+    }
+}
+
+fn writeSample(path: String) -> Bool {
+    let file = QFile(path)
+    if !file.open(QIODevice.WriteOnly) { return false }
+    for i in 1..20001 {
+        let level = if i % 1000 == 0 { "ERROR" } else { "INFO" }
+        file.write("{i} {level} request served\n".toUtf8())
+    }
+    true
+}
+
+async fn main(args: [String]) -> Int {
+    let measuring = args.size() > 2
+    let path = if measuring { args[1] } else { QDir.tempPath() + "/cute-logview-sample.log" }
+    let needle = if measuring { args[2] } else { "ERROR" }
+    if !measuring && !writeSample(path) {
+        print("cannot write {path}")
+        return 1
+    }
+
+    let ticker = Ticker()
+    ticker.run()
+    var clock = QElapsedTimer()
+    clock.start()
+
+    let indexing = background indexLines(path)
+    var percent = 0
+    while let batch = await indexing.next() {
+        percent = batch.last() ?? percent
+    }
+    if let done = await indexing {
+        match done {
+            Ok(index) => print("{index.lines} lines, {index.marks.size()} marks, {percent}%")
+            Err(e) => {
+                print(describe(e))
+                return 1
+            }
+        }
+    }
+    let indexed = clock.restart()
+
+    let search = background searchFile(path, needle)
+    var shown = 0
+    var first: Match? = null
+    var firstAfter = 0
+    while let batch = await search.next() {
+        if first == null {
+            first = batch.first()
+            firstAfter = clock.elapsed()
+        }
+        shown += batch.size()
+    }
+    if let done = await search {
+        match done {
+            Ok() => print("{shown} matches of {needle}")
+            Err(e) => print(describe(e))
+        }
+    }
+    if let m = first { print("first at line {m.line}: {m.text}") }
+    let searched = clock.restart()
+
+    // A search that is given up: nothing more arrives, and there is no result.
+    let abandoned = background searchFile(path, "request")
+    let some = await abandoned.next()
+    abandoned.cancel()
+    let after = await abandoned.next()
+    let result = await abandoned
+    print("cancelled: got pieces {some != null}, then {after == null}, result {result == null}")
+    let cancelledIn = clock.restart()
+
+    ticker.running = false
+    if measuring {
+        print("index {indexed} ms, search {searched} ms, first match {firstAfter} ms, cancel {cancelledIn} ms")
+        print("longest the event loop was held: {ticker.longest} ms")
+    } else {
+        QFile.remove(path)
+    }
+    0
+}

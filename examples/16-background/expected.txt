@@ -1,0 +1,4 @@
+20000 lines, 20 marks, 100%
+20 matches of ERROR
+first at line 1000: 1000 ERROR request served
+cancelled: got pieces true, then true, result true
