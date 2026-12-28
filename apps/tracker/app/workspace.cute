@@ -15,6 +15,9 @@ object Workspace: QObject {
     signal listed()
     /// Another project is open, or none.
     signal opened()
+    /// The open project is about to give way to one that was just read; text
+    /// that was typed but not applied goes into it now.
+    signal replacing()
     signal busyChanged()
     signal status(message: String)
     child var session: Session
@@ -105,12 +108,18 @@ object Workspace: QObject {
         // Of several clicks the last one wins, whatever the order of the answers.
         wanted += 1
         let number = wanted
+        let before = session.stateNumber()
         begin("Opening {id}")
         let result = await store.load(id)
         end()
         if number != wanted { return false }
         match result {
             Ok(stored) => {
+                // The window stays usable while the answer is on its way, so the
+                // project may have changed since the question about saving.
+                replacing()
+                if session.stateNumber() != before && !(await settle()) { return false }
+                if number != wanted { return false }
                 version = stored.version
                 lastAttempt = Attempt()
                 session.open(stored.project)
@@ -210,6 +219,12 @@ object Workspace: QObject {
                 Err(problem) => match problem {
                     StoreError.Conflict(theirs) => {
                         if !stillOpen { return false }
+                        // A project that was never stored cannot have been
+                        // changed by others: somebody has one with the same id.
+                        if expected == 0 && theirs > 0 {
+                            session.rekey(projectIdFor(project.name, takenIds() + [id]))
+                            return await write()
+                        }
                         match prompts.askConflict(project.name, describeError(problem)) {
                             ConflictChoice.KeepMine => {
                                 expected = theirs

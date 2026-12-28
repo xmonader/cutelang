@@ -29,6 +29,11 @@ object Session: QObject {
         changed()
     }
 
+    /// Another id for a project that is not stored yet, when its id is taken.
+    fn rekey(id: String) {
+        project.id = id
+    }
+
     fn close() {
         open(Project())
     }

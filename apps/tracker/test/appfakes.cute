@@ -81,3 +81,29 @@ fn titlesInTable(window: MainWindow) -> [String] {
     }
     result
 }
+
+/// A folder whose answers to `load` take a while, as a slow server's do.
+class SlowStore: ProjectStore {
+    var files: FileStore
+    var delayMs: Int = 100
+
+    init(folder: String) {
+        files = FileStore(folder)
+    }
+
+    fn location() -> String { files.location() }
+    fn list() -> Result<Listing, StoreError> { files.list() }
+
+    async fn load(id: String) -> Result<Stored, StoreError> {
+        await sleep(delayMs)
+        files.load(id)
+    }
+
+    fn save(project: Project, expected: Int, token: String) -> Result<Int, StoreError> {
+        files.save(project, expected, token)
+    }
+
+    fn remove(id: String, expected: Int) -> Result<Unit, StoreError> {
+        files.remove(id, expected)
+    }
+}

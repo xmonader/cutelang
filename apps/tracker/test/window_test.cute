@@ -407,3 +407,50 @@ async test "the dashboard follows the project" {
     assert window.board.columns[1].count == 5000
     print("5000 tasks, open, select all and move: {timer.elapsed()} ms")
 }
+
+test fn stockTwo(folder: String) {
+    stock(folder)
+    var other = sampleProject()
+    other.id = "house"
+    other.name = "House"
+    assert FileStore(folder).save(other, 0, newToken()) == Ok(1)
+}
+
+async test "work typed while another project loads is not lost" {
+    let folder = Test.tempDir()
+    stockTwo(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    window.workspace.store = slow
+    window.select([3])
+    window.openItem("house")
+    window.editor.title.setText("Typed while waiting")
+    await sleep(300)
+    assert prompts.asked == ["save Garden"]
+    assert window.workspace.session.project.id == "garden", "cancel keeps the project"
+    assert window.workspace.session.project.task(3)!.title == "Typed while waiting"
+    prompts.saveAnswer = SaveChoice.Discard
+    window.openItem("house")
+    await sleep(300)
+    assert window.workspace.session.project.id == "house"
+    assert window.workspace.session.project.task(3)!.title == "Plant tomatoes", "nothing crosses over"
+    assert !window.isWindowModified()
+}
+
+test "two new projects with one name do not overwrite each other" {
+    let folder = Test.tempDir()
+    let first = windowOn(folderPreferences(folder), FakePrompts())
+    let prompts = FakePrompts()
+    prompts.conflictAnswer = ConflictChoice.KeepMine
+    let second = windowOn(folderPreferences(folder), prompts)
+    first.workspace.create("Garden")
+    enterTask(first, "First")
+    first.save()
+    second.workspace.create("Garden")
+    assert second.workspace.session.project.id == "garden-2"
+    assert prompts.asked.isEmpty()
+    assert storedProject(folder, "garden").tasks.map(|t| t.title) == ["First"]
+}

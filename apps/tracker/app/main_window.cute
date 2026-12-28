@@ -29,6 +29,8 @@ object MainWindow: QMainWindow {
     child var deleteAction: QAction
     child var historyMenu: QMenu
     private var query: Query = Query()
+    /// The project that the views show.
+    private var shownProject: String = ""
     /// Set while the views are filled, so that their signals are not taken as clicks.
     private var filling: Bool = false
     /// The window may close once the save that was started for it has ended.
@@ -190,6 +192,7 @@ object MainWindow: QMainWindow {
         on workspace.listed() { fillProjects() }
         on workspace.opened() { showOpened() }
         on workspace.busyChanged() { showBusy() }
+        on workspace.replacing() { editor.commit() }
         on workspace.status(message) { statusBar().showMessage(message) }
         on workspace.session.changed() { refreshViews() }
         on projects.itemClicked(item) { openItem(item.data(Qt.UserRole).toString()) }
@@ -426,7 +429,14 @@ object MainWindow: QMainWindow {
         let session = workspace.session
         let project = session.project
         let today = session.clock.today()
-        let keep = selectedIds()
+        // Task numbers mean nothing in another project: neither the selection
+        // nor what is in the form may carry over.
+        var keep = selectedIds()
+        if project.id != shownProject {
+            shownProject = project.id
+            editor.show(0, true)
+            keep = []
+        }
         let shown = query.run(project, today)
         let blocked = blockedIds(project)
         filling = true
