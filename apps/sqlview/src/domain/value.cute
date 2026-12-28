@@ -105,6 +105,32 @@ fn looksNumeric(text: String) -> Bool {
     false
 }
 
+/// Whether the number is written back as the same text, so that nothing of it
+/// is lost: not for `1.10`, `1e3` or `007`.
+fn keepsSpelling(text: String) -> Bool {
+    if wholeNumber(text) != null {
+        return true
+    }
+    if let x = realNumber(text) {
+        return "{x}" == text || realText(x) == text
+    }
+    false
+}
+
+/// SQL for the bytes of a text column, NULL for other values.
+fn bytesColumn(name: String) -> String {
+    "CASE typeof({quoteName(name)}) WHEN 'text' THEN CAST({quoteName(name)} AS BLOB) END"
+}
+
+/// Whether a text that was read has the bytes that are stored. Where it does
+/// not, the stored text is no valid UTF-8 and writing it back would change it.
+fn sameBytes(value: Value, stored: Value) -> Bool {
+    if let text = textOf(value) {
+        return stored == Value.Blob(if text.isEmpty() { emptyBytes() } else { text.toUtf8() })
+    }
+    true
+}
+
 fn realText(x: Float) -> String {
     let text = "{x}"
     if text.contains(".") || text.contains("e") || text.contains("n") {
@@ -241,6 +267,13 @@ fn typedInto(text: String, current: Value, column: Affinity) -> Value {
         Text(_) => Value.Text(if text.isEmpty() { emptyText() } else { text })
         Integer(_) => numberOr(text)
         Real(_) => {
+            // A whole number that a real cannot hold stays one, and the column
+            // then says that it would round it.
+            if let n = wholeNumber(text) {
+                if Int(Float(n)) != n {
+                    return Value.Integer(n)
+                }
+            }
             if let n = realNumber(text) {
                 return Value.Real(n)
             }

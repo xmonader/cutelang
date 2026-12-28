@@ -74,6 +74,10 @@ interface Store {
     /// Makes a new database. An existing file is left alone.
     fn create(file: String) -> Result<Unit, String>
     fn close()
+    /// Whether opening failed, or would, for want of undoing an unfinished
+    /// change, and the undoing of it, which writes.
+    fn needsRecovery(file: String) -> Bool
+    fn recover(file: String) -> Result<Unit, String>
 
     fn schema() -> Result<[SchemaObject], String>
     fn tableInfo(name: String) -> Result<TableInfo, String>

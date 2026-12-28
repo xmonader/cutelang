@@ -55,3 +55,44 @@ test fn column(store: SqliteStore, query: String) -> [Value] {
     assert !report.failed, report.log.join("; ")
     report.result.rows.map(|r| r[0])
 }
+
+let sample: String = """
+    CREATE TABLE item(id INTEGER PRIMARY KEY, name TEXT, amount INTEGER, data BLOB, note);
+    INSERT INTO item VALUES(1, 'first', 10, X'00FF', NULL);
+    INSERT INTO item VALUES(2, '', 9223372036854775807, X'', '12');
+    INSERT INTO item VALUES(3, 'two' || char(10) || 'lines', 007, NULL, 1.5);
+    """
+
+test fn refused(store: SqliteStore, table: String, changes: ChangeSet) -> String {
+    match store.apply(info(store, table), changes) {
+        Ok(_) => {
+            assert false, "the change was written"
+            ""
+        }
+        Err(Conflict(_, reason)) => reason
+        Err(Failed(reason)) => reason
+    }
+}
+
+test fn message(result: Result<Unit, String>) -> String { failureOf(result) ?? "" }
+
+test fn write(path: String, text: String) {
+    var file = QFile(path)
+    assert file.open(QIODevice.WriteOnly)
+    file.write(text.toUtf8())
+}
+
+test fn bytesOf(path: String) -> String {
+    var file = QFile(path)
+    assert file.open(QIODevice.ReadOnly)
+    hexOf(file.readAll())
+}
+
+test fn imported(store: SqliteStore, options: ImportOptions) -> Result<Int, String> { store.importCsv(options, || true) }
+
+test fn countFailure(result: Result<Int, String>) -> String {
+    match result {
+        Ok(n) => "imported {n}"
+        Err(reason) => reason
+    }
+}

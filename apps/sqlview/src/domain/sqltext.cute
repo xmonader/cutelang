@@ -209,6 +209,33 @@ fn splitStatements(text: String) -> [Statement] {
     found
 }
 
+// The pragmas that take an argument and only read.
+private let readingPragmas: [String] = ["TABLE_INFO", "TABLE_XINFO", "TABLE_LIST", "INDEX_LIST", "INDEX_INFO",
+    "INDEX_XINFO", "FOREIGN_KEY_LIST", "FOREIGN_KEY_CHECK", "INTEGRITY_CHECK", "QUICK_CHECK"]
+
+// The pragmas that write without being given anything.
+private let writingPragmas: [String] = ["INCREMENTAL_VACUUM", "OPTIMIZE", "WAL_CHECKPOINT", "SHRINK_MEMORY"]
+
+/// A pragma that is given a value, with `=` or in parentheses, writes unless
+/// it is one that is known to ask with it.
+private fn pragmaReads(statement: String) -> Bool {
+    var argument = false
+    var asks = false
+    for token in scan(statement).tokens {
+        let word = wordOf(statement, token)
+        if token.kind == TokenKind.Punctuation && (word == "=" || word == "(") {
+            argument = true
+        }
+        if writingPragmas.contains(word) {
+            return false
+        }
+        if readingPragmas.contains(word) {
+            asks = true
+        }
+    }
+    !argument || asks
+}
+
 /// Whether the statement can be run on a connection that cannot write. A
 /// PRAGMA that writes after all is refused there and run again.
 fn onlyReads(statement: String) -> Bool {
@@ -219,8 +246,11 @@ fn onlyReads(statement: String) -> Bool {
         }
     }
     let first = words.value(0) ?? ""
-    if first == "SELECT" || first == "EXPLAIN" || first == "VALUES" || first == "PRAGMA" {
+    if first == "SELECT" || first == "EXPLAIN" || first == "VALUES" {
         return true
+    }
+    if first == "PRAGMA" {
+        return pragmaReads(statement)
     }
     if first != "WITH" {
         return false

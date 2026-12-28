@@ -241,7 +241,13 @@ object MainWindow: QMainWindow {
             return false
         }
         data.closeTable()
-        let result = store.open(path)
+        var result = store.open(path)
+        if failureOf(result) != null && store.needsRecovery(path) {
+            let text = "{path} holds a change that another program did not finish. Undo that change now? This writes to the file."
+            if prompts.confirm(self, "Unfinished change", text) {
+                result = store.recover(path)
+            }
+        }
         refreshSchema("")
         if let reason = failureOf(result) {
             report("Cannot open {path}: {reason}")
@@ -252,10 +258,13 @@ object MainWindow: QMainWindow {
     }
 
     fn newDatabase() {
-        if busy || !mayLeave() {
+        if busy {
             return
         }
         if let path = prompts.newDatabase(self) {
+            if !mayLeave() {
+                return
+            }
             data.closeTable()
             let result = store.create(path)
             refreshSchema("")
@@ -559,7 +568,10 @@ object MainWindow: QMainWindow {
         let done = store.execute(script.text, resultLimit, || keepGoing())
         setBusy(false)
         query.showReport(script, done)
-        if done.wrote {
+        // Reading the objects again closes the table. Edits that are still there,
+        // after a statement that was not seen to write, stay; applying them
+        // checks the columns again.
+        if done.wrote && data.model.changes.isEmpty() {
             refreshSchema(shown)
             tabs.setCurrentIndex(2)
         }
@@ -580,15 +592,20 @@ object MainWindow: QMainWindow {
     // ----- files -----
 
     fn exportTable() {
-        if busy || data.tableName().isEmpty() || !mayLeave() {
+        if busy || data.tableName().isEmpty() {
             return
         }
+        commitEditor()
         if let path = prompts.saveCsv(self, data.tableName() + ".csv") {
             setBusy(true)
             let result = store.exportTable(data.model.info, data.request, path, || keepGoing())
             setBusy(false)
             match result {
-                Ok(count) => statusBar().showMessage("Wrote {count} rows to {path}")
+                Ok(count) => {
+                    let unwritten = pendingCount()
+                    let note = if unwritten > 0 { "; {unwritten} unwritten changes are not in it" } else { "" }
+                    statusBar().showMessage("Wrote {count} rows to {path}{note}")
+                }
                 Err(reason) => report("Cannot export to {path}: {reason}")
             }
         }
@@ -596,6 +613,10 @@ object MainWindow: QMainWindow {
 
     fn exportResult() {
         if let path = prompts.saveCsv(self, "result.csv") {
+            if isDatabaseFile(path, store.path()) {
+                report("Cannot write {path}: it is the open database")
+                return
+            }
             let table = query.results.table
             match writeRows(path, table.columns, table.rows) {
                 Ok(count) => {
@@ -608,14 +629,18 @@ object MainWindow: QMainWindow {
     }
 
     fn importCsv() {
-        if busy || store.path().isEmpty() || !mayLeave() {
+        if busy || store.path().isEmpty() {
             return
         }
+        commitEditor()
         if let path = prompts.openCsv(self) {
             let tables = objects.filter(|o| o.kind == ObjectKind.TableObject).map(|o| o.name)
             let source = store
             let options = prompts.importOptions(self, path, tables, data.tableName(), |header| source.previewImport(path, header))
             if let chosenOptions = options {
+                if !mayLeave() {
+                    return
+                }
                 let shown = data.tableName()
                 setBusy(true)
                 let result = store.importCsv(chosenOptions, || keepGoing())
@@ -635,10 +660,14 @@ object MainWindow: QMainWindow {
     }
 
     fn newTable() {
-        if busy || store.path().isEmpty() || !mayLeave() {
+        if busy || store.path().isEmpty() {
             return
         }
+        commitEditor()
         if let definition = prompts.newTable(self) {
+            if !mayLeave() {
+                return
+            }
             let shown = data.tableName()
             let result = store.createTable(definition)
             if let reason = failureOf(result) {

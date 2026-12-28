@@ -9,6 +9,23 @@ let dialogLimit: Int = 200000
 private let kinds: [ValueKind] = [ValueKind.NullKind, ValueKind.IntegerKind, ValueKind.RealKind, ValueKind.TextKind,
     ValueKind.BlobKind]
 
+/// Gives each line the ending that the line of the same number had, and new
+/// lines the ending of the last one.
+fn withEndings(text: String, before: String) -> String {
+    var old = before.split("\n")
+    old.removeAt(old.size() - 1)
+    let lines = text.split("\n")
+    var out: [String] = []
+    for i in 0..lines.size() {
+        out.append(lines[i])
+        if i + 1 < lines.size() {
+            let line = old.value(i) ?? old.value(old.size() - 1) ?? ""
+            out.append(if line.endsWith("\r") { "\r\n" } else { "\n" })
+        }
+    }
+    out.join(emptyText())
+}
+
 object CellDialog: QDialog {
     child var kind: QComboBox
     child var text: QPlainTextEdit
@@ -81,7 +98,7 @@ object CellDialog: QDialog {
             }
             typedText = editText(original)
         } else if editText(original).contains("\r\n") {
-            typedText.replace("\n", "\r\n")
+            typedText = withEndings(typedText, editText(original))
         }
         if tooLarge {
             return Err("This value is too large to be edited here.")

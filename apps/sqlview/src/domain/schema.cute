@@ -157,7 +157,7 @@ fn createTableSql(table: TableDefinition) -> Result<String, String> {
             part += " NOT NULL"
         }
         if !c.defaultText.isEmpty() {
-            let number = wholeNumber(c.defaultText) != null || realNumber(c.defaultText) != null
+            let number = keepsSpelling(c.defaultText)
             part += " DEFAULT {if number { c.defaultText } else { quoteText(c.defaultText) }}"
         }
         parts.append(part)

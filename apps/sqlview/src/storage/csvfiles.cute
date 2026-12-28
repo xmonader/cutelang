@@ -57,7 +57,7 @@ private fn typeOf(value: Value) -> String {
             if wholeNumber(v) != null {
                 return "INTEGER"
             }
-            if realNumber(v) != null && !losesSpelling(v) {
+            if keepsSpelling(v) {
                 return "REAL"
             }
             "TEXT"
@@ -78,6 +78,42 @@ private fn joinTypes(a: String, b: String) -> String {
         return "REAL"
     }
     "TEXT"
+}
+
+/// Whether writing to `target` would destroy the database or what SQLite
+/// keeps beside it.
+fn isDatabaseFile(target: String, database: String) -> Bool {
+    if database.isEmpty() {
+        return false
+    }
+    let wanted = QFileInfo(target)
+    let path = if wanted.exists() { wanted.canonicalFilePath() } else { wanted.absoluteFilePath() }
+    let file = QFileInfo(database).canonicalFilePath()
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        if path == file + suffix {
+            return true
+        }
+    }
+    false
+}
+
+/// The column that a name in a header means: the one spelled like it, or the
+/// only one that differs in case.
+private fn columnNamed(names: [String], wanted: String) -> Int {
+    let exact = names.indexOf(wanted)
+    if exact >= 0 {
+        return exact
+    }
+    var found = -1
+    for i in 0..names.size() {
+        if names[i].toLower() == wanted.toLower() {
+            if found >= 0 {
+                return -1
+            }
+            found = i
+        }
+    }
+    found
 }
 
 private fn headerNames(record: CsvRecord, header: Bool) -> [String] {
@@ -156,9 +192,9 @@ private fn targets(table: TableInfo, first: CsvRecord, header: Bool, create: Boo
         }
         return Ok(found)
     }
-    let names = table.columnNames().map(|n| n.toLower())
+    let names = table.columnNames()
     for field in first.fields {
-        let i = names.indexOf(field.text.trimmed().toLower())
+        let i = columnNamed(names, field.text.trimmed())
         if i < 0 {
             return Err("the table has no column named `{field.text}`")
         }
@@ -196,9 +232,11 @@ fn importRows(db: SqlRunner, table: TableInfo, options: ImportOptions, keepGoing
         }
         var values: [Value] = []
         for i in 0..columns.size() {
-            let value = csvValue(record.fields[i])
             let column = table.columns[columns[i]]
             let affinity = column.affinity()
+            let untyped = affinity != Affinity.TextAffinity && (affinity == Affinity.NoAffinity ||
+                    record.fields[i].text.endsWith("inf"))
+            let value = if untyped { untypedValue(record.fields[i]) } else { csvValue(record.fields[i]) }
             if affinity != Affinity.TextAffinity && affinity != Affinity.NoAffinity {
                 if let text = textOf(value) {
                     if losesSpelling(text) {
@@ -213,7 +251,11 @@ fn importRows(db: SqlRunner, table: TableInfo, options: ImportOptions, keepGoing
             Err(reason) => {
                 return Err("line {record.line}: {reason}")
             }
-            Ok(_) => {}
+            Ok(done) => {
+                if done.affected != 1 {
+                    return Err("line {record.line}: the database did not add this row, a trigger left it out")
+                }
+            }
         }
         count += 1
         if count % 256 == 0 && !keepGoing() {
@@ -242,41 +284,64 @@ fn writeRows(path: String, columns: [String], rows: [[Value]]) -> Result<Int, St
     Ok(rows.size())
 }
 
-/// Writes the rows of a table that pass the filters, in the order shown.
-fn writeTable(db: SqlRunner, table: TableInfo, request: PageRequest, path: String, keepGoing: fn() -> Bool) -> Result<Int, String> {
-    // A computed column could not be read back in.
-    let columns = table.columns.filter(|c| !c.generated).map(|c| c.name)
-    let filter = whereClause(table, request.filters)
-    let order = orderClause(table, request, false)
-    let names = columns.map(|c| quoteName(c)).join(", ")
-    var target = QSaveFile(path)
-    if !target.open(QIODevice.WriteOnly) {
-        return Err(target.errorString())
-    }
-    var good = writeLine(target, csvHeader(columns, ","))
-    var count = 0
-    var cancelled = false
-    let ran = db.run("SELECT {names} FROM {quoteName(table.name)}{filter.sql}{order}", filter.params, |cells| {
-        good = good && writeLine(target, csvLine(cells.map(|v| csvText(v, ",")), ","))
-        count += 1
-        if count % 256 == 0 && !keepGoing() {
-            cancelled = true
+/// Writes the rows of a table that pass the filters, in the order shown. With
+/// `exact`, a text that is no valid UTF-8 stops the export, which would change
+/// it.
+fn writeTable(db: SqlRunner, table: TableInfo, request: PageRequest, path: String, exact: Bool,
+    keepGoing: fn() -> Bool) -> Result<Int, String> {
+        // A computed column could not be read back in.
+        let columns = table.columns.filter(|c| !c.generated).map(|c| c.name)
+        let filter = whereClause(table, request.filters)
+        let order = orderClause(table, request, false)
+        var selected = columns.map(|c| quoteName(c))
+        if exact {
+            for c in columns {
+                selected.append(bytesColumn(c))
+            }
         }
-        good && !cancelled
-    })
-    match ran {
-        Err(reason) => {
+        let names = selected.join(", ")
+        let width = columns.size()
+        var target = QSaveFile(path)
+        if !target.open(QIODevice.WriteOnly) {
+            return Err(target.errorString())
+        }
+        var good = writeLine(target, csvHeader(columns, ","))
+        var count = 0
+        var cancelled = false
+        var broken = ""
+        let ran = db.run("SELECT {names} FROM {quoteName(table.name)}{filter.sql}{order}", filter.params, |cells| {
+            if exact {
+                for i in 0..width {
+                    if !sameBytes(cells[i], cells[width + i]) {
+                        broken = "row {count + 1}, column `{columns[i]}` holds text that is not valid UTF-8, which a CSV file would change"
+                        return false
+                    }
+                }
+            }
+            good = good && writeLine(target, csvLine(cells.mid(0, width).map(|v| csvText(v, ",")), ","))
+            count += 1
+            if count % 256 == 0 && !keepGoing() {
+                cancelled = true
+            }
+            good && !cancelled
+        })
+        match ran {
+            Err(reason) => {
+                target.cancelWriting()
+                return Err(reason)
+            }
+            Ok(_) => {}
+        }
+        if !broken.isEmpty() {
             target.cancelWriting()
-            return Err(reason)
+            return Err(broken)
         }
-        Ok(_) => {}
+        if cancelled {
+            target.cancelWriting()
+            return Err("cancelled, no file was written")
+        }
+        if !good || !target.commit() {
+            return Err(target.errorString())
+        }
+        Ok(count)
     }
-    if cancelled {
-        target.cancelWriting()
-        return Err("cancelled, no file was written")
-    }
-    if !good || !target.commit() {
-        return Err(target.errorString())
-    }
-    Ok(count)
-}

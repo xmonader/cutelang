@@ -80,6 +80,11 @@ holds when a trigger rewrites the value you set.
 - Before writing, every changed row is read again inside the write lock and compared
   with what you saw. A row that another program changed or deleted is not overwritten
   without asking.
+- A journal left by a program that died is undone only after you agree, because
+  that writes to the file.
+- A statement that writes is read to its last row even past the row limit, so that a
+  commit that fails is reported. Stop takes effect before the next statement then.
+- An export never replaces the open database or its journal files.
 - Names are quoted and values are bound as parameters.
 - `trusted_schema` is off, so views and triggers cannot call unsafe functions, and
   extension loading stays off. Foreign keys are enforced, including their cascades.
@@ -113,10 +118,20 @@ does. A page in the middle costs a walk over half of the rows.
 - A column whose name holds a double quote is shown without it in query results,
   because Qt removes it. The table view shows the true name.
 - Text that is not valid UTF-8 is shown with replacement characters. Editing another
-  column of that row leaves it alone; exporting it writes the replacements.
-- CSV has no types: a number in a column without a type comes back as text. A blob is
-  written `X'00ff'`, and an unquoted field of that form is read back as a blob.
-- An import is refused when a number column would not keep a spelling such as `007`.
+  column of that row leaves it alone. Exporting the table is refused with the row and
+  column; exporting a query result writes the replacements. A row whose primary key
+  holds such text is read only.
+- In CSV, text that reads as a number is quoted and a number is not, so a column
+  without a type gets both back. A blob is written `X'00ff'`, and an unquoted field of
+  that form is read back as a blob. A new table gets a number type only for a column
+  whose every value keeps its spelling (`1.10` stays text).
+- An import is refused as a whole when a number column would not keep a spelling such
+  as `007`, or a trigger leaves a row out.
+- In the cell dialog, changed text with mixed line endings keeps them line by line, so
+  a line inserted in the middle shifts which ending a later line gets.
+- A WAL database that has a `-wal` file but no `-shm` file gets one on opening.
+- A frozen (write-ahead, no log) database that another program starts to write while
+  one statement is reading it can give that statement mixed old and new pages.
 - One database at a time. No ATTACH browsing (the editor can use ATTACH).
 
 ## Layout

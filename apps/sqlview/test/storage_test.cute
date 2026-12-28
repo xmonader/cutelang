@@ -2,13 +2,6 @@
 
 import Qt.Widgets
 
-let sample: String = """
-    CREATE TABLE item(id INTEGER PRIMARY KEY, name TEXT, amount INTEGER, data BLOB, note);
-    INSERT INTO item VALUES(1, 'first', 10, X'00FF', NULL);
-    INSERT INTO item VALUES(2, '', 9223372036854775807, X'', '12');
-    INSERT INTO item VALUES(3, 'two' || char(10) || 'lines', 007, NULL, 1.5);
-    """
-
 test fn applied(store: SqliteStore, table: String, changes: ChangeSet) -> ApplyReport {
     match store.apply(info(store, table), changes) {
         Ok(report) => report
@@ -16,17 +9,6 @@ test fn applied(store: SqliteStore, table: String, changes: ChangeSet) -> ApplyR
             assert false, reasonOf(e)
             ApplyReport()
         }
-    }
-}
-
-test fn refused(store: SqliteStore, table: String, changes: ChangeSet) -> String {
-    match store.apply(info(store, table), changes) {
-        Ok(_) => {
-            assert false, "the change was written"
-            ""
-        }
-        Err(Conflict(_, reason)) => reason
-        Err(Failed(reason)) => reason
     }
 }
 
@@ -196,14 +178,6 @@ test "opening and reading changes nothing and leaves no files" {
     assert rowsOf(again, "t")[0].cells[0] == Value.Integer(2)
 }
 
-test fn bytesOf(path: String) -> String {
-    var file = QFile(path)
-    assert file.open(QIODevice.ReadOnly)
-    hexOf(file.readAll())
-}
-
-test fn message(result: Result<Unit, String>) -> String { failureOf(result) ?? "" }
-
 test "files that are no database are reported" {
     let folder = Test.tempDir()
     write(folder + "/text.db", "this is not a database at all, not even close")
@@ -212,12 +186,6 @@ test "files that are no database are reported" {
     assert message(store.open(folder + "/missing.db")).contains("no such file")
     assert message(store.open(folder)).contains("not a file")
     assert message(store.create(folder + "/text.db")).contains("already")
-}
-
-test fn write(path: String, text: String) {
-    var file = QFile(path)
-    assert file.open(QIODevice.WriteOnly)
-    file.write(text.toUtf8())
 }
 
 test "a locked file is reported and left as it was" {
@@ -345,8 +313,6 @@ test fn schemaNames(store: SqliteStore) -> [String] {
     }
 }
 
-test fn imported(store: SqliteStore, options: ImportOptions) -> Result<Int, String> { store.importCsv(options, || true) }
-
 test "CSV out and back in gives the same table" {
     let store = opened(database(sample))
     let folder = Test.tempDir()
@@ -358,11 +324,12 @@ test "CSV out and back in gives the same table" {
     let was = rowsOf(store, "item")
     let now = rowsOf(store, "copy")
     for i in 0..3 {
-        for c in 0..4 {
+        for c in 0..5 {
             assert now[i].cells[c] == was[i].cells[c], "row {i} column {c}"
         }
     }
-    assert now[2].cells[4] == Value.Text("1.5"), "a column without a type cannot tell a number from text"
+    assert now[2].cells[4] == was[2].cells[4] && now[1].cells[4] == was[1].cells[4],
+    "text that looks like a number is quoted, a number is not"
 }
 
 test "an import that fails half way leaves nothing" {
@@ -376,13 +343,6 @@ test "an import that fails half way leaves nothing" {
     assert countFailure(imported(store, ImportOptions(folder + "/zeros.csv", "t"))).contains("would not keep")
     write(folder + "/short.csv", "a,b\n1\n")
     assert countFailure(imported(store, ImportOptions(folder + "/short.csv", "t"))).contains("1 fields")
-}
-
-test fn countFailure(result: Result<Int, String>) -> String {
-    match result {
-        Ok(n) => "imported {n}"
-        Err(reason) => reason
-    }
 }
 
 test "an import can make its table" {

@@ -55,7 +55,9 @@ class ChangeSet {
     /// edit back.
     fn edit(row: Row, column: Int, value: Value) {
         var change = entry(row)
-        if change.original.value(column) == value {
+        // The row on the screen may have been read after `original`: only a
+        // value that is both is no change.
+        if change.original.value(column) == value && row.cells.value(column) == value {
             change.edits.remove(column)
         } else {
             change.edits[column] = value

@@ -21,6 +21,8 @@ class CsvReader {
     private var inQuotes: Bool = false
     private var line: Int = 0
     private var start: Int = 0
+    // The number of fields of the first record, 0 before it.
+    private var width: Int = 0
 
     init(separator: String) { self.separator = separator }
 
@@ -91,9 +93,13 @@ class CsvReader {
         closeField()
         let record = CsvRecord(start, fields)
         fields = []
-        // A blank line holds no record.
-        if record.fields.size() == 1 && !record.fields[0].quoted && record.fields[0].text.isEmpty() {
+        // A blank line holds no record, unless the file has one column: there
+        // it is how NULL is written.
+        if width != 1 && record.fields.size() == 1 && !record.fields[0].quoted && record.fields[0].text.isEmpty() {
             return Ok(null)
+        }
+        if width == 0 {
+            width = record.fields.size()
         }
         Ok(record)
     }
@@ -145,7 +151,8 @@ fn csvText(value: Value, separator: String) -> String {
         Blob(v) => "X'{hexOf(v)}'"
         Text(v) => {
             let plain = !v.isEmpty() && !v.contains(separator) && !v.contains("\"") && !v.contains("\n") &&
-                !v.contains("\r") && v.trimmed() == v && !isBlobLiteral(v) && !v.startsWith("\u{FEFF}")
+                !v.contains("\r") && v.trimmed() == v && !isBlobLiteral(v) && !v.startsWith("\u{FEFF}") &&
+                !looksNumeric(v) && !isInfinity(v)
             if plain { v } else { quoted(v) }
         }
     }
@@ -169,6 +176,24 @@ fn csvValue(field: CsvField) -> Value {
         }
     }
     Value.Text(if field.text.isEmpty() { emptyText() } else { field.text })
+}
+
+private fn isInfinity(text: String) -> Bool { text == "inf" || text == "-inf" }
+
+/// What a field stands for in a column without a type: an unquoted number that
+/// is written as SQLite writes it is a number, as the export left it.
+fn untypedValue(field: CsvField) -> Value {
+    if !field.quoted {
+        if let n = wholeNumber(field.text) {
+            return Value.Integer(n)
+        }
+        if keepsSpelling(field.text) || isInfinity(field.text) {
+            if let x = field.text.toFloat() {
+                return Value.Real(x)
+            }
+        }
+    }
+    csvValue(field)
 }
 
 /// Whether a numeric column would keep the number and lose how it was written,

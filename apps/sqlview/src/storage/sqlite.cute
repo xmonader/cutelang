@@ -111,6 +111,25 @@ object SqliteStore: QObject, Store, SqlRunner {
         Ok()
     }
 
+    /// Whether a writer died and left a journal that only a writing connection
+    /// can undo.
+    fn needsRecovery(path: String) -> Bool {
+        QFileInfo.exists(path + "-journal") && QFileInfo(path + "-journal").size() > 0
+    }
+
+    fn recover(path: String) -> Result<Unit, String> {
+        close()
+        file = QFileInfo(path).absoluteFilePath()
+        // Opening for writing and reading once rolls the journal back.
+        let undone = writing()
+        disconnect()
+        if let reason = failureOf(undone) {
+            file = ""
+            return Err(reason)
+        }
+        open(path)
+    }
+
     fn create(path: String) -> Result<Unit, String> {
         close()
         if QFileInfo.exists(path) {
@@ -223,8 +242,10 @@ object SqliteStore: QObject, Store, SqlRunner {
             }
             return connect(readingMode())
         }
-        if mode == Mode.Frozen && QFileInfo.exists(file + "-wal") {
-            return connect(Mode.Reading)
+        // A frozen connection does not see what others write, so it is opened
+        // anew for every read.
+        if mode == Mode.Frozen {
+            return connect(readingMode())
         }
         Ok()
     }
@@ -351,12 +372,37 @@ object SqliteStore: QObject, Store, SqlRunner {
     }
 
     fn rows(table: TableInfo, request: PageRequest, total: Int) -> Result<[Row], String> {
-        let page = pageQuery(table, request, total)
-        let found = all(page.query.sql, page.query.params)?
+        var page = pageQuery(table, request, total)
         let keys = table.keyNames().size()
+        // A row number is always right. A text in a primary key may not be.
+        let checked = if table.rowidName().isEmpty() { keys } else { 0 }
+        let exact = checked > 0 && utf8Database()?
+        if exact {
+            // The bytes of each key, between the keys and the columns.
+            let names = table.keyNames().map(|k| quoteName(k)).join(", ")
+            let raw = table.keyNames().map(|k| bytesColumn(k)).join(", ")
+            var sql = page.query.sql
+            sql = "SELECT {names}, {raw}" + sql.mid("SELECT {names}".size())
+            page.query.sql = sql
+        }
+        let found = all(page.query.sql, page.query.params)?
         var rows: [Row] = []
         for cells in found {
-            rows.append(Row(cells.mid(0, keys), cells.mid(keys)))
+            var key = cells.mid(0, keys)
+            var values = cells.mid(keys)
+            if exact {
+                let raw = values.mid(0, keys)
+                values = values.mid(keys)
+                for i in 0..keys {
+                    if !sameBytes(key[i], raw[i]) {
+                        key = []
+                        break
+                    }
+                }
+            } else if checked > 0 && key.filter(|v| (textOf(v) ?? "").contains("\u{FFFD}")).size() > 0 {
+                key = []
+            }
+            rows.append(Row(key, values))
         }
         if page.reversed {
             var turned: [Row] = []
@@ -366,6 +412,11 @@ object SqliteStore: QObject, Store, SqlRunner {
             return Ok(turned)
         }
         Ok(rows)
+    }
+
+    private fn utf8Database() -> Result<Bool, String> {
+        let found = all("PRAGMA encoding")?
+        Ok(editText(found[0][0]) == "UTF-8")
     }
 
     fn row(table: TableInfo, key: [Value]) -> Result<Row?, String> {
@@ -519,14 +570,17 @@ object SqliteStore: QObject, Store, SqlRunner {
     private fn runStatement(sql: String, limit: Int, keepGoing: fn() -> Bool) -> StatementResult {
         var out = StatementResult()
         var seen = 0
+        // A statement that writes commits after its last row. Stopping before it
+        // would hide whether the commit failed, so all its rows are read.
+        let reads = onlyReads(sql)
         let ran = run(sql, [], |cells| {
             seen += 1
             if out.table.rows.size() >= limit {
                 out.table.truncated = true
-                return false
+                return !reads
             }
             out.table.rows.append(cells)
-            if seen % 256 == 0 && !keepGoing() {
+            if reads && seen % 256 == 0 && !keepGoing() {
                 out.cancelled = true
                 out.table.truncated = true
                 return false
@@ -568,8 +622,12 @@ object SqliteStore: QObject, Store, SqlRunner {
     }
 
     fn exportTable(table: TableInfo, request: PageRequest, path: String, keepGoing: fn() -> Bool) -> Result<Int, String> {
+        if isDatabaseFile(path, file) {
+            return Err("this is the open database")
+        }
+        let exact = utf8Database()?
         reading()?
-        writeTable(self, table, request, path, keepGoing)
+        writeTable(self, table, request, path, exact, keepGoing)
     }
 
     fn previewImport(path: String, header: Bool) -> Result<ImportPreview, String> { previewCsv(path, header) }
