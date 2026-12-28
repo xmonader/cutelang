@@ -1,0 +1,182 @@
+// The rules of tasks, dependencies and undo.
+
+import Models
+
+test fn opened() -> owned Session {
+    let s = Session(FixedClock())
+    s.open(sampleProject())
+    s
+}
+
+test fn added(result: Result<Int, String>) {
+    match result {
+        Ok(id) => { assert id > 0 }
+        Err(problem) => { assert false, problem }
+    }
+}
+
+test fn renamed(result: Result<Unit, String>) {
+    assert result == Ok()
+}
+
+test fn titles(project: Project) -> [String] {
+    project.tasks.map(|t| t.title)
+}
+
+test "a new task gets the next number and the day" {
+    let s = opened()
+    assert s.add("  Water   them ") == Ok(4)
+    let t = s.project.task(4)!
+    assert t.title == "Water them"
+    assert t.created == QDate(2026, 3, 10)
+    assert !t.finished.isValid()
+    assert s.project.nextId == 5
+    assert s.isDirty()
+}
+
+test "a task needs a title of reasonable length" {
+    let s = opened()
+    assert s.add("   ") == Err("A task needs a title.")
+    assert s.add("x".repeated(maxTitleLength + 1)) == Err("A title has at most 200 characters.")
+    assert s.add("x".repeated(maxTitleLength)) == Ok(4)
+    assert s.project.tasks.size() == 4
+}
+
+test "an estimate outside the range is refused" {
+    let s = opened()
+    var t = s.project.task(2)!
+    t.estimate = -1
+    assert s.update(t) == Err("An estimate is between 0 and 10000 hours.")
+    t.estimate = maxEstimateHours + 1
+    assert s.update(t) == Err("An estimate is between 0 and 10000 hours.")
+    assert s.project.task(2)!.estimate == 6
+    assert !s.isDirty()
+}
+
+test "dependencies refuse circles and tell the chain" {
+    let s = opened()
+    var t = s.project.task(1)!
+    t.dependencies = [3]
+    assert s.update(t) == Err("That would close a circle: #1 waits for #3 waits for #2 waits for #1.")
+    t.dependencies = [1]
+    assert s.update(t) == Err("A task cannot wait for itself.")
+    t.dependencies = [99]
+    assert s.update(t) == Err("There is no task 99.")
+    assert s.project.task(1)!.dependencies.isEmpty()
+}
+
+test "a circle in loaded data is found" {
+    var p = sampleProject()
+    assert findCycle(p).isEmpty()
+    p.tasks[0].dependencies = [3]
+    let cycle = findCycle(p)
+    assert cycle.size() == 3
+    assert cycle.contains(1) && cycle.contains(2) && cycle.contains(3)
+}
+
+test "a very long chain of dependencies is walked without trouble" {
+    var p = Project()
+    for i in 0..5000 {
+        var t = newTask(i + 1, "step")
+        if i > 0 { t.dependencies = [i] }
+        p.tasks.append(t)
+    }
+    assert findCycle(p).isEmpty()
+    assert dependencyProblem(p, 1, [5000]) != null
+}
+
+test "finishing sets the day and reopening clears it" {
+    let s = opened()
+    assert s.setState([2, 3], State.Done) == 2
+    assert s.project.task(2)!.finished == QDate(2026, 3, 10)
+    assert s.setState([2], State.Doing) == 1
+    assert !s.project.task(2)!.finished.isValid()
+    assert s.setState([3], State.Done) == 0, "nothing to do is not an edit"
+}
+
+test "deleting takes the task out of the dependencies, one undo brings all back" {
+    let s = opened()
+    let before = s.project.tasks
+    assert s.remove([1, 2]) == 2
+    assert titles(s.project) == ["Plant tomatoes"]
+    assert s.project.task(3)!.dependencies.isEmpty()
+    assert s.undoTitles() == ["Delete 2 tasks"]
+    assert s.undo()
+    assert s.project.tasks == before
+    assert s.redo()
+    assert titles(s.project) == ["Plant tomatoes"]
+}
+
+test "undo and redo walk the history and a new edit drops the redo" {
+    let s = opened()
+    added(s.add("one"))
+    added(s.add("two"))
+    assert s.undoTitles() == ["Add #5 two", "Add #4 one"]
+    s.undoSteps(2)
+    assert s.project.tasks.size() == 3
+    assert !s.canUndo() && s.canRedo()
+    assert s.redo()
+    assert s.project.task(4)!.title == "one"
+    added(s.add("three"))
+    assert !s.canRedo()
+    assert s.project.task(6)!.title == "three", "a number is not used twice"
+}
+
+test "the saved state is known through undo" {
+    let s = opened()
+    assert !s.isDirty()
+    added(s.add("one"))
+    let number = s.stateNumber()
+    added(s.add("two"))
+    s.markSaved(number)
+    assert s.isDirty(), "an edit made while saving is still unsaved"
+    s.undo()
+    assert !s.isDirty()
+    s.undo()
+    assert s.isDirty()
+    s.redo()
+    assert !s.isDirty()
+}
+
+test "an edit is recorded in the history of the project" {
+    let s = opened()
+    added(s.add("one"))
+    s.undo()
+    assert s.project.log.map(|e| e.text) == ["Add #4 one", "Undid: Add #4 one"]
+    assert s.project.log[0].at == "2026-03-10 12:00"
+}
+
+test "the history is bounded" {
+    let s = opened()
+    for i in 0..maxLogEntries + 50 {
+        renamed(s.rename("name {i}"))
+    }
+    assert s.project.log.size() == maxLogEntries
+    assert s.undoTitles().size() == 200
+}
+
+test "a change signals once and an equal update not at all" {
+    let s = opened()
+    let spy = Test.spy(s.changed)
+    assert s.update(s.project.task(2)!) == Ok()
+    assert spy.count == 0
+    added(s.add("one"))
+    assert spy.count == 1
+}
+
+test "labels are cleaned" {
+    assert parseLabels(" Bug, bug  UI,,  ") == ["bug", "ui"]
+    assert cleanLabels(["Needs  Review"]) == ["needs-review"]
+    assert parseLabels("").isEmpty()
+}
+
+test "project ids are safe file names" {
+    assert projectIdFor("My Garden! 2026", []) == "my-garden-2026"
+    assert projectIdFor("***", []) == "project"
+    assert projectIdFor("Garden", ["garden", "garden-2"]) == "garden-3"
+    assert isValidProjectId("a-1")
+    assert !isValidProjectId("../etc")
+    assert !isValidProjectId("")
+    assert !isValidProjectId("A")
+    assert !isValidProjectId("x".repeated(65))
+}

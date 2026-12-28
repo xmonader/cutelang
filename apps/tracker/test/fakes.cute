@@ -1,0 +1,42 @@
+// Fakes and builders shared by the tests.
+
+import Models
+
+class FixedClock: Clock {
+    var day: QDate = QDate(2026, 3, 10)
+    fn today() -> QDate { day }
+    fn stamp() -> String { day.toString("yyyy-MM-dd") + " 12:00" }
+}
+
+fn newTask(id: Int, title: String, state: State = State.Todo) -> Task {
+    var t = Task()
+    t.id = id
+    t.title = title
+    t.state = state
+    t.created = QDate(2026, 3, 1)
+    t
+}
+
+fn sampleProject() -> Project {
+    var p = Project()
+    p.id = "garden"
+    p.name = "Garden"
+    var a = newTask(1, "Order soil", State.Done)
+    a.finished = QDate(2026, 3, 4)
+    a.estimate = 2
+    a.labels = ["shopping"]
+    var b = newTask(2, "Dig the beds", State.Doing)
+    b.dependencies = [1]
+    b.priority = Priority.High
+    b.due = QDate(2026, 3, 12)
+    b.estimate = 6
+    b.labels = ["outdoor"]
+    var c = newTask(3, "Plant tomatoes")
+    c.dependencies = [2]
+    c.due = QDate(2026, 3, 8)
+    c.notes = "Buy the slow kind"
+    c.labels = ["outdoor", "seeds"]
+    p.tasks = [a, b, c]
+    p.nextId = 4
+    p
+}

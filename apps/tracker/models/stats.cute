@@ -1,0 +1,104 @@
+// Numbers for the dashboard, computed from a project and a day.
+
+struct DayPoint {
+    var date: QDate = QDate()
+    var openTasks: Int = 0
+    var openHours: Int = 0
+}
+
+struct LabelLoad {
+    var label: String = ""
+    var openTasks: Int = 0
+    var doneTasks: Int = 0
+    var openHours: Int = 0
+}
+
+struct Statistics {
+    var total: Int = 0
+    var open: Int = 0
+    var done: Int = 0
+    var blocked: Int = 0
+    var openHours: Int = 0
+    var byState: [Int] = []
+    var overdue: [Task] = []
+    var labels: [LabelLoad] = []
+    var burndown: [DayPoint] = []
+}
+
+/// What was still open at the end of each of the last `days` days. A task counts
+/// from the day it was made to the day before it was finished.
+fn burndown(project: Project, today: QDate, days: Int) -> [DayPoint] {
+    if days <= 0 { return [] }
+    let first = today.addDays(1 - days)
+    var tasksDelta: [Int] = []
+    var hoursDelta: [Int] = []
+    for i in 0..days + 1 {
+        tasksDelta.append(0)
+        hoursDelta.append(0)
+    }
+    // Each task adds a step up and a step down, so long histories stay cheap.
+    for t in project.tasks {
+        let from = if t.created.isValid() { max(0, first.daysTo(t.created)) } else { 0 }
+        var to = days
+        if t.state == State.Done && t.finished.isValid() {
+            to = max(0, min(days, first.daysTo(t.finished)))
+        }
+        if from >= to { continue }
+        tasksDelta[from] += 1
+        tasksDelta[to] -= 1
+        hoursDelta[from] += t.estimate
+        hoursDelta[to] -= t.estimate
+    }
+    var result: [DayPoint] = []
+    var tasks = 0
+    var hours = 0
+    for i in 0..days {
+        tasks += tasksDelta[i]
+        hours += hoursDelta[i]
+        result.append(DayPoint(first.addDays(i), tasks, hours))
+    }
+    result
+}
+
+/// The busiest labels first; tasks without a label count under "(none)".
+fn labelLoads(project: Project) -> [LabelLoad] {
+    var loads: [String: LabelLoad] = [:]
+    for t in project.tasks {
+        let names = if t.labels.isEmpty() { ["(none)"] } else { t.labels }
+        for name in names {
+            var load = loads.value(name, LabelLoad())
+            load.label = name
+            if t.isOpen() {
+                load.openTasks += 1
+                load.openHours += t.estimate
+            } else {
+                load.doneTasks += 1
+            }
+            loads[name] = load
+        }
+    }
+    var result = loads.values()
+    result.sort(|a, b| a.openTasks > b.openTasks || (a.openTasks == b.openTasks && a.label < b.label))
+    result
+}
+
+fn statistics(project: Project, today: QDate, days: Int = 30) -> Statistics {
+    var s = Statistics()
+    s.total = project.tasks.size()
+    s.byState = allStates.map(|x| 0)
+    for t in project.tasks {
+        s.byState[stateRank(t.state)] += 1
+        if t.isOpen() {
+            s.open += 1
+            s.openHours += t.estimate
+        } else {
+            s.done += 1
+        }
+        if t.isOverdue(today) { s.overdue.append(t) }
+    }
+    s.overdue.sort(|a, b| a.due.daysTo(b.due) > 0 || (a.due == b.due && a.id < b.id))
+    s.blocked = blockedIds(project).size()
+    s.labels = labelLoads(project)
+    s.burndown = burndown(project, today, days)
+    s
+}

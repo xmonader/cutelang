@@ -1,0 +1,64 @@
+// One reversible step on a project, and a named group of them. Undo applies the
+// reverse of each step in the opposite order.
+
+enum Change {
+    Insert(index: Int, task: Task)
+    Delete(index: Int, task: Task)
+    Update(before: Task, after: Task)
+    Rename(before: String, after: String)
+}
+
+struct Edit {
+    var title: String = ""
+    var changes: [Change] = []
+    /// Tells one state of a project from another; see `Session.isDirty`.
+    var serial: Int = 0
+}
+
+fn reversed(change: Change) -> Change {
+    match change {
+        Change.Insert(index, task) => Change.Delete(index, task)
+        Change.Delete(index, task) => Change.Insert(index, task)
+        Change.Update(before, after) => Change.Update(after, before)
+        Change.Rename(before, after) => Change.Rename(after, before)
+    }
+}
+
+/// The project after the change. The input is not touched.
+fn applied(project: Project, change: Change) -> Project {
+    var result = project
+    match change {
+        Change.Insert(index, task) => {
+            result.tasks.insert(min(index, result.tasks.size()), task)
+            result.nextId = max(result.nextId, task.id + 1)
+        }
+        Change.Delete(index, task) => {
+            let i = result.indexOfTask(task.id)
+            if i >= 0 { result.tasks.removeAt(i) }
+        }
+        Change.Update(before, after) => {
+            let i = result.indexOfTask(before.id)
+            if i >= 0 { result.tasks[i] = after }
+        }
+        Change.Rename(before, after) => {
+            result.name = after
+        }
+    }
+    result
+}
+
+fn appliedAll(project: Project, changes: [Change]) -> Project {
+    var result = project
+    for c in changes {
+        result = applied(result, c)
+    }
+    result
+}
+
+fn reversedAll(changes: [Change]) -> [Change] {
+    var result: [Change] = []
+    for c in changes {
+        result.prepend(reversed(c))
+    }
+    result
+}

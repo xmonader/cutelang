@@ -1,0 +1,261 @@
+// The things a project is made of: tasks, their states and priorities, and the
+// project that holds them. Everything is a value, so undo keeps plain copies and
+// a save sends a snapshot that later edits do not change.
+
+enum State {
+    Todo
+    Doing
+    Review
+    Done
+}
+
+enum Priority {
+    Low
+    Normal
+    High
+    Urgent
+}
+
+let allStates: [State] = [State.Todo, State.Doing, State.Review, State.Done]
+let allPriorities: [Priority] = [Priority.Low, Priority.Normal, Priority.High, Priority.Urgent]
+
+/// The longest title, in characters. Longer text belongs in the notes.
+let maxTitleLength: Int = 200
+let maxEstimateHours: Int = 10000
+/// How many entries the history of a project keeps.
+let maxLogEntries: Int = 500
+
+fn stateKey(state: State) -> String {
+    match state {
+        State.Todo => "todo"
+        State.Doing => "doing"
+        State.Review => "review"
+        State.Done => "done"
+    }
+}
+
+fn stateLabel(state: State) -> String {
+    match state {
+        State.Todo => "To do"
+        State.Doing => "Doing"
+        State.Review => "Review"
+        State.Done => "Done"
+    }
+}
+
+fn parseState(key: String) -> State? {
+    for s in allStates {
+        if stateKey(s) == key.toLower() {
+            return s
+        }
+    }
+    null
+}
+
+fn priorityKey(priority: Priority) -> String {
+    match priority {
+        Priority.Low => "low"
+        Priority.Normal => "normal"
+        Priority.High => "high"
+        Priority.Urgent => "urgent"
+    }
+}
+
+fn priorityLabel(priority: Priority) -> String {
+    match priority {
+        Priority.Low => "Low"
+        Priority.Normal => "Normal"
+        Priority.High => "High"
+        Priority.Urgent => "Urgent"
+    }
+}
+
+fn parsePriority(key: String) -> Priority? {
+    for p in allPriorities {
+        if priorityKey(p) == key.toLower() {
+            return p
+        }
+    }
+    null
+}
+
+/// Low is 0, urgent is 3.
+fn priorityRank(priority: Priority) -> Int {
+    allPriorities.indexOf(priority)
+}
+
+fn stateRank(state: State) -> Int {
+    allStates.indexOf(state)
+}
+
+struct Task {
+    var id: Int = 0
+    var title: String = ""
+    var notes: String = ""
+    var state: State = State.Todo
+    var priority: Priority = Priority.Normal
+    /// Not valid when the task has no due date.
+    var due: QDate = QDate()
+    var labels: [String] = []
+    /// Hours of work; 0 when nobody said.
+    var estimate: Int = 0
+    /// The tasks that must be done before this one.
+    var dependencies: [Int] = []
+    var created: QDate = QDate()
+    /// When the task reached `Done`; not valid before that.
+    var finished: QDate = QDate()
+
+    fn isOpen() -> Bool {
+        state != State.Done
+    }
+
+    fn isOverdue(today: QDate) -> Bool {
+        isOpen() && due.isValid() && due.daysTo(today) > 0
+    }
+}
+
+struct LogEntry {
+    var at: String = ""
+    var text: String = ""
+}
+
+struct Project {
+    var id: String = ""
+    var name: String = ""
+    var tasks: [Task] = []
+    var nextId: Int = 1
+    var log: [LogEntry] = []
+
+    fn indexOfTask(id: Int) -> Int {
+        for i in 0..tasks.size() {
+            if tasks[i].id == id {
+                return i
+            }
+        }
+        -1
+    }
+
+    fn task(id: Int) -> Task? {
+        let i = indexOfTask(id)
+        if i < 0 { return null }
+        tasks[i]
+    }
+
+    /// Task numbers by number, for walks over many tasks.
+    fn byId() -> [Int: Task] {
+        var result: [Int: Task] = [:]
+        for t in tasks {
+            result[t.id] = t
+        }
+        result
+    }
+
+    /// Every label in use, sorted, each once.
+    fn labels() -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for t in tasks {
+            for label in t.labels {
+                if !seen.contains(label) {
+                    seen.insert(label)
+                    result.append(label)
+                }
+            }
+        }
+        result.sort(|a, b| a < b)
+        result
+    }
+
+    fn openCount() -> Int {
+        var n = 0
+        for t in tasks {
+            if t.isOpen() { n += 1 }
+        }
+        n
+    }
+
+    fn note(at: String, text: String) {
+        log.append(LogEntry(at, text))
+        while log.size() > maxLogEntries {
+            log.removeAt(0)
+        }
+    }
+}
+
+/// Labels are trimmed, lower case, without spaces inside, each once, sorted.
+fn cleanLabels(labels: [String]) -> [String] {
+    var result: [String] = []
+    for label in labels {
+        let clean = label.simplified().toLower().split(" ").join("-")
+        if !clean.isEmpty() && !result.contains(clean) {
+            result.append(clean)
+        }
+    }
+    result.sort(|a, b| a < b)
+    result
+}
+
+/// Labels as typed in one field: separated by commas or spaces.
+fn parseLabels(text: String) -> [String] {
+    var spaced = text
+    spaced.replace(",", " ")
+    cleanLabels(spaced.split(" "))
+}
+
+/// A project id names a file and a part of a web address, so only a narrow set
+/// of characters is allowed.
+fn isValidProjectId(id: String) -> Bool {
+    if id.isEmpty() || id.size() > 64 { return false }
+    let allowed = "abcdefghijklmnopqrstuvwxyz0123456789-"
+    for i in 0..id.size() {
+        if !allowed.contains(id.mid(i, 1)) { return false }
+    }
+    true
+}
+
+/// A readable id from a name, made unique against `taken`.
+fn projectIdFor(name: String, taken: [String]) -> String {
+    let allowed = "abcdefghijklmnopqrstuvwxyz0123456789"
+    let lower = name.toLower()
+    var stem = ""
+    for i in 0..lower.size() {
+        let c = lower.mid(i, 1)
+        if allowed.contains(c) {
+            stem += c
+        } else if !stem.isEmpty() && !stem.endsWith("-") {
+            stem += "-"
+        }
+        if stem.size() >= 48 { break }
+    }
+    while stem.endsWith("-") {
+        stem = stem.left(stem.size() - 1)
+    }
+    if stem.isEmpty() { stem = "project" }
+    var id = stem
+    var n = 2
+    while taken.contains(id) {
+        id = "{stem}-{n}"
+        n += 1
+    }
+    id
+}
+
+fn isoDate(date: QDate) -> String {
+    if date.isValid() { date.toString("yyyy-MM-dd") } else { "" }
+}
+
+/// `yyyy-MM-dd`, or a date that is not valid.
+fn parseIsoDate(text: String) -> QDate {
+    QDate.fromString(text, "yyyy-MM-dd")
+}
+
+/// What "today" is. Tests set it.
+interface Clock {
+    fn today() -> QDate
+    fn stamp() -> String
+}
+
+class SystemClock: Clock {
+    fn today() -> QDate { QDate.currentDate() }
+    fn stamp() -> String { QDateTime.currentDateTime().toString("yyyy-MM-dd HH:mm") }
+}

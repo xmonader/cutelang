@@ -1,0 +1,215 @@
+// The query field: `state:open due<7d label:bug "slow search"`. Every term must
+// hold. A leading `-` turns a term round.
+//
+//   word, "two words"      in the title or the notes
+//   state:todo|doing|review|done|open
+//   priority:high, priority>=high, priority<urgent
+//   label:bug              `label:none` for tasks without labels
+//   due:today, due:none, due:overdue, due<7d, due>2w, due<=2026-05-01
+//   estimate>8, estimate:0
+//   is:blocked, is:ready, is:overdue
+//   #12                    the task with that number
+
+enum Compare {
+    Equal
+    Less
+    LessOrEqual
+    Greater
+    GreaterOrEqual
+}
+
+enum TermKind {
+    Words(text: String)
+    InState(state: State)
+    Open
+    WithPriority(how: Compare, rank: Int)
+    Labelled(label: String)
+    Unlabelled
+    DueInDays(how: Compare, days: Int)
+    DueOn(how: Compare, date: QDate)
+    NoDue
+    Overdue
+    Estimated(how: Compare, hours: Int)
+    Blocked
+    Ready
+    Number(id: Int)
+}
+
+struct Term {
+    var kind: TermKind = TermKind.Open
+    var negated: Bool = false
+}
+
+struct Query {
+    var terms: [Term] = []
+
+    fn isEmpty() -> Bool { terms.isEmpty() }
+
+    /// The tasks of the project that every term accepts, in project order.
+    fn run(project: Project, today: QDate) -> [Task] {
+        if terms.isEmpty() { return project.tasks }
+        let blocked = blockedIds(project)
+        project.tasks.filter(|t| accepts(t, today, blocked))
+    }
+
+    fn accepts(task: Task, today: QDate, blocked: Set<Int>) -> Bool {
+        for term in terms {
+            if matches(term.kind, task, today, blocked) == term.negated {
+                return false
+            }
+        }
+        true
+    }
+}
+
+private fn matches(kind: TermKind, task: Task, today: QDate, blocked: Set<Int>) -> Bool {
+    match kind {
+        TermKind.Words(text) => task.title.toLower().contains(text) || task.notes.toLower().contains(text)
+        TermKind.InState(state) => task.state == state
+        TermKind.Open => task.isOpen()
+        TermKind.WithPriority(how, rank) => compare(priorityRank(task.priority), how, rank)
+        TermKind.Labelled(label) => task.labels.contains(label)
+        TermKind.Unlabelled => task.labels.isEmpty()
+        TermKind.DueInDays(how, days) => task.due.isValid() && compare(today.daysTo(task.due), how, days)
+        TermKind.DueOn(how, date) => task.due.isValid() && compare(date.daysTo(task.due), how, 0)
+        TermKind.NoDue => !task.due.isValid()
+        TermKind.Overdue => task.isOverdue(today)
+        TermKind.Estimated(how, hours) => compare(task.estimate, how, hours)
+        TermKind.Blocked => blocked.contains(task.id)
+        TermKind.Ready => task.isOpen() && !blocked.contains(task.id)
+        TermKind.Number(id) => task.id == id
+    }
+}
+
+private fn compare(value: Int, how: Compare, bound: Int) -> Bool {
+    match how {
+        Compare.Equal => value == bound
+        Compare.Less => value < bound
+        Compare.LessOrEqual => value <= bound
+        Compare.Greater => value > bound
+        Compare.GreaterOrEqual => value >= bound
+    }
+}
+
+private struct Word {
+    var text: String = ""
+    var quoted: Bool = false
+    var negated: Bool = false
+}
+
+/// Splits at spaces, keeping quoted text together.
+private fn splitWords(text: String) -> Result<[Word], String> {
+    var words: [Word] = []
+    var current = Word()
+    var inQuotes = false
+    for i in 0..text.size() {
+        let c = text.mid(i, 1)
+        if inQuotes {
+            if c == "\"" {
+                inQuotes = false
+            } else {
+                current.text += c
+            }
+        } else if c == "\"" {
+            inQuotes = true
+            current.quoted = true
+        } else if c.trimmed().isEmpty() {
+            if !current.text.isEmpty() { words.append(current) }
+            current = Word()
+        } else if c == "-" && current.text.isEmpty() && !current.negated && !current.quoted {
+            current.negated = true
+        } else {
+            current.text += c
+        }
+    }
+    if inQuotes { return Err("A quote is not closed.") }
+    if !current.text.isEmpty() { words.append(current) }
+    Ok(words)
+}
+
+fn parseQuery(text: String) -> Result<Query, String> {
+    var query = Query()
+    for word in splitWords(text)? {
+        let kind = parseTerm(word)?
+        query.terms.append(Term(kind, word.negated))
+    }
+    Ok(query)
+}
+
+private fn parseTerm(word: Word) -> Result<TermKind, String> {
+    let text = word.text
+    if word.quoted { return Ok(TermKind.Words(text.toLower())) }
+    if text.startsWith("#") {
+        if let id = text.mid(1).toInt() { return Ok(TermKind.Number(id)) }
+        return Err("{text}: a task number is a number, as in #12.")
+    }
+    var split = -1
+    for i in 0..text.size() {
+        let c = text.mid(i, 1)
+        if c == ":" || c == "<" || c == ">" {
+            split = i
+            break
+        }
+    }
+    if split <= 0 { return Ok(TermKind.Words(text.toLower())) }
+    let key = text.left(split).toLower()
+    var how = Compare.Equal
+    var rest = text.mid(split + 1)
+    let sign = text.mid(split, 1)
+    if sign != ":" {
+        let orEqual = rest.startsWith("=")
+        if orEqual { rest = rest.mid(1) }
+        how = if sign == "<" {
+            if orEqual { Compare.LessOrEqual } else { Compare.Less }
+        } else {
+            if orEqual { Compare.GreaterOrEqual } else { Compare.Greater }
+        }
+    }
+    if rest.isEmpty() { return Err("{text}: a value is missing.") }
+    let ordered = key == "priority" || key == "due" || key == "estimate"
+    let known = ordered || key == "state" || key == "label" || key == "is"
+    if !known { return Ok(TermKind.Words(text.toLower())) }
+    if how != Compare.Equal && !ordered {
+        return Err("{text}: {key} takes `:`, not `<` or `>`.")
+    }
+    let value = rest.toLower()
+    if key == "state" {
+        if value == "open" { return Ok(TermKind.Open) }
+        if let state = parseState(value) { return Ok(TermKind.InState(state)) }
+        return Err("{text}: the states are todo, doing, review, done and open.")
+    }
+    if key == "priority" {
+        if let p = parsePriority(value) { return Ok(TermKind.WithPriority(how, priorityRank(p))) }
+        return Err("{text}: the priorities are low, normal, high and urgent.")
+    }
+    if key == "label" {
+        if value == "none" { return Ok(TermKind.Unlabelled) }
+        return Ok(TermKind.Labelled(value))
+    }
+    if key == "estimate" {
+        if let hours = value.toInt() { return Ok(TermKind.Estimated(how, hours)) }
+        return Err("{text}: an estimate is a number of hours.")
+    }
+    if key == "is" {
+        if value == "blocked" { return Ok(TermKind.Blocked) }
+        if value == "ready" { return Ok(TermKind.Ready) }
+        if value == "overdue" { return Ok(TermKind.Overdue) }
+        return Err("{text}: use is:blocked, is:ready or is:overdue.")
+    }
+    parseDue(text, how, value)
+}
+
+private fn parseDue(text: String, how: Compare, value: String) -> Result<TermKind, String> {
+    if value == "none" { return Ok(TermKind.NoDue) }
+    if value == "overdue" { return Ok(TermKind.Overdue) }
+    if value == "today" { return Ok(TermKind.DueInDays(how, 0)) }
+    let unit = value.right(1)
+    if unit == "d" || unit == "w" {
+        if let n = value.left(value.size() - 1).toInt() {
+            return Ok(TermKind.DueInDays(how, if unit == "w" { n * 7 } else { n }))
+        }
+    }
+    let date = parseIsoDate(value)
+    if date.isValid() { return Ok(TermKind.DueOn(how, date)) }
+    Err("{text}: write due:today, due<7d, due>2w or a date such as 2026-05-01.")
+}

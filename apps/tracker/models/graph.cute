@@ -1,0 +1,107 @@
+// The dependencies between tasks. A task may wait for others; the arrows must
+// never lead back to where they started.
+
+/// The chain of task numbers that leads from `from` to `to` by following
+/// dependencies, both ends included, or an empty list when there is none.
+fn pathBetween(tasks: [Int: Task], from: Int, to: Int) -> [Int] {
+    var parent: [Int: Int] = [:]
+    var queue: [Int] = [from]
+    var seen: Set<Int> = [from]
+    var head = 0
+    while head < queue.size() {
+        let current = queue[head]
+        head += 1
+        if current == to {
+            var path: [Int] = [current]
+            var step = current
+            while step != from {
+                step = parent[step]!
+                path.prepend(step)
+            }
+            return path
+        }
+        if tasks.contains(current) {
+            for next in tasks[current]!.dependencies {
+                if !seen.contains(next) {
+                    seen.insert(next)
+                    parent[next] = current
+                    queue.append(next)
+                }
+            }
+        }
+    }
+    []
+}
+
+/// Why task `id` cannot wait for `dependencies`, or null when it can.
+fn dependencyProblem(project: Project, id: Int, dependencies: [Int]) -> String? {
+    let tasks = project.byId()
+    for d in dependencies {
+        if d == id {
+            return "A task cannot wait for itself."
+        }
+        if !tasks.contains(d) {
+            return "There is no task {d}."
+        }
+        let back = pathBetween(tasks, d, id)
+        if !back.isEmpty() {
+            let chain = back.map(|n| "#{n}").join(" waits for ")
+            return "That would close a circle: #{id} waits for {chain}."
+        }
+    }
+    null
+}
+
+/// One circle of dependencies in the whole project, or an empty list. Used for
+/// data that was read from a file or the network. Walks each task once.
+fn findCycle(project: Project) -> [Int] {
+    let tasks = project.byId()
+    var finished: Set<Int> = []
+    var onPath: Set<Int> = []
+    for start in project.tasks {
+        if finished.contains(start.id) { continue }
+        var path: [Int] = [start.id]
+        var at: [Int] = [0]
+        onPath.insert(start.id)
+        while !path.isEmpty() {
+            let top = path[path.size() - 1]
+            let dependencies = tasks[top]!.dependencies
+            let i = at[at.size() - 1]
+            if i >= dependencies.size() {
+                finished.insert(top)
+                onPath.remove(top)
+                path.takeLast()
+                at.takeLast()
+                continue
+            }
+            at[at.size() - 1] = i + 1
+            let next = dependencies[i]
+            if onPath.contains(next) {
+                return path.mid(path.indexOf(next))
+            }
+            if !finished.contains(next) && tasks.contains(next) {
+                onPath.insert(next)
+                path.append(next)
+                at.append(0)
+            }
+        }
+    }
+    []
+}
+
+/// The dependencies of a task that are not done yet.
+fn openBlockers(tasks: [Int: Task], task: Task) -> [Int] {
+    task.dependencies.filter(|d| tasks.contains(d) && tasks[d]!.isOpen())
+}
+
+/// Open tasks that wait for at least one other open task.
+fn blockedIds(project: Project) -> Set<Int> {
+    let tasks = project.byId()
+    var result: Set<Int> = []
+    for t in project.tasks {
+        if t.isOpen() && !openBlockers(tasks, t).isEmpty() {
+            result.insert(t.id)
+        }
+    }
+    result
+}

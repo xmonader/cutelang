@@ -1,0 +1,256 @@
+// The open project with its undo history. Every change the user makes goes
+// through here, so the rules (titles, dependencies, finish dates) hold in one
+// place and everything can be undone.
+
+private let undoLimit: Int = 200
+
+object Session: QObject {
+    signal changed()
+    var project: Project = Project()
+    var clock: Clock
+    private var done: [Edit] = []
+    private var undone: [Edit] = []
+    private var serial: Int = 0
+    private var savedSerial: Int = 0
+
+    init(clock: Clock, @parent parent: QObject? = null) {
+        self.clock = clock
+    }
+
+    // Opening and saving.
+
+    /// Another project: the history starts again.
+    fn open(project: Project) {
+        self.project = project
+        done = []
+        undone = []
+        serial = 0
+        savedSerial = 0
+        changed()
+    }
+
+    fn close() {
+        open(Project())
+    }
+
+    /// A number for the content as it is now; give it back to `markSaved` when
+    /// the save succeeds. Edits made while saving keep the project unsaved.
+    fn stateNumber() -> Int {
+        if done.isEmpty() { 0 } else { done.last()!.serial }
+    }
+
+    fn markSaved(number: Int) {
+        savedSerial = number
+        changed()
+    }
+
+    /// A project that is not on the store yet counts as changed.
+    fn markUnsaved() {
+        savedSerial = -1
+        changed()
+    }
+
+    fn isDirty() -> Bool {
+        stateNumber() != savedSerial
+    }
+
+    // The history.
+
+    fn canUndo() -> Bool { !done.isEmpty() }
+
+    fn canRedo() -> Bool { !undone.isEmpty() }
+
+    /// What can be undone, newest first.
+    fn undoTitles() -> [String] {
+        var result: [String] = []
+        for e in done {
+            result.prepend(e.title)
+        }
+        result
+    }
+
+    fn redoTitles() -> [String] {
+        var result: [String] = []
+        for e in undone {
+            result.prepend(e.title)
+        }
+        result
+    }
+
+    fn undo() -> Bool {
+        if done.isEmpty() { return false }
+        let edit = done.takeLast()!
+        project = appliedAll(project, reversedAll(edit.changes))
+        undone.append(edit)
+        project.note(clock.stamp(), "Undid: {edit.title}")
+        changed()
+        true
+    }
+
+    fn redo() -> Bool {
+        if undone.isEmpty() { return false }
+        let edit = undone.takeLast()!
+        project = appliedAll(project, edit.changes)
+        done.append(edit)
+        project.note(clock.stamp(), "Redid: {edit.title}")
+        changed()
+        true
+    }
+
+    /// Undoes the `count` newest edits.
+    fn undoSteps(count: Int) {
+        for i in 0..count {
+            if !undo() { return }
+        }
+    }
+
+    private fn commit(title: String, changes: [Change]) {
+        if changes.isEmpty() { return }
+        serial += 1
+        project = appliedAll(project, changes)
+        done.append(Edit(title, changes, serial))
+        if done.size() > undoLimit { done.removeAt(0) }
+        undone = []
+        project.note(clock.stamp(), title)
+        changed()
+    }
+
+    // What the user can do.
+
+    fn rename(name: String) -> Result<Unit, String> {
+        let clean = name.simplified()
+        if clean.isEmpty() { return Err("A project needs a name.") }
+        if clean.size() > maxTitleLength {
+            return Err("A project name has at most {maxTitleLength} characters.")
+        }
+        if clean != project.name {
+            commit("Rename project to {clean}", [Change.Rename(project.name, clean)])
+        }
+        Ok()
+    }
+
+    /// Adds a task and returns its number.
+    fn add(title: String, state: State = State.Todo) -> Result<Int, String> {
+        var task = Task()
+        task.id = project.nextId
+        task.title = title
+        task.state = state
+        task.created = clock.today()
+        let ready = check(task)?
+        commit("Add #{ready.id} {ready.title}", [Change.Insert(project.tasks.size(), ready)])
+        Ok(ready.id)
+    }
+
+    /// Replaces the task with the same number. Nothing happens when it is equal.
+    fn update(task: Task) -> Result<Unit, String> {
+        if let before = project.task(task.id) {
+            var after = task
+            after.created = before.created
+            after.finished = before.finished
+            let ready = check(after)?
+            if ready != before {
+                commit("Edit #{ready.id} {ready.title}", [Change.Update(before, ready)])
+            }
+            return Ok()
+        }
+        Err("Task {task.id} is no longer there.")
+    }
+
+    /// Moves several tasks to a state, as one step.
+    fn setState(ids: [Int], state: State) -> Int {
+        var changes: [Change] = []
+        for id in ids {
+            if let before = project.task(id) {
+                if before.state != state {
+                    var after = before
+                    after.state = state
+                    after.finished = finishDate(after)
+                    changes.append(Change.Update(before, after))
+                }
+            }
+        }
+        commit("Move {counted(changes.size())} to {stateLabel(state)}", changes)
+        changes.size()
+    }
+
+    fn setPriority(ids: [Int], priority: Priority) -> Int {
+        var changes: [Change] = []
+        for id in ids {
+            if let before = project.task(id) {
+                if before.priority != priority {
+                    var after = before
+                    after.priority = priority
+                    changes.append(Change.Update(before, after))
+                }
+            }
+        }
+        commit("Set {counted(changes.size())} to {priorityLabel(priority)}", changes)
+        changes.size()
+    }
+
+    /// Deletes tasks and takes them out of the dependencies of the others, as
+    /// one step, so that one undo brings everything back.
+    fn remove(ids: [Int]) -> Int {
+        var gone: Set<Int> = []
+        for id in ids {
+            if project.indexOfTask(id) >= 0 { gone.insert(id) }
+        }
+        var changes: [Change] = []
+        for t in project.tasks {
+            if gone.contains(t.id) { continue }
+            let kept = t.dependencies.filter(|d| !gone.contains(d))
+            if kept.size() != t.dependencies.size() {
+                var after = t
+                after.dependencies = kept
+                changes.append(Change.Update(t, after))
+            }
+        }
+        // From the end, so that the positions stay right for undo.
+        var i = project.tasks.size() - 1
+        while i >= 0 {
+            let t = project.tasks[i]
+            if gone.contains(t.id) {
+                changes.append(Change.Delete(i, t))
+            }
+            i -= 1
+        }
+        commit("Delete {counted(gone.size())}", changes)
+        gone.size()
+    }
+
+    // Checks.
+
+    /// The task with its text cleaned up, or why it cannot be stored.
+    private fn check(task: Task) -> Result<Task, String> {
+        var ready = task
+        ready.title = task.title.simplified()
+        if ready.title.isEmpty() { return Err("A task needs a title.") }
+        if ready.title.size() > maxTitleLength {
+            return Err("A title has at most {maxTitleLength} characters.")
+        }
+        if ready.estimate < 0 || ready.estimate > maxEstimateHours {
+            return Err("An estimate is between 0 and {maxEstimateHours} hours.")
+        }
+        ready.labels = cleanLabels(ready.labels)
+        var dependencies: [Int] = []
+        for d in ready.dependencies {
+            if !dependencies.contains(d) { dependencies.append(d) }
+        }
+        dependencies.sort(|a, b| a < b)
+        ready.dependencies = dependencies
+        if let problem = dependencyProblem(project, ready.id, dependencies) {
+            return Err(problem)
+        }
+        ready.finished = finishDate(ready)
+        Ok(ready)
+    }
+
+    private fn finishDate(task: Task) -> QDate {
+        if task.state != State.Done { return QDate() }
+        if task.finished.isValid() { task.finished } else { clock.today() }
+    }
+}
+
+fn counted(n: Int, what: String = "task") -> String {
+    if n == 1 { "1 {what}" } else { "{n} {what}s" }
+}

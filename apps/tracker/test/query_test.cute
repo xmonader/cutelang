@@ -1,0 +1,102 @@
+// The query language and the statistics.
+
+import Models
+
+test fn found(text: String, project: Project) -> [Int] {
+    var ids: [Int] = []
+    match parseQuery(text) {
+        Ok(q) => {
+            ids = q.run(project, QDate(2026, 3, 10)).map(|t| t.id)
+        }
+        Err(problem) => {
+            assert false, problem
+        }
+    }
+    ids
+}
+
+test fn refused(text: String) -> String {
+    var message = ""
+    match parseQuery(text) {
+        Ok(q) => {
+            assert false, "accepted"
+        }
+        Err(problem) => {
+            message = problem
+        }
+    }
+    message
+}
+
+test "words search titles and notes without regard to case" {
+    let p = sampleProject()
+    assert found("", p) == [1, 2, 3]
+    assert found("DIG", p) == [2]
+    assert found("slow", p) == [3]
+    assert found("\"the beds\"", p) == [2]
+    assert found("-the", p) == [1]
+}
+
+test "states, priorities and labels" {
+    let p = sampleProject()
+    assert found("state:open", p) == [2, 3]
+    assert found("state:done", p) == [1]
+    assert found("priority>=high", p) == [2]
+    assert found("priority<high", p) == [1, 3]
+    assert found("label:outdoor -label:seeds", p) == [2]
+    assert found("label:none", p).isEmpty()
+}
+
+test "due dates relative to today" {
+    let p = sampleProject()
+    assert found("due<7d", p) == [2, 3]
+    assert found("due<0d", p) == [3]
+    assert found("due>=1d", p) == [2]
+    assert found("due:2026-03-12", p) == [2]
+    assert found("due<=2026-03-08", p) == [3]
+    assert found("due:none", p) == [1]
+    assert found("is:overdue", p) == [3]
+}
+
+test "blocked, ready, numbers and estimates combine" {
+    let p = sampleProject()
+    assert found("is:blocked", p) == [3]
+    assert found("is:ready", p) == [2]
+    assert found("#2", p) == [2]
+    assert found("estimate>2", p) == [2]
+    assert found("state:open label:outdoor priority:high", p) == [2]
+}
+
+test "a term that cannot be read says why" {
+    assert refused("state:gone") == "state:gone: the states are todo, doing, review, done and open."
+    assert refused("\"half") == "A quote is not closed."
+    assert refused("due<soon").startsWith("due<soon: write due:today")
+    assert refused("label<a") == "label<a: label takes `:`, not `<` or `>`."
+    assert refused("priority:") == "priority:: a value is missing."
+    assert refused("#x") == "#x: a task number is a number, as in #12."
+    assert found("http://host", sampleProject()).isEmpty(), "an unknown key is a word"
+}
+
+test "statistics count states, overdue work and labels" {
+    let s = statistics(sampleProject(), QDate(2026, 3, 10), 10)
+    assert s.total == 3 && s.open == 2 && s.done == 1
+    assert s.byState == [1, 1, 0, 1]
+    assert s.blocked == 1
+    assert s.openHours == 6
+    assert s.overdue.map(|t| t.id) == [3]
+    assert s.labels.map(|l| l.label) == ["outdoor", "seeds", "shopping"]
+    assert s.labels[0].openTasks == 2
+    assert s.labels[2].doneTasks == 1
+}
+
+test "the burndown steps down on the day of finishing" {
+    let points = burndown(sampleProject(), QDate(2026, 3, 10), 10)
+    assert points.size() == 10
+    assert points[0].date == QDate(2026, 3, 1)
+    assert points[0].openTasks == 3
+    assert points[2].openTasks == 3
+    assert points[3].openTasks == 2, "finished on the 4th"
+    assert points[9].openHours == 6
+    assert burndown(sampleProject(), QDate(2026, 2, 1), 5)[4].openTasks == 0
+    assert burndown(sampleProject(), QDate(2026, 3, 10), 0).isEmpty()
+}
