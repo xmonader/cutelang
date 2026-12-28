@@ -25,7 +25,16 @@ const MODULES: &[(&str, &str, &[&str])] = &[
     ("Qt.Network", "QtNetwork", &["Qt.Core"]),
     ("Qt.Qml", "QtQml", &["Qt.Network"]),
     ("Qt.Quick", "QtQuick", &["Qt.Qml", "Qt.Gui"]),
+    ("Qt.Sql", "QtSql", &["Qt.Core"]),
 ];
+
+fn unknown_module(name: &str) -> String {
+    if name == "Qt" || name.starts_with("Qt.") {
+        let modules: Vec<String> = MODULES.iter().map(|(m, ..)| format!("`{m}`")).collect();
+        return format!("unknown Qt module `{name}`: the modules are {}", modules.join(", "));
+    }
+    format!("unknown module `{name}`; if it is one of yours, add its target to `USES`. Modules cannot import each other in a cycle")
+}
 
 /// Stands for "calls a function value" among the functions a body calls.
 const VALUE_CALL: &str = "()";
@@ -611,14 +620,8 @@ impl Symbols {
             if MODULES.iter().any(|(name, ..)| *name == import.text) {
                 wanted.push(import.text.clone());
             } else if !sym.ctx.direct.contains(&import.text) && sym.ctx.test_of.as_ref() != Some(&import.text) {
-                sym.errors.push(Diagnostic::new(
-                    format!(
-                        "unknown module `{}`; if it is one of yours, add its target to `USES`. \
-                         Modules cannot import each other in a cycle",
-                        import.text
-                    ),
-                    import.span,
-                ));
+                sym.errors
+                    .push(Diagnostic::new(unknown_module(&import.text), import.span));
             }
         }
         let tests = sym.files.iter().any(|f| f.is_test);

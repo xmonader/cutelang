@@ -54,8 +54,10 @@ rules they follow so the parser and checker have one place to look.
 All files of one `cute_target_sources` call (or one `cutec` command) form one
 module and see each other's declarations in any order, without `import`.
 `import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The Qt
-modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
-`Qt.Quick`; each brings the modules it builds on.
+modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml`,
+`Qt.Quick` and `Qt.Sql`; each brings the modules it builds on. CMake links the
+Qt libraries: a program with `import Qt.Sql` names `Qt6::Sql` in
+`target_link_libraries`.
 
 Two files may name each other's types. They may not each store a value
 (a `struct` or `enum`) of the other: in a field, a list in a field, an enum

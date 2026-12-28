@@ -2,6 +2,7 @@
 // a review that tried to damage a database, and failed here before the fix.
 
 import Qt.Widgets
+import Qt.Sql
 
 test fn run(r: Rig, script: String) {
     r.window!.tabs.setCurrentIndex(2)

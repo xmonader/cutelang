@@ -2,6 +2,8 @@
 // write, so that looking at it changes nothing. A connection that can write is
 // opened for one change and closed again.
 
+import Qt.Sql
+
 enum Mode {
     Closed
     Reading

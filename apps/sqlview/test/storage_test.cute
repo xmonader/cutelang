@@ -1,6 +1,7 @@
 // The store against real files.
 
 import Qt.Widgets
+import Qt.Sql
 
 test fn applied(store: SqliteStore, table: String, changes: ChangeSet) -> ApplyReport {
     match store.apply(info(store, table), changes) {
