@@ -1,0 +1,578 @@
+// The main flows, driven through the real window, its buttons and its dialogs,
+// on repositories that each test creates.
+
+import Qt.Widgets
+
+setup { isolateGit() }
+
+// A window on a repository with one commit: f with forty lines.
+object Rig: QObject {
+    owned var window: MainWindow = MainWindow(ProcessRunner())
+
+    init() {
+        window.show()
+    }
+}
+
+test async fn fortyLines() -> TestRepo {
+    let repo = await newRepo()
+    var lines: [String] = []
+    for i in 1..=40 {
+        lines.append("line {i}")
+    }
+    repo.write("f", lines.join("\n") + "\n")
+    await commitAll(repo, "base")
+    repo
+}
+
+test fn changed(repo: TestRepo) {
+    var text = repo.read("f")
+    text.replace("line 2\n", "second\n")
+    text.replace("line 30\n", "thirty\n")
+    repo.write("f", text)
+}
+
+// Waits until no git command runs and nothing is queued to start one.
+test async fn settled(window: MainWindow) {
+    await sleep(10)
+    await until(|| window.session.busy.isEmpty() && window.session.isIdle() && !window.history.model.loading)
+    await sleep(10)
+    await until(|| window.session.isIdle())
+}
+
+test async fn opened(rig: Rig, repo: TestRepo) {
+    await rig.window.openFolder(repo.dir)
+    await settled(rig.window)
+}
+
+test async fn dialogOf(window: MainWindow) -> QDialog {
+    await until(|| window.dialogs.shown?.isVisible() ?? false)
+    window.dialogs.shown!
+}
+
+test fn press(dialog: QDialog, text: String) {
+    let box = (dialog as? QMessageBox)!
+    for button in box.buttons() {
+        var label = button.text
+        label.replace("&", "")
+        if label == text {
+            Test.click(button)
+            return
+        }
+    }
+    assert false, "no button {text} among {box.buttons().map(|b| b.text).join(", ")}"
+}
+
+test async fn answer(window: MainWindow, button: String) -> String {
+    let dialog = await dialogOf(window)
+    let text = (dialog as? QMessageBox)?.text ?? ""
+    press(dialog, button)
+    await sleep(10)
+    text
+}
+
+test async fn typeAnswer(window: MainWindow, text: String) {
+    let dialog = await dialogOf(window)
+    let box = (dialog as? QInputDialog)!
+    box.setTextValue(text)
+    box.accept()
+    await sleep(10)
+}
+
+test fn select(list: QListWidget, containing: String) {
+    for i in 0..list.count {
+        if list.item(i)!.text().contains(containing) {
+            list.clearSelection()
+            list.setCurrentRow(i)
+            list.item(i)!.setSelected(true)
+            return
+        }
+    }
+    assert false, "nothing contains {containing}"
+}
+
+async test "without a repository there is only the way to open one" {
+    let rig = Rig()
+    let w = rig.window
+    assert w.stack.currentIndex == 0
+    assert w.openHint.isVisible()
+    assert !w.pushAction.isEnabled()
+    assert !w.cancelButton.isVisible()
+    Test.click(w.openHint)
+    let dialog = await dialogOf(w)
+    dialog.reject()
+    await sleep(20)
+    assert w.stack.currentIndex == 0
+    await w.openFolder(Test.tempDir())
+    let text = await answer(w, "OK")
+    assert text.contains("not a git repository"), text
+    assert w.close()
+}
+
+async test "history: the graph, the chosen commit, its diff and the search" {
+    let repo = await fortyLines()
+    await git(repo, ["switch", "-q", "-c", "side"])
+    repo.write("other", "o\n")
+    await commitAll(repo, "on the side")
+    await git(repo, ["switch", "-q", "main"])
+    changed(repo)
+    await commitAll(repo, "edit two lines")
+    await git(repo, ["merge", "-q", "--no-ff", "-m", "bring the side in", "side"])
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.history
+    assert page.model.rowCount() == 4
+    assert page.count.text == "4 commits"
+    assert page.table.currentIndex().row() == 0
+    assert page.info.toPlainText().contains("bring the side in")
+    assert page.files.count == 1
+    assert page.diffView.unified.toPlainText().contains("+o")
+    assert page.model.rows[0].out.size() == 2
+    assert w.branchLabel.text == "On main"
+
+    let edit = page.model.commits.map(|c| c.subject).indexOf("edit two lines")
+    page.table.selectRow(edit)
+    await settled(w)
+    assert page.diffView.unified.toPlainText().contains("-line 30")
+    page.diffView.sideBySide.click()
+    assert page.diffView.oldSide.toPlainText().contains("line 30")
+    assert page.diffView.newSide.toPlainText().contains("thirty")
+    assert !page.diffView.stageHunk.isVisible()
+
+    w.history.search.setFocus()
+    Test.type(page.search, "side")
+    Test.key(page.search, Qt.Key_Return)
+    await settled(w)
+    assert page.model.commits.map(|c| c.subject) == ["bring the side in", "on the side"]
+    assert page.count.text == "2 found"
+    Test.click(page.clearButton)
+    await settled(w)
+    assert page.model.rowCount() == 4
+
+    page.files.setCurrentRow(0)
+    page.blameCurrent()
+    await settled(w)
+    assert w.blameShown == 1
+}
+
+async test "stage by file and by hunk, then commit" {
+    let repo = await fortyLines()
+    changed(repo)
+    repo.write("new file", "n\n")
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    w.tabs.setCurrentWidget(w.changes)
+    let page = w.changes
+    assert w.tabs.tabText(1) == "Changes (2)"
+    select(page.unstaged, "f")
+    await settled(w)
+    assert page.diffView.stageHunk.isVisible()
+    assert page.diffView.stageHunk.text == "Stage hunk 1/2"
+    Test.click(page.diffView.stageHunk)
+    await settled(w)
+    assert (await git(repo, ["diff", "--cached"])).contains("+second")
+    assert !(await git(repo, ["diff", "--cached"])).contains("+thirty")
+
+    select(page.staged, "f")
+    await settled(w)
+    Test.click(page.diffView.unstageHunk)
+    await settled(w)
+    assert (await git(repo, ["diff", "--cached"])).isEmpty()
+
+    select(page.unstaged, "new file")
+    await settled(w)
+    Test.click(page.stageButton)
+    await settled(w)
+    assert page.stagedEntries.size() == 1
+    assert !page.commitButton.isEnabled(), "there is no message yet"
+    Test.type(page.message, "add a file")
+    Test.click(page.commitButton)
+    await settled(w)
+    assert (await git(repo, ["log", "-1", "--format=%s"])) == "add a file\n"
+    assert page.message.toPlainText().isEmpty()
+    assert w.history.model.rowCount() == 2
+
+    page.amend.setChecked(true)
+    await settled(w)
+    assert page.message.toPlainText() == "add a file"
+    assert !page.hasMessage()
+    page.amend.setChecked(false)
+    assert page.message.toPlainText().isEmpty()
+}
+
+async test "discard asks, and cancel keeps everything" {
+    let repo = await fortyLines()
+    changed(repo)
+    repo.write("new file", "n\n")
+    let before = repo.read("f")
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    select(page.unstaged, "f")
+    await settled(w)
+    Test.click(page.discardButton)
+    let text = await answer(w, "Cancel")
+    assert text.contains("cannot be undone") && text.contains("f"), text
+    await settled(w)
+    assert repo.read("f") == before
+
+    // The hunk under the cursor, not the other one.
+    page.diffView.selectHunk(1)
+    Test.click(page.diffView.discardHunk)
+    await answer(w, "Cancel")
+    await settled(w)
+    assert repo.read("f") == before
+    Test.click(page.diffView.discardHunk)
+    await answer(w, "Discard")
+    await settled(w)
+    assert repo.read("f").contains("second")
+    assert repo.read("f").contains("line 30")
+
+    select(page.unstaged, "new file")
+    await settled(w)
+    Test.click(page.discardButton)
+    let about = await answer(w, "Discard")
+    assert about.contains("deleted from the disk"), about
+    await settled(w)
+    assert !repo.exists("new file")
+
+    // A file that changes while the question is open is not thrown away.
+    select(page.unstaged, "f")
+    await settled(w)
+    Test.click(page.discardButton)
+    let dialog = await dialogOf(w)
+    await git(repo, ["add", "f"])
+    press(dialog, "Discard")
+    await sleep(10)
+    let refused = await answer(w, "OK")
+    assert refused.contains("changed while you were asked"), refused
+    await settled(w)
+    assert repo.read("f").contains("second")
+}
+
+async test "a refused commit keeps the message; so does a changed index" {
+    let repo = await fortyLines()
+    changed(repo)
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    Test.click(page.stageAllButton)
+    await settled(w)
+    hook(repo, "pre-commit", "echo 'tests are failing' >&2; exit 1")
+    Test.type(page.message, "my long message")
+    Test.click(page.commitButton)
+    let why = await answer(w, "OK")
+    assert why.contains("tests are failing"), why
+    await settled(w)
+    assert page.message.toPlainText() == "my long message"
+
+    QFile.remove(repo.path(".git/hooks/pre-commit"))
+    repo.write("sneaked", "s\n")
+    await git(repo, ["add", "sneaked"])
+    // The window has not looked yet: the click comes first.
+    w.commit("my long message", false)
+    let stale = await answer(w, "OK")
+    assert stale.contains("not the ones shown"), stale
+    await settled(w)
+    assert (await git(repo, ["rev-list", "--count", "HEAD"])) == "1\n"
+    assert page.stagedEntries.size() == 2
+}
+
+async test "branches: create, rename and delete with a warning" {
+    let repo = await fortyLines()
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    w.newBranchAction.trigger()
+    let dialog = await dialogOf(w)
+    dialog.reject()
+    await settled(w)
+    assert w.session.status.branch == "main"
+
+    w.newBranchAction.trigger()
+    await typeAnswer(w, "-bad")
+    let why = await answer(w, "OK")
+    assert why.contains("starts with a dash"), why
+    await settled(w)
+
+    w.newBranchAction.trigger()
+    await typeAnswer(w, "work")
+    await settled(w)
+    assert w.branchLabel.text == "On work"
+    repo.write("x", "x\n")
+    await commitAll(repo, "only on work")
+    w.switchBranch("main")
+    await settled(w)
+
+    w.renameBranch("work")
+    await typeAnswer(w, "later")
+    await settled(w)
+    w.deleteBranch("later")
+    let warning = await answer(w, "Cancel")
+    assert warning.contains("1 commit(s) are only on later"), warning
+    await settled(w)
+    assert (await git(repo, ["branch", "--list", "later"])).contains("later")
+    w.deleteBranch("later")
+    await answer(w, "Delete and lose them")
+    await settled(w)
+    assert (await git(repo, ["branch", "--list", "later"])).isEmpty()
+    w.deleteBranch("main")
+    let refused = await answer(w, "OK")
+    assert refused.contains("is checked out"), refused
+}
+
+async test "stash from the menu, drop asks" {
+    let repo = await fortyLines()
+    changed(repo)
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    w.stashAction.trigger()
+    await typeAnswer(w, "for later")
+    await settled(w)
+    assert w.session.stashes.size() == 1
+    assert w.session.status.entries.isEmpty()
+    let stash = w.session.stashes[0]
+    w.dropStash(stash)
+    let text = await answer(w, "Cancel")
+    assert text.contains("for later"), text
+    await settled(w)
+    assert w.session.stashes.size() == 1
+    w.popStash(stash)
+    await settled(w)
+    assert repo.read("f").contains("second")
+    assert w.session.stashes.isEmpty()
+}
+
+async test "push, and a pull that needs a merge asks first" {
+    let server = Test.tempDir()
+    let repo = await fortyLines()
+    await git(repo, ["init", "-q", "--bare", "-b", "main", server])
+    await git(repo, ["remote", "add", "origin", server])
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    w.pushAction.trigger()
+    await settled(w)
+    assert w.session.status.upstream == "origin/main"
+
+    let other = TestRepo(Test.tempDir())
+    await git(other, ["clone", "-q", server, "."])
+    other.write("theirs", "t\n")
+    await commitAll(other, "theirs")
+    await git(other, ["push", "-q"])
+    repo.write("mine", "m\n")
+    await commitAll(repo, "mine")
+    w.refreshAction.trigger()
+    await settled(w)
+
+    w.pushAction.trigger()
+    let rejected = await answer(w, "OK")
+    assert rejected.contains("rejected"), rejected
+    await settled(w)
+    w.pullAction.trigger()
+    await answer(w, "Cancel")
+    await settled(w)
+    assert !repo.exists("theirs")
+    w.pullAction.trigger()
+    await answer(w, "Merge")
+    await settled(w)
+    assert repo.exists("theirs")
+}
+
+async test "a conflict: the markers are asked about, the merge can be aborted" {
+    let repo = await fortyLines()
+    await git(repo, ["switch", "-q", "-c", "side"])
+    repo.write("f", "side\n")
+    await commitAll(repo, "side")
+    await git(repo, ["switch", "-q", "main"])
+    repo.write("f", "main\n")
+    await commitAll(repo, "main")
+    let merge = await repo.runner.run(GitCommand(args: ["merge", "side"], directory: repo.dir), Job())
+    assert !merge.ok()
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    assert w.branchLabel.text.contains("merge in progress, 1 conflicts"), w.branchLabel.text
+    select(page.unstaged, "conflict")
+    await settled(w)
+    assert !page.discardButton.isEnabled()
+    assert page.diffView.unified.toPlainText().contains("<<<<<<<")
+    Test.click(page.stageButton)
+    let text = await answer(w, "Cancel")
+    assert text.contains("conflict markers"), text
+    await settled(w)
+    assert w.session.status.conflicts().size() == 1
+    assert w.abortAction.isEnabled()
+    w.abortAction.trigger()
+    await answer(w, "Abort the merge")
+    await settled(w)
+    assert repo.read("f") == "main\n"
+    assert !w.abortAction.isEnabled()
+}
+
+@timeout(30000) async test "closing while a push runs asks, and stopping it ends git" {
+    let server = Test.tempDir()
+    let repo = await fortyLines()
+    await git(repo, ["init", "-q", "--bare", "-b", "main", server])
+    await git(repo, ["remote", "add", "origin", server])
+    hook(repo, "pre-push", "exec sleep 8")
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    w.pushAction.trigger()
+    assert w.session.busy == "Push"
+    assert w.cancelButton.isVisible()
+    assert !w.pullAction.isEnabled(), "one change at a time"
+    assert !w.changes.stageAllButton.isEnabled()
+
+    assert !w.close(), "it asks first"
+    await answer(w, "Cancel")
+    assert w.isVisible()
+    assert w.session.busy == "Push"
+
+    assert !w.close()
+    let clock = QElapsedTimer()
+    var watch = clock
+    watch.start()
+    await answer(w, "Stop and close")
+    await until(|| !w.isVisible())
+    assert watch.elapsed() < 6000
+    assert w.session.isIdle()
+    assert (await git(repo, ["ls-remote", server])).isEmpty(), "nothing arrived"
+}
+
+async test "the cancel button stops a change and says so" {
+    let repo = await fortyLines()
+    changed(repo)
+    hook(repo, "pre-commit", "exec sleep 8")
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    Test.click(w.changes.stageAllButton)
+    await settled(w)
+    w.commit("slow", false)
+    await until(|| w.cancelButton.isVisible())
+    await sleep(200)
+    Test.click(w.cancelButton)
+    await settled(w)
+    assert w.statusBar().currentMessage().contains("cancelled")
+    assert (await git(repo, ["rev-list", "--count", "HEAD"])) == "1\n"
+}
+
+async test "a typed message is not lost without asking" {
+    let repo = await fortyLines()
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    Test.type(w.changes.message, "half a thought")
+    w.openAction.trigger()
+    let text = await answer(w, "Cancel")
+    assert text.contains("commit message"), text
+    assert w.changes.message.toPlainText() == "half a thought"
+    assert !w.close()
+    await answer(w, "Cancel")
+    assert w.isVisible()
+    assert !w.close()
+    await answer(w, "Close")
+    await until(|| !w.isVisible())
+}
+
+async test "amending is refused when the last commit changed since the box was ticked" {
+    let repo = await fortyLines()
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    page.amend.setChecked(true)
+    await settled(w)
+    assert page.message.toPlainText() == "base"
+    await commitAll(repo, "made in a terminal")
+    w.refreshAction.trigger()
+    await settled(w)
+    Test.click(page.commitButton)
+    let why = await answer(w, "OK")
+    assert why.contains("changed since you ticked Amend"), why
+    assert (await git(repo, ["log", "-1", "--format=%s"])) == "made in a terminal\n"
+    assert !page.amend.isChecked()
+}
+
+async test "a folder that does not open leaves the message, and a file saved during the question is kept" {
+    let repo = await fortyLines()
+    changed(repo)
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    Test.type(w.changes.message, "half a thought")
+    w.openFolder(Test.tempDir())
+    await answer(w, "OK")
+    await settled(w)
+    assert w.changes.message.toPlainText() == "half a thought"
+
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    select(page.unstaged, "f")
+    await settled(w)
+    Test.click(page.discardButton)
+    let dialog = await dialogOf(w)
+    repo.write("f", "written by an editor just now\n")
+    press(dialog, "Discard")
+    await sleep(10)
+    let why = await answer(w, "OK")
+    assert why.contains("changed while you were asked"), why
+    await settled(w)
+    assert repo.read("f") == "written by an editor just now\n"
+}
+
+async test "a file whose name is not UTF-8, saved during the question, is kept" {
+    let repo = await newRepo()
+    // Only a shell can write a name with such a byte.
+    let script = "!f() \{ printf '%s\\n' \"$1\" > \"$(printf 'x\\377')\"; \}; f"
+    await git(repo, ["-c", "alias.put={script}", "put", "committed"])
+    await commitAll(repo, "base")
+    await git(repo, ["-c", "alias.put={script}", "put", "first edit"])
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    select(page.unstaged, "x")
+    await settled(w)
+    Test.click(page.discardButton)
+    let dialog = await dialogOf(w)
+    await git(repo, ["-c", "alias.put={script}", "put", "saved just now"])
+    press(dialog, "Discard")
+    let why = await answer(w, "OK")
+    assert why.contains("changed while you were asked"), why
+    await settled(w)
+    assert (await git(repo, ["diff"])).contains("+saved just now")
+}
+
+async test "a branch that was rewritten during the question is not deleted" {
+    let repo = await fortyLines()
+    await git(repo, ["switch", "-q", "-c", "topic"])
+    await commitAll(repo, "first wording")
+    await git(repo, ["switch", "-q", "main"])
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    w.deleteBranch("topic")
+    let dialog = await dialogOf(w)
+    await git(repo, ["switch", "-q", "topic"])
+    await git(repo, ["commit", "-q", "--amend", "--allow-empty", "-m", "second wording"])
+    await git(repo, ["switch", "-q", "main"])
+    press(dialog, "Delete and lose them")
+    let why = await answer(w, "OK")
+    assert why.contains("changed while you were asked"), why
+    await settled(w)
+    assert (await git(repo, ["log", "-1", "--format=%s", "topic"])) == "second wording\n"
+}

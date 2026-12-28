@@ -1,0 +1,324 @@
+// The working tree: what is changed and not staged, what is staged, the diff of
+// the chosen file, and the commit message.
+
+import Qt.Widgets
+
+private fn setUpList(widget: QListWidget) {
+    widget.setSelectionMode(QAbstractItemView.ExtendedSelection)
+    widget.setContextMenuPolicy(Qt.CustomContextMenu)
+}
+
+object ChangesPage: QWidget {
+    weak var session: Session? = null
+    child var unstagedLabel: QLabel
+    child var unstaged: QListWidget
+    child var stagedLabel: QLabel
+    child var staged: QListWidget
+    child var stageButton: QPushButton
+    child var stageAllButton: QPushButton
+    child var discardButton: QPushButton
+    child var unstageButton: QPushButton
+    child var message: QPlainTextEdit
+    child var amend: QCheckBox
+    child var commitButton: QPushButton
+    child var diffView: DiffView
+    var unstagedEntries: [FileEntry] = []
+    var stagedEntries: [FileEntry] = []
+    private var selection: Int = 0
+    private var filling: Bool = false
+    // What the amend box put into the message, to take it out again.
+    private var borrowed: String = ""
+    // The commit that was the last one when the amend box was ticked.
+    var amendHead: String = ""
+
+    signal stageRequested(entries: [FileEntry])
+    signal unstageRequested(entries: [FileEntry])
+    signal discardRequested(entries: [FileEntry])
+    signal stageHunkRequested(diff: FileDiff, index: Int)
+    signal unstageHunkRequested(diff: FileDiff, index: Int)
+    signal discardHunkRequested(diff: FileDiff, index: Int)
+    signal commitRequested(text: String, amend: Bool)
+    signal blameRequested(path: QByteArray, revision: String)
+
+    init(session: Session, @parent parent: QWidget? = null) {
+        self.session = session
+        let outer = QHBoxLayout(self)
+        let split = QSplitter(Qt.Horizontal, parent: self)
+        let side = QWidget(parent: self)
+        let column = QVBoxLayout(side)
+        column.setContentsMargins(0, 0, 0, 0)
+
+        unstagedLabel = QLabel("Not staged", parent: self)
+        unstaged = QListWidget(parent: self)
+        setUpList(unstaged)
+        let first = QHBoxLayout()
+        stageButton = QPushButton("Stage", parent: self)
+        stageButton.setToolTip("Stage the chosen files (Ctrl+S). For a conflict: mark it resolved.")
+        stageButton.setShortcut(QKeySequence("Ctrl+S"))
+        stageAllButton = QPushButton("Stage all", parent: self)
+        discardButton = QPushButton("Discard...", parent: self)
+        discardButton.setToolTip("Throw away the changes of the chosen files. Asks first.")
+        first.addWidget(stageButton)
+        first.addWidget(stageAllButton)
+        first.addWidget(discardButton)
+
+        stagedLabel = QLabel("Staged", parent: self)
+        staged = QListWidget(parent: self)
+        setUpList(staged)
+        unstageButton = QPushButton("Unstage", parent: self)
+        unstageButton.setShortcut(QKeySequence("Ctrl+U"))
+        unstageButton.setToolTip("Take the chosen files out of the next commit (Ctrl+U)")
+
+        message = QPlainTextEdit(parent: self)
+        message.setPlaceholderText("Commit message: a short line, an empty line, then why")
+        message.setTabChangesFocus(true)
+        amend = QCheckBox("Amend the last commit", parent: self)
+        commitButton = QPushButton("Commit", parent: self)
+        commitButton.setShortcut(QKeySequence("Ctrl+Return"))
+        commitButton.setToolTip("Commit what is staged (Ctrl+Return)")
+        let last = QHBoxLayout()
+        last.addWidget(amend, 1)
+        last.addWidget(commitButton)
+
+        column.addWidget(unstagedLabel)
+        column.addWidget(unstaged, 3)
+        column.addLayout(first)
+        column.addWidget(stagedLabel)
+        column.addWidget(staged, 2)
+        column.addWidget(unstageButton)
+        column.addWidget(message, 2)
+        column.addLayout(last)
+        diffView = DiffView(parent: self)
+        split.addWidget(side)
+        split.addWidget(diffView)
+        split.setSizes([340, 660])
+        outer.addWidget(split)
+
+        on unstaged.itemSelectionChanged { chose(unstaged) }
+        on staged.itemSelectionChanged { chose(staged) }
+        on unstaged.itemDoubleClicked(item) { stageRequested(chosenUnstaged()) }
+        on staged.itemDoubleClicked(item) { unstageRequested(chosenStaged()) }
+        on stageButton.clicked { stageRequested(chosenUnstaged()) }
+        on stageAllButton.clicked { stageRequested(unstagedEntries) }
+        on unstageButton.clicked { unstageRequested(chosenStaged()) }
+        on discardButton.clicked { discardRequested(chosenUnstaged()) }
+        on unstaged.customContextMenuRequested(at) { blameMenu(unstaged, at) }
+        on staged.customContextMenuRequested(at) { blameMenu(staged, at) }
+        on diffView.stageRequested(index) {
+            if let diff = diffView.diff {
+                stageHunkRequested(diff, index)
+            }
+        }
+        on diffView.unstageRequested(index) {
+            if let diff = diffView.diff {
+                unstageHunkRequested(diff, index)
+            }
+        }
+        on diffView.discardRequested(index) {
+            if let diff = diffView.diff {
+                discardHunkRequested(diff, index)
+            }
+        }
+        on commitButton.clicked { commitRequested(message.toPlainText(), amend.isChecked()) }
+        on amend.toggled(on) { amendToggled(on) }
+        on message.textChanged { updateButtons() }
+        diffView.showMessage("Choose a file.")
+        updateButtons()
+    }
+
+    // Whether there is typed text that closing would lose.
+    fn hasMessage() -> Bool {
+        let text = message.toPlainText().trimmed()
+        !text.isEmpty() && text != borrowed.trimmed()
+    }
+
+    fn clearMessage() {
+        message.clear()
+        borrowed = ""
+        amend.setChecked(false)
+    }
+
+    fn chosenUnstaged() -> [FileEntry] { chosen(unstaged, unstagedEntries) }
+    fn chosenStaged() -> [FileEntry] { chosen(staged, stagedEntries) }
+
+    private fn chosen(widget: QListWidget, entries: [FileEntry]) -> [FileEntry] {
+        var result: [FileEntry] = []
+        for i in 0..entries.size() {
+            if widget.item(i)?.isSelected() ?? false {
+                result.append(entries[i])
+            }
+        }
+        result
+    }
+
+    // Shows a new status. What was chosen stays chosen where it still is.
+    fn update() {
+        let status = session?.status ?? RepoStatus()
+        filling = true
+        let keptUnstaged = chosenUnstaged().map(|e| e.path)
+        let keptStaged = chosenStaged().map(|e| e.path)
+        unstagedEntries = status.unstaged()
+        stagedEntries = status.staged()
+        fillList(unstaged, unstagedEntries, false, keptUnstaged)
+        fillList(staged, stagedEntries, true, keptStaged)
+        unstagedLabel.text = "Not staged ({unstagedEntries.size()})"
+        stagedLabel.text = "Staged ({stagedEntries.size()})"
+        filling = false
+        if unstaged.selectedItems().isEmpty() && staged.selectedItems().isEmpty() {
+            if !unstagedEntries.isEmpty() {
+                unstaged.setCurrentRow(0)
+            } else if !stagedEntries.isEmpty() {
+                staged.setCurrentRow(0)
+            } else {
+                selection += 1
+                diffView.showMessage("Nothing is changed. The folder matches the last commit.")
+            }
+        } else {
+            showSelected()
+        }
+        updateButtons()
+    }
+
+    private fn fillList(widget: QListWidget, entries: [FileEntry], inIndex: Bool, keep: [QByteArray]) {
+        widget.clear()
+        for i in 0..entries.size() {
+            let e = entries[i]
+            let letter = if e.conflicted {
+                "conflict"
+            } else if e.untracked {
+                "new"
+            } else if inIndex {
+                e.index
+            } else {
+                e.work
+            }
+            let kind = if e.submodule { "  (submodule)" } else { "" }
+            widget.addItem("{letter}  {e.name()}{kind}")
+            if keep.contains(e.path) {
+                widget.item(i)!.setSelected(true)
+            }
+        }
+    }
+
+    private fn chose(widget: QListWidget) {
+        if filling {
+            return
+        }
+        // Only one of the lists has a selection, so the buttons are clear.
+        if !widget.selectedItems().isEmpty() {
+            let other = if widget == unstaged { staged } else { unstaged }
+            filling = true
+            other.clearSelection()
+            filling = false
+        }
+        showSelected()
+        updateButtons()
+    }
+
+    private async fn showSelected() {
+        let repo = session?.repository
+        if repo == null {
+            return
+        }
+        var inIndex = false
+        var picked = chosenUnstaged()
+        if picked.isEmpty() {
+            inIndex = true
+            picked = chosenStaged()
+        }
+        selection += 1
+        let mine = selection
+        if picked.isEmpty() {
+            diffView.showMessage("Choose a file.")
+            return
+        }
+        let e = picked[0]
+        let source = if inIndex {
+            DiffSource.Staged
+        } else if e.conflicted {
+            DiffSource.Conflicted
+        } else if e.untracked {
+            DiffSource.Untracked
+        } else {
+            DiffSource.Unstaged
+        }
+        if e.isFolder() {
+            diffView.showMessage("{e.name()} is a repository of its own. It is not part of this one.")
+            return
+        }
+        let change = FileChange(status: if e.untracked { "A" } else { "M" }, path: e.path, original: if inIndex { e.original } else { QByteArray() })
+        let job = Job()
+        session?.track(job)
+        let result = await repo!.diff(source, change, job)
+        session?.untrack(job)
+        if mine != selection {
+            return
+        }
+        match result {
+            Ok(diff) => {
+                let mode = if inIndex {
+                    HunkMode.Staged
+                } else if e.untracked || e.conflicted || e.submodule {
+                    HunkMode.ReadOnly
+                } else {
+                    HunkMode.Unstaged
+                }
+                diffView.showDiff(diff, mode)
+            }
+            Err(reason) => { diffView.showMessage(reason) }
+        }
+    }
+
+    fn updateButtons() {
+        let free = (session?.busy ?? "").isEmpty() && session?.repository != null
+        let picked = chosenUnstaged()
+        stageButton.setEnabled(free && !picked.isEmpty())
+        stageAllButton.setEnabled(free && !unstagedEntries.isEmpty())
+        discardButton.setEnabled(free && !picked.isEmpty() && picked.filter(|e| e.conflicted || e.submodule || e.isFolder()).isEmpty())
+        unstageButton.setEnabled(free && !chosenStaged().isEmpty())
+        let merging = session?.merging ?? false
+        let something = !stagedEntries.isEmpty() || amend.isChecked() || merging
+        commitButton.setEnabled(free && something && !message.toPlainText().trimmed().isEmpty())
+    }
+
+    private async fn amendToggled(on: Bool) {
+        amendHead = session?.status?.head ?? ""
+        updateButtons()
+        if !on {
+            // What was taken from the last commit and not changed goes again.
+            if !borrowed.isEmpty() && message.toPlainText() == borrowed {
+                message.clear()
+            }
+            borrowed = ""
+            return
+        }
+        let repo = session?.repository
+        let head = session?.status?.head ?? ""
+        if repo == null || head.isEmpty() || !message.toPlainText().trimmed().isEmpty() {
+            return
+        }
+        let job = Job()
+        session?.track(job)
+        let text = await repo!.commitMessage(head, job)
+        session?.untrack(job)
+        // The person may have typed or unticked meanwhile.
+        if amend.isChecked() && message.toPlainText().isEmpty() {
+            borrowed = text else { "" }
+            message.setPlainText(borrowed)
+        }
+    }
+
+    private fn blameMenu(widget: QListWidget, at: QPoint) {
+        let entries = if widget == staged { stagedEntries } else { unstagedEntries }
+        let row = widget.currentRow
+        if row < 0 || row >= entries.size() || entries[row].untracked {
+            return
+        }
+        let path = entries[row].path
+        let menu = QMenu(self)
+        let blame = menu.addAction("Blame")
+        on blame.triggered { blameRequested(path, "") }
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.popup(widget.viewport().mapToGlobal(at))
+    }
+}

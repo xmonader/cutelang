@@ -1,0 +1,229 @@
+// The repository that is open, what was last read from it, and the one change
+// that may be running. The window shows this and asks it to act.
+
+object Session: QObject {
+    var runner: GitRunner
+    // Every repository that was opened is kept: a call that is still under way
+    // on an earlier one must not lose it (Qt would not resume the call).
+    private var all: [owned Repository] = []
+    weak var repository: Repository? = null
+    var status: RepoStatus = RepoStatus()
+    var refs: [Ref] = []
+    var stashes: [Stash] = []
+    var remotes: [String] = []
+    var merging: Bool = false
+    // The name of the change that is running, or empty.
+    var busy: String = ""
+    private var gitDir: String = ""
+    private var opening: Int = 0
+    private var reading: Int = 0
+    private var signature: String = ""
+    private var jobs: [weak Job?] = []
+    private weak var readJob: Job? = null
+    private weak var changeJob: Job? = null
+    private var missed: Bool = false
+    child var watcher: QFileSystemWatcher
+    child var settle: QTimer
+
+    signal opened()
+    signal loaded()
+    // Branches, tags or HEAD moved: the history has to be read again.
+    signal historyStale()
+    signal readFailed(reason: String)
+    signal busyChanged()
+    signal progressed(text: String)
+    // No git process of this session is running.
+    signal idle()
+
+    init(runner: GitRunner, @parent parent: QObject? = null) {
+        self.runner = runner
+        watcher = QFileSystemWatcher(parent: self)
+        settle = QTimer(parent: self)
+        settle.setSingleShot(true)
+        settle.setInterval(400)
+        // Git writes several files; wait until it is done with them.
+        on watcher.directoryChanged(path) { settle.start() }
+        on settle.timeout { changedOnDisk() }
+    }
+
+    fn root() -> String { repository?.root ?? "" }
+    fn isIdle() -> Bool { jobs.live().isEmpty() }
+
+    // Every git process has a job here, so that it can be stopped.
+    fn track(job: Job) {
+        jobs.append(job)
+    }
+
+    fn untrack(job: Job) {
+        jobs.removeOne(job)
+        jobs.removeAll(null)
+        if jobs.isEmpty() {
+            idle()
+        }
+    }
+
+    fn cancelAll() {
+        for job in jobs.live() {
+            job.cancel()
+        }
+    }
+
+    // Stops the change that is running, and nothing else.
+    fn cancelChange() {
+        changeJob?.cancel()
+    }
+
+    // Empty when it was opened, otherwise why it was not.
+    async fn open(folder: String) -> String {
+        if !busy.isEmpty() {
+            return "\"{busy}\" is still running. Wait for it or cancel it first."
+        }
+        opening += 1
+        let mine = opening
+        let job = Job()
+        track(job)
+        let found = await findRoot(runner, folder, job)
+        var error = ""
+        match found {
+            Ok(root) => {
+                let next = Repository(runner, root)
+                let dir = await next.gitDir(job)
+                // The person may have asked for another folder meanwhile.
+                if mine != opening {
+                    error = "superseded"
+                } else if !busy.isEmpty() {
+                    error = "\"{busy}\" was started meanwhile. Open the folder again when it is done."
+                } else {
+                    takeOver(next, dir else { "" })
+                }
+            }
+            Err(reason) => {
+                error = if mine == opening { reason } else { "superseded" }
+            }
+        }
+        untrack(job)
+        if error.isEmpty() {
+            await refresh()
+        }
+        if error == "superseded" { "" } else { error }
+    }
+
+    private fn takeOver(next: owned Repository, dir: String) {
+        cancelAll()
+        all.append(next)
+        repository = all[all.size() - 1]
+        gitDir = dir
+        status = RepoStatus()
+        refs = []
+        stashes = []
+        remotes = []
+        merging = false
+        signature = ""
+        let watched = watcher.directories()
+        if !watched.isEmpty() {
+            watcher.removePaths(watched)
+        }
+        opened()
+    }
+
+    // Reads status, references and stashes again. A later call replaces an
+    // earlier one that has not finished.
+    async fn refresh() {
+        let repo = repository
+        if repo == null {
+            return
+        }
+        reading += 1
+        let mine = reading
+        readJob?.cancel()
+        let job = Job()
+        readJob = job
+        track(job)
+        let newStatus = await repo!.status(job)
+        let newRefs = await repo!.refs(job)
+        let newStashes = await repo!.stashes(job)
+        let newRemotes = await repo!.remotes(job)
+        let newMerging = await repo!.isMerging(job)
+        if mine == reading && !job.cancelled {
+            var failure = ""
+            match newStatus {
+                Ok(s) => { status = s }
+                Err(reason) => { failure = reason }
+            }
+            match newRefs {
+                Ok(r) => { refs = r }
+                Err(reason) => { failure = reason }
+            }
+            stashes = newStashes else { [] }
+            remotes = newRemotes else { [] }
+            merging = newMerging
+            watch()
+            loaded()
+            let next = historySignature()
+            if next != signature {
+                signature = next
+                historyStale()
+            }
+            if !failure.isEmpty() {
+                readFailed(failure)
+            }
+        }
+        untrack(job)
+    }
+
+    private fn historySignature() -> String {
+        var text = "{repository?.root ?? ""}\n{status.head}\n{status.branch}"
+        for ref in refs {
+            text += "\n{ref.name} {ref.sha}"
+        }
+        text
+    }
+
+    private fn watch() {
+        if gitDir.isEmpty() || !watcher.directories().isEmpty() {
+            return
+        }
+        for name in ["", "/refs/heads", "/refs/tags", "/refs/remotes"] {
+            if QFileInfo(gitDir + name).isDir() {
+                watcher.addPath(gitDir + name)
+            }
+        }
+    }
+
+    fn changedOnDisk() {
+        if !busy.isEmpty() {
+            missed = true
+            return
+        }
+        refresh()
+    }
+
+    // Runs one change at a time, then reads everything again, and only then is
+    // free for the next.
+    async fn change(title: String, @stored action: async fn(Repository, Job) -> Result<Unit, String>) -> Result<Unit, String> {
+        let repo = repository
+        if repo == null {
+            return Err("No repository is open.")
+        }
+        if !busy.isEmpty() {
+            return Err("\"{busy}\" is still running. Wait for it or cancel it first.")
+        }
+        busy = title
+        busyChanged()
+        let job = Job()
+        changeJob = job
+        track(job)
+        on job.progress(line) in self { progressed(line) }
+        let result = await action(repo!, job)
+        untrack(job)
+        // A read that began before the change may hold the old state.
+        await refresh()
+        busy = ""
+        busyChanged()
+        if missed {
+            missed = false
+            refresh()
+        }
+        result
+    }
+}

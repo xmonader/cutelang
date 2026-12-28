@@ -1,0 +1,26 @@
+// Text and colours that more than one view uses.
+
+import Qt.Gui
+
+let laneColors: [QColor] = [
+    QColor("#1f77b4"), QColor("#d62728"), QColor("#2ca02c"), QColor("#9467bd"),
+    QColor("#ff7f0e"), QColor("#17becf"), QColor("#8c564b"), QColor("#e377c2"),
+]
+
+fn whenText(seconds: Int) -> String {
+    QDateTime.fromSecsSinceEpoch(seconds).toString("yyyy-MM-dd HH:mm")
+}
+
+fn monospace() -> QFont { QFontDatabase.systemFont(QFontDatabase.FixedFont) }
+
+fn colored(text: String, background: String = "", bold: Bool = false) -> QTextCharFormat {
+    var format = QTextCharFormat()
+    format.setForeground(QBrush(QColor(text)))
+    if !background.isEmpty() {
+        format.setBackground(QBrush(QColor(background)))
+    }
+    if bold {
+        format.setFontWeight(QFont.Bold)
+    }
+    format
+}

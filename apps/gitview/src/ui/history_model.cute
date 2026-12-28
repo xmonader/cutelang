@@ -1,0 +1,227 @@
+// The history as a table that fills while git writes it.
+
+import Qt.Widgets
+
+let subjectColumn: Int32 = 0
+let authorColumn: Int32 = 1
+let dateColumn: Int32 = 2
+let hashColumn: Int32 = 3
+
+object HistoryModel: QAbstractTableModel {
+    weak var session: Session? = null
+    var commits: [Commit] = []
+    var rows: [GraphRow] = []
+    var filter: HistoryFilter = HistoryFilter()
+    var loading: Bool = false
+    private var parser: LogParser = LogParser()
+    private var graph: GraphLayout = GraphLayout()
+    private var generation: Int = 0
+    private weak var job: Job? = null
+
+    // The number of commits changed, or loading ended.
+    signal progressed()
+    signal failed(reason: String)
+
+    init(session: Session, @parent parent: QObject? = null) {
+        self.session = session
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { commits.size() }
+    }
+
+    override fn columnCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { 4 }
+    }
+
+    override fn headerData(section: Int32, orientation: Qt.Orientation, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if orientation != Qt.Horizontal || role != Qt.DisplayRole {
+            return QVariant()
+        }
+        let names = ["Subject", "Author", "Date", "Commit"]
+        QVariant(names.value(section) ?? "")
+    }
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        let row = index.row()
+        if !index.isValid() || row >= commits.size() {
+            return QVariant()
+        }
+        let commit = commits[row]
+        let column = index.column()
+        if role == Qt.DisplayRole {
+            if column == authorColumn {
+                return QVariant(commit.author)
+            }
+            if column == dateColumn {
+                return QVariant(whenText(commit.time))
+            }
+            if column == hashColumn {
+                return QVariant(commit.shortSha())
+            }
+        } else if role == Qt.ToolTipRole {
+            if column == subjectColumn {
+                var text = commit.subject
+                if !commit.refs.isEmpty() {
+                    text += "\n" + commit.refs.map(|r| shortRef(r)).join(", ")
+                }
+                return QVariant(text)
+            }
+            if column == authorColumn {
+                return QVariant("{commit.author} <{commit.email}>")
+            }
+        }
+        QVariant()
+    }
+
+    // The row of this commit, or -1.
+    fn rowOf(sha: String) -> Int32 {
+        for i in 0..commits.size() {
+            if commits[i].sha == sha {
+                return i
+            }
+        }
+        -1
+    }
+
+    // Reads the history again. An earlier reading is stopped and what it still
+    // sends is ignored.
+    async fn reload(wanted: HistoryFilter) {
+        filter = wanted
+        job?.cancel()
+        generation += 1
+        let mine = generation
+        beginResetModel()
+        commits.clear()
+        rows.clear()
+        parser = LogParser()
+        graph = GraphLayout()
+        endResetModel()
+        let repo = session?.repository
+        if repo == null {
+            loading = false
+            progressed()
+            return
+        }
+        loading = true
+        progressed()
+        let reading = Job()
+        job = reading
+        session?.track(reading)
+        on reading.output(chunk) in self {
+            if mine == generation {
+                append(parser.feed(chunk))
+            }
+        }
+        let result = await repo!.history(wanted, session?.status?.isUnborn() ?? false, reading)
+        if mine == generation {
+            loading = false
+            progressed()
+            match result {
+                Ok() => {}
+                Err(reason) => {
+                    if !reading.cancelled {
+                        failed(reason)
+                    }
+                }
+            }
+        }
+        session?.untrack(reading)
+    }
+
+    fn append(more: [Commit]) {
+        if more.isEmpty() {
+            return
+        }
+        let first = commits.size()
+        beginInsertRows(QModelIndex(), first, first + more.size() - 1)
+        let drawn = filter.isEmpty()
+        for commit in more {
+            commits.append(commit)
+            // A search result has gaps, so there is nothing to draw.
+            rows.append(if drawn { graph.add(commit.sha, commit.parents) } else { GraphRow(width: 0) })
+        }
+        endInsertRows()
+        progressed()
+    }
+}
+
+private let laneWidth: Int32 = 14
+private let widestGraph: Int = 16
+
+// Paints the lines of the graph, the names of branches and tags, and the
+// subject.
+object GraphDelegate: QStyledItemDelegate {
+    weak var model: HistoryModel? = null
+
+    init(model: HistoryModel, @parent parent: QObject? = null) {
+        self.model = model
+    }
+
+    override fn paint(painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) {
+        super.paint(painter, option, index)
+        let history = model
+        if history == null || index.row() >= history!.commits.size() {
+            return
+        }
+        let commit = history!.commits[index.row()]
+        let row = history!.rows[index.row()]
+        let area = option.rect
+        painter.save()
+        painter.setClipRect(area)
+        painter.setRenderHint(QPainter.Antialiasing)
+        let lanes: Int32 = min(row.width, widestGraph)
+        if lanes > 0 {
+            paintGraph(painter, row, area)
+        }
+        var x: Int32 = area.left() + lanes * laneWidth + 6
+        let metrics = painter.fontMetrics()
+        let middle = area.center().y()
+        for decoration in commit.refs {
+            let text = shortRef(decoration)
+            let width: Int32 = metrics.horizontalAdvance(text) + 8
+            let box = QRect(x, middle - metrics.height() / 2 - 1, width, metrics.height() + 2)
+            painter.setPen(QColor(if decoration.startsWith("tag:") { "#8a6d00" } else if decoration.contains("HEAD") { "#0b5394" } else { "#38761d" }))
+            painter.setBrush(QColor(if decoration.startsWith("tag:") { "#fff2b3" } else if decoration.contains("HEAD") { "#cfe2f3" } else { "#d9ead3" }))
+            painter.drawRoundedRect(box, 3.0, 3.0)
+            painter.drawText(box, Qt.AlignCenter, text)
+            x += width + 4
+        }
+        let chosen: Int = option.state & QStyle.State_Selected
+        let selected = chosen != 0
+        painter.setPen(option.palette.color(if selected { QPalette.HighlightedText } else { QPalette.Text }))
+        let room = QRect(x, area.top(), max(0, area.right() - x), area.height())
+        painter.drawText(room, Qt.AlignLeft | Qt.AlignVCenter, metrics.elidedText(commit.subject, Qt.ElideRight, room.width()))
+        painter.restore()
+    }
+
+    private fn paintGraph(painter: QPainter, row: GraphRow, area: QRect) {
+        let top = area.top()
+        let bottom = area.bottom() + 1
+        let middle = area.center().y()
+        let at = |lane: Int| {
+            let x: Int32 = area.left() + lane * laneWidth + laneWidth / 2
+            x
+        }
+        let pen = |lane: Int| {
+            var p = QPen(laneColors[lane % laneColors.size()])
+            p.setWidth(2)
+            painter.setPen(p)
+        }
+        for lane in row.through {
+            pen(lane)
+            painter.drawLine(at(lane), top, at(lane), bottom)
+        }
+        for lane in row.into {
+            pen(lane)
+            painter.drawLine(at(lane), top, at(row.column), middle)
+        }
+        for lane in row.out {
+            pen(lane)
+            painter.drawLine(at(row.column), middle, at(lane), bottom)
+        }
+        pen(row.column)
+        painter.setBrush(laneColors[row.column % laneColors.size()])
+        painter.drawEllipse(at(row.column) - 4, middle - 4, 8, 8)
+    }
+}

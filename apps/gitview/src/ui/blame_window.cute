@@ -1,0 +1,41 @@
+// Who last changed each line of a file.
+
+import Qt.Widgets
+
+object BlameWindow: QDialog {
+    child var view: QPlainTextEdit
+
+    init(title: String, lines: [BlameLine], @parent parent: QWidget? = null) {
+        setWindowTitle(title)
+        resize(900, 600)
+        let layout = QVBoxLayout(self)
+        view = QPlainTextEdit(parent: self)
+        view.setReadOnly(true)
+        view.setLineWrapMode(QPlainTextEdit.NoWrap)
+        view.setFont(monospace())
+        layout.addWidget(view)
+        view.setPlainText(blameText(lines))
+    }
+}
+
+// The commit is named on the first line of each run of its lines.
+fn blameText(lines: [BlameLine]) -> String {
+    var out: [String] = []
+    var last = ""
+    for line in lines {
+        var about = " ".repeated(40)
+        if line.sha != last {
+            let author = if line.isUncommitted() { "not committed yet" } else { line.author }
+            let id = if line.isUncommitted() { "        " } else { line.sha.left(8) }
+            let day = if line.isUncommitted() { "          " } else { whenText(line.time).left(10) }
+            about = "{id} {day} {author.left(20).leftJustified(20)}"
+        }
+        last = line.sha
+        var text = line.text
+        if text.endsWith("\r") {
+            text.chop(1)
+        }
+        out.append("{about.leftJustified(40)} {"{line.number}".rightJustified(5)}  {text.left(2000)}")
+    }
+    out.join("\n")
+}

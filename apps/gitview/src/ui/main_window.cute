@@ -1,0 +1,723 @@
+// The window: menus, the sidebar, the two pages, and what happens when the
+// person asks for something. Every change goes through `run`, so that only one
+// runs at a time and every failure is shown.
+
+import Qt.Widgets
+
+object MainWindow: QMainWindow {
+    child var session: Session
+    child var dialogs: Dialogs
+    child var stack: QStackedWidget
+    child var tabs: QTabWidget
+    child var refs: RefsPanel
+    child var history: HistoryPage
+    child var changes: ChangesPage
+    child var openHint: QPushButton
+    child var branchLabel: QLabel
+    child var progressLabel: QLabel
+    child var progressBar: QProgressBar
+    child var cancelButton: QPushButton
+    child var openAction: QAction
+    child var refreshAction: QAction
+    child var fetchAction: QAction
+    child var pullAction: QAction
+    child var pushAction: QAction
+    child var newBranchAction: QAction
+    child var renameBranchAction: QAction
+    child var deleteBranchAction: QAction
+    child var stashAction: QAction
+    child var stashAllAction: QAction
+    child var abortAction: QAction
+    child var blameAction: QAction
+    var blameShown: Int = 0
+    private var closing: Bool = false
+    private var asking: Bool = false
+    private var readyToClose: Bool = false
+
+    init(runner: GitRunner, @parent parent: QWidget? = null) {
+        session = Session(runner, parent: self)
+        dialogs = Dialogs(self, parent: self)
+        setWindowTitle("Gitview")
+        resize(1200, 800)
+
+        stack = QStackedWidget(parent: self)
+        let empty = QWidget(parent: self)
+        let middle = QVBoxLayout(empty)
+        middle.addStretch(1)
+        let hint = QLabel("No repository is open.\nChoose a folder that is under git.", parent: empty)
+        hint.setAlignment(Qt.AlignCenter)
+        middle.addWidget(hint)
+        openHint = QPushButton("Open a repository...", parent: self)
+        middle.addWidget(openHint, 0, Qt.AlignHCenter)
+        middle.addStretch(1)
+        stack.addWidget(empty)
+
+        let split = QSplitter(Qt.Horizontal, parent: self)
+        refs = RefsPanel(session, parent: self)
+        tabs = QTabWidget(parent: self)
+        history = HistoryPage(session, parent: self)
+        changes = ChangesPage(session, parent: self)
+        tabs.addTab(history, "History")
+        tabs.addTab(changes, "Changes")
+        split.addWidget(refs)
+        split.addWidget(tabs)
+        split.setSizes([220, 980])
+        split.setStretchFactor(1, 1)
+        stack.addWidget(split)
+        setCentralWidget(stack)
+
+        branchLabel = QLabel(parent: self)
+        progressLabel = QLabel(parent: self)
+        progressLabel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        progressBar = QProgressBar(parent: self)
+        progressBar.setRange(0, 0)
+        progressBar.setMaximumWidth(160)
+        cancelButton = QPushButton("Cancel", parent: self)
+        cancelButton.setToolTip("Stop the running git command (Esc)")
+        cancelButton.setShortcut(QKeySequence("Esc"))
+        statusBar().addWidget(branchLabel)
+        statusBar().addWidget(progressLabel, 1)
+        statusBar().addPermanentWidget(progressBar)
+        statusBar().addPermanentWidget(cancelButton)
+
+        openAction = QAction("&Open repository...", parent: self)
+        openAction.setShortcut(QKeySequence("Ctrl+O"))
+        refreshAction = QAction("&Refresh", parent: self)
+        refreshAction.setShortcut(QKeySequence("F5"))
+        fetchAction = QAction("&Fetch", parent: self)
+        fetchAction.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        pullAction = QAction("Pu&ll", parent: self)
+        pullAction.setShortcut(QKeySequence("Ctrl+Shift+L"))
+        pushAction = QAction("&Push", parent: self)
+        pushAction.setShortcut(QKeySequence("Ctrl+Shift+P"))
+        newBranchAction = QAction("&New branch...", parent: self)
+        newBranchAction.setShortcut(QKeySequence("Ctrl+B"))
+        renameBranchAction = QAction("&Rename branch...", parent: self)
+        deleteBranchAction = QAction("&Delete branch...", parent: self)
+        stashAction = QAction("&Stash changes...", parent: self)
+        stashAllAction = QAction("Stash changes and &new files...", parent: self)
+        abortAction = QAction("&Abort the merge...", parent: self)
+        blameAction = QAction("&Blame the file of the commit", parent: self)
+        blameAction.setShortcut(QKeySequence("Ctrl+Shift+B"))
+        let quit = QAction("&Quit", parent: self)
+        quit.setShortcut(QKeySequence("Ctrl+Q"))
+        let toHistory = QAction("&History", parent: self)
+        toHistory.setShortcut(QKeySequence("Ctrl+1"))
+        let toChanges = QAction("&Changes", parent: self)
+        toChanges.setShortcut(QKeySequence("Ctrl+2"))
+        let find = QAction("&Find in history", parent: self)
+        find.setShortcut(QKeySequence("Ctrl+F"))
+
+        let repository = menuBar().addMenu("&Repository")
+        repository.addAction(openAction)
+        repository.addAction(refreshAction)
+        repository.addSeparator()
+        repository.addAction(quit)
+        let view = menuBar().addMenu("&View")
+        view.addAction(toHistory)
+        view.addAction(toChanges)
+        view.addAction(find)
+        view.addAction(blameAction)
+        let branch = menuBar().addMenu("&Branch")
+        branch.addAction(newBranchAction)
+        branch.addAction(renameBranchAction)
+        branch.addAction(deleteBranchAction)
+        branch.addSeparator()
+        branch.addAction(stashAction)
+        branch.addAction(stashAllAction)
+        branch.addAction(abortAction)
+        let remote = menuBar().addMenu("Re&mote")
+        remote.addAction(fetchAction)
+        remote.addAction(pullAction)
+        remote.addAction(pushAction)
+        let bar = addToolBar("Main")
+        bar.setMovable(false)
+        bar.addAction(openAction)
+        bar.addAction(refreshAction)
+        bar.addSeparator()
+        bar.addAction(fetchAction)
+        bar.addAction(pullAction)
+        bar.addAction(pushAction)
+        bar.addSeparator()
+        bar.addAction(newBranchAction)
+        bar.addAction(stashAction)
+
+        on openAction.triggered { chooseFolder() }
+        on openHint.clicked { chooseFolder() }
+        on refreshAction.triggered { session.refresh() }
+        on quit.triggered { close() }
+        on toHistory.triggered { tabs.setCurrentWidget(history) }
+        on toChanges.triggered { tabs.setCurrentWidget(changes) }
+        on find.triggered {
+            tabs.setCurrentWidget(history)
+            history.search.setFocus()
+            history.search.selectAll()
+        }
+        on blameAction.triggered { history.blameCurrent() }
+        on fetchAction.triggered { fetch() }
+        on pullAction.triggered { pull() }
+        on pushAction.triggered { push() }
+        on newBranchAction.triggered { newBranch("") }
+        on renameBranchAction.triggered { renameBranch(branchToActOn()) }
+        on deleteBranchAction.triggered { deleteBranch(refs.chosenBranch()) }
+        on stashAction.triggered { stash(false) }
+        on stashAllAction.triggered { stash(true) }
+        on abortAction.triggered { abortMerge() }
+        on cancelButton.clicked { session.cancelChange() }
+
+        on session.opened { repositoryOpened() }
+        on session.loaded { sessionLoaded() }
+        on session.historyStale {
+            if !closing {
+                history.reload(history.model.filter)
+            }
+        }
+        on session.readFailed(reason) { showError("The repository could not be read", reason) }
+        on session.busyChanged { updateState() }
+        on session.progressed(text) { progressLabel.text = text }
+        on history.failed(reason) { showError("The history could not be read", reason) }
+        on history.blameRequested(path, revision) { blame(path, revision) }
+        on history.branchRequested(sha) { newBranch(sha) }
+        on history.checkoutRequested(sha) { checkoutCommit(sha) }
+
+        on changes.stageRequested(entries) { stage(entries) }
+        on changes.unstageRequested(entries) { unstage(entries) }
+        on changes.discardRequested(entries) { discard(entries) }
+        on changes.stageHunkRequested(diff, index) { stageHunk(diff, index) }
+        on changes.unstageHunkRequested(diff, index) { unstageHunk(diff, index) }
+        on changes.discardHunkRequested(diff, index) { discardHunk(diff, index) }
+        on changes.commitRequested(text, amend) { commit(text, amend) }
+        on changes.blameRequested(path, revision) { blame(path, revision) }
+
+        on refs.switchRequested(name) { switchBranch(name) }
+        on refs.renameRequested(name) { renameBranch(name) }
+        on refs.deleteRequested(name) { deleteBranch(name) }
+        on refs.trackRequested(name) { trackRemote(name) }
+        on refs.stashApplyRequested(stash) { applyStash(stash) }
+        on refs.stashPopRequested(stash) { popStash(stash) }
+        on refs.stashDropRequested(stash) { dropStash(stash) }
+        on refs.commitRequested(sha) { showCommit(sha) }
+        updateState()
+    }
+
+    fn showError(title: String, reason: String) {
+        if !closing {
+            dialogs.error(title, reason)
+        }
+    }
+
+    // --- Opening ---
+
+    async fn openFolder(folder: String) {
+        let error = await session.open(folder)
+        if !error.isEmpty() {
+            showError("The folder was not opened", error)
+        }
+    }
+
+    async fn chooseFolder() {
+        if changes.hasMessage() {
+            let drop = await dialogs.confirm("Unsent commit message", "Opening another repository throws away the commit message you typed.", "Throw it away")
+            if !drop {
+                return
+            }
+        }
+        // The message is cleared only when another repository did open.
+        if let folder = await dialogs.askFolder(session.root()) {
+            await openFolder(folder)
+        }
+    }
+
+    private fn repositoryOpened() {
+        setWindowTitle("{QFileInfo(session.root()).fileName()} - Gitview")
+        setToolTip("")
+        branchLabel.setToolTip(session.root())
+        stack.setCurrentIndex(1)
+        history.reset()
+        changes.clearMessage()
+        changes.diffView.showMessage("Loading...")
+    }
+
+    private fn sessionLoaded() {
+        let status = session.status
+        var text = if status.isDetached() {
+            "Detached at {status.head.left(8)}"
+        } else {
+            "On {status.branch}"
+        }
+        if status.isUnborn() {
+            text += " (no commits yet)"
+        }
+        if !status.upstream.isEmpty() {
+            text += ", {status.ahead} ahead, {status.behind} behind {status.upstream}"
+        }
+        if session.merging {
+            text += " - merge in progress"
+            let left = status.conflicts().size()
+            if left > 0 {
+                text += ", {left} conflicts"
+            }
+        }
+        branchLabel.text = text
+        refs.update()
+        changes.update()
+        tabs.setTabText(1, if status.entries.isEmpty() { "Changes" } else { "Changes ({status.entries.size()})" })
+        updateState()
+    }
+
+    private fn updateState() {
+        let open = session.repository != null
+        let free = session.busy.isEmpty()
+        let ready = open && free
+        for one in [refreshAction, fetchAction, pullAction, pushAction, newBranchAction, renameBranchAction, deleteBranchAction, stashAction, stashAllAction] {
+            one.setEnabled(ready)
+        }
+        openAction.setEnabled(free)
+        abortAction.setEnabled(ready && session.merging)
+        blameAction.setEnabled(open)
+        progressBar.setVisible(!free)
+        cancelButton.setVisible(!free)
+        progressLabel.text = if free { "" } else { "{session.busy}..." }
+        changes.updateButtons()
+    }
+
+    // Runs a change and shows why it failed. A change the person cancelled says
+    // so in the status bar and nothing more.
+    async fn run(title: String, @stored action: async fn(Repository, Job) -> Result<Unit, String>) -> Bool {
+        let result = await session.change(title, action)
+        match result {
+            Ok() => true
+            Err(reason) => {
+                if reason == "Cancelled." {
+                    statusBar().showMessage("{title} was cancelled.", 8000)
+                } else {
+                    showError("{title} did not work", reason)
+                }
+                false
+            }
+        }
+    }
+
+    // --- Files ---
+
+    async fn stage(entries: [FileEntry]) {
+        if entries.isEmpty() {
+            return
+        }
+        let unresolved = entries.filter(|e| e.conflicted && hasConflictMarkers("{session.root()}/{utf8(e.path)}"))
+        if !unresolved.isEmpty() {
+            let names = unresolved.map(|e| e.name()).join("\n")
+            let yes = await dialogs.confirm("Conflict markers", "These files still have conflict markers:\n{names}\n\nStage them as resolved anyway?", "Stage anyway")
+            if !yes {
+                return
+            }
+        }
+        let paths = entries.map(|e| e.path)
+        await run("Stage", |repo, job| await repo.stage(paths, job))
+    }
+
+    async fn unstage(entries: [FileEntry]) {
+        if entries.isEmpty() {
+            return
+        }
+        let unborn = session.status.isUnborn()
+        await run("Unstage", |repo, job| await repo.unstage(entries, unborn, job))
+    }
+
+    async fn discard(entries: [FileEntry]) {
+        if entries.isEmpty() {
+            return
+        }
+        let new = entries.filter(|e| e.untracked).size()
+        let changed = entries.size() - new
+        var lost: [String] = []
+        if changed > 0 {
+            lost.append("the unstaged changes of {changed} file(s)")
+        }
+        if new > 0 {
+            lost.append("{new} new file(s), which are deleted from the disk")
+        }
+        let names = entries.map(|e| e.name())
+        var list = names.mid(0, 12).join("\n")
+        if names.size() > 12 {
+            list += "\nand {names.size() - 12} more"
+        }
+        let repo = session.repository
+        if repo == null {
+            return
+        }
+        let job = Job()
+        session.track(job)
+        let read = await repo!.fingerprint(entries, job)
+        session.untrack(job)
+        var taken = ""
+        match read {
+            Ok(text) => { taken = text }
+            Err(reason) => {
+                showError("Discard did not work", reason)
+                return
+            }
+        }
+        let before = taken
+        let yes = await dialogs.confirm("Discard changes", "This loses {lost.join(" and ")}. It cannot be undone.\n\n{list}", "Discard")
+        if !yes {
+            return
+        }
+        await run("Discard", |repo, job| {
+            // The question was about what the lists showed. Look again.
+            let now = await repo.status(job)
+            match now {
+                Ok(status) => {
+                    for e in entries {
+                        let same = status.entries.filter(|other| other.path == e.path && other.untracked == e.untracked && other.work == e.work)
+                        if same.isEmpty() {
+                            return Err("{e.name()} changed while you were asked. Nothing was discarded.")
+                        }
+                    }
+                    // An editor may have saved while the question was open.
+                    match await repo.fingerprint(entries, job) {
+                        Ok(after) => {
+                            if after != before {
+                                return Err("A file changed while you were asked. Nothing was discarded.")
+                            }
+                            await repo.discard(entries, job)
+                        }
+                        Err(reason) => Err(reason)
+                    }
+                }
+                Err(reason) => Err(reason)
+            }
+        })
+    }
+
+    async fn stageHunk(diff: FileDiff, index: Int) {
+        let patch = diff.patchFor(index, false)
+        await run("Stage hunk", |repo, job| await repo.applyPatch(patch, true, false, job))
+    }
+
+    async fn unstageHunk(diff: FileDiff, index: Int) {
+        let patch = diff.patchFor(index, true)
+        await run("Unstage hunk", |repo, job| await repo.applyPatch(patch, true, true, job))
+    }
+
+    async fn discardHunk(diff: FileDiff, index: Int) {
+        let lines = diff.hunks[index].lines.filter(|l| l.kind == "+" || l.kind == "-").size()
+        let yes = await dialogs.confirm("Discard hunk", "This throws away {lines} changed line(s) in {diff.change.name()}. It cannot be undone.", "Discard")
+        if !yes {
+            return
+        }
+        // Git refuses the patch when those lines have changed since.
+        let patch = diff.patchFor(index, true)
+        await run("Discard hunk", |repo, job| await repo.applyPatch(patch, false, true, job))
+    }
+
+    async fn commit(text: String, amend: Bool) {
+        let status = session.status
+        if text.trimmed().isEmpty() || status.conflicts().size() > 0 {
+            showError("Commit did not work", if status.conflicts().size() > 0 { "There are unresolved conflicts. Resolve and stage them first." } else { "The message is empty." })
+            return
+        }
+        // The message in the box may be the one of a commit that is no longer
+        // the last: amending would give it to the new one.
+        if amend && changes.amendHead != status.head {
+            changes.amend.setChecked(false)
+            showError("Commit did not work", "The last commit changed since you ticked Amend. Look at it and tick the box again.")
+            return
+        }
+        if amend && !status.upstream.isEmpty() && status.ahead == 0 && !status.isUnborn() {
+            let yes = await dialogs.confirm("Amend a pushed commit", "The last commit is already on {status.upstream}. Amending it rewrites it: a push will then be rejected, and others may have it.", "Amend anyway")
+            if !yes {
+                return
+            }
+        }
+        let seen = status.stagedSignature()
+        let done = await run("Commit", |repo, job| {
+            // The index may have been changed from outside since it was shown.
+            let now = await repo.status(job)
+            match now {
+                Ok(fresh) => {
+                    if fresh.stagedSignature() != seen {
+                        return Err("The staged changes are not the ones shown any more. Look at them and commit again.")
+                    }
+                    await repo.commit(text, amend, job)
+                }
+                Err(reason) => Err(reason)
+            }
+        })
+        // Text typed while git ran is the next message; keep it.
+        if done {
+            changes.amend.setChecked(false)
+            if changes.message.toPlainText() == text {
+                changes.clearMessage()
+            }
+        }
+    }
+
+    // --- Branches, stashes, merge ---
+
+    private fn branchToActOn() -> String {
+        let chosen = refs.chosenBranch()
+        if chosen.isEmpty() { session.status.branch } else { chosen }
+    }
+
+    async fn newBranch(start: String) {
+        let from = if start.isEmpty() { "the current commit" } else { start.left(8) }
+        if let name = await dialogs.askText("New branch", "Name of the branch, starting at {from}:") {
+            let trimmed = name.trimmed()
+            await run("New branch", |repo, job| await repo.createBranch(trimmed, start, job))
+        }
+    }
+
+    async fn switchBranch(name: String) {
+        await run("Switch branch", |repo, job| await repo.switchTo(name, job))
+    }
+
+    async fn trackRemote(name: String) {
+        await run("Check out branch", |repo, job| await repo.trackRemote(name, job))
+    }
+
+    async fn checkoutCommit(sha: String) {
+        let yes = await dialogs.confirm("Check out a commit", "HEAD will be detached at {sha.left(8)}. Commits made there are on no branch until you create one.", "Check out")
+        if yes {
+            await run("Check out", |repo, job| await repo.checkoutCommit(sha, job))
+        }
+    }
+
+    async fn renameBranch(name: String) {
+        if name.isEmpty() {
+            showError("Rename branch", "Choose a branch in the list on the left.")
+            return
+        }
+        if let to = await dialogs.askText("Rename branch", "New name of {name}:", name) {
+            let trimmed = to.trimmed()
+            if trimmed != name {
+                await run("Rename branch", |repo, job| await repo.renameBranch(name, trimmed, job))
+            }
+        }
+    }
+
+    async fn deleteBranch(name: String) {
+        let repo = session.repository
+        if repo == null {
+            return
+        }
+        if name.isEmpty() || name == session.status.branch {
+            showError("Delete branch", if name.isEmpty() { "Choose a branch in the list on the left." } else { "{name} is checked out. Switch to another branch first." })
+            return
+        }
+        let job = Job()
+        session.track(job)
+        let at = await repo!.tipOf(name, job)
+        let counted = await repo!.onlyOn(name, job)
+        session.untrack(job)
+        let tip = at else { "" }
+        var found = 0
+        match counted {
+            Ok(n) => { found = n }
+            Err(reason) => {
+                showError("Delete branch did not work", reason)
+                return
+            }
+        }
+        let only = found
+        let text = if only == 0 {
+            "Delete the branch {name}? Its commits are all on other branches or tags."
+        } else {
+            "{only} commit(s) are only on {name}. Deleting it loses them."
+        }
+        let yes = await dialogs.confirm("Delete branch", text, if only == 0 { "Delete" } else { "Delete and lose them" })
+        if !yes {
+            return
+        }
+        await run("Delete branch", |repo, job| {
+            // The same commits as the question was about, not only as many.
+            match await repo.tipOf(name, job) {
+                Ok(now) => {
+                    if now != tip {
+                        return Err("{name} changed while you were asked. It was not deleted.")
+                    }
+                    await repo.deleteBranch(name, true, job)
+                }
+                Err(reason) => Err(reason)
+            }
+        })
+    }
+
+    async fn stash(untracked: Bool) {
+        let what = if untracked { "changes and new files" } else { "changes" }
+        if let message = await dialogs.askText("Stash", "Put the {what} aside. A note for later (may be empty):") {
+            await run("Stash", |repo, job| await repo.stashPush(message, untracked, job))
+        }
+    }
+
+    async fn applyStash(stash: Stash) {
+        await run("Apply stash", |repo, job| await repo.stashApply(stash, job))
+    }
+
+    async fn popStash(stash: Stash) {
+        await run("Apply and drop stash", |repo, job| await repo.stashPop(stash, job))
+    }
+
+    async fn dropStash(stash: Stash) {
+        let yes = await dialogs.confirm("Drop stash", "The changes in \"{stash.subject}\" are lost.", "Drop")
+        if yes {
+            await run("Drop stash", |repo, job| await repo.stashDrop(stash, job))
+        }
+    }
+
+    async fn abortMerge() {
+        let yes = await dialogs.confirm("Abort the merge", "This returns to the state before the merge. Resolutions you made in the files are lost.", "Abort the merge")
+        if yes {
+            await run("Abort merge", |repo, job| await repo.abortMerge(job))
+        }
+    }
+
+    // --- Remotes ---
+
+    async fn fetch() {
+        await run("Fetch", |repo, job| await repo.fetch(job))
+    }
+
+    async fn pull() {
+        // Only to see whether it can simply move forward; otherwise ask.
+        let result = await session.change("Pull", |repo, job| await repo.pull(false, job))
+        match result {
+            Ok() => {}
+            Err(reason) => {
+                if isDiverged(reason) {
+                    let yes = await dialogs.confirm("Merge needed", "Both this branch and {session.status.upstream} have new commits. Merge them?", "Merge")
+                    if yes {
+                        await run("Pull", |repo, job| await repo.pull(true, job))
+                    }
+                } else if reason == "Cancelled." {
+                    statusBar().showMessage("Pull was cancelled.", 8000)
+                } else {
+                    showError("Pull did not work", reason)
+                }
+            }
+        }
+    }
+
+    async fn push() {
+        let status = session.status
+        if status.isDetached() || status.isUnborn() {
+            showError("Push did not work", if status.isUnborn() { "There is no commit to push." } else { "HEAD is detached: create a branch first." })
+            return
+        }
+        var target = ""
+        if status.upstream.isEmpty() {
+            let remotes = session.remotes
+            if remotes.isEmpty() {
+                showError("Push did not work", "This repository has no remote. Add one with `git remote add`.")
+                return
+            }
+            target = if remotes.contains("origin") { "origin" } else { remotes[0] }
+            if remotes.size() > 1 {
+                let picked = await dialogs.askText("Push", "{status.branch} follows no remote branch. Push to which remote ({remotes.join(", ")})?", target)
+                if picked == null {
+                    return
+                }
+                target = picked!.trimmed()
+                if !remotes.contains(target) {
+                    showError("Push did not work", "There is no remote named \"{target}\".")
+                    return
+                }
+            }
+        }
+        let branch = status.branch
+        let remote = target
+        let ok = await run("Push", |repo, job| await repo.push(branch, remote, job))
+        if ok {
+            statusBar().showMessage("Pushed {branch}.", 8000)
+        }
+    }
+
+    // --- Looking ---
+
+    fn showCommit(sha: String) {
+        let row = history.model.rowOf(sha)
+        tabs.setCurrentWidget(history)
+        if row >= 0 {
+            history.table.selectRow(row)
+        } else {
+            statusBar().showMessage("That commit is not in the list.", 8000)
+        }
+    }
+
+    async fn blame(path: QByteArray, revision: String) {
+        let repo = session.repository
+        if repo == null {
+            return
+        }
+        blameShown += 1
+        let mine = blameShown
+        statusBar().showMessage("Reading blame of {shownPath(path)}...")
+        let job = Job()
+        session.track(job)
+        let result = await repo!.blame(path, revision, job)
+        session.untrack(job)
+        if mine != blameShown || closing {
+            return
+        }
+        statusBar().clearMessage()
+        match result {
+            Ok(lines) => {
+                let at = if revision.isEmpty() { "in the folder" } else { "at {revision.left(8)}" }
+                let window = BlameWindow("Blame: {shownPath(path)} {at}", lines, parent: self)
+                window.setAttribute(Qt.WA_DeleteOnClose)
+                window.show()
+            }
+            Err(reason) => { showError("Blame of {shownPath(path)} did not work", reason) }
+        }
+    }
+
+    // --- Changes outside, and closing ---
+
+    override fn changeEvent(event: QEvent) {
+        // Coming back to the window: files may have been edited.
+        if event.type() == QEvent.ActivationChange && self.isActiveWindow && !closing {
+            session.changedOnDisk()
+        }
+        super.changeEvent(event)
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        if readyToClose || (session.busy.isEmpty() && session.isIdle() && !changes.hasMessage()) {
+            event.accept()
+            return
+        }
+        event.ignore()
+        if !asking {
+            prepareClose()
+        }
+    }
+
+    // Asks about what would be lost, stops git and waits for it to end. While
+    // the questions are open the window goes on as before.
+    private async fn prepareClose() {
+        asking = true
+        if !session.busy.isEmpty() {
+            let yes = await dialogs.confirm("Still running", "\"{session.busy}\" is still running. Stop it and close?", "Stop and close")
+            if !yes {
+                asking = false
+                return
+            }
+        }
+        if changes.hasMessage() {
+            let yes = await dialogs.confirm("Unsent commit message", "The commit message you typed is not saved anywhere. Close and lose it?", "Close")
+            if !yes {
+                asking = false
+                return
+            }
+        }
+        closing = true
+        // A change that was stopped reads the state again, so ask until
+        // nothing is left.
+        while !session.isIdle() || !session.busy.isEmpty() {
+            session.cancelAll()
+            await sleep(20)
+        }
+        readyToClose = true
+        close()
+    }
+}

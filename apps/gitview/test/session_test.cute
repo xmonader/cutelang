@@ -1,0 +1,95 @@
+// The session against real repositories, and against a runner that answers
+// late, to see that a late answer is dropped.
+
+setup { isolateGit() }
+
+// Holds back every `status` until the test lets it go.
+object SlowRunner: QObject, GitRunner {
+    owned var real: ProcessRunner = ProcessRunner()
+    var hold: Bool = false
+    var waiting: Int = 0
+    signal release()
+
+    async fn run(command: GitCommand, job: Job) -> GitOutput {
+        let answer = await real.run(command, job)
+        if hold && command.args.contains("status") {
+            waiting += 1
+            await self.release
+        }
+        answer
+    }
+}
+
+async test "opening reads the repository and says when history is stale" {
+    let repo = await newRepo()
+    repo.write("f", "1\n")
+    await commitAll(repo, "one")
+    let session = Session(ProcessRunner())
+    let stale = Test.spy(session.historyStale)
+    let loaded = Test.spy(session.loaded)
+    assert await session.open(repo.dir) == ""
+    assert session.status.branch == "main"
+    assert session.refs.size() == 1
+    assert stale.count == 1
+    assert session.isIdle()
+    await session.refresh()
+    assert stale.count == 1, "nothing moved"
+    assert loaded.count == 2
+    await commitAll(repo, "two")
+    await session.refresh()
+    assert stale.count == 2
+    assert (await session.open(Test.tempDir())).contains("not a git repository")
+    assert session.root() == QFileInfo(repo.dir).canonicalFilePath(), "the open one stays"
+}
+
+async test "one change at a time, and a change on disk is picked up" {
+    let repo = await newRepo()
+    repo.write("f", "1\n")
+    await commitAll(repo, "one")
+    let session = Session(ProcessRunner())
+    assert await session.open(repo.dir) == ""
+    repo.write("f", "2\n")
+    let gate = Gate()
+    let first = session.change("Slow work", |r, j| {
+        await gate.open
+        Ok()
+    })
+    assert session.busy == "Slow work"
+    let refused = await session.change("Other", |r, j| await r.stage(["f".toUtf8()], j))
+    match refused {
+        Ok() => { assert false }
+        Err(reason) => { assert reason.contains("Slow work"), reason }
+    }
+    assert (await session.open(repo.dir)).contains("Slow work")
+    gate.open()
+    ok(await first)
+    assert session.busy == ""
+
+    // A commit made outside the program.
+    await commitAll(repo, "from a terminal")
+    await until(|| session.status.entries.isEmpty())
+    await until(|| session.isIdle())
+}
+
+object Gate: QObject {
+    signal open()
+}
+
+async test "a late answer for the folder that was left is dropped" {
+    let first = await newRepo()
+    first.write("only-in-first", "1\n")
+    let second = await newRepo()
+    second.write("only-in-second", "1\n")
+    let runner = SlowRunner()
+    let session = Session(runner)
+    assert await session.open(first.dir) == ""
+    runner.hold = true
+    let stale = session.refresh()
+    await until(|| runner.waiting == 1)
+    runner.hold = false
+    assert await session.open(second.dir) == ""
+    runner.release()
+    await stale
+    assert session.status.entries.map(|e| utf8(e.path)) == ["only-in-second"]
+    assert session.isIdle()
+}
