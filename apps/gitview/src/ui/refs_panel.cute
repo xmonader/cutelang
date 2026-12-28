@@ -1,0 +1,164 @@
+// Branches, remote branches, tags and stashes, with what can be done to them.
+
+import Qt.Widgets
+
+enum RefItem {
+    Heading
+    LocalBranch(name: String, current: Bool)
+    RemoteBranch(name: String)
+    TagName(name: String, sha: String)
+    StashItem(stash: Stash)
+}
+
+object RefsPanel: QWidget {
+    weak var session: Session? = null
+    child var tree: QTreeWidget
+    // The items of the tree point into this list by number.
+    var items: [RefItem] = []
+
+    signal switchRequested(name: String)
+    signal renameRequested(name: String)
+    signal deleteRequested(name: String)
+    signal trackRequested(name: String)
+    signal stashApplyRequested(stash: Stash)
+    signal stashPopRequested(stash: Stash)
+    signal stashDropRequested(stash: Stash)
+    signal commitRequested(sha: String)
+
+    init(session: Session, @parent parent: QWidget? = null) {
+        self.session = session
+        let outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        tree = QTreeWidget(parent: self)
+        tree.setHeaderHidden(true)
+        tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        tree.setToolTip("Double click a branch to switch to it. Right click for more.")
+        outer.addWidget(tree)
+        on tree.itemActivated(item, column) { activate(item.data(0, Qt.UserRole).toInt()) }
+        on tree.customContextMenuRequested(at) { menuAt(at) }
+    }
+
+    fn update() {
+        tree.clear()
+        items = [RefItem.Heading]
+        let refs = session?.refs ?? []
+        let branches = heading("Branches")
+        let remotes = heading("Remotes")
+        let tags = heading("Tags")
+        let stashes = heading("Stashes")
+        for ref in refs {
+            if ref.kind == RefKind.Branch {
+                let mark = if ref.current { "* " } else { "" }
+                let track = if ref.track.isEmpty() { "" } else { "  {ref.track}" }
+                let item = add(branches, "{mark}{ref.name}{track}", RefItem.LocalBranch(ref.name, ref.current))
+                if !ref.upstream.isEmpty() {
+                    item.setToolTip(0, "follows {ref.upstream}")
+                }
+                if ref.current {
+                    var font = item.font(0)
+                    font.setBold(true)
+                    item.setFont(0, font)
+                }
+            } else if ref.kind == RefKind.Remote {
+                add(remotes, ref.name, RefItem.RemoteBranch(ref.name))
+            } else {
+                add(tags, ref.name, RefItem.TagName(ref.name, ref.sha))
+            }
+        }
+        for stash in session?.stashes ?? [] {
+            add(stashes, stash.subject, RefItem.StashItem(stash))
+        }
+        branches.setExpanded(true)
+        remotes.setExpanded(true)
+        stashes.setExpanded(true)
+    }
+
+    private fn heading(text: String) -> QTreeWidgetItem {
+        let item = QTreeWidgetItem(tree)
+        item.setText(0, text)
+        item.setData(0, Qt.UserRole, QVariant(0))
+        item.setFlags(Qt.ItemIsEnabled)
+        item
+    }
+
+    private fn add(parent: QTreeWidgetItem, text: String, what: RefItem) -> QTreeWidgetItem {
+        let item = QTreeWidgetItem(parent)
+        item.setText(0, text)
+        item.setData(0, Qt.UserRole, QVariant(items.size()))
+        items.append(what)
+        item
+    }
+
+    // What a double click does.
+    fn activate(index: Int) {
+        match items.value(index) ?? RefItem.Heading {
+            RefItem.LocalBranch(name, current) => {
+                if !current {
+                    switchRequested(name)
+                }
+            }
+            RefItem.RemoteBranch(name) => { trackRequested(name) }
+            RefItem.TagName(name, sha) => { commitRequested(sha) }
+            RefItem.StashItem(stash) => { stashApplyRequested(stash) }
+            RefItem.Heading => {}
+        }
+    }
+
+    // The entries of the context menu of an item, also for tests.
+    fn menuFor(index: Int) -> QMenu {
+        let menu = QMenu(self)
+        match items.value(index) ?? RefItem.Heading {
+            RefItem.LocalBranch(name, current) => {
+                let go = menu.addAction("Switch to it")
+                go.setEnabled(!current)
+                on go.triggered { switchRequested(name) }
+                let rename = menu.addAction("Rename...")
+                on rename.triggered { renameRequested(name) }
+                let remove = menu.addAction("Delete...")
+                remove.setEnabled(!current)
+                on remove.triggered { deleteRequested(name) }
+            }
+            RefItem.RemoteBranch(name) => {
+                let follow = menu.addAction("Check out as a local branch")
+                on follow.triggered { trackRequested(name) }
+            }
+            RefItem.TagName(name, sha) => {
+                let copy = menu.addAction("Copy commit id")
+                on copy.triggered { QApplication.clipboard().setText(sha) }
+            }
+            RefItem.StashItem(stash) => {
+                let apply = menu.addAction("Apply and keep")
+                let pop = menu.addAction("Apply and drop")
+                let drop = menu.addAction("Drop...")
+                on apply.triggered { stashApplyRequested(stash) }
+                on pop.triggered { stashPopRequested(stash) }
+                on drop.triggered { stashDropRequested(stash) }
+            }
+            RefItem.Heading => {}
+        }
+        menu
+    }
+
+    private fn menuAt(at: QPoint) {
+        if let item = tree.itemAt(at) {
+            let menu = menuFor(item.data(0, Qt.UserRole).toInt())
+            if menu.isEmpty() {
+                menu.deleteLater()
+                return
+            }
+            menu.setAttribute(Qt.WA_DeleteOnClose)
+            menu.popup(tree.viewport().mapToGlobal(at))
+        }
+    }
+
+    // The branch chosen in the tree, for the menu bar. Empty for none.
+    fn chosenBranch() -> String {
+        if let item = tree.currentItem() {
+            match items.value(item.data(0, Qt.UserRole).toInt()) ?? RefItem.Heading {
+                RefItem.LocalBranch(name, current) => { return name }
+                _ => {}
+            }
+        }
+        ""
+    }
+}

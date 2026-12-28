@@ -1,0 +1,281 @@
+// The history: a search line, the graph, and the chosen commit with its files
+// and their diffs.
+
+import Qt.Widgets
+
+object HistoryPage: QWidget {
+    weak var session: Session? = null
+    child var search: QLineEdit
+    child var kind: QComboBox
+    child var clearButton: QPushButton
+    child var count: QLabel
+    child var model: HistoryModel
+    child var table: QTableView
+    child var info: QPlainTextEdit
+    child var files: QListWidget
+    child var diffView: DiffView
+    // The commit that is shown, and its files.
+    var shownSha: String = ""
+    var changes: [FileChange] = []
+    private var selection: Int = 0
+    private var fileSelection: Int = 0
+    private var wanted: String = ""
+
+    signal blameRequested(path: QByteArray, revision: String)
+    signal branchRequested(sha: String)
+    signal checkoutRequested(sha: String)
+    signal failed(reason: String)
+
+    init(session: Session, @parent parent: QWidget? = null) {
+        self.session = session
+        let outer = QVBoxLayout(self)
+        let bar = QHBoxLayout()
+        search = QLineEdit(parent: self)
+        search.placeholderText = "Search the history, then press Enter"
+        search.setClearButtonEnabled(true)
+        kind = QComboBox(parent: self)
+        kind.addItem("Message")
+        kind.addItem("Author")
+        kind.addItem("Path")
+        kind.setToolTip("What the search looks at. Upper and lower case are alike.")
+        clearButton = QPushButton("Show all", parent: self)
+        count = QLabel(parent: self)
+        bar.addWidget(search, 1)
+        bar.addWidget(kind)
+        bar.addWidget(clearButton)
+        bar.addWidget(count)
+        outer.addLayout(bar)
+
+        model = HistoryModel(session, parent: self)
+        table = QTableView(parent: self)
+        table.setModel(model)
+        table.setItemDelegateForColumn(subjectColumn, GraphDelegate(model, parent: self))
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.setShowGrid(false)
+        table.setWordWrap(false)
+        table.setContextMenuPolicy(Qt.CustomContextMenu)
+        table.verticalHeader().setVisible(false)
+        table.verticalHeader().setDefaultSectionSize(22)
+        let header = table.horizontalHeader()
+        header.setSectionResizeMode(subjectColumn, QHeaderView.Stretch)
+        header.resizeSection(authorColumn, 150)
+        header.resizeSection(dateColumn, 130)
+        header.resizeSection(hashColumn, 80)
+
+        let lower = QSplitter(Qt.Horizontal, parent: self)
+        let left = QSplitter(Qt.Vertical, parent: self)
+        info = QPlainTextEdit(parent: self)
+        info.setReadOnly(true)
+        files = QListWidget(parent: self)
+        files.setContextMenuPolicy(Qt.CustomContextMenu)
+        files.setToolTip("The files of the commit. Right click for blame.")
+        left.addWidget(info)
+        left.addWidget(files)
+        diffView = DiffView(parent: self)
+        lower.addWidget(left)
+        lower.addWidget(diffView)
+        lower.setSizes([320, 620])
+        let both = QSplitter(Qt.Vertical, parent: self)
+        both.addWidget(table)
+        both.addWidget(lower)
+        both.setSizes([380, 320])
+        outer.addWidget(both, 1)
+
+        on search.returnPressed { runSearch() }
+        on clearButton.clicked {
+            search.clear()
+            runSearch()
+        }
+        on model.progressed { modelProgressed() }
+        on model.failed(reason) { failed(reason) }
+        on table.selectionModel()!.currentRowChanged(now, before) { select(now.row()) }
+        on table.customContextMenuRequested(at) { commitMenu(at) }
+        on files.currentRowChanged(row) { selectFile(row) }
+        on files.customContextMenuRequested(at) { fileMenu(at) }
+        diffView.showMessage("Choose a commit.")
+    }
+
+    fn currentFilter() -> HistoryFilter {
+        let text = search.text.trimmed()
+        var filter = HistoryFilter()
+        if kind.currentIndex == 0 {
+            filter.message = text
+        } else if kind.currentIndex == 1 {
+            filter.author = text
+        } else {
+            filter.path = text
+        }
+        filter
+    }
+
+    fn runSearch() {
+        reload(currentFilter())
+    }
+
+    // Reads the history again and keeps the chosen commit chosen.
+    fn reload(filter: HistoryFilter) {
+        if !shownSha.isEmpty() {
+            wanted = shownSha
+        }
+        shownSha = ""
+        model.reload(filter)
+    }
+
+    fn reset() {
+        search.clear()
+        wanted = ""
+        shownSha = ""
+    }
+
+    private fn modelProgressed() {
+        let n = model.commits.size()
+        count.text = if model.loading {
+            "Loading... {n}"
+        } else if model.filter.isEmpty() {
+            "{n} commits"
+        } else {
+            "{n} found"
+        }
+        if n == 0 {
+            if !model.loading {
+                clearDetails(if model.filter.isEmpty() { "There are no commits yet." } else { "Nothing matches the search." })
+            }
+            return
+        }
+        if shownSha.isEmpty() && !table.currentIndex().isValid() {
+            var row: Int32 = 0
+            if !wanted.isEmpty() {
+                row = model.rowOf(wanted)
+                // It may still be on its way.
+                if row < 0 && model.loading {
+                    return
+                }
+                wanted = ""
+            }
+            table.selectRow(max(0, row))
+        }
+    }
+
+    private fn clearDetails(text: String) {
+        selection += 1
+        shownSha = ""
+        changes = []
+        files.clear()
+        info.clear()
+        diffView.showMessage(text)
+    }
+
+    private fn select(row: Int32) {
+        if row < 0 || row >= model.commits.size() {
+            clearDetails("Choose a commit.")
+            return
+        }
+        showCommit(model.commits[row])
+    }
+
+    private async fn showCommit(commit: Commit) {
+        let repo = session?.repository
+        if repo == null {
+            return
+        }
+        selection += 1
+        let mine = selection
+        shownSha = commit.sha
+        changes = []
+        files.clear()
+        diffView.showMessage("Loading...")
+        var head = "commit {commit.sha}\nAuthor: {commit.author} <{commit.email}>\nDate:   {whenText(commit.time)}"
+        if !commit.parents.isEmpty() {
+            head += "\nParents: {commit.parents.map(|p| p.left(8)).join(" ")}"
+        }
+        info.setPlainText(head)
+        let job = Job()
+        session?.track(job)
+        let message = await repo!.commitMessage(commit.sha, job)
+        let found = await repo!.commitFiles(commit.sha, commit.parents.value(0) ?? "", job)
+        session?.untrack(job)
+        if mine != selection {
+            return
+        }
+        info.setPlainText(head + "\n\n" + (message else { commit.subject }))
+        match found {
+            Ok(list) => {
+                changes = list
+                for change in list {
+                    files.addItem("{change.status}  {change.name()}")
+                }
+                if list.isEmpty() {
+                    diffView.showMessage("This commit changes no file.")
+                } else {
+                    files.setCurrentRow(0)
+                }
+            }
+            Err(reason) => { diffView.showMessage(reason) }
+        }
+    }
+
+    private async fn selectFile(row: Int32) {
+        let repo = session?.repository
+        if repo == null || row < 0 || row >= changes.size() || shownSha.isEmpty() {
+            return
+        }
+        fileSelection += 1
+        let mine = fileSelection
+        let commit = selection
+        let change = changes[row]
+        let at = model.rowOf(shownSha)
+        let parent = if at < 0 { "" } else { model.commits[at].parents.value(0) ?? "" }
+        let job = Job()
+        session?.track(job)
+        let result = await repo!.diff(DiffSource.OfCommit(shownSha, parent), change, job)
+        session?.untrack(job)
+        if mine != fileSelection || commit != selection {
+            return
+        }
+        match result {
+            Ok(diff) => { diffView.showDiff(diff, HunkMode.ReadOnly) }
+            Err(reason) => { diffView.showMessage(reason) }
+        }
+    }
+
+    private fn commitMenu(at: QPoint) {
+        let index = table.indexAt(at)
+        if !index.isValid() {
+            return
+        }
+        let sha = model.commits[index.row()].sha
+        let menu = QMenu(self)
+        let copy = menu.addAction("Copy commit id")
+        let branch = menu.addAction("New branch here...")
+        let detach = menu.addAction("Check out this commit")
+        on copy.triggered { QApplication.clipboard().setText(sha) }
+        on branch.triggered { branchRequested(sha) }
+        on detach.triggered { checkoutRequested(sha) }
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.popup(table.viewport().mapToGlobal(at))
+    }
+
+    private fn fileMenu(at: QPoint) {
+        let row = files.currentRow
+        if row < 0 || row >= changes.size() {
+            return
+        }
+        let path = changes[row].path
+        // A file that the commit deleted is looked at as it was before.
+        let revision = if changes[row].status == "D" { "{shownSha}^" } else { shownSha }
+        let menu = QMenu(self)
+        let blame = menu.addAction("Blame")
+        on blame.triggered { blameRequested(path, revision) }
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.popup(files.viewport().mapToGlobal(at))
+    }
+
+    fn blameCurrent() {
+        let row = files.currentRow
+        if row >= 0 && row < changes.size() {
+            let revision = if changes[row].status == "D" { "{shownSha}^" } else { shownSha }
+            blameRequested(changes[row].path, revision)
+        }
+    }
+}

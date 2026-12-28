@@ -1,0 +1,88 @@
+// The questions and messages of the window. Each is a real dialog that blocks
+// the window but not the program: the caller awaits the answer.
+
+import Qt.Widgets
+
+object Dialogs: QObject {
+    weak var window: QWidget? = null
+    // The dialog that was opened last.
+    weak var shown: QDialog? = null
+
+    init(window: QWidget, @parent parent: QObject? = null) {
+        self.window = window
+    }
+
+    // True only when the button with `action` was pressed. Cancel is the
+    // default, so Enter and Escape keep everything as it was.
+    async fn confirm(title: String, text: String, action: String) -> Bool {
+        let box = QMessageBox(parent: window!)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Warning)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(text)
+        let yes = box.addButton(action, QMessageBox.DestructiveRole)!
+        let no = box.addButton(QMessageBox.Cancel)!
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        shown = box
+        box.open()
+        await box.finished
+        let answer = box.clickedButton() == yes
+        box.deleteLater()
+        answer
+    }
+
+    // Null when the person cancels.
+    async fn askText(title: String, label: String, initial: String = "") -> String? {
+        let box = QInputDialog(parent: window!)
+        box.setWindowTitle(title)
+        box.setLabelText(label)
+        box.setTextValue(initial)
+        box.resize(420, box.sizeHint().height())
+        shown = box
+        box.open()
+        let code = await box.finished
+        let answer: String? = if code == QDialog.Accepted { box.textValue() } else { null }
+        box.deleteLater()
+        answer
+    }
+
+    async fn askFolder(start: String) -> String? {
+        let box = QFileDialog(parent: window!)
+        box.setWindowTitle("Open a repository")
+        box.setFileMode(QFileDialog.Directory)
+        box.setOption(QFileDialog.ShowDirsOnly)
+        box.setOption(QFileDialog.DontUseNativeDialog)
+        if !start.isEmpty() {
+            box.setDirectory(start)
+        }
+        shown = box
+        box.open()
+        let code = await box.finished
+        let picked = box.selectedFiles()
+        box.deleteLater()
+        if code != QDialog.Accepted || picked.isEmpty() {
+            return null
+        }
+        picked[0]
+    }
+
+    // Says what did not work and why. Long output of git goes into the details.
+    fn error(title: String, reason: String) {
+        let box = QMessageBox(parent: window!)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Critical)
+        box.setTextFormat(Qt.PlainText)
+        let lines = reason.split("\n")
+        if lines.size() > 12 || reason.size() > 900 {
+            box.setText(reason.left(600) + "...")
+            box.setDetailedText(reason)
+        } else {
+            box.setText(reason)
+        }
+        box.addButton(QMessageBox.Ok)
+        shown = box
+        box.open()
+    }
+}

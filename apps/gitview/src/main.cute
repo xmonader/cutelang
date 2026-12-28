@@ -1,5 +1,43 @@
+// Gitview, a git client.
+//
+//   gitview [--quit-after SECONDS] [FOLDER]
+
 import Qt.Widgets
 
 fn main(args: [String]) -> Int {
-    0
+    let app = QApplication(args)
+    QCoreApplication.setApplicationName("cute-gitview")
+    var folder = ""
+    var quitAfter = 0
+    var i = 1
+    while i < args.size() {
+        if args[i] == "--quit-after" && i + 1 < args.size() {
+            quitAfter = args[i + 1].toInt() ?? 0
+            i += 2
+            continue
+        }
+        if args[i] == "--" && i + 1 < args.size() {
+            folder = args[i + 1]
+            break
+        }
+        if args[i].startsWith("-") {
+            print("usage: gitview [--quit-after SECONDS] [FOLDER]")
+            return 2
+        }
+        folder = args[i]
+        i += 1
+    }
+
+    let runner = ProcessRunner()
+    let window = MainWindow(runner)
+    window.show()
+    if !folder.isEmpty() {
+        window.openFolder(folder)
+    }
+    if quitAfter > 0 {
+        QTimer.singleShot(quitAfter * 1000, window, || {
+            window.close()
+        })
+    }
+    app.exec()
 }

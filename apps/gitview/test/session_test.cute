@@ -20,16 +20,6 @@ object SlowRunner: QObject, GitRunner {
     }
 }
 
-test async fn until(@stored ready: fn() -> Bool) {
-    let clock = QElapsedTimer()
-    var watch = clock
-    watch.start()
-    while !ready() {
-        assert watch.elapsed() < 8000, "waited too long"
-        await sleep(5)
-    }
-}
-
 async test "opening reads the repository and says when history is stale" {
     let repo = await newRepo()
     repo.write("f", "1\n")

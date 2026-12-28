@@ -20,6 +20,15 @@ cute_target_sources(gitview
     src/git/commands.cute
     src/git/repository.cute
     src/app/session.cute
+    src/ui/format.cute
+    src/ui/history_model.cute
+    src/ui/diff_view.cute
+    src/ui/history_page.cute
+    src/ui/changes_page.cute
+    src/ui/refs_panel.cute
+    src/ui/dialogs.cute
+    src/ui/blame_window.cute
+    src/ui/main_window.cute
     src/main.cute)
 target_link_libraries(gitview PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets QCoro::Core)
 
@@ -28,4 +37,5 @@ cute_add_test(gitview TARGET gitview FILES
     test/parse_test.cute)
 cute_add_test(gitview TARGET gitview HELPERS test/repos.cute FILES
     test/git_test.cute
-    test/session_test.cute)
+    test/session_test.cute
+    test/window_test.cute)

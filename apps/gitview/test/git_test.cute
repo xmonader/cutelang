@@ -527,11 +527,6 @@ object Lines: QObject {
     var all: [String] = []
 }
 
-test fn hook(repo: TestRepo, name: String, script: String) {
-    repo.write(".git/hooks/{name}", "#!/bin/sh\n{script}\n")
-    assert QFile.setPermissions(repo.path(".git/hooks/{name}"), QFileDevice.ReadOwner | QFileDevice.WriteOwner | QFileDevice.ExeOwner)
-}
-
 @timeout(30000) async test "a running operation is cancelled and leaves no lock" {
     let repo = await newRepo()
     let repository = repo.repository()

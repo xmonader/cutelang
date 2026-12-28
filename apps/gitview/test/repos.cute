@@ -129,3 +129,19 @@ object Collector: QObject {
         commits.append(parser.feed(chunk))
     }
 }
+
+// Lets the program run until `ready` holds.
+test async fn until(@stored ready: fn() -> Bool) {
+    let clock = QElapsedTimer()
+    var watch = clock
+    watch.start()
+    while !ready() {
+        assert watch.elapsed() < 8000, "waited too long"
+        await sleep(5)
+    }
+}
+
+test fn hook(repo: TestRepo, name: String, script: String) {
+    repo.write(".git/hooks/{name}", "#!/bin/sh\n{script}\n")
+    assert QFile.setPermissions(repo.path(".git/hooks/{name}"), QFileDevice.ReadOwner | QFileDevice.WriteOwner | QFileDevice.ExeOwner)
+}
