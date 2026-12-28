@@ -1,0 +1,7 @@
+private class Secret<T> {
+    var seen: Set<T> = []
+    fn put(x: T) { seen.insert(x) }
+}
+class Pub<T> {
+    fn add(x: T) { Secret<T>().put(x) }
+}

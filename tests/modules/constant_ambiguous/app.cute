@@ -1,0 +1,6 @@
+import Models
+import Other
+
+fn main() {
+    print("{limit}")   // error: `limit` is declared in `Models` and `Other`; write `Models.limit`
+}

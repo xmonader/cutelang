@@ -153,6 +153,8 @@ pub struct TypeDecl {
     pub name: Name,
     pub attrs: Vec<Attr>,
     pub is_extern: bool,
+    /// Visible only inside its module.
+    pub is_private: bool,
     pub type_params: Vec<Name>,
     pub base: Option<Name>,
     /// The names after the first one in the base list.
@@ -204,6 +206,7 @@ pub struct EnumDecl {
     pub name: Name,
     pub attrs: Vec<Attr>,
     pub is_extern: bool,
+    pub is_private: bool,
     pub cases: Vec<EnumCase>,
 }
 

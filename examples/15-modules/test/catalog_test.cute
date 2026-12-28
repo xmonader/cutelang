@@ -1,0 +1,14 @@
+// Tests of the library: they link it, and see its private declarations.
+
+test "names are cleaned up" {
+    assert normalize("  PEAR ") == "pear"
+}
+
+test "adds and finds" {
+    let c = Inventory()
+    let added = Test.spy(c.added)
+    c.add(" Pear", 40)
+    assert added.count == 1
+    assert c.find("PEAR")!.cents == 40
+    assert c.find("plum") == null
+}

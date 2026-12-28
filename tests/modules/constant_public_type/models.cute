@@ -1,0 +1,5 @@
+private struct Secret {
+    n: Int
+}
+
+let secret: Secret = Secret(1)   // error: public constant `secret` uses `Secret`, which is private

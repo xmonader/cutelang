@@ -1,0 +1,3 @@
+fn main() {
+    let i = Item("a") // error: `Item` belongs to module `Models`; add `import Models`
+}

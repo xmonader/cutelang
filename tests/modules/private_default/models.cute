@@ -1,0 +1,3 @@
+private fn normalize() -> String { "x" }
+
+fn make(name: String = normalize()) -> String { name } // error: the default in `make` uses `normalize`, which is private

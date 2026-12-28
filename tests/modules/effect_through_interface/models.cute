@@ -1,0 +1,22 @@
+import Qt.Widgets
+
+class Box {
+    owned var node: QLayoutItem? = QSpacerItem(1, 1)
+
+    fn reset() { node = QSpacerItem(2, 2) }
+    fn peek() -> Bool { node?.isEmpty() ?? false }
+}
+
+fn renew(b: Box) { b.reset() }
+
+interface Step {
+    fn step()
+}
+
+fn run(b: Box, t: Step) {
+    if true {
+        let n = b.node!
+        t.step()
+        print("{n.isEmpty()}") // error: replaced or moved
+    }
+}

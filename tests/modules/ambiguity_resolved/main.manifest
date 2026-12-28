@@ -1,0 +1,3 @@
+source app.cute
+uses models.manifest
+uses store.manifest

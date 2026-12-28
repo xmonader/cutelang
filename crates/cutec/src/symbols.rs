@@ -8,7 +8,10 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::diag::{Diagnostic, SourceFile};
 use crate::generics::Kind;
+use crate::lower::{CONSTANTS, FUNCTIONS};
+use crate::modules::{self, Context};
 use crate::parser;
+use crate::resolve;
 use crate::types::{FnSig, Ty, SIZED_INTS};
 
 mod constants;
@@ -26,6 +29,18 @@ const MODULES: &[(&str, &str, &[&str])] = &[
 
 /// Stands for "calls a function value" among the functions a body calls.
 const VALUE_CALL: &str = "()";
+
+/// Stands for code of a module that imports this one.
+const OPEN: &str = "(open)";
+
+/// Stands for the owned fields of that code, which have no names here: what an
+/// overriding method returns may be one of them.
+pub const FOREIGN_FIELD: &str = "(foreign)";
+
+fn is_private_type(programs: &[&Program], name: &str) -> bool {
+    let mut items = programs.iter().flat_map(|p| &p.items);
+    items.any(|i| matches!(i, Item::Type(t) if t.is_private && t.name.text == name))
+}
 
 /// Built-in containers, conversions and helpers, written in binding syntax.
 const PRELUDE: &str = "Cute";
@@ -64,6 +79,8 @@ pub enum Loan {
     ReleasesAll,
     /// `@clears`: deletes what `@lends` returned.
     Clears,
+    /// `@drops`: deletes some of the items the receiver holds, such as a row.
+    Drops,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,8 +225,6 @@ pub struct ConstInfo {
     pub name: String,
     pub ty: Ty,
     pub def: Span,
-    /// Only the file that declares it can name it.
-    pub is_private: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -241,6 +256,8 @@ impl EnumInfo {
 #[derive(Default)]
 pub struct Symbols {
     pub files: Vec<SourceFile>,
+    /// The module being checked and the others it uses.
+    pub ctx: Context,
     /// The program runs QML: a `@qml` object, or an import of a module with it.
     pub uses_qml: bool,
     pub types: HashMap<String, TypeInfo>,
@@ -316,6 +333,19 @@ fn keeps(ty: &Ty, stored: &HashSet<(String, usize)>, is: &dyn Fn(&Ty) -> bool) -
                 .any(|(i, a)| stored.contains(&(n.clone(), i)) && holds(a)),
             _ => false,
         }
+}
+
+/// The C++ spelling of a canonical name, from anywhere: `::Models::Item`.
+pub fn qualified_cpp(name: &str) -> String {
+    match name.split_once('.') {
+        Some((module, rest)) => format!("::{module}::{}", cpp_name(rest)),
+        None => cpp_name(name),
+    }
+}
+
+/// The C++ name a declaration has where it is declared.
+pub fn decl_name(name: &str) -> String {
+    cpp_name(resolve::local(name))
 }
 
 pub fn capitalize(s: &str) -> String {
@@ -489,19 +519,31 @@ pub fn cpp_name(name: &str) -> String {
 
 impl Symbols {
     /// Builds the tables for `programs`, whose sources are `files[..n]`.
-    pub fn build(files: Vec<SourceFile>, programs: &[Program], bindings_dir: &Path) -> Result<Symbols, String> {
+    pub fn build(
+        files: Vec<SourceFile>,
+        programs: &mut [Program],
+        bindings_dir: &Path,
+        ctx: Context,
+    ) -> Result<Symbols, String> {
         let mut sym = Symbols {
             files,
+            ctx,
             ..Symbols::default()
         };
+        let deps = sym.ctx.deps.clone();
         let mut externs = vec![sym.load_binding(bindings_dir, PRELUDE)?];
         let mut wanted = vec!["Qt.Core".to_string()];
-        for import in programs.iter().flat_map(|p| &p.imports) {
+        let used = modules::qt_imports(&deps);
+        for import in used.iter().chain(programs.iter().flat_map(|p| &p.imports)) {
             if MODULES.iter().any(|(name, ..)| *name == import.text) {
                 wanted.push(import.text.clone());
-            } else {
+            } else if !sym.ctx.direct.contains(&import.text) && sym.ctx.test_of.as_ref() != Some(&import.text) {
                 sym.errors.push(Diagnostic::new(
-                    format!("unknown module `{}`", import.text),
+                    format!(
+                        "unknown module `{}`; if it is one of yours, add its target to `USES`. \
+                         Modules cannot import each other in a cycle",
+                        import.text
+                    ),
                     import.span,
                 ));
             }
@@ -524,10 +566,23 @@ impl Symbols {
         if tests && loaded.contains("Qt.Widgets") {
             externs.push(sym.load_binding(bindings_dir, "TestWidgets")?);
         }
+        if sym.ctx.has_modules() {
+            let scope = resolve::Scope {
+                module: sym.ctx.module.as_deref(),
+                direct: &sym.ctx.direct,
+                test_of: sym.ctx.test_of.as_deref(),
+                deps: deps.iter().map(|d| (d.name.as_str(), d.programs.as_slice())).collect(),
+            };
+            let errors = resolve::resolve(&scope, programs, &externs);
+            sym.errors.extend(errors);
+        }
         for program in programs.iter().chain(&externs) {
             sym.declare_names(program);
         }
-        sym.only_called = crate::callbacks::only_called(programs);
+        sym.take_imported();
+        // Also what the modules used wrote: a name may be passed on into one.
+        let all: Vec<&Program> = deps.iter().flat_map(|d| &d.programs).chain(programs.iter()).collect();
+        sym.only_called = crate::callbacks::only_called(&all, sym.ctx.open());
         for program in programs.iter().chain(&externs) {
             sym.declare_members(program);
         }
@@ -546,8 +601,232 @@ impl Symbols {
         sym.find_qobject_bases();
         sym.find_qt_made();
         sym.check_moc_types();
-        sym.find_replaced(programs);
+        sym.find_replaced(&all);
+        sym.check_public(programs);
         Ok(sym)
+    }
+
+    /// Whether a declaration is part of what is being compiled, not of a
+    /// module that is used or of the bindings.
+    pub fn is_own(&self, def: Span) -> bool {
+        self.ctx.own.contains(&def.file)
+    }
+
+    /// The module that declares `name`, when it is another one.
+    pub fn module_of(&self, name: &str) -> Option<&str> {
+        let def = self.def_of(name)?;
+        let found = self.ctx.deps.iter().find(|d| d.own.contains(&def.file));
+        found.map(|d| d.name.as_str())
+    }
+
+    pub fn def_of(&self, name: &str) -> Option<Span> {
+        let of_type = self.types.get(name).filter(|t| !t.is_extern).map(|t| t.def);
+        of_type
+            .or_else(|| self.enums.get(name).filter(|e| !e.is_extern).map(|e| e.def))
+            .or_else(|| self.functions.get(name).filter(|f| !f.is_extern).map(|f| f.def))
+            .or_else(|| self.consts.get(name).map(|c| c.def))
+    }
+
+    /// Whether `name` is private to a module that is used, so that no message
+    /// here may say it.
+    pub fn private_elsewhere(&self, name: &str) -> bool {
+        let mut items = self.ctx.deps.iter().flat_map(|d| &d.programs).flat_map(|p| &p.items);
+        items.any(|i| match i {
+            Item::Fn(f) => f.is_private && f.name.text == name,
+            Item::Type(t) => t.is_private && t.name.text == name,
+            Item::Const(c) => c.is_private && c.name.text == name,
+            _ => false,
+        })
+    }
+
+    /// The module that file `index` is part of.
+    pub fn file_module(&self, index: usize) -> Option<&str> {
+        if self.ctx.own.contains(&index) {
+            return self.ctx.module.as_deref();
+        }
+        let found = self.ctx.deps.iter().find(|d| d.own.contains(&index));
+        found.map(|d| d.name.as_str())
+    }
+
+    /// The name of the files generated from file `index`, without the ending:
+    /// `item`, or `Models.item` in a named module.
+    pub fn output_stem(&self, index: usize) -> String {
+        let path = std::path::Path::new(&self.files[index].path);
+        let stem = path
+            .file_stem()
+            .map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned());
+        match self.file_module(index) {
+            Some(module) => format!("{module}.{stem}"),
+            None => stem,
+        }
+    }
+
+    /// How C++ calls the function of the module or of a module it uses.
+    pub fn function_ref(&self, name: &str) -> String {
+        match name.split_once('.') {
+            Some((module, rest)) => format!("::{module}::{FUNCTIONS}::{}", cpp_name(rest)),
+            None => format!("{FUNCTIONS}::{}", cpp_name(name)),
+        }
+    }
+
+    /// How C++ calls what gives the constant of this name.
+    pub fn constant_ref(&self, name: &str) -> String {
+        match name.split_once('.') {
+            Some((module, rest)) => format!("::{module}::{CONSTANTS}::{}", cpp_name(rest)),
+            None => format!("{CONSTANTS}::{}", cpp_name(name)),
+        }
+    }
+
+    /// The declarations of the modules used, as their own checks left them.
+    fn take_imported(&mut self) {
+        for dep in self.ctx.deps.clone() {
+            let own = |def: Span| dep.own.contains(&def.file);
+            for (name, t) in dep.sym.types.iter().filter(|(_, t)| !t.is_extern && own(t.def)) {
+                self.types.insert(name.clone(), t.clone());
+                let defaults = dep.sym.defaults.iter().filter(|(i, _)| i == name);
+                self.defaults.extend(defaults.cloned());
+            }
+            for (name, e) in dep.sym.enums.iter().filter(|(_, e)| !e.is_extern && own(e.def)) {
+                self.enums.insert(name.clone(), e.clone());
+            }
+            for (name, f) in dep.sym.functions.iter().filter(|(_, f)| !f.is_extern && own(f.def)) {
+                self.functions.insert(name.clone(), f.clone());
+            }
+            for (name, c) in dep.sym.consts.iter().filter(|(_, c)| own(c.def)) {
+                self.consts.insert(name.clone(), c.clone());
+            }
+        }
+    }
+
+    /// A public declaration of a named module cannot show a private type: an
+    /// importer could not write it.
+    fn check_public(&mut self, programs: &[Program]) {
+        if !self.ctx.open() {
+            return;
+        }
+        for item in programs.iter().flat_map(|p| &p.items) {
+            if let Item::Type(t) = item {
+                if t.is_private && attr(&t.attrs, "qml").is_some() {
+                    let message = format!(
+                        "`{}` cannot be private: QML sees it under its name",
+                        resolve::local(&t.name.text)
+                    );
+                    self.errors.push(Diagnostic::new(message, t.name.span));
+                }
+            }
+        }
+        let private: HashSet<String> = programs
+            .iter()
+            .flat_map(|p| &p.items)
+            .filter_map(|i| match i {
+                Item::Type(t) if t.is_private => Some(t.name.text.clone()),
+                Item::Enum(e) if e.is_private => Some(e.name.text.clone()),
+                _ => None,
+            })
+            .collect();
+        if private.is_empty() {
+            return;
+        }
+        fn named<'t>(ty: &'t Ty, out: &mut Vec<&'t str>) {
+            match ty {
+                Ty::Struct(n) | Ty::Enum(n) | Ty::Object(n) | Ty::Weak(n) | Ty::Interface(n) => out.push(n),
+                Ty::Class(n, args) => {
+                    out.push(n);
+                    args.iter().for_each(|t| named(t, out));
+                }
+                Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) | Ty::WeakClass(t) | Ty::Task(t) => {
+                    named(t, out);
+                }
+                Ty::Map(a, b) | Ty::Result(a, b) => {
+                    named(a, out);
+                    named(b, out);
+                }
+                Ty::Fn(sig) | Ty::LocalFn(sig) => {
+                    sig.params.iter().for_each(|t| named(t, out));
+                    named(&sig.ret, out);
+                }
+                _ => {}
+            }
+        }
+        // What a declaration shows, with where and what it is called.
+        let mut shown: Vec<(Vec<String>, Span, String)> = Vec::new();
+        let mut show = |types: &[&Ty], at: Span, what: String| {
+            let mut names = Vec::new();
+            types.iter().for_each(|t| named(t, &mut names));
+            shown.push((names.into_iter().map(str::to_string).collect(), at, what));
+        };
+        let signature = |m: &Method| -> Vec<Ty> {
+            let mut out: Vec<Ty> = m.params.iter().map(|p| p.ty.clone()).collect();
+            out.push(m.ret.clone());
+            out
+        };
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Const(c) if !c.is_private => {
+                    if let Some(info) = self.consts.get(&c.name.text) {
+                        let what = format!("public constant `{}`", c.name.text);
+                        show(&[&info.ty], c.name.span, what);
+                    }
+                }
+                Item::Fn(f) if !f.is_private => {
+                    let Some(m) = self.functions.get(&f.name.text) else {
+                        continue;
+                    };
+                    let what = format!("public function `{}`", f.name.text);
+                    show(&signature(m).iter().collect::<Vec<_>>(), f.name.span, what.clone());
+                    for g in &m.generics {
+                        for k in &g.constraints {
+                            if let Kind::Interface(i) = k {
+                                let ty = Ty::Interface(i.to_string());
+                                show(&[&ty], g.def, what.clone());
+                            }
+                        }
+                    }
+                }
+                Item::Type(t) if !t.is_private => {
+                    let Some(info) = self.types.get(&t.name.text) else {
+                        continue;
+                    };
+                    let name = &t.name.text;
+                    for f in info.fields.iter().filter(|f| !f.is_private) {
+                        show(&[&f.ty], f.def, format!("public field `{name}.{}`", f.name));
+                    }
+                    for m in info.methods.values().flatten().filter(|m| !m.is_private) {
+                        let what = format!("public method `{name}.{}`", m.name);
+                        show(&signature(m).iter().collect::<Vec<_>>(), m.def, what);
+                    }
+                    for s in info.signals.values().flatten().filter(|s| !s.is_private) {
+                        let types: Vec<&Ty> = s.params.iter().map(|p| &p.ty).collect();
+                        show(&types, s.def, format!("public signal `{name}.{}`", s.name));
+                    }
+                    for init in &info.inits {
+                        let types: Vec<&Ty> = init.params.iter().map(|p| &p.ty).collect();
+                        show(&types, info.def, format!("`init` of public type `{name}`"));
+                    }
+                    for base in info.base.iter().chain(&info.interfaces) {
+                        let ty = Ty::Object(base.clone());
+                        show(&[&ty], info.def, format!("public type `{name}`"));
+                    }
+                }
+                Item::Enum(e) if !e.is_private => {
+                    let Some(info) = self.enums.get(&e.name.text) else {
+                        continue;
+                    };
+                    for case in &info.cases {
+                        let types: Vec<&Ty> = case.fields.iter().map(|f| &f.1).collect();
+                        show(&types, case.def, format!("public enum `{}`", e.name.text));
+                    }
+                }
+                _ => {}
+            }
+        }
+        shown.sort_by_key(|(_, at, _)| (at.file, at.start));
+        for (names, at, what) in shown {
+            if let Some(name) = names.iter().find(|n| private.contains(*n)) {
+                let message = format!("{what} uses `{name}`, which is private to this module");
+                self.errors.push(Diagnostic::new(message, at));
+            }
+        }
     }
 
     fn load_binding(&mut self, dir: &Path, name: &str) -> Result<Program, String> {
@@ -594,7 +873,7 @@ impl Symbols {
                     self.types.insert(
                         name.clone(),
                         TypeInfo {
-                            cpp_name: if t.is_extern { cpp } else { cpp_name(&name) },
+                            cpp_name: if t.is_extern { cpp } else { qualified_cpp(&name) },
                             name,
                             kind: t.kind,
                             is_extern: t.is_extern,
@@ -675,9 +954,14 @@ impl Symbols {
             .filter_map(|n| n.rsplit_once('.'))
             .map(|(_, last)| last.to_string());
         self.hidden = nested.collect();
-        for item in programs.iter().flat_map(|p| &p.items) {
-            let Item::Type(t) = item else { continue };
-            let Some(info) = self.types.get(&t.name.text) else {
+        let imported = self.types.values().filter(|t| !t.is_extern && !self.is_own(t.def));
+        let imported: Vec<String> = imported.map(|t| t.name.clone()).collect();
+        let own = programs.iter().flat_map(|p| &p.items).filter_map(|item| match item {
+            Item::Type(t) => Some(t.name.text.clone()),
+            _ => None,
+        });
+        for name in own.chain(imported) {
+            let Some(info) = self.types.get(&name) else {
                 continue;
             };
             self.hidden.extend(info.fields.iter().map(|f| f.getter.clone()));
@@ -898,7 +1182,7 @@ impl Symbols {
         out
     }
 
-    fn find_replaced(&mut self, programs: &[Program]) {
+    fn find_replaced(&mut self, programs: &[&Program]) {
         // Name, body, whether it gives an object away, whether it returns a borrow.
         let mut bodies: Vec<(&str, &Block, bool, bool)> = Vec::new();
         let mut functions: Vec<&FnDecl> = Vec::new();
@@ -953,18 +1237,61 @@ impl Symbols {
             }
         }
         self.find_value_effects(programs, &mut calls);
+        if self.ctx.open() {
+            self.open_calls(programs, &mut calls);
+        }
         spread(&mut self.replaces, &calls);
         spread(&mut self.returns, &calls);
         let mut effects = self.value_effects.clone();
         effects.extend(self.replaces.get(VALUE_CALL).into_iter().flatten().cloned());
+        effects.extend(self.replaces.get(OPEN).into_iter().flatten().cloned());
         effects.sort();
         effects.dedup();
         self.value_effects = effects;
     }
 
+    /// In a named module, a function value, a method of an interface and a
+    /// `@virtual` method may run code of a module that is not known here.
+    /// That code can replace only what it can reach: public fields, and what
+    /// public functions replace.
+    fn open_calls(&mut self, programs: &[&Program], calls: &mut Vec<(String, String)>) {
+        let mut fields: HashSet<String> = HashSet::new();
+        for t in self
+            .types
+            .values()
+            .filter(|t| !t.is_extern && !is_private_type(programs, &t.name))
+        {
+            let public = t.fields.iter().filter(|f| !f.is_private && f.kind != FieldKind::Let);
+            fields.extend(public.filter(|f| self.holds_owned(f)).map(|f| f.name.clone()));
+        }
+        fields.insert(FOREIGN_FIELD.to_string());
+        self.replaces
+            .entry(OPEN.to_string())
+            .or_default()
+            .extend(fields.iter().cloned());
+        self.returns.entry(OPEN.to_string()).or_default().extend(fields);
+        let mut open: HashSet<&str> = HashSet::from([VALUE_CALL]);
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Fn(f) if !f.is_private => calls.push((OPEN.to_string(), f.name.text.clone())),
+                Item::Type(t) if !t.is_private => {
+                    let public = t.methods.iter().filter(|m| !m.is_private);
+                    calls.extend(public.map(|m| (OPEN.to_string(), m.name.text.clone())));
+                    let virtuals = t
+                        .methods
+                        .iter()
+                        .filter(|m| t.kind == TypeKind::Interface || attr(&m.attrs, "virtual").is_some());
+                    open.extend(virtuals.map(|m| m.name.text.as_str()));
+                }
+                _ => {}
+            }
+        }
+        calls.extend(open.into_iter().map(|n| (n.to_string(), OPEN.to_string())));
+    }
+
     /// What closures and functions used as values replace, and which bodies
     /// call a value: those are recorded as calling `VALUE_CALL`.
-    fn find_value_effects(&mut self, programs: &[Program], calls: &mut Vec<(String, String)>) {
+    fn find_value_effects(&mut self, programs: &[&Program], calls: &mut Vec<(String, String)>) {
         let mut bodies: Vec<(&str, &Block)> = Vec::new();
         for item in programs.iter().flat_map(|p| &p.items) {
             match item {
@@ -1051,6 +1378,9 @@ impl Symbols {
 
     /// C++ name of a type or enum of the module that works inside any class.
     pub fn global_name(&self, name: &str) -> String {
+        if name.contains('.') {
+            return qualified_cpp(name);
+        }
         let scope = if self.hidden.contains(name) { "::" } else { "" };
         format!("{scope}{}", cpp_name(name))
     }
@@ -1139,11 +1469,11 @@ impl Symbols {
     fn declare_constant(&mut self, c: &ConstDecl) {
         let name = &c.name.text;
         let taken = self.functions.contains_key(name) || self.consts.contains_key(name);
-        if taken || self.def_of(name).is_some() {
+        if taken || self.types.contains_key(name) || self.enums.contains_key(name) {
             return self.duplicate(&c.name);
         }
-        if ["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"].contains(&name.as_str()) {
-            let message = format!("`{name}` is a built-in function");
+        if ["print", "sleep", "abs", "min", "max", "Ok", "Err", "Int", "Float"].contains(&resolve::local(name)) {
+            let message = format!("`{}` is a built-in function", resolve::local(name));
             return self.errors.push(Diagnostic::new(message, c.name.span));
         }
         let ty = self.resolve(&c.ty, &[]).unwrap_or_else(|d| {
@@ -1154,15 +1484,8 @@ impl Symbols {
             name: name.clone(),
             ty,
             def: c.name.span,
-            is_private: c.is_private,
         };
         self.consts.insert(name.clone(), Rc::new(info));
-    }
-
-    /// Where the type or enum of this name was declared.
-    fn def_of(&self, name: &str) -> Option<Span> {
-        let of_type = self.types.get(name).map(|t| t.def);
-        of_type.or_else(|| self.enums.get(name).map(|e| e.def))
     }
 
     fn declare_type_members(&mut self, t: &TypeDecl) {
@@ -1538,6 +1861,7 @@ impl Symbols {
             ("releases_self", Loan::ReleasesSelf),
             ("releases_all", Loan::ReleasesAll),
             ("clears", Loan::Clears),
+            ("drops", Loan::Drops),
         ];
         let loan = loans
             .into_iter()
@@ -1634,7 +1958,12 @@ impl Symbols {
 
     pub fn find_qml(&mut self, programs: &[Program]) {
         self.uses_qml = programs.iter().any(|p| {
-            let imports = p.imports.iter().any(|i| i.text == "Qt.Qml" || i.text == "Qt.Quick");
+            // Importing a module that runs QML is importing QML.
+            let through = |i: &Name| self.ctx.deps.iter().any(|d| d.name == i.text && d.sym.uses_qml);
+            let imports = p
+                .imports
+                .iter()
+                .any(|i| i.text == "Qt.Qml" || i.text == "Qt.Quick" || through(i));
             let objects = p
                 .items
                 .iter()
@@ -1665,17 +1994,27 @@ impl Symbols {
     /// it, return.
     pub fn adapt_raw_returns(&mut self) {
         // QML calls these, with plain pointers.
+        let own = self.ctx.own.clone();
         if self.uses_qml {
-            let types = self.types.values_mut().filter(|t| !t.is_extern);
+            let types = self
+                .types
+                .values_mut()
+                .filter(|t| !t.is_extern && own.contains(&t.def.file));
             for m in types.flat_map(|t| t.methods.values_mut().flatten()) {
                 if m.is_invokable || m.is_slot {
                     Rc::make_mut(m).raw_lists = true;
                 }
             }
         }
+        // Overrides that would need the C++ of another module to change.
+        let mut fixed: Vec<(Span, String)> = Vec::new();
         loop {
             let mut found = HashSet::new();
-            for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+            for (name, t) in self
+                .types
+                .iter()
+                .filter(|(_, t)| !t.is_extern && own.contains(&t.def.file))
+            {
                 for m in t.methods.values().flatten() {
                     for base in self.ancestors(name).iter().skip(1) {
                         for b in base.methods.get(&m.name).into_iter().flatten() {
@@ -1685,6 +2024,21 @@ impl Symbols {
                             if b.raw_return && !m.raw_return || b.raw_lists && !m.raw_lists {
                                 found.insert((name.clone(), m.name.clone(), b.raw_lists));
                             }
+                            // Another module's C++ does not change.
+                            if !base.is_extern && !own.contains(&base.def.file) {
+                                if m.raw_return && !b.raw_return || m.raw_lists && !b.raw_lists {
+                                    fixed.push((
+                                        m.def,
+                                        format!(
+                                            "`{}` of module `{}` returns a checked reference, and this \
+                                         override returns a borrowed one",
+                                            m.name,
+                                            base.name.split('.').next().unwrap_or_default()
+                                        ),
+                                    ));
+                                }
+                                continue;
+                            }
                             if m.raw_return && !b.raw_return || m.raw_lists && !b.raw_lists && !base.is_extern {
                                 found.insert((base.name.clone(), b.name.clone(), m.raw_lists));
                             }
@@ -1693,8 +2047,9 @@ impl Symbols {
                 }
             }
             if found.is_empty() {
-                return;
+                break;
             }
+            fixed.clear();
             for (owner, method, lists) in found {
                 let Some(own) = self.types.get_mut(&owner).and_then(|t| t.methods.get_mut(&method)) else {
                     continue;
@@ -1706,6 +2061,10 @@ impl Symbols {
                 }
             }
         }
+        fixed.sort_by_key(|(at, _)| (at.file, at.start));
+        fixed.dedup();
+        let errors = fixed.into_iter().map(|(at, message)| Diagnostic::new(message, at));
+        self.errors.extend(errors);
     }
 
     /// Qt returns an owned object as a plain pointer, and so must an override
@@ -1716,7 +2075,7 @@ impl Symbols {
     /// every object method does it.
     pub fn adapt_owned_returns(&mut self) {
         let mut found = Vec::new();
-        for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+        for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern && self.is_own(t.def)) {
             for m in t.methods.values().flatten() {
                 let from_qt = |a: &&TypeInfo| {
                     let base = a.methods.get(&m.name).into_iter().flatten();
@@ -1727,7 +2086,13 @@ impl Symbols {
                 };
                 let for_qml = self.uses_qml && t.kind == TypeKind::Object && !m.is_async;
                 let overrides_qt = || self.ancestors(name).iter().skip(1).any(|a| from_qt(&&**a));
-                if m.ret.is_owner() && (for_qml || overrides_qt()) {
+                // A method of another module was adapted there, and what
+                // overrides it has the same signature.
+                let imported = self.ancestors(name).into_iter().skip(1).find_map(|a| {
+                    let base = a.methods.get(&m.name)?.first()?;
+                    (!a.is_extern && !self.is_own(a.def)).then(|| !base.ret.is_owner())
+                });
+                if m.ret.is_owner() && imported.unwrap_or_else(|| for_qml || overrides_qt()) {
                     found.push((name.clone(), m.name.clone()));
                 }
             }
@@ -1756,7 +2121,7 @@ impl Symbols {
     /// object up, as they do to Qt, and the body owns it.
     pub fn adapt_owned_params(&mut self) {
         let mut found = Vec::new();
-        for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern) {
+        for (name, t) in self.types.iter().filter(|(_, t)| !t.is_extern && self.is_own(t.def)) {
             for m in t.methods.values().flatten() {
                 let owned: Vec<usize> = (0..m.params.len())
                     .filter(|i| {
@@ -1770,7 +2135,7 @@ impl Symbols {
                                 .ancestors(name)
                                 .iter()
                                 .skip(1)
-                                .filter(|a| a.is_extern)
+                                .filter(|a| a.is_extern || !self.is_own(a.def))
                                 .any(|a| a.methods.get(&m.name).into_iter().flatten().any(taken))
                     })
                     .collect();
@@ -1800,8 +2165,11 @@ impl Symbols {
     /// changes it when it assigns to a field, calls a changing method on a
     /// field, or calls another method that does.
     pub fn mark_const_methods(&mut self, programs: &[Program]) {
-        let structs: Vec<&TypeDecl> = programs
+        let deps = self.ctx.deps.clone();
+        let structs: Vec<&TypeDecl> = deps
             .iter()
+            .flat_map(|d| &d.programs)
+            .chain(programs)
             .flat_map(|p| &p.items)
             .filter_map(|i| match i {
                 Item::Type(t) if t.kind == TypeKind::Struct && !t.is_extern => Some(&**t),
@@ -1846,6 +2214,9 @@ impl Symbols {
             }
         }
         for t in structs {
+            if !self.ctx.own.contains(&t.name.span.file) {
+                continue;
+            }
             let Some(info) = self.types.get_mut(&t.name.text) else {
                 continue;
             };
@@ -2203,7 +2574,7 @@ impl Symbols {
     /// moc and QML cannot carry a function value, also not one in a struct.
     fn check_moc_types(&mut self) {
         let mut errors = Vec::new();
-        for t in self.types.values().filter(|t| !t.is_extern) {
+        for t in self.types.values().filter(|t| !t.is_extern && self.is_own(t.def)) {
             for f in &t.fields {
                 if f.kind == FieldKind::Prop && self.carries_fn(&f.ty) {
                     let message = "a `prop` cannot hold a function value: Qt cannot read one; use `var`";
@@ -2435,8 +2806,20 @@ impl Symbols {
     /// `; did you mean ..` to put after a message, or nothing.
     pub fn did_you_mean(&self, ty: &str, word: &str, methods_only: bool) -> String {
         let names = self.ancestors(ty).into_iter().flat_map(|t| {
-            let fields = t.fields.iter().filter(move |_| !methods_only).map(|f| f.name.as_str());
-            t.methods.keys().map(String::as_str).chain(fields)
+            // A private member of another module is not named in messages.
+            let theirs = !t.is_extern && !self.is_own(t.def);
+            let shown = move |private: bool| !(theirs && private);
+            let fields = t
+                .fields
+                .iter()
+                .filter(move |f| !methods_only && shown(f.is_private))
+                .map(|f| f.name.as_str());
+            let methods = t
+                .methods
+                .iter()
+                .filter(move |(_, all)| all.iter().any(|m| shown(m.is_private)))
+                .map(|(name, _)| name.as_str());
+            methods.chain(fields)
         });
         nearest(word, names).map_or_else(String::new, |name| format!("; did you mean `{name}`?"))
     }

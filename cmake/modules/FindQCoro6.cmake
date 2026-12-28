@@ -31,6 +31,8 @@ if(NOT QCoro6_FOUND AND NOT TARGET QCoro::Core)
   foreach(_part Core Network)
     if(TARGET QCoro6${_part})
       target_compile_options(QCoro6${_part} PRIVATE -w)
+      # A shared library of the project may link it.
+      set_target_properties(QCoro6${_part} PROPERTIES POSITION_INDEPENDENT_CODE ON)
       if(NOT TARGET QCoro::${_part})
         add_library(QCoro::${_part} ALIAS QCoro6${_part})
       endif()

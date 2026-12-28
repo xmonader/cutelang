@@ -1,0 +1,2 @@
+fn twice() -> Int { base * 2 }
+let base: Int = twice()   // error: the constant `base` needs itself

@@ -1,0 +1,7 @@
+import Models
+
+fn f(n: Named) {
+    let p = n as? QObject   // error: `as?` cannot cast a value of the interface `Models.Named`
+}
+
+fn main() {}

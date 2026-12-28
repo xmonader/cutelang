@@ -1,0 +1,69 @@
+// A network client behind an interface, with a fake that the test reads.
+
+interface Transport {
+    async fn get(path: String) -> String
+    async fn put(path: String, body: String) -> Bool
+    async fn exists(path: String) -> Bool { !(await get(path)).isEmpty() }
+}
+
+class FakeTransport: Transport {
+    var pages: [String: String] = [:]
+    var log: [String] = []
+    fn get(path: String) -> String {
+        log.append("get {path}")
+        pages[path] ?? ""
+    }
+    fn put(path: String, body: String) -> Bool {
+        log.append("put {path}")
+        pages[path] = body
+        true
+    }
+}
+
+class Store {
+    var transport: Transport
+    init(transport: Transport) { self.transport = transport }
+    async fn create(name: String) -> Bool {
+        if await transport.exists(name) { return false }
+        await transport.put(name, "new")
+    }
+}
+
+async test "a store creates a page once" {
+    let fake = FakeTransport()
+    let store = Store(fake)
+    assert await store.create("a")
+    assert !(await store.create("a"))
+    assert fake.log == ["get a", "put a", "get a"]
+    assert fake.pages["a"] == "new"
+}
+
+interface Socket {
+    signal received(text: String)
+    fn send(text: String)
+}
+
+object Echo: QObject, Socket {
+    signal received(text: String)
+    fn send(text: String) { received("echo {text}") }
+}
+
+test "a spy on a signal through an interface" {
+    let echo = Echo()
+    let socket: Socket = echo
+    let spy = Test.spy(socket.received)
+    socket.send("hello")
+    assert spy.count == 1
+    assert spy.arg(0, 0).toString() == "echo hello"
+}
+
+fn watch<T: Socket>(socket: T) -> Int {
+    let spy = Test.spy(socket.received)
+    socket.send("a")
+    socket.send("b")
+    spy.count
+}
+
+test "a spy in a generic function" {
+    assert watch(Echo()) == 2
+}

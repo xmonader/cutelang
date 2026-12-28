@@ -1,0 +1,221 @@
+// A method that deletes the object it runs on, and goes on using `self`, stops.
+
+class Registry {
+    owned var cur: Moved? = null
+}
+
+/// Moved out of its owner into a local, which deletes it at the end of its
+/// block, also from a method that this one calls.
+object Moved: QObject {
+    var registry: Registry? = null
+    var count: Int = 7
+    fn inline() {
+        if let r = registry { let taken: owned Moved? = r.cur }
+        count += 1
+    }
+    fn dropIt() {
+        if let r = registry { let taken: owned Moved? = r.cur }
+    }
+    fn helper() {
+        dropIt()
+        count += 1
+    }
+}
+
+object Keeper: QObject {
+    var item: owned Leaf? = null
+    var rows: [owned Leaf] = []
+    fn drop() { item = null }
+}
+
+interface Leaver {
+    fn leave()
+    prop count: Int
+    fn leaveAndRead() -> Int {
+        leave()
+        count
+    }
+}
+
+object Leaf: QObject, Leaver {
+    var count: Int = 7
+    var names: [String] = ["a", "b"]
+    var state: Int = 0
+    weak var owner: Keeper?
+    signal done()
+    fn leave() {
+        // The copy is a local, which the deletion does not touch.
+        if let keeper = owner {
+            keeper.rows.removeOne(self)
+            keeper.drop()
+        }
+    }
+    fn die() -> Int {
+        leave()
+        0
+    }
+    fn direct() {
+        leave()
+        print("{count}")
+    }
+    fn assigns() { state = die() }
+    fn appends() { names.append("{die()}") }
+    fn renames() { setObjectName("{die()}") }
+    fn gives() { take(die(), self) }
+    fn loops() {
+        for name in names {
+            leave()
+            print(name)
+        }
+    }
+    fn emits() {
+        done()
+        count = 1
+    }
+    fn closes() {
+        let drop = || leave()
+        drop()
+        print("{count}")
+    }
+    fn handles(feed: Feed) {
+        on feed.poke in feed {
+            print("{count}")
+        }
+    }
+}
+
+object Feed: QObject {
+    signal poke()
+}
+
+fn take(n: Int, item: Leaf) { print("{item.count + n}") }
+
+fn held(owner: Keeper) -> Leaf {
+    let item = Leaf()
+    item.owner = owner
+    owner.item = item
+    owner.item!
+}
+
+class Line {
+    var name: String = "row"
+    var after: (fn())? = null
+    fn run() {
+        after!()
+        print(name)
+    }
+}
+
+class Table {
+    var rows: [Line] = []
+}
+
+test "a method of the object that owns it" {
+    assert stops("already deleted") {
+        let owner = Keeper()
+        held(owner).direct()
+    }
+}
+
+test "an element of an owned list removes itself" {
+    assert stops("already deleted") {
+        let owner = Keeper()
+        let item = Leaf()
+        item.owner = owner
+        owner.rows.append(item)
+        owner.rows[0].direct()
+    }
+}
+
+test "what is stored after the deletion" {
+    assert stops("already deleted") {
+        let owner = Keeper()
+        held(owner).assigns()
+    }
+    assert stops("already deleted") {
+        let owner = Keeper()
+        held(owner).appends()
+    }
+    assert stops("already deleted") {
+        let owner = Keeper()
+        held(owner).renames()
+    }
+    assert stops("already deleted") {
+        let owner = Keeper()
+        held(owner).gives()
+    }
+}
+
+test "the next turn of a loop" {
+    assert stops("already deleted") {
+        let owner = Keeper()
+        held(owner).loops()
+    }
+}
+
+test "a signal handler" {
+    assert stops("already deleted") {
+        let owner = Keeper()
+        let item = held(owner)
+        on item.done in owner { owner.drop() }
+        item.emits()
+    }
+}
+
+test "a closure" {
+    assert stops("already deleted") {
+        let owner = Keeper()
+        held(owner).closes()
+    }
+}
+
+test "a default method of an interface" {
+    assert stops("already deleted") {
+        let owner = Keeper()
+        print("{held(owner).leaveAndRead()}")
+    }
+}
+
+test "an instance of a class" {
+    assert stops("already deleted") {
+        let table = Table()
+        table.rows.append(Line())
+        table.rows[0].after = || table.rows.clear()
+        table.rows[0].run()
+    }
+}
+
+test "a handler that outlives its object" {
+    assert stops("already deleted") {
+        let feed = Feed()
+        if true {
+            let item = Leaf()
+            item.handles(feed)
+        }
+        feed.poke()
+    }
+}
+
+test "leaving is fine when nothing is used afterwards" {
+    let owner = Keeper()
+    let item = held(owner)
+    item.leave()
+    assert owner.item == null
+}
+
+test "moved out of its field into a local" {
+    assert stops("already deleted") {
+        let registry = Registry()
+        let moved = Moved()
+        moved.registry = registry
+        registry.cur = moved
+        registry.cur!.inline()
+    }
+    assert stops("already deleted") {
+        let registry = Registry()
+        let moved = Moved()
+        moved.registry = registry
+        registry.cur = moved
+        registry.cur!.helper()
+    }
+}

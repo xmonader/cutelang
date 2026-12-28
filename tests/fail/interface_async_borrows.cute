@@ -1,0 +1,7 @@
+object Item: QObject {}
+
+interface Counter {
+    async fn count(items: [Item]) -> Int // error: an `async fn` cannot borrow `items`
+}
+
+fn main() {}

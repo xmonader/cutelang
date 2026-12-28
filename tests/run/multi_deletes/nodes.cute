@@ -1,0 +1,32 @@
+// A library that cannot see who overrides `touch` or implements `Listener`.
+interface Listener {
+    fn changed()
+}
+
+object Node: QObject {
+    var name: String = "node"
+
+    @virtual fn touch() {}
+
+    @virtual fn leave() -> String {
+        name
+    }
+
+    fn run() -> String {
+        touch()
+        name
+    }
+
+    fn tell(l: Listener) -> String {
+        l.changed()
+        name
+    }
+}
+
+object Shelf: QObject {
+    owned var node: Node? = null
+
+    fn drop() {
+        node = null
+    }
+}

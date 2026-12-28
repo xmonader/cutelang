@@ -24,6 +24,7 @@ private:
     qint64 m_value{0};
     qint64 m_doubled{0};
 public:
+    cute::Selves cute_selves;
     cute::Links cute_links;
 };
 

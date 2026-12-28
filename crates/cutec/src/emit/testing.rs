@@ -268,7 +268,7 @@ impl Emitter<'_> {
                     let mut lines = Vec::new();
                     for (i, case) in info.cases.iter().enumerate() {
                         if info.is_plain() {
-                            let value = format!("{}::{}", cpp_name(&info.name), cpp_name(&case.name));
+                            let value = format!("{}::{}", self.sym.global_name(&info.name), cpp_name(&case.name));
                             lines.push(format!("if (v == {value}) return QStringLiteral(\"{}\");", case.name));
                         } else {
                             let fields: Vec<(String, String)> =

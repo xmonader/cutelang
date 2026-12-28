@@ -1,0 +1,21 @@
+reply to /b
+slow: reply to /c
+canned /b
+fake: canned /c
+REPLY TO /b
+slow: REPLY TO /c
+/a=1 /a=1 /a=1
+slow: reply to /d
+fake: canned /e
+canned /f
+reply to /g / slow: reply to /g
+canned /h / fake: canned /h
+REPLY TO /i / slow: REPLY TO /i
+ / offline
+canned /k / fake: canned /k
+canned /maybe
+no client
+/a=1,/last=2
+fake: canned /l
+fake: canned /m
+canned /n

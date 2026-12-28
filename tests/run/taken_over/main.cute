@@ -1,0 +1,149 @@
+// A function passes a borrowed object to a Qt call that takes it over, while
+// the caller still has the `owned` value for it. The caller must delete
+// nothing, in whichever order the two owners go away.
+import Qt.Widgets
+
+interface Sink {
+    fn put(item: QStandardItem)
+}
+
+class ModelSink: Sink {
+    var model: owned QStandardItemModel = QStandardItemModel()
+    fn put(item: QStandardItem) { model.appendRow(item) }
+}
+
+class Shelf {
+    var items: [owned QListWidgetItem] = []
+}
+
+fn toModel(m: QStandardItemModel, item: QStandardItem) { m.appendRow(item) }
+fn toTree(t: QTreeWidget, item: QTreeWidgetItem) { t.addTopLevelItem(item) }
+fn toTable(t: QTableWidget, item: QTableWidgetItem) { t.setItem(0, 0, item) }
+fn toLayout(l: QBoxLayout, item: QSpacerItem) { l.addItem(item) }
+fn toScene(s: QGraphicsScene, item: QGraphicsItem) { s.addItem(item) }
+fn toClipboard(data: QMimeData) { QGuiApplication.clipboard().setMimeData(data) }
+fn toStack(s: QUndoStack, command: QUndoCommand) { s.push(command) }
+fn toList(w: QListWidget, item: QListWidgetItem) { w.addItem(item) }
+fn through<T: Sink>(sink: T, item: QStandardItem) { sink.put(item) }
+fn literal(m: QStandardItemModel, item: QStandardItem) { m.appendRow([item]) }
+
+// The owner is declared first, so it goes last and finds its object deleted.
+fn model() {
+    let item: owned QStandardItem = QStandardItem("model").clone()!
+    let m = QStandardItemModel()
+    toModel(m, item)
+    print("model {m.rowCount()}")
+}
+
+fn closure() {
+    let item: owned QStandardItem = QStandardItem("closure").clone()!
+    let m = QStandardItemModel()
+    let put = |i: QStandardItem| m.appendRow(i)
+    put(item)
+    print("closure {m.rowCount()}")
+}
+
+fn viaInterface() {
+    let item: owned QStandardItem = QStandardItem("interface").clone()!
+    let sink: Sink = ModelSink()
+    sink.put(item)
+    print("interface")
+}
+
+fn viaGeneric() {
+    let item: owned QStandardItem = QStandardItem("generic").clone()!
+    let sink = ModelSink()
+    through(sink, item)
+    print("generic {sink.model.rowCount()}")
+}
+
+fn viaLiteral() {
+    let item: owned QStandardItem = QStandardItem("literal").clone()!
+    let m = QStandardItemModel()
+    literal(m, item)
+    print("literal {m.rowCount()}")
+}
+
+fn tree() {
+    let item: owned QTreeWidgetItem = QTreeWidgetItem().clone()!
+    let t = QTreeWidget()
+    toTree(t, item)
+    print("tree {t.topLevelItemCount}")
+}
+
+fn table() {
+    let item: owned QTableWidgetItem = QTableWidgetItem("x").clone()!
+    let t = QTableWidget(1, 1)
+    toTable(t, item)
+    print("table {t.rowCount}")
+}
+
+// A layout is not told when one of its items is deleted: here the owner goes
+// first, and the layout must still have the item.
+fn layout() {
+    let w = QWidget()
+    let box = QVBoxLayout(parent: w)
+    let item = QSpacerItem(1, 1)
+    toLayout(box, item)
+    print("layout {box.count()}")
+}
+
+fn scene() {
+    let s = QGraphicsScene()
+    let item = QGraphicsRectItem()
+    toScene(s, item)
+    print("scene {s.items().size()}")
+}
+
+fn clipboard() {
+    let data = QMimeData()
+    data.setText("copied")
+    toClipboard(data)
+    print("clipboard")
+}
+
+fn stack() {
+    let s = QUndoStack()
+    let command = QUndoCommand("do")
+    toStack(s, command)
+    print("stack {s.count()}")
+}
+
+// An element of an owned list: the list no longer deletes it.
+fn element() {
+    let shelf = Shelf()
+    shelf.items.append(QListWidgetItem("book"))
+    let w = QListWidget()
+    toList(w, shelf.items[0])
+    shelf.items.removeAt(0)
+    print("element {w.count} {w.item(0)!.text()}")
+}
+
+// Taken from one widget and added to another through a helper, and back.
+fn moved() {
+    let a = QListWidget()
+    let b = QListWidget()
+    a.addItem("moved")
+    let item = a.takeItem(0)!
+    toList(b, item)
+    let back = b.takeItem(0)!
+    print("moved {back.text()} {a.count} {b.count}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    model()
+    closure()
+    viaInterface()
+    viaGeneric()
+    viaLiteral()
+    tree()
+    table()
+    layout()
+    scene()
+    clipboard()
+    stack()
+    element()
+    moved()
+    print("done")
+}

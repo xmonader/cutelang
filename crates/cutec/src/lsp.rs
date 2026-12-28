@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use crate::ast::Span;
 use crate::diag::SourceFile;
 use crate::emit::Checked;
+use crate::manifest;
+use crate::modules;
 use crate::{analyze, fmt};
 
 struct Server {
@@ -278,8 +280,83 @@ fn module_of(path: &Path) -> (Vec<PathBuf>, bool) {
     alone
 }
 
+/// Whether two paths name the same file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+}
+
+/// The manifest that lists `path`, from the `cute_modules.txt` that CMake
+/// wrote into a build directory in or next to a directory above the file.
+fn manifest_of(path: &Path) -> Option<PathBuf> {
+    path.ancestors().skip(1).find_map(|dir| {
+        let mut builds: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("build"))
+            .map(|e| e.path())
+            .collect();
+        builds.sort();
+        builds.insert(0, dir.to_path_buf());
+        builds.iter().find_map(|build| listed_in(build, path))
+    })
+}
+
+fn listed_in(build: &Path, path: &Path) -> Option<PathBuf> {
+    let list = std::fs::read_to_string(build.join("cute_modules.txt")).ok()?;
+    list.lines().map(PathBuf::from).find(|manifest| {
+        let text = std::fs::read_to_string(manifest).unwrap_or_default();
+        let Ok(m) = manifest::parse(&text, manifest) else {
+            return false;
+        };
+        // The manifest of a library's test lists the library too, which has
+        // one of its own.
+        let tests_library = m.module.is_some() && !m.tests.is_empty();
+        let sources = m.sources.iter().filter(|_| !tests_library);
+        sources.chain(&m.tests).any(|f| same_file(Path::new(f), path))
+    })
+}
+
 impl Server {
+    /// The open text of a file, or what is on disk.
+    fn read(&self, file: &Path) -> Result<String, String> {
+        let open = self.open.iter().find(|(p, _)| same_file(p, file));
+        match open {
+            Some((_, text)) => Ok(text.clone()),
+            None => std::fs::read_to_string(file).map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Checks a file of a module build, and every module that it uses.
+    fn analyze_modules(&self, manifest: &Path) -> Result<(Vec<SourceFile>, Checked), String> {
+        let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
+        let units = manifest::units(manifest, &read)?;
+        // A file that is listed but not written yet is an empty one.
+        let text = |p: &str| Ok(self.read(Path::new(p)).unwrap_or_default());
+        let (files, ranges) = modules::load(&units, &text)?;
+        let count = files.len();
+        let built = modules::build(&units, files, &ranges, &self.bindings, false)?;
+        let failed = !built.errors.is_empty();
+        let mut result = Checked {
+            errors: built.errors,
+            ..Checked::default()
+        };
+        let last = built.checked.len().saturating_sub(1);
+        for (i, checked) in built.checked.into_iter().enumerate() {
+            // Each check loads the bindings for itself, so only those of the
+            // last one are numbered as `built.files` is.
+            let known = |def: &Span| def.file < count || i == last && !failed;
+            result
+                .refs
+                .extend(checked.refs.into_iter().filter(|(_, def)| known(def)));
+        }
+        Ok((built.files, result))
+    }
+
     fn analyze(&self, path: &Path) -> Result<(Vec<SourceFile>, Checked), String> {
+        if let Some(manifest) = manifest_of(path) {
+            return self.analyze_modules(&manifest);
+        }
         let mut files = Vec::new();
         let (module, is_test) = module_of(path);
         for file in module {

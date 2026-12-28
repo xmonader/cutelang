@@ -165,12 +165,32 @@ impl Symbols {
     pub(super) fn check_interface(&mut self, t: &TypeDecl) {
         for m in &t.methods {
             let mut fail = |message: &str| self.errors.push(Diagnostic::new(message, m.name.span));
-            if m.is_async {
-                fail("an `async` method in an interface is not supported yet");
-            } else if m.params.iter().any(|p| p.default.is_some()) {
+            if m.params.iter().any(|p| p.default.is_some()) {
                 fail("a method of an interface takes no default values");
             } else if !m.attrs.is_empty() {
                 fail("a method of an interface takes no attributes");
+            }
+        }
+        // The rule of `async fn` for what it borrows, which a type that writes
+        // a plain `fn` would otherwise get around.
+        let methods = self
+            .types
+            .get(&t.name.text)
+            .map(|i| i.methods.clone())
+            .unwrap_or_default();
+        for m in t.methods.iter().filter(|m| m.is_async) {
+            let Some(info) = methods.get(&m.name.text).and_then(|m| m.first()) else {
+                continue;
+            };
+            for (p, param) in m.params.iter().zip(&info.params) {
+                let borrows = !param.ty.is_owner() && param.ty.holds_object();
+                if borrows && !param.ty.object().is_some_and(|o| self.is_qobject(o)) {
+                    let message = format!(
+                        "an `async fn` cannot borrow `{}`: it may be deleted while the function waits",
+                        p.name.text
+                    );
+                    self.errors.push(Diagnostic::new(message, p.name.span));
+                }
             }
         }
         for s in &t.signals {
@@ -200,7 +220,7 @@ impl Symbols {
         let mut declared: Vec<String> = self
             .types
             .values()
-            .filter(|t| !t.interfaces.is_empty())
+            .filter(|t| !t.interfaces.is_empty() && self.is_own(t.def))
             .map(|t| t.name.clone())
             .collect();
         // Bases first, so that what they get is inherited.
@@ -251,6 +271,14 @@ impl Symbols {
                 let found = self.methods_of(name, &required.name);
                 let Some(found) = found.first() else {
                     if self.defaults.contains(&(interface.clone(), required.name.clone())) {
+                        if required.is_async && kind == TypeKind::Struct {
+                            errors.push(format!(
+                                "`{name}` is a struct, which cannot have the `async` default method \
+                                 `{interface}.{}`; write a plain `fn` in it",
+                                required.name
+                            ));
+                            continue;
+                        }
                         match self.member_in_the_way(name, &required.name) {
                             Some(what) => errors.push(format!(
                                 "`{name}` already has a {what} `{}`, so it cannot take the default method of `{interface}`",
@@ -272,7 +300,11 @@ impl Symbols {
                         required.name
                     ));
                 } else {
-                    errors.extend(difference(found, &required, name, interface));
+                    // A plain `fn` meets an `async` requirement: its result
+                    // is there at once.
+                    let mut wanted = (*required).clone();
+                    wanted.is_async &= found.is_async;
+                    errors.extend(difference(found, &wanted, name, interface));
                 }
             }
             for required in props {
@@ -404,7 +436,11 @@ impl Symbols {
     /// What can only be checked once it is known how each method is compiled.
     pub fn check_conforming_signatures(&mut self) {
         let mut errors = Vec::new();
-        for t in self.types.values().filter(|t| !t.interfaces.is_empty()) {
+        for t in self
+            .types
+            .values()
+            .filter(|t| !t.interfaces.is_empty() && self.is_own(t.def))
+        {
             for interface in &t.interfaces {
                 for required in self.types[interface].methods.values().flatten() {
                     let found = self.methods_of(&t.name, &required.name);
@@ -417,7 +453,12 @@ impl Symbols {
                     };
                     let refused = if t.kind == TypeKind::Struct && !own.is_const {
                         "changes `self`, so it cannot meet a requirement"
-                    } else if !own.is_extern && own.raw_return != required.raw_return && own.ret.holds_object()
+                    // The result of a plain `fn` that meets an `async`
+                    // requirement is converted on the way.
+                    } else if !own.is_extern
+                        && own.raw_return != required.raw_return
+                        && own.is_async == required.is_async
+                        && own.ret.holds_object()
                         || own.raw_lists != required.raw_lists && own.params.iter().any(|p| contained(&p.ty))
                         || own.ret_ownership != required.ret_ownership
                     {

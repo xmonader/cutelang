@@ -297,8 +297,8 @@ impl<'a> Parser<'a> {
             )),
             "test" | "setup" | "cleanup" => self.test_item(&kind, m),
             "fn" => {
-                if m.is_override || m.is_slot || m.is_private {
-                    return self.fail("a declaration without `override`, `slot` or `private`");
+                if m.is_override || m.is_slot {
+                    return self.fail("a declaration without `override` or `slot`");
                 }
                 self.bump();
                 Ok(Item::Fn(self.function(m)?))
@@ -453,13 +453,24 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `Named`, or `Module.Named`.
+    fn constraint(&mut self) -> PResult<Name> {
+        let mut name = self.name("a constraint")?;
+        if self.eat(".") {
+            let rest = self.name("a constraint")?;
+            name.text = format!("{}.{}", name.text, rest.text);
+            name.span.end = rest.span.end;
+        }
+        Ok(name)
+    }
+
     fn type_param(&mut self) -> PResult<TypeParam> {
         let name = self.name("a type parameter")?;
         let mut constraints = Vec::new();
         if self.eat(":") {
-            constraints.push(self.name("a constraint")?);
+            constraints.push(self.constraint()?);
             while self.eat("+") {
-                constraints.push(self.name("a constraint")?);
+                constraints.push(self.constraint()?);
             }
         }
         Ok(TypeParam { name, constraints })
@@ -622,6 +633,7 @@ impl<'a> Parser<'a> {
             name,
             attrs: m.attrs,
             is_extern: m.is_extern,
+            is_private: m.is_private,
             cases,
         })
     }
@@ -672,6 +684,7 @@ impl<'a> Parser<'a> {
             name,
             attrs: m.attrs,
             is_extern: m.is_extern,
+            is_private: m.is_private,
             type_params,
             base,
             more,
@@ -1250,10 +1263,29 @@ impl<'a> Parser<'a> {
             let kind = if self.at(".") || self.at("?.") {
                 let optional = self.at("?.");
                 self.bump();
-                ExprKind::Member {
-                    obj: Box::new(expr),
-                    name: self.member_name()?,
-                    optional,
+                let name = self.member_name()?;
+                // `Models.Box<Int>()`: a generic class named with its module.
+                let module = match &expr.kind {
+                    ExprKind::Ident(m, targs)
+                        if targs.is_empty() && m.starts_with(|c: char| c.is_ascii_uppercase()) =>
+                    {
+                        Some(m.clone())
+                    }
+                    _ => None,
+                };
+                let type_args = module
+                    .as_ref()
+                    .filter(|_| !optional)
+                    .map(|_| self.call_type_args(&name.text));
+                match (module, type_args) {
+                    (Some(module), Some(args)) if !args.is_empty() => {
+                        ExprKind::Ident(format!("{module}.{}", name.text), args)
+                    }
+                    _ => ExprKind::Member {
+                        obj: Box::new(expr),
+                        name,
+                        optional,
+                    },
                 }
             } else if self.eat("(") {
                 let args = self.list(")", Self::argument)?;

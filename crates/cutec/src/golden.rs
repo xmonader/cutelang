@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::diag::SourceFile;
-use crate::{analyze, fmt, parser};
+use crate::{analyze, fmt, manifest, modules, parser};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -93,5 +93,47 @@ fn formatting_changes_nothing() {
         let text = std::fs::read_to_string(&path).expect("read test");
         let formatted = fmt::format(&text).unwrap_or_else(|d| panic!("{}: {}", path.display(), d.message));
         assert!(formatted == text, "`cutec fmt` would change {}", path.display());
+    }
+}
+
+/// Nothing may differ between a module compiled alone and one that another
+/// module is compiled against: the same errors, the same C++.
+#[test]
+fn a_module_is_the_same_alone_and_imported() {
+    let dir = root().join("tests/run/multi");
+    let source = |name: &str| dir.join(name).display().to_string();
+    let models = format!(
+        "module Models\nsource {}\nsource {}",
+        source("models/item.cute"),
+        source("models/node.cute")
+    );
+    let store = format!("module Store\nsource {}\nuses models", source("store/shop.cute"));
+    let app = format!("source {}\nuses models\nuses store", source("app/main.cute"));
+    let read = |p: &Path| {
+        let known = [("models", &models), ("store", &store), ("app", &app)];
+        let found = known.iter().find(|(name, _)| Path::new(name) == p);
+        found
+            .map(|(_, text)| text.to_string())
+            .ok_or_else(|| "no manifest".into())
+    };
+    let compile = |manifest: &str| {
+        let units = manifest::units(Path::new(manifest), &read).expect("manifests");
+        let text = |p: &str| std::fs::read_to_string(p).map_err(|e| e.to_string());
+        let (files, ranges) = modules::load(&units, &text).expect("sources");
+        let built = modules::build(&units, files, &ranges, &root().join("bindings/qt6"), false).expect("bindings");
+        let errors: Vec<&String> = built.errors.iter().map(|d| &d.message).collect();
+        assert!(errors.is_empty(), "{manifest}: {errors:?}");
+        let cpp = |c: &crate::emit::Checked| {
+            let outputs = c.outputs.iter();
+            let text = outputs.map(|o| format!("{}{}{:?}", o.header, o.source, o.templates));
+            text.collect::<String>()
+        };
+        built.checked.iter().map(cpp).collect::<Vec<String>>()
+    };
+    let whole = compile("app");
+    for (i, alone) in ["models", "store"].into_iter().enumerate() {
+        let alone = compile(alone);
+        assert!(!alone[i].is_empty());
+        assert_eq!(alone[i], whole[i]);
     }
 }

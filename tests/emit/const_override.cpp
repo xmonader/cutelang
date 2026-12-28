@@ -19,7 +19,9 @@ int Model::cute_body_rowCount([[maybe_unused]] const QModelIndex &parent_2) {
 
 QVariant Model::cute_body_data([[maybe_unused]] const QModelIndex &index_2, [[maybe_unused]] int role) {
 #line 11 "const_override.cute"
-    return QVariant(this->text());
-#line 24 "const_override.cute.cpp"
+    auto cute_t4 = this->text();
+#line 11 "const_override.cute"
+    return QVariant(cute_t4);
+#line 26 "const_override.cute.cpp"
 }
 

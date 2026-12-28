@@ -1,0 +1,110 @@
+// The arguments of a call run after the receiver was found, and may delete it
+// or clear what holds it.
+
+class Label {
+    var text: String = "a text long enough to be kept on the heap"
+    fn mark(n: Int) -> String { "{text} {n}" }
+}
+
+object Counter: QObject {
+    var count: Int = 7
+    fn plus(n: Int) -> Int { count + n }
+}
+
+object Shelf: QObject {
+    var label: Label? = Label()
+    var names: [String]? = ["a name long enough to be kept on the heap"]
+    var titles: [String] = []
+    var one: owned Counter? = null
+    weak var seen: Counter?
+    fn clear() -> Int {
+        label = null
+        names = null
+        one = null
+        0
+    }
+}
+
+object Room: QObject {
+    var shelf: owned Shelf? = null
+    fn empty() -> Int {
+        shelf = null
+        0
+    }
+}
+
+fn filled() -> owned Shelf {
+    let shelf = Shelf()
+    shelf.one = Counter()
+    shelf.seen = shelf.one
+    shelf
+}
+
+fn two(a: owned Counter, b: owned Counter) -> Int { a.count + b.count }
+
+fn made() -> owned Counter { Counter() }
+
+test "an instance of a class lives until the call returns" {
+    let shelf = Shelf()
+    assert shelf.label?.mark(shelf.clear()) == "a text long enough to be kept on the heap 0"
+    assert shelf.label == null
+}
+
+test "an owned object that an argument deletes" {
+    assert stops("already deleted") {
+        let shelf = filled()
+        print("{shelf.one?.plus(shelf.clear()) ?? 0}")
+    }
+}
+
+test "a weak reference to it" {
+    assert stops("already deleted") {
+        let shelf = filled()
+        print("{shelf.seen?.plus(shelf.clear()) ?? 0}")
+    }
+}
+
+test "a local that borrows it" {
+    assert stops("already deleted") {
+        let shelf = filled()
+        let counter: Counter? = shelf.one
+        print("{counter?.plus(shelf.clear()) ?? 0}")
+    }
+}
+
+test "a nullable list that an argument takes away" {
+    assert stops("is null") {
+        let shelf = Shelf()
+        shelf.names?.append("{shelf.clear()}")
+    }
+}
+
+test "a list of an object that an argument deletes" {
+    assert stops("already deleted") {
+        let room = Room()
+        room.shelf = filled()
+        let shelf = room.shelf!
+        shelf.titles.append("{room.empty()}")
+    }
+    assert stops("already deleted") {
+        let room = Room()
+        room.shelf = filled()
+        let shelf = room.shelf!
+        shelf.names?.append("{room.empty()}")
+    }
+}
+
+test "arguments that delete nothing change nothing" {
+    let shelf = filled()
+    assert shelf.one?.plus(1) == 8
+    assert shelf.seen?.plus(shelf.titles.size()) == 7
+    shelf.names?.append("{shelf.titles.size()}")
+    assert shelf.names?.size() == 2
+}
+
+test "one owner for two owned parameters" {
+    assert stops("already deleted") {
+        let counter = made()
+        print("{two(counter, counter)}")
+    }
+}

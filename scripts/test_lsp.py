@@ -2,8 +2,10 @@
 """Drives `cutec lsp` through a scripted editor session on examples/06-counter."""
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FILE = ROOT / "examples/06-counter/main.cute"
@@ -143,6 +145,45 @@ expect(
 found = change(test_source.replace("w.list.count == 1", "w.list.count == true"), 2)
 expect("error in a test file", [d["message"] for d in found], ["cannot compare `Int` with `Bool`"])
 send("textDocument/didClose", {"textDocument": {"uri": URI}})
+
+# Two modules, found through the `cute_modules.txt` that CMake writes.
+project = pathlib.Path(tempfile.mkdtemp()).resolve()
+(project / "lib").mkdir()
+(project / "build").mkdir()
+ITEM = project / "lib/item.cute"
+item_source = "struct Item {\n    name: String\n}\n\nfn label(i: Item) -> String { i.name }\n"
+ITEM.write_text(item_source)
+MAIN = project / "main.cute"
+main_source = "import Models\n\nfn main() {\n    print(label(Item(\"a\")))\n}\n"
+MAIN.write_text(main_source)
+(project / "build/models.manifest").write_text(f"module Models\nsource {ITEM}\n")
+(project / "build/app.manifest").write_text(f"source {MAIN}\nuses {project}/build/models.manifest\n")
+(project / "build/cute_modules.txt").write_text(f"{project}/build/models.manifest\n{project}/build/app.manifest\n")
+URI = MAIN.as_uri()
+doc = {"uri": URI, "languageId": "cute", "version": 1, "text": main_source}
+send("textDocument/didOpen", {"textDocument": doc})
+expect("a file that imports a module", receive()["params"], {"uri": URI, "diagnostics": []})
+expect(
+    "definition in another module",
+    definition_of(main_source, "label(", 0, 40, item_source),
+    (ITEM.as_uri(), "fn label(i: Item) -> String { i.name }"),
+)
+URI = ITEM.as_uri()
+doc = {"uri": URI, "languageId": "cute", "version": 1, "text": item_source}
+send("textDocument/didOpen", {"textDocument": doc})
+expect("a file of a library", receive()["params"], {"uri": URI, "diagnostics": []})
+found = change(item_source.replace("{ i.name }", "{ i.nme }"), 2)
+expect("error in a library", [d["message"] for d in found], ["`Item` has no member `nme`; did you mean `name`?"])
+# The importer is checked with the text that is open, not the one on disk.
+URI = MAIN.as_uri()
+published = []
+send("textDocument/didChange", {"textDocument": {"uri": URI, "version": 2}, "contentChanges": [{"text": main_source}]})
+for _ in range(2):
+    params = receive()["params"]
+    published.append((params["uri"], len(params["diagnostics"])))
+expect("the library's error from its importer", sorted(published), sorted([(MAIN.as_uri(), 0), (ITEM.as_uri(), 1)]))
+shutil.rmtree(project)
+
 send("no/such/method", {}, 7)
 expect("unknown method", receive()["error"]["code"], -32601)
 send("shutdown", None, 8)

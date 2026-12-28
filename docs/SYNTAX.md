@@ -48,13 +48,107 @@ rules they follow so the parser and checker have one place to look.
 
 All files of one `cute_target_sources` call (or one `cutec` command) form one
 module and see each other's declarations in any order, without `import`.
-`import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The
+`import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The Qt
 modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
 `Qt.Quick`; each brings the modules it builds on.
 
 Two files may name each other's types. They may not each store a value
 (a `struct` or `enum`) of the other: in a field, a list in a field, an enum
 payload, a default value, or a signature of a signal, slot or invokable.
+
+### Libraries with a module name
+
+A library gets a module name in CMake, and other targets list it in `USES`:
+
+```cmake
+add_library(catalog STATIC)                       # or SHARED
+cute_target_sources(catalog MODULE Catalog catalog.cute)
+target_link_libraries(catalog PUBLIC Qt6::Core)
+
+add_library(checkout STATIC)
+cute_target_sources(checkout MODULE Checkout basket.cute USES catalog)
+
+qt_add_executable(app)
+cute_target_sources(app USES catalog checkout main.cute)
+```
+
+`USES` names library targets that are defined earlier. It links them
+(`PUBLIC` for a library, and `<target>plugin` when there is one), so no
+`target_link_libraries` call is needed for them. It does not link Qt or QCoro:
+a library whose public interface needs one (an `async fn`, a widget) links it
+`PUBLIC`. `examples/15-modules` is a complete project.
+
+A module name begins with a capital, holds only letters and digits, is not
+`Qt`, `Cute`, `Test`, a word C++ reserves (`NULL`) or a name like Qt's classes
+(`QList`), and is unique in
+the build. It is the C++ namespace of what the module declares, so no
+declaration may have the name of a module: a module `Catalog` cannot declare a
+type `Catalog`.
+
+### Importing
+
+```cute
+import Catalog
+import Checkout
+
+fn main() {
+    let shelf = Catalog.Inventory()      // qualified, always allowed
+    let basket = Basket()                // bare, when only one module has it
+}
+```
+
+- `import M` makes the public types, enums and functions of `M` visible in the
+  whole importing module, and loads the Qt modules that `M` imports. `M` must
+  be in `USES`.
+- `M.name` works in types, expressions and patterns (`Catalog.Category.Fruit`).
+- A name means, in this order: a local or a member, a declaration of your own
+  module, a declaration of an imported module, a Qt type. So adding a public
+  name to a library breaks no program that already uses that name.
+- A name that two imported modules declare is an error where it is used; write
+  the module in front.
+- Imports are not passed on. If `Checkout` shows a `Catalog.Product` in a
+  signature, its importer can use the value, and writes `import Catalog` to say
+  `Product`.
+- Modules cannot import each other in a cycle.
+
+### Public and private
+
+A top-level declaration is public unless it says `private`: `private fn`,
+`private struct`, `private enum`, `private class`, `private object`,
+`private let`. A private
+one is visible to its module and to the tests of the module. `private` on a
+member keeps its meaning: the declaring type only.
+
+A public declaration cannot show a private type (a parameter, result, public
+field or property, signal argument, enum payload, base type or generic
+argument). The default of a parameter of a public function, and of a field of
+a public struct, is evaluated where it is used, so it names only public things.
+
+### What is different across modules
+
+- **Overriding needs `@virtual`.** An `object` of another module can override a
+  method only when the method is declared `@virtual`, or overrides a virtual of
+  Qt, or is a method of an interface. Inside one module no mark is needed.
+- **Replacing owned objects.** Using a borrowed object after a call that may
+  have replaced it is an error here too, and the message names the call and the
+  module. A library is checked without knowing its importers, so where it calls
+  a function value, an interface method or a `@virtual` method, it has to
+  assume the call may replace whatever its public functions and public fields
+  can. What such a method returns may be owned by the importer, so a borrow of
+  it ends at those calls too.
+- **QML.** A struct or object of another module can be given to QML only when
+  that module imports `Qt.Qml` or `Qt.Quick` itself. A library with `@qml`
+  types calls `qt_add_qml_module` like an application, before the targets that
+  use it.
+- **A generic class** is checked where an instance is made, also in another
+  module.
+
+### Checking without building
+
+CMake writes a manifest for each target with a module or `USES`, and lists them
+in `cute_modules.txt` in the build directory. `cutec check --manifest <file>`
+checks that target and what it uses. The language server finds
+`cute_modules.txt` in a `build*` directory above the open file.
 
 ## Types
 
@@ -157,9 +251,21 @@ owns the child. `takeAll` does not exist.
 The list is changed first and the object deleted afterwards, so a `deinit` may
 read or change the list. `for` goes over the elements the list had when the
 loop started and skips those that were deleted since. When a list dies, its
-elements are deleted last first. An element must not remove itself from the
-list with `removeOne` or `removeAt` and then go on using `self`: use
-`removeLater`.
+elements are deleted last first. An element that removes itself from the list
+with `removeOne` or `removeAt` is deleted at once, and its next use of `self`
+stops the program: use `removeLater` when it has more to do.
+
+The same holds for every method: after it has deleted the object it runs on,
+directly or through a handler or closure that it ran, using `self`, a field or
+a method of it stops the program. The same goes for a call whose arguments
+delete the object it is made on, as in `item?.show(clearAll())`; an instance of
+a `class` is kept alive until such a call returns.
+
+When an object is deleted, its `deinit` runs, then what its lists and `owned`
+fields hold is deleted, all while every field is still there, also those of a
+derived class. The `deinit` of a base class follows that of the derived class,
+and an overridable method that it calls is still the derived one when the base
+class has something to delete.
 
 A parameter of a Qt virtual that Qt gives away can be declared `owned` in the
 override, and Qt calls that take or return objects in a list do the same with
@@ -181,9 +287,11 @@ parameter, a type argument, a set and a list inside a list cannot own objects.
 `layout.itemAt(i)` and their like return an object that its receiver owns.
 Using it after the receiver is deleted, or after `clear()`, stops the program,
 and a nullable reference reads null. An item that is taken out or added
-elsewhere is no longer tied to the old receiver. `removeRow`, `setItem` over
-another item and `delete` in C++ are not noticed; `DESIGN.md` lists the other
-limits.
+elsewhere is no longer tied to the old receiver. `removeRow`, `removeColumn`,
+`setRowCount`, `setColumnCount`, `setItem` over an item, `clearContents` and
+`removeWidget` delete items: using one of those stops the program, and the ones
+that stay work as before. `delete` in C++ and what Qt deletes on its own are
+not noticed; `DESIGN.md` lists the other limits.
 
 ```
 var first: QListWidgetItem? = w.item(0)
@@ -191,12 +299,17 @@ w.clear()
 print("{first == null}")     // true
 ```
 
+A function may pass an object that it only borrows to a Qt call that takes it
+over, such as `model.appendRow(item)` with `item: QStandardItem` as a
+parameter. Whoever held the object as `owned`, in a variable, a field or a
+list, then deletes nothing: Qt does.
+
 ## Declarations
 
 ```
 import Qt.Widgets                       // makes bindings/qt6/QtWidgets.qapi visible
 
-let name: T = value                     // a constant; `private let` for this file only
+let name: T = value                     // a constant; `private let` as for `private fn`
 
 fn name(a: T, b: U = default) -> R { ... }
 async fn name() -> R { ... }
@@ -530,8 +643,21 @@ its interface, by name or through `self.`; it cannot pass `self` on or use it in
 a stored closure. A `struct` cannot be changed through an interface, so a method
 of a struct that changes `self` cannot meet a requirement. Two interfaces of one
 type cannot ask for one name with different types, and when both have a default
-of that name the type writes the method. An `async` method in an interface is
-not supported yet.
+of that name the type writes the method.
+
+**`async` methods.** `async fn get(path: String) -> String` is a requirement,
+or with a body a default, and is called with `await` through an interface
+value, a `T: Iface` value or the conforming type itself. A nullable value is
+written `await client?.get(path)`, which gives null and waits for nothing when
+there is no client. A type meets the requirement with an `async fn`, or with a
+plain `fn` whose result is then there at once, as a fake in a test wants it. A
+plain requirement cannot be met by an `async fn`. A struct can only write a
+plain `fn`, so it cannot take an `async` default. Parameters and results follow
+the rules of `async fn`. While `await value.get(path)` waits, the value keeps
+an instance, or an object it took over, alive. A task kept in a variable
+(`let t = value.get(path)`) does not: if the last owner of an object goes
+before it is done, it never finishes, as for any object whose `async fn` is
+deleted under it.
 
 **As a constraint**, `fn run<T: Store>(s: T)` works for every conforming type,
 structs included, and the calls are resolved when compiled. `T: Store +
@@ -572,9 +698,12 @@ treated so: a handler that reaches the same object by another one (a copy of the
 value, or the struct that holds it) keeps it as any closure would, so an object
 taken over by that value is then never deleted. A function value made from it (`feed.poke` passed to `connect`)
 does, as any stored closure keeps what it holds. Only the object emits: neither
-a holder of the value nor a default method can, and `await` and `Test.spy` do
-not take a signal through an interface. A signal of an interface cannot carry
-objects in a container.
+a holder of the value nor a default method can. `await value.updated` and
+`Test.spy(value.updated)` work as on the object. The wait keeps an object that
+the value took over until it emits, and if that was the last copy the object is
+deleted as soon as the waiting code lets go, which is inside its `emit`: it
+must not use `self` afterwards, or it stops with a message. A signal of an
+interface cannot carry objects in a container.
 
 **Qt and QML.** An object that derives from a Qt class cannot have a required
 member of the same name as one of that class (`Panel.update` with
@@ -994,8 +1123,11 @@ Test files can use these without an import. The widget functions need
 
 ### Limits
 
-- Only executables can be tested, and a test sees what the app's `.cute` files
-  declare. A `private` member of a type stays private.
+- A test of an executable sees what its `.cute` files declare. A test of a
+  library with a module name (`cute_add_test(x TARGET <library> ...)`) links
+  the library and sees its private top-level declarations too. A library
+  without a module name cannot be tested. A `private` member of a type stays
+  private.
 - C++ sources, resources and QML modules of the target are not part of the test
   executable. C++ that Cute calls must be in a library the target links, and
   `@qml` types of the executable are not registered for QML in a test.
@@ -1020,8 +1152,9 @@ For items (objects that are not QObjects), bindings say what a method does to
 those its receiver owns: `@lends` (the result goes with the receiver),
 `@lends_kept` (the same, but `clear()` leaves it), `@releases` on a parameter or
 method (the item leaves), `@releases_self` (the receiver moves),
-`@releases_all` (items leave in a way the result type does not show) and
-`@clears` (deletes what was lent).
+`@releases_all` (items leave in a way the result type does not show),
+`@clears` (deletes what was lent) and `@drops` (deletes some of what the
+receiver holds).
 
 ## Built-ins
 

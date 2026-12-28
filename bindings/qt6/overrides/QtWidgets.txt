@@ -328,3 +328,17 @@ QFormLayout.setItem.item @releases
 QStackedLayout.addItem.item @releases
 QLayout.removeItem.arg1 @releases
 QGraphicsScene.removeItem.item @nonnull @releases
+
+# Calls that delete some of the items the receiver holds, which `@clears` does
+# not fit: the rest stay.
+QTableWidget.removeRow @drops
+QTableWidget.removeColumn @drops
+QTableWidget.setItem @drops
+QTableWidget.setRowCount @drops
+QTableWidget.setColumnCount @drops
+QTableWidget.clearContents @drops
+QTableWidget.setHorizontalHeaderItem @drops
+QTableWidget.setVerticalHeaderItem @drops
+QTreeWidget.setHeaderItem @drops
+QLayout.removeWidget @drops
+QFormLayout.removeRow @drops

@@ -1,0 +1,8 @@
+import Qt.Widgets
+import Models
+
+fn f(t: QTimer) {
+    let p = t as? Panel   // error: a `QTimer` is never a `Models.Panel`
+}
+
+fn main() {}

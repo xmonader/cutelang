@@ -1,0 +1,11 @@
+struct Item {
+    name: String
+}
+
+private fn normalize(s: String) -> String { s.toUpper() }
+
+private struct Cache {
+    size: Int
+}
+
+fn make(name: String) -> Item { Item(normalize(name)) }

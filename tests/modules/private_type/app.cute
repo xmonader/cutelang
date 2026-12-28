@@ -1,0 +1,5 @@
+import Models
+
+fn main() {
+    let c = Models.Cache(1) // error: `Cache` is private to module `Models`
+}

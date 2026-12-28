@@ -1,0 +1,73 @@
+// What an object owns goes while all its fields are there, also those of a
+// derived class, for a `deinit` that reaches back through a `weak` reference.
+
+object Base: QObject {
+    var rows: [owned Row] = []
+    var single: owned Row? = null
+    deinit { print("base deinit, {rows.size()} rows") }
+}
+
+object Middle: Base {
+    var note: [String] = ["middle note, long enough to be on the heap"]
+}
+
+object Leaf: Middle {
+    var labels: [String] = []
+    var mine: owned Row? = null
+    deinit { print("leaf deinit") }
+}
+
+object Plain: QObject {
+    // Declared before what the rows read.
+    var first: owned Row? = null
+    var helper: Helper = Helper()
+    var labels: [String] = []
+}
+
+object Row: QObject {
+    var name: String = ""
+    weak var leaf: Leaf?
+    weak var plain: Plain?
+    deinit {
+        if let o = leaf { print("{name} sees {o.labels.size()} {o.labels[0]}, {o.note[0]}") }
+        if let p = plain { print("{name} sees {p.labels.size()} {p.labels[0]}") }
+    }
+}
+
+class Helper {
+    weak var owner: Plain?
+    deinit {
+        if let o = owner { print("helper sees {o.labels[0]}") }
+    }
+}
+
+fn row(name: String, leaf: Leaf) -> owned Row {
+    let out = Row()
+    out.name = name
+    out.leaf = leaf
+    out
+}
+
+fn derived() {
+    let leaf = Leaf()
+    leaf.labels.append("label of the leaf, long enough to be on the heap")
+    leaf.rows.append(row("in the list", leaf))
+    leaf.single = row("in the base field", leaf)
+    leaf.mine = row("in the leaf field", leaf)
+}
+
+fn single() {
+    let p = Plain()
+    p.labels.append("label of the plain one, long enough to be on the heap")
+    let r = Row()
+    r.name = "in the first field"
+    r.plain = p
+    p.first = r
+    p.helper.owner = p
+}
+
+fn main() {
+    derived()
+    single()
+    print("done")
+}

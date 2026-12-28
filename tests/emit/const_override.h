@@ -21,6 +21,7 @@ public:
     qint64 asked{0};
 private:
 public:
+    cute::Selves cute_selves;
     cute::Links cute_links;
 };
 

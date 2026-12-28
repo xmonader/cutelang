@@ -1,0 +1,14 @@
+import Qt.Widgets
+
+// An importer may override both, and `step` may replace what `item` gave.
+object Source: QObject {
+    @virtual fn item() -> QLayoutItem? { null }
+    @virtual fn step() {}
+}
+
+fn run(s: Source) {
+    if let n = s.item() {
+        s.step()
+        print("{n.isEmpty()}") // error: `step` may have replaced
+    }
+}

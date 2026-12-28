@@ -4,10 +4,14 @@
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QLocale>
+#include <QtCore/QMetaMethod>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
 #include <QtCore/QString>
+#ifdef QT_GUI_LIB
+#include <QtGui/QStandardItemModel>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -24,9 +28,20 @@
 #include <mutex>
 #include <optional>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
+
+// There is one of what this marks in a process, also when the program and its
+// shared libraries are built with hidden visibility. Without it each would
+// keep its own record of the living objects. (Each Windows DLL does whatever
+// the attribute says, so shared Cute modules are refused there.)
+#if defined(__GNUC__) && !defined(_WIN32)
+#define CUTE_ONE_PER_PROCESS __attribute__((visibility("default")))
+#else
+#define CUTE_ONE_PER_PROCESS
+#endif
 
 namespace cute {
 
@@ -40,11 +55,11 @@ namespace cute {
 
 // ----- program start and output -----
 
-inline int &argc() {
+CUTE_ONE_PER_PROCESS inline int &argc() {
     static int value = 0;
     return value;
 }
-inline char **&argv() {
+CUTE_ONE_PER_PROCESS inline char **&argv() {
     static char **value = nullptr;
     return value;
 }
@@ -140,6 +155,136 @@ template <class T> bool same(const T &a, const T &b) {
 /// `a == id(a)`: compares a value with itself without a compiler warning.
 template <class T> const T &id(const T &v) { return v; }
 
+// ----- which objects Qt took over -----
+
+/// The memory an object starts at, whichever of its bases `object` points to.
+template <class T> const void *whole(const T *object) {
+    if constexpr (std::is_polymorphic_v<T>) {
+        return dynamic_cast<const void *>(object);
+    } else {
+        return object;
+    }
+}
+
+/// The objects that a Qt call took over while somebody else may still hold the
+/// `Owned` for them. An owner that is older than the takeover deletes nothing.
+/// Never destroyed, as the registry.
+class Takeovers {
+public:
+    static Takeovers &instance() {
+        static Takeovers *const takeovers = new Takeovers;
+        return *takeovers;
+    }
+    std::uint64_t now() const { return count_; }
+    void add(const void *object) {
+        if (object == nullptr) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        taken_.insert(object, ++count_);
+    }
+    /// Whether `object` was taken over after `then`.
+    bool since(const void *object, std::uint64_t then) {
+        if (count_ == then) return false;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return taken_.value(object, 0) > then;
+    }
+
+private:
+    std::mutex mutex_;
+    QHash<const void *, std::uint64_t> taken_;
+    std::atomic<std::uint64_t> count_{0};
+};
+
+/// For an argument that a Qt call takes over. The call looks the same whether
+/// the object is borrowed here or has no owner at all.
+template <class T> T *taken(std::type_identity_t<T> *object) {
+    if (object != nullptr) Takeovers::instance().add(whole(object));
+    return object;
+}
+template <class T, class U> QList<U> taken(const QList<U> &objects) {
+    for (const U &object : objects) taken<T>(static_cast<T *>(object));
+    return objects;
+}
+
+// ----- methods whose object may be deleted while they run -----
+
+class Frame;
+
+/// The methods that are running on one object. Its destructor tells them that
+/// the object is gone. A member of every class and object.
+class Selves {
+public:
+    Selves() = default;
+    Selves(const Selves &) = delete;
+    Selves &operator=(const Selves &) = delete;
+    inline ~Selves();
+
+private:
+    friend class Frame;
+    Frame *first_ = nullptr;
+};
+
+/// One running method. Coroutines end in any order, so the list has both
+/// directions.
+class Frame {
+public:
+    Frame(const Frame &) = delete;
+    Frame &operator=(const Frame &) = delete;
+
+protected:
+    Frame() = default;
+// GCC does not see that the destructor takes the address out again, and warns
+// where this is inlined.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdangling-pointer"
+#endif
+    void enter(Selves &selves) {
+        selves_ = &selves;
+        next_ = selves.first_;
+        if (next_ != nullptr) next_->previous_ = this;
+        selves.first_ = this;
+    }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+    ~Frame() {
+        if (selves_ == nullptr) return;
+        if (next_ != nullptr) next_->previous_ = previous_;
+        (previous_ != nullptr ? previous_->next_ : selves_->first_) = next_;
+    }
+    bool gone_ = false;
+
+private:
+    friend class Selves;
+    Selves *selves_ = nullptr;
+    Frame *previous_ = nullptr;
+    Frame *next_ = nullptr;
+};
+
+inline Selves::~Selves() {
+    for (Frame *frame = first_; frame != nullptr; frame = frame->next_) {
+        frame->gone_ = true;
+        frame->selves_ = nullptr;
+    }
+}
+
+/// `self` in a method that may delete it, directly or through what it calls:
+/// every use after that asks here. A `struct` has no `cute_selves`, and its
+/// default methods have nothing to check.
+template <class T> class Running : public Frame {
+public:
+    explicit Running(T *object) : object_(object) {
+        if constexpr (requires { object->cute_selves; }) enter(const_cast<Selves &>(object->cute_selves));
+    }
+    T *get() const {
+        if (gone_) fail("used a borrowed object that was already deleted");
+        return object_;
+    }
+
+private:
+    T *object_;
+};
+
 // ----- which objects are still there -----
 
 /// Liveness of one object that is not a QObject.
@@ -161,7 +306,7 @@ using Token = std::shared_ptr<Life>;
 /// The objects Cute code created or owns, by the memory they occupy, so that a
 /// pointer to any base of an object finds it. Never destroyed: objects with
 /// static storage may be deleted after everything else.
-class Registry {
+class CUTE_ONE_PER_PROCESS Registry {
 public:
     static Registry &instance() {
         static Registry *const registry = new Registry;
@@ -190,6 +335,8 @@ public:
         add(object, size);
         return find(object);
     }
+    /// Whether no object is recorded.
+    bool empty() const { return count_ == 0; }
     /// The object that starts at `object` is being deleted.
     void retire(const void *object) {
         if (count_ == 0) return;
@@ -455,6 +602,84 @@ template <class T> QList<T *> release(const QList<T *> &items) {
     return items;
 }
 
+/// The items under `item`, which go when it does.
+template <class T> void held_under(T *item, std::unordered_set<const void *> &out) {
+    for (int row = 0; row < item->rowCount(); ++row) {
+        for (int column = 0; column < item->columnCount(); ++column) {
+            if (auto *child = item->child(row, column)) {
+                out.insert(child);
+                held_under(child, out);
+            }
+        }
+    }
+}
+
+/// The items of a layout and of the layouts in it.
+template <class T> void held_in_layout(T *layout, std::unordered_set<const void *> &out) {
+    for (int i = 0; i < layout->count(); ++i) {
+        if (auto *item = layout->itemAt(i)) {
+            out.insert(item);
+            if (auto *inner = item->layout()) held_in_layout(inner, out);
+        }
+    }
+}
+
+/// The items that `owner` holds: the cells and headers of a table or of a
+/// `QStandardItemModel`, the children of a `QStandardItem`, what is in a layout,
+/// the header of a tree.
+template <class T> void held_items(T *owner, std::unordered_set<const void *> &out) {
+    if constexpr (requires { owner->invisibleRootItem()->child(0, 0); }) {
+        held_under(owner->invisibleRootItem(), out);
+        for (int i = 0; i < owner->columnCount(); ++i) out.insert(owner->horizontalHeaderItem(i));
+        for (int i = 0; i < owner->rowCount(); ++i) out.insert(owner->verticalHeaderItem(i));
+    } else if constexpr (requires { owner->horizontalHeaderItem(0); }) {
+        for (int row = 0; row < owner->rowCount(); ++row) {
+            out.insert(owner->verticalHeaderItem(row));
+            for (int column = 0; column < owner->columnCount(); ++column) out.insert(owner->item(row, column));
+        }
+        for (int i = 0; i < owner->columnCount(); ++i) out.insert(owner->horizontalHeaderItem(i));
+    } else if constexpr (requires { owner->child(0, 0); }) {
+        held_under(owner, out);
+    } else if constexpr (requires { owner->itemAt(0)->layout(); }) {
+        held_in_layout(owner, out);
+    } else if constexpr (requires { owner->headerItem(); }) {
+        out.insert(owner->headerItem());
+    } else {
+#ifdef QT_GUI_LIB
+        // A model reached as a `QAbstractItemModel`.
+        if constexpr (std::is_base_of_v<QAbstractItemModel, T>) {
+            if (auto *model = qobject_cast<QStandardItemModel *>(static_cast<QAbstractItemModel *>(owner))) {
+                held_items(model, out);
+            }
+        }
+#endif
+    }
+}
+
+/// Around a call that deletes some of what `owner` holds: the items that were
+/// there and are not afterwards are gone. Nothing is looked at while no item is
+/// recorded.
+template <class T> class Dropping {
+public:
+    explicit Dropping(T *owner) : owner_(owner) {
+        if (!Registry::instance().empty()) held_items(owner_, before_);
+    }
+    ~Dropping() {
+        if (before_.empty()) return;
+        std::unordered_set<const void *> after;
+        held_items(owner_, after);
+        for (const void *item : before_) {
+            if (item != nullptr && !after.contains(item)) Registry::instance().retire(item);
+        }
+    }
+    Dropping(const Dropping &) = delete;
+    Dropping &operator=(const Dropping &) = delete;
+
+private:
+    T *owner_;
+    std::unordered_set<const void *> before_;
+};
+
 /// Around a `clear()`: what the object lent is gone after it.
 class Clearing {
 public:
@@ -526,6 +751,10 @@ public:
     Owned(std::nullptr_t) {}
     explicit Owned(T *object, bool delete_later = false) : object_(object), whole_(object), later_(delete_later) {
         owns_ = object != nullptr;
+        if (owns_) {
+            key_ = whole(object);
+            born_ = Takeovers::instance().now();
+        }
         if constexpr (std::is_base_of_v<QObject, T>) {
             watch_ = Watch(object);
         } else if (owns_) {
@@ -555,12 +784,12 @@ public:
         requires std::is_convertible_v<U *, T *>
     Owned(Owned<U> &&other)
         : object_(other.get()), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_) {
+          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_) {
         other.object_ = nullptr;
     }
     Owned(Owned &&other) noexcept
         : object_(other.object_), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
-          owns_(std::exchange(other.owns_, false)), later_(other.later_) {
+          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_) {
         other.object_ = nullptr;
     }
     Owned &operator=(Owned &&other) noexcept {
@@ -570,6 +799,8 @@ public:
             whole_ = other.whole_;
             drop_ = other.drop_;
             watch_ = other.watch_;
+            key_ = other.key_;
+            born_ = other.born_;
             owns_ = std::exchange(other.owns_, false);
             later_ = other.later_;
         }
@@ -578,7 +809,11 @@ public:
     Owned(const Owned &) = delete;
     Owned &operator=(const Owned &) = delete;
     ~Owned() {
-        if (std::exchange(owns_, false) && get() != nullptr) drop_(whole_, later_);
+        // A takeover comes first: an object that Qt has since deleted may not
+        // be looked at, and `get` does not notice that for every one.
+        if (std::exchange(owns_, false) && !Takeovers::instance().since(key_, born_) && get() != nullptr) {
+            drop_(whole_, later_);
+        }
     }
 
     T *get() const { return watch_.gone() ? nullptr : object_; }
@@ -609,6 +844,10 @@ private:
     void *whole_ = nullptr;
     void (*drop_)(void *, bool) = nullptr;
     Watch watch_;
+    /// Where the object starts, and how many takeovers there were before this
+    /// owner had it.
+    const void *key_ = nullptr;
+    std::uint64_t born_ = 0;
     bool owns_ = false;
     bool later_ = false;
 };

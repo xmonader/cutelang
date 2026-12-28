@@ -1,0 +1,4 @@
+struct Item {
+    name: String
+    private nmae: Int = 0
+}

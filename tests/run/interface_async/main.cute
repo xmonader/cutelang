@@ -1,0 +1,112 @@
+// `async fn` in an interface: a network client behind an interface, with a fake
+// for tests. Implemented by an object, a class and, with a plain `fn`, a struct.
+
+interface Client {
+    async fn get(path: String) -> String
+    async fn post(path: String, body: String)
+    fn name() -> String
+    async fn status(path: String) -> String {
+        let body = await get(path)
+        "{name()}: {body}"
+    }
+}
+
+/// Waits, as a real one waits for its reply.
+object SlowClient: QObject, Client {
+    var sent: [String] = []
+    fn name() -> String { "slow" }
+    async fn get(path: String) -> String {
+        await sleep(2)
+        "reply to {path}"
+    }
+    async fn post(path: String, body: String) {
+        await sleep(1)
+        sent.append("{path}={body}")
+    }
+}
+
+object LoudClient: SlowClient {
+    override async fn get(path: String) -> String {
+        await sleep(1)
+        "REPLY TO {path}"
+    }
+}
+
+/// The fake answers at once.
+class FakeClient: Client {
+    var sent: [String] = []
+    fn name() -> String { "fake" }
+    fn get(path: String) -> String { "canned {path}" }
+    fn post(path: String, body: String) { sent.append("{path}={body}") }
+}
+
+struct NoClient: Client {
+    fn name() -> String { "none" }
+    fn get(path: String) -> String { "" }
+    fn post(path: String, body: String) {}
+    fn status(path: String) -> String { "offline" }
+}
+
+class Service {
+    var client: Client
+    init(client: Client) { self.client = client }
+    async fn load(path: String) -> String {
+        await client.post("/seen", path)
+        await client.status(path)
+    }
+}
+
+async fn fetch<T: Client>(client: T, path: String) -> String {
+    let body = await client.get(path)
+    let status = await client.status(path)
+    "{body} / {status}"
+}
+
+async fn maybe(client: Client?) -> String {
+    await client?.get("/maybe") ?? "no client"
+}
+
+async fn main() {
+    let slow = SlowClient()
+    let fake = FakeClient()
+    let loud = LoudClient()
+
+    let clients: [Client] = [slow, fake, loud]
+    for client in clients {
+        await client.post("/a", "1")
+        print(await client.get("/b"))
+        print(await client.status("/c"))
+    }
+    print("{slow.sent.join(",")} {fake.sent.join(",")} {loud.sent.join(",")}")
+
+    // On the types themselves, with the default method they got.
+    print(await slow.status("/d"))
+    print(await fake.status("/e"))
+    print(fake.get("/f"))
+
+    print(await fetch(slow, "/g"))
+    print(await fetch(fake, "/h"))
+    print(await fetch(loud, "/i"))
+    print(await fetch(NoClient(), "/j"))
+    let boxed: Client = fake
+    print(await fetch(boxed, "/k"))
+
+    print(await maybe(fake))
+    print(await maybe(null))
+    let none: Client? = null
+    await none?.post("/never", "1")
+    await boxed.post("/last", "2")
+    print(fake.sent.join(","))
+
+    // Taken over by the value: it lives until the call that waits on it is
+    // done, although the field gets another one meanwhile.
+    let service = Service(SlowClient())
+    let loading = service.load("/l")
+    service.client = FakeClient()
+    print(await loading)
+    print(await Service(FakeClient()).load("/m"))
+
+    // A task that is kept and awaited later.
+    let later = boxed.get("/n")
+    print(await later)
+}

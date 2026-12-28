@@ -1,0 +1,22 @@
+import Qt.Widgets
+import Deck
+
+async fn main(args: [String]) {
+    let app = QApplication(args)
+    let dealer = Dealer()
+    on dealer.dealt(card) { print(card.text()) }
+    dealer.deal(Card(rank: 5))
+    dealer.deal(Card(suit: Suit.Other("spades")))
+    print(dealer.banner())
+
+    let pile = Pile<Card>()
+    pile.push(Card())
+    print("{pile.size()} {await soon(Card(rank: 9))}")
+
+    let w = QListWidget()
+    w.addItem("a")
+    let i = w.item(0)!
+    print(i.text())
+    drop(w)
+    print(i.text())
+}

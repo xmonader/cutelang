@@ -1,0 +1,24 @@
+import Qt.Core
+import Models
+
+class Holder {
+    owned var model: Table? = null
+
+    fn drop() { model = null }
+}
+
+object Dropping: Table {
+    weak var holder: Holder? = null
+
+    override fn forget() { holder?.drop() }
+}
+
+fn main() {
+    let h = Holder()
+    let d = Dropping()
+    d.holder = h
+    h.model = d
+    print("start")
+    let m = h.model!
+    print(m.data(m.index(0, 0)).toString())
+}
