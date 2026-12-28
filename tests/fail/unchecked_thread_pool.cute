@@ -1,0 +1,8 @@
+fn a(r: QRunnable) {
+    QThreadPool.globalInstance().start(r) // error: mark `a` with `@unchecked`
+}
+fn b(pool: QThreadPool, r: QRunnable) {
+    pool.tryStart(r) // error: mark `b` with `@unchecked`
+    pool.startOnReservedThread(r) // error: mark `b` with `@unchecked`
+}
+fn main() {}

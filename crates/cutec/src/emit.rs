@@ -40,6 +40,9 @@ pub struct Checked {
 /// Ends a stretch of lines that map to a `.cute` file.
 const LINE_RESET: &str = "\u{2}";
 
+/// The mark of code that uses Qt threads, which nothing checks.
+const UNCHECKED: &str = "unchecked";
+
 struct Emitter<'a> {
     lw: Lowerer<'a>,
     /// The function or method whose body is lowered next.
@@ -1466,6 +1469,8 @@ impl<'a> Emitter<'a> {
 
     fn enter(&mut self, t: &TypeDecl) {
         self.lw.ctx.self_ty = Some(t.name.text.clone());
+        self.lw.ctx.unchecked = attr(&t.attrs, UNCHECKED).is_some();
+        self.lw.ctx.marker = resolve::local(&t.name.text).to_string();
         self.lw.ctx.type_params = t.type_params.iter().map(|p| p.text.clone()).collect();
         let defs = t.type_params.iter().map(|p| (p.text.clone(), p.span));
         self.lw.ctx.param_defs = defs.collect();
@@ -1808,6 +1813,8 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.owned_by(t, &m.name.text);
+        let of_type = self.lw.ctx.unchecked;
+        self.lw.ctx.unchecked |= attr(&m.attrs, UNCHECKED).is_some();
         let mut params = info.params.clone();
         let mut ret = info.ret.clone();
         let mut suffix = if info.is_const { " const" } else { "" };
@@ -1905,6 +1912,7 @@ impl<'a> Emitter<'a> {
             let head = format!("{} {class}::{}({}){} {{", a.ret, a.name, a.params, a.suffix);
             self.define(t, head, a.body);
         }
+        self.lw.ctx.unchecked = of_type;
     }
 
     /// Makes the parameters at `adopted` plain pointers in the signature and
@@ -2152,6 +2160,11 @@ impl<'a> Emitter<'a> {
         self.leave();
     }
 
+    fn mark_function(&mut self, f: &FnDecl) {
+        self.lw.ctx.unchecked = attr(&f.attrs, UNCHECKED).is_some();
+        self.lw.ctx.marker = resolve::local(&f.name.text).to_string();
+    }
+
     /// Makes the type parameters of a function visible to what is lowered next.
     fn enter_function(&mut self, f: &FnDecl, info: &Method) {
         self.lw.ctx.type_params = info.generics.iter().map(|g| g.name.clone()).collect();
@@ -2213,6 +2226,7 @@ impl<'a> Emitter<'a> {
         };
         self.enter_function(f, &info);
         self.check_generic_defaults(f, &info);
+        self.mark_function(f);
         self.body_name = f.name.text.clone();
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.in_test = f.is_test;
@@ -2221,6 +2235,7 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.checked_ret = false;
         self.lw.ctx.in_test = false;
         self.lw.ctx.may_assert = false;
+        self.lw.ctx.unchecked = false;
         let sig = self.signature(&info);
         let ret = self.generic_return(&info, sig.ret);
         let out = if info.generics.is_empty() {
@@ -2262,7 +2277,9 @@ impl<'a> Emitter<'a> {
             self.lw.error("`main` needs a body", f.name.span);
             return;
         };
+        self.mark_function(f);
         let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
+        self.lw.ctx.unchecked = false;
         let mut ret = self.lw.cpp(&info.ret);
         if info.is_async {
             ret = format!("QCoro::Task<{ret}>");
@@ -2614,6 +2631,9 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.enter(t);
+        if info.base.as_deref().is_some_and(|b| self.sym.is_qt_thread(b)) {
+            self.lw.refuse_thread(t.name.span);
+        }
         let name = decl_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
         let mut bases = vec![format!("public {base}")];
@@ -3226,6 +3246,10 @@ fn build_child<'t>(
         return;
     };
     lw.refs.push((node.ty.span, info.def));
+    // A node of an own class was marked where it is declared.
+    if info.is_extern && sym.is_qt_thread(&class) {
+        lw.refuse_thread(node.ty.span);
+    }
     let object = Ty::Object(class.clone());
     // The most specific `@tree_child` method of the container wins.
     let attach = sym

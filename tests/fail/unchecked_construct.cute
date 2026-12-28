@@ -1,0 +1,4 @@
+fn main() {
+    let t = QThread() // error: nothing checks what a Qt thread touches: use `background`, or mark `main` with `@unchecked`
+    t.quit()
+}

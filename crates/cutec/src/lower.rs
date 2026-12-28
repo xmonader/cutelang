@@ -248,6 +248,10 @@ pub struct Ctx {
     pub in_fixture: bool,
     /// Inside the block of an `assert stops`.
     pub in_stops: bool,
+    /// Inside a declaration marked `@unchecked`, which may use Qt threads.
+    pub unchecked: bool,
+    /// The declaration that such a mark would go on.
+    pub marker: String,
     /// One entry per enclosing loop: whether it contains a `break`.
     loops: Vec<bool>,
 }
@@ -400,6 +404,11 @@ fn has_zero(ty: &Ty) -> bool {
         Ty::Owned(t) => matches!(**t, Ty::Optional(_)),
         _ => true,
     }
+}
+
+/// What a Qt thread without the mark is refused with.
+pub fn unchecked_needed(marker: &str) -> String {
+    format!("nothing checks what a Qt thread touches: use `background`, or mark `{marker}` with `@unchecked`")
 }
 
 pub fn quote(s: &str) -> String {
@@ -6541,6 +6550,9 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         };
         let method = methods[index].clone();
+        if self.sym.starts_thread(&method) {
+            self.refuse_thread(at);
+        }
         if method.raw_lists {
             // The built-in containers, whose parameters are `T`, take checked ones.
             self.pass_raw(&mut vals, &method.params);
@@ -7363,6 +7375,14 @@ impl<'a> Lowerer<'a> {
         self.sym.functions.get("main").is_some_and(|m| m.is_async) && !self.sym.testing
     }
 
+    /// Using a Qt thread needs the mark `@unchecked`.
+    pub fn refuse_thread(&mut self, span: Span) {
+        if !self.ctx.unchecked {
+            let message = unchecked_needed(&self.ctx.marker);
+            self.error(message, span);
+        }
+    }
+
     fn construct_object(&mut self, name: &str, args: &[Arg], at: Span, span: Span) -> Val {
         if self.deps.is_some() {
             return self.fail("a binding cannot create objects", span);
@@ -7385,6 +7405,10 @@ impl<'a> Lowerer<'a> {
         }
         let candidates: Vec<Vec<ParamInfo>> = inits.iter().map(|i| i.params.clone()).collect();
         let is_extern = self.sym.types[name].is_extern;
+        // Making an object of a marked class of one's own needs no mark.
+        if is_extern && self.sym.is_qt_thread(name) {
+            self.refuse_thread(at);
+        }
         let Some((index, mut vals)) = self.choose(&candidates, &for_init, name, is_extern, at) else {
             return Val::error();
         };

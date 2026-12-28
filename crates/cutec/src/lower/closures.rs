@@ -635,6 +635,9 @@ impl Lowerer<'_> {
         let (index, expected) = self.pick_function(&candidates, &name, want, e.span)?;
         let Some(index) = index else { return Some(Val::error()) };
         let (method, params, _) = &candidates[index];
+        if self.sym.starts_thread(method) {
+            self.refuse_thread(e.span);
+        }
         if let (true, Want::Elements(_)) = (method.is_async, &wanted) {
             return Some(self.fail(
                 format!("`{name}` is `async`, so `map`, `filter` and `sorted` cannot call it"),

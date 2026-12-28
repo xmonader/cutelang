@@ -124,6 +124,17 @@ for what, needle, offset, id, line in [
     ("an interface as a constraint", "T: Named", 3, 38, "interface Named {"),
 ]:
     expect(f"definition of {what}", definition_of(faces, needle, offset, id, faces), (URI, line))
+# A Qt thread needs the mark, which the formatter knows.
+threaded = source + "\nfn spin() { QThread().quit() }\n"
+found = change(threaded, 9)
+message = "nothing checks what a Qt thread touches: use `background`, or mark `spin` with `@unchecked`"
+expect("a Qt thread", [d["message"] for d in found], [message])
+marked = threaded.replace("fn spin", "@unchecked fn spin")
+expect("a marked Qt thread", change(marked, 10), [])
+change(marked.replace("@unchecked fn spin() {", "@unchecked   fn spin(){"), 11)
+send("textDocument/formatting", {"textDocument": {"uri": URI}, "options": {}}, 50)
+expect("formatting of a mark", receive()["result"][0]["newText"], marked)
+change(source, 12)
 # A test file, listed in `cute_add_test`, is checked with the app's sources.
 APP = ROOT / "examples/07-todo/main.cute"
 TEST = ROOT / "examples/07-todo/test/todo_test.cute"

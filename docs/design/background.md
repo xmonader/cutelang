@@ -251,8 +251,11 @@ A program may still use them, and has to say that nothing checks it (decided by 
 ```
 
 `@unchecked` goes on an `object`, a method or a free function. Only marked code may derive
-from `QThread`, construct one, or call `moveToThread`, `QThreadPool.start`, `tryStart` and
-`startOnReservedThread`. A marked object covers all its methods. The mark does not spread:
+from `QThread`, construct one, or call `moveToThread`, `QThreadPool.start`, `tryStart`,
+`startOnReservedThread` and `QQuickWindow.scheduleRenderJob` (added in step 1: it runs a
+`QRunnable` on the render thread). Taking one of these as a function value counts as a call.
+A Qt method cannot meet a requirement of an interface, so no call through an interface
+reaches them. A marked object covers all its methods. The mark does not spread:
 code that calls a marked function or makes a marked object needs none, and `start` of a
 marked object is an ordinary call. Nothing else is switched off by it: ownership, types and
 the run-time checks stay as they are. In a job, unchecked code is not safe and is refused.

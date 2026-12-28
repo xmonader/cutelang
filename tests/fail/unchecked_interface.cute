@@ -1,0 +1,5 @@
+interface Movable {
+    fn moveToThread(thread: QThread?) -> Bool
+}
+@unchecked object Worker: QObject, Movable {} // error: is also a method of `QObject`
+fn main() {}

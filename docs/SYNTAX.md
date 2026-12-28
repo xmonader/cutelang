@@ -1241,12 +1241,35 @@ item.setData(QVariant(QColor("#abcdef")), Qt.ForegroundRole)
 let colour = model.data(index, Qt.ForegroundRole).toColor()
 ```
 
+## Qt threads
+
+Nothing checks what a Qt thread touches, so code that starts one says so with
+`@unchecked`:
+
+```cute
+@unchecked object Worker: QThread {
+    var n: Int = 0
+    override fn run() { n += 1 }
+}
+
+@unchecked fn startOn(thread: QThread, worker: QObject) { worker.moveToThread(thread) }
+```
+
+The mark goes on an `object`, a method or a free function; a marked object
+covers all its methods. Only marked code may derive from `QThread`, construct
+one (or a Qt class derived from it), call or take as a value `moveToThread`,
+`QThreadPool.start`, `tryStart`, `startOnReservedThread` and
+`QQuickWindow.scheduleRenderJob`. The mark does not spread: code that makes an
+object of a marked class or calls a marked function needs none. It switches no
+other check off. The static functions of `QThread` need no mark.
+
 ## Attributes (bindings and user code)
 
 `@parent` (constructor parameter that sets the Qt parent), `@transfer`
 (parameter takes ownership), `@owned` (return value is owned by the caller),
 `@owned(deleteLater)` (owned, deleted with `deleteLater()`), `@tree_child`,
 `@stored` (a parameter of function type that may be kept),
+`@unchecked` (see [Qt threads](#qt-threads)),
 `@cpp(header: "...", name: "...")`, `@qml`, `@invokable`. The attributes that
 occur only in generated bindings are described in `crates/cute-bindgen`. One of
 them is `@static`, which marks a static function of Qt, called as

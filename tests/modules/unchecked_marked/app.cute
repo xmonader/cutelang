@@ -1,0 +1,8 @@
+import Models
+
+fn main() {
+    let w = Worker()
+    w.start()
+    w.wait()
+    print("{w.n} {started()}")
+}

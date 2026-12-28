@@ -1,0 +1,2 @@
+@unchecked struct Point { x: Int } // error: `@unchecked` goes on an `object`, a method or a function
+fn main() {}

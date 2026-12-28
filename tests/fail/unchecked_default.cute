@@ -1,0 +1,2 @@
+@unchecked fn run(t: QThread = QThread()) {} // error: nothing checks what a Qt thread touches
+fn main() { run() }

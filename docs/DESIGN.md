@@ -566,6 +566,16 @@ methods. Supporting it means:
 
 The third point changes the ownership rules, so it is not a small change.
 
+### Qt threads
+
+A `QThread` or a `QRunnable` given to a pool runs code on another thread, and
+nothing checks what it touches. Deriving from `QThread`, constructing one (or a
+Qt class derived from it) and naming `moveToThread`, `QThreadPool.start`,
+`tryStart`, `startOnReservedThread` or `QQuickWindow.scheduleRenderJob` is an
+error outside a declaration marked `@unchecked`. The check is where `lower.rs`
+resolves a member (`starts_thread` in `symbols.rs`), so a method taken as a
+function value is refused too. C++ bound with `@cpp` is not looked at.
+
 ## Generics
 
 A generic function lowers to a C++ template in the generated header, after the
