@@ -1,0 +1,134 @@
+// A search or a filter of one log: the query, the lines found so far and the
+// job that finds more.
+
+object Scan: QObject {
+    let path: String
+    var query: Query = Query()
+    /// A query is set, whether or not its job still runs.
+    var active: Bool = false
+    var lines: [Int] = []
+    var offsets: [Int] = []
+    var resume: ScanState = ScanState()
+    /// The bytes that have been looked at, and how far the job was to go.
+    var scanned: Int = 0
+    var end: Int = 0
+    var running: Bool = false
+    /// The user stopped it: it does not go on when the file grows.
+    var stopped: Bool = false
+    /// The limit of lines was reached.
+    var full: Bool = false
+    var gaveUp: Int = 0
+    var problem: String = ""
+    var job: Stream<Found, Result<ScanEnd, String>>? = null
+    /// Which call of `start` the running job belongs to.
+    var generation: Int = 0
+
+    signal changed()
+
+    init(path: String, @parent parent: QObject? = null) {
+        super.init(parent)
+        self.path = path
+    }
+
+    fn size() -> Int { lines.size() }
+
+    /// Drops the results and keeps the query, for a file that is another one
+    /// now: `extend` looks through it again.
+    fn forget() {
+        let wanted = query
+        let was = active
+        let halted = stopped
+        clear()
+        query = wanted
+        active = was
+        stopped = halted
+    }
+
+    fn percent() -> Int { if end <= 0 { 100 } else { min(100, scanned * 100 / end) } }
+
+    /// Drops the query and the results, and cancels the job.
+    fn clear() {
+        generation += 1
+        job?.cancel()
+        job = null
+        active = false
+        running = false
+        stopped = false
+        query = Query()
+        lines = []
+        offsets = []
+        resume = ScanState()
+        scanned = 0
+        end = 0
+        full = false
+        gaveUp = 0
+        problem = ""
+        changed()
+    }
+
+    /// Stops the job and keeps what it found.
+    fn stop() {
+        if !running { return }
+        generation += 1
+        job?.cancel()
+        job = null
+        running = false
+        stopped = true
+        changed()
+    }
+
+    /// Looks for `wanted` in the first `to` bytes.
+    async fn start(wanted: Query, to: Int) {
+        clear()
+        if wanted.isEmpty() { return }
+        if let why = wanted.problem() {
+            problem = why
+            changed()
+            return
+        }
+        query = wanted
+        active = true
+        run(to)
+    }
+
+    /// The file has grown to `to` bytes: looks at the new part.
+    async fn extend(to: Int) {
+        if !active || running || stopped || full || !problem.isEmpty() || to <= end { return }
+        // The last line may have been half a line: it is looked at again.
+        while !lines.isEmpty() && lines[lines.size() - 1] >= resume.line {
+            lines.removeAt(lines.size() - 1)
+            offsets.removeAt(offsets.size() - 1)
+        }
+        run(to)
+    }
+
+    private async fn run(to: Int) {
+        generation += 1
+        let mine = generation
+        running = true
+        end = to
+        let started = background scanFile(path, query, resume, to, matchLimit - lines.size())
+        job = started
+        changed()
+        while let batch = await started.next() {
+            for found in batch {
+                lines.append(found.lines)
+                offsets.append(found.offsets)
+                scanned = found.scanned
+                gaveUp = found.gaveUp
+                resume = found.resume
+            }
+            changed()
+        }
+        let done = await started
+        if mine != generation { return }
+        running = false
+        if let result = done {
+            match result {
+                Ok(how) => full = how.full
+                Err(why) => problem = why
+            }
+        }
+        changed()
+    }
+}

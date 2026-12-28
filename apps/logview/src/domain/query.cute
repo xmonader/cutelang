@@ -1,0 +1,147 @@
+// What a search or a filter asks for, and the test of one line against it.
+// A search is a query with a text only; a filter may also name levels and times.
+
+/// The steps one match of a regular expression may take before it is given up.
+/// PCRE2 counts them; without a limit of our own a pattern such as `(a+)+$`
+/// runs for a long time on one line, and a job cannot be cancelled in the middle
+/// of a match.
+let matchSteps: Int = 100000
+
+/// After this many lines that a pattern gave up on, the pattern is refused.
+let giveUpLimit: Int = 200
+
+struct Query {
+    text: String = ""
+    regex: Bool = false
+    ignoreCase: Bool = true
+    /// Empty means every level.
+    levels: [Level] = []
+    fromTime: Int? = null
+    toTime: Int? = null
+
+    fn isEmpty() -> Bool { text.isEmpty() && levels.isEmpty() && fromTime == null && toTime == null }
+
+    /// Whether the level or the time of each line has to be read.
+    fn needsInfo() -> Bool { !levels.isEmpty() || fromTime != null || toTime != null }
+
+    /// Why the query cannot be run, or null.
+    fn problem() -> String? {
+        if regex && !text.isEmpty() {
+            let compiled = QRegularExpression(text)
+            if !compiled.isValid() { return "the expression is not valid: {compiled.errorString()}" }
+        }
+        if let a = fromTime {
+            if let b = toTime {
+                if b < a { return "the end of the time range is before its start" }
+            }
+        }
+        null
+    }
+}
+
+/// Where a scan stands: the start of the line that has number `line`, and what
+/// the lines before it were, for lines that say nothing themselves.
+struct ScanState {
+    line: Int = 0
+    offset: Int = 0
+    level: Level = Level.Unknown
+    time: Int? = null
+}
+
+class Matcher {
+    var query: Query
+    var year: Int
+    var needle: QByteArray = QByteArray()
+    var pattern: QRegularExpression = QRegularExpression()
+    var gaveUp: Int = 0
+    /// Lower-case both sides in the bytes. Only ASCII letters have a case there,
+    /// so a text with other letters is compared as a string.
+    var asBytes: Bool = true
+    var lastLevel: Level = Level.Unknown
+    var lastTime: Int? = null
+
+    init(wanted: Query, year: Int, from: ScanState) {
+        query = wanted
+        self.year = year
+        lastLevel = from.level
+        lastTime = from.time
+        if wanted.regex {
+            let folded = if wanted.ignoreCase { "(?i)" } else { "" }
+            pattern = QRegularExpression("(*LIMIT_MATCH={matchSteps}){folded}{wanted.text}")
+        } else if wanted.ignoreCase {
+            let lower = wanted.text.toLower()
+            asBytes = lower.toUtf8().size() == lower.size()
+            needle = lower.toUtf8()
+        } else {
+            needle = wanted.text.toUtf8()
+        }
+    }
+
+    /// Whether the line that `reader` stands on is wanted. Reads the rest of a
+    /// long line when the text has to be looked for there.
+    fn matches(reader: LineReader) -> Bool {
+        if query.needsInfo() && !infoMatches(reader) { return false }
+        if query.text.isEmpty() { return true }
+        if query.regex { return regexMatches(reader) }
+        textMatches(reader)
+    }
+
+    private fn infoMatches(reader: LineReader) -> Bool {
+        var info = parseLine(reader.buf, reader.from, reader.textEnd(), year)
+        // A line with neither a level nor a time, such as one line of a stack
+        // trace, goes with the line above it.
+        if info.level == Level.Unknown && info.time == null {
+            info = LineInfo(lastLevel, lastTime)
+        } else {
+            lastLevel = info.level
+            lastTime = info.time
+        }
+        if !query.levels.isEmpty() && !query.levels.contains(info.level) { return false }
+        if query.fromTime == null && query.toTime == null { return true }
+        if let t = info.time {
+            if let a = query.fromTime {
+                if t < a { return false }
+            }
+            if let b = query.toTime {
+                if t > b { return false }
+            }
+            return true
+        }
+        false
+    }
+
+    /// An expression looks at the head of a line only.
+    private fn regexMatches(reader: LineReader) -> Bool {
+        let text = String.fromUtf8(reader.buf.mid(reader.from, reader.textEnd() - reader.from))
+        let found = pattern.match(text)
+        if !found.isValid() { gaveUp += 1 }
+        if !found.hasMatch() || !reader.open { return found.hasMatch() }
+        if !reader.more() || reader.to == reader.from { return true }
+        // The line goes on past what was looked at, so a match that needs the
+        // text to end there, as with `$`, does not count.
+        let longer = pattern.match(text + "\u{E000}")
+        if !longer.isValid() { gaveUp += 1 }
+        longer.hasMatch()
+    }
+
+    private fn textMatches(reader: LineReader) -> Bool {
+        var window = reader.buf.mid(reader.from, reader.textEnd() - reader.from)
+        while true {
+            if contains(window) { return true }
+            if !reader.open || cancelled() { return false }
+            // The end of this piece may hold the start of the text.
+            let keep = min(window.size(), query.text.toUtf8().size() * 2)
+            var joined = window.mid(window.size() - keep)
+            if !reader.more() { return false }
+            joined.append(reader.buf.mid(reader.from, reader.textEnd() - reader.from))
+            window = joined
+        }
+        false
+    }
+
+    private fn contains(bytes: QByteArray) -> Bool {
+        if !query.ignoreCase { return bytes.indexOf(needle) >= 0 }
+        if asBytes { return bytes.toLower().indexOf(needle) >= 0 }
+        String.fromUtf8(bytes).toLower().contains(query.text.toLower())
+    }
+}

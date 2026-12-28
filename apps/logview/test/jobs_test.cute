@@ -1,0 +1,241 @@
+struct Scanned {
+    lines: [Int]
+    offsets: [Int]
+    gaveUp: Int
+    resume: ScanState
+    full: Bool
+    pieces: Int
+    error: String
+}
+
+test async fn scan(path: String, query: Query, from: ScanState = ScanState(), limit: Int = matchLimit) -> Scanned {
+    let job = background scanFile(path, query, from, QFileInfo(path).size(), limit)
+    var all = Scanned([], [], 0, from, false, 0, "")
+    while let batch = await job.next() {
+        for found in batch {
+            all.pieces += 1
+            all.lines.append(found.lines)
+            all.offsets.append(found.offsets)
+            all.gaveUp = found.gaveUp
+            all.resume = found.resume
+        }
+    }
+    let done = await job
+    assert done != null
+    match done! {
+        Ok(end) => all.full = end.full
+        Err(why) => all.error = why
+    }
+    all
+}
+
+test fn want(text: String, regex: Bool = false, ignoreCase: Bool = true) -> Query {
+    Query(text, regex, ignoreCase)
+}
+
+@timeout(50000) async test "plain text, with and without case" {
+    let path = logFile("Alpha\nbeta ALPHA\ngamma\nalpha beta\n")
+    assert (await scan(path, want("alpha"))).lines == [0, 1, 3]
+    assert (await scan(path, want("alpha", ignoreCase: false))).lines == [3]
+    assert (await scan(path, want("alpha beta"))).offsets == [23]
+    assert (await scan(path, want("delta"))).lines == []
+}
+
+@timeout(50000) async test "letters outside ASCII are compared as text" {
+    let path = logFile("Ärger\närger\nAerger\n")
+    assert (await scan(path, want("ärger"))).lines == [0, 1]
+}
+
+@timeout(50000) async test "an expression" {
+    let path = logFile("id=7 ok\nid=42 ok\nnothing\nID=9\n")
+    assert (await scan(path, want(r"id=\d+", true))).lines == [0, 1, 3]
+    assert (await scan(path, want(r"id=\d{2} ", true))).lines == [1]
+    assert (await scan(path, want(r"^nothing$", true))).lines == [2]
+    assert (await scan(path, want("(", true))).error.contains("not valid")
+}
+
+@timeout(50000) async test "an expression that would run for ever is given up, then refused" {
+    let slow = "a".repeated(40) + "!\n"
+    let one = await scan(logFile(slow + "b\n"), want("(a+)+$", true))
+    assert one.lines == []
+    assert one.gaveUp == 1
+    assert one.error == ""
+    let many = await scan(logFile(slow.repeated(1000)), want("(a+)+$", true))
+    assert many.error.contains("too long")
+}
+
+@timeout(50000) async test "a text far inside a very long line, and across its pieces" {
+    let long = "x".repeated(3000000)
+    let path = logFile(long + "NEEDLE\nplain\n")
+    assert (await scan(path, want("needle"))).lines == [0]
+    assert (await scan(path, want("needle", ignoreCase: false))).lines == []
+    // Around the head, and around the edges of the blocks after it.
+    for before in [headBytes - 3, headBytes, blockBytes - 3, blockBytes + headBytes - 3] {
+        let split = logFile("y".repeated(before) + "NEEDLE" + "y".repeated(2000000) + "\nother\n")
+        assert (await scan(split, want("NEEDLE"))).lines == [0], "{before}"
+        assert (await scan(split, want("other"))).lines == [1], "{before}"
+    }
+}
+
+@timeout(50000) async test "levels, and the lines that go with the one above" {
+    let path = logFile("2024-03-01 00:00:00 INFO a\n2024-03-01 00:00:01 ERROR b\n  at main()\n  at run()\n2024-03-01 00:00:02 INFO c\n")
+    let q = Query("", levels: [Level.Error])
+    assert (await scan(path, q)).lines == [1, 2, 3]
+    let both = Query("main", levels: [Level.Error])
+    assert (await scan(path, both)).lines == [2]
+}
+
+@timeout(50000) async test "a time range" {
+    let path = logFile(sample(100))
+    let from = stamp("2024-03-01 00:00:10")
+    let found = await scan(path, Query("", fromTime: from, toTime: from + 4))
+    assert found.lines == [10, 11, 12, 13, 14]
+    let reversed = await scan(path, Query("", fromTime: from, toTime: from - 1))
+    assert reversed.error.contains("before its start")
+}
+
+@timeout(50000) async test "a scan goes on from where it stopped, without the half line twice" {
+    let path = logFile("keep one\nkeep hal")
+    let first = await scan(path, want("keep"))
+    assert first.lines == [0, 1]
+    assert first.resume.line == 1
+    appendFile(path, "f\nkeep three\n")
+    let second = await scan(path, want("keep"), first.resume)
+    assert second.lines == [1, 2]
+    assert second.resume.line == 3
+}
+
+@timeout(50000) async test "a limit stops the scan and says so" {
+    let found = await scan(logFile(sample(1000)), want("request"), limit: 10)
+    assert found.lines.size() == 10
+    assert found.full
+}
+
+@timeout(50000) async test "a scan cancelled at every point ends with nothing" {
+    let path = logFile(sample(80000))
+    for pieces in [0, 1, 2, 3] {
+        let job = background scanFile(path, want("request"), ScanState(), QFileInfo(path).size(), matchLimit)
+        var seen = 0
+        if pieces == 0 { job.cancel() }
+        while let batch = await job.next() {
+            seen += batch.size()
+            if seen >= pieces { job.cancel() }
+        }
+        assert await job == null, "{pieces}"
+    }
+}
+
+@timeout(50000) async test "a result that was not read is taken by a cancel" {
+    let path = logFile("a\n")
+    let job = background scanFile(path, want("a"), ScanState(), 2, matchLimit)
+    await sleep(200)
+    job.cancel()
+    assert await job.next() == null
+    assert await job == null
+}
+
+@timeout(50000) async test "a page of lines, their levels, and a long one cut" {
+    let path = logFile("2024-03-01 00:00:00 ERROR a\tb\u{1}\n" + "q".repeated(100000) + "\r\nlast")
+    let size = QFileInfo(path).size()
+    let page = (await background readPage(path, Marks(), 0, 10, size))
+    let lines = page else { [] }
+    assert lines.size() == 3
+    assert lines[0].text == "2024-03-01 00:00:00 ERROR a    b·"
+    assert lines[0].level == Level.Error
+    assert !lines[0].cut
+    assert lines[1].cut
+    assert lines[1].text.size() == shownBytes
+    assert lines[2].text == "last"
+    assert lines[2].number == 2
+}
+
+@timeout(50000) async test "a page does not cut a character of UTF-8 in half" {
+    let path = logFile("a" + "é".repeated(5000) + "\n")
+    let page = await background readPage(path, Marks(), 0, 1, QFileInfo(path).size())
+    let lines = page else { [] }
+    assert !lines[0].text.contains("\u{FFFD}")
+}
+
+@timeout(50000) async test "a page from a mark, and rows by their offsets" {
+    let path = logFile(sample(1000))
+    let found = await scan(path, want("request 500 "))
+    let size = QFileInfo(path).size()
+    let rows = (await background readRows(path, found.lines, found.offsets, size)) else { [] }
+    assert rows.map(|r| r.number) == [500]
+    assert rows[0].text.contains("request 500 served")
+    let offsets = (await scan(path, want("request 256 "))).offsets
+    let marks = Marks([0, 256], [0, offsets[0]])
+    let page = (await background readPage(path, marks, 259, 2, size)) else { [] }
+    assert page.map(|r| r.number) == [259, 260]
+}
+
+@timeout(50000) async test "copying lines" {
+    let path = logFile("one\r\ntwo\nthree\n")
+    let size = QFileInfo(path).size()
+    let copy = (await background copyPage(path, 0, 0, 1, 2, size)) else { CopyText("", 0, false) }
+    assert copy.text == "two\nthree"
+    assert !copy.cut
+    let rows = (await background copyRows(path, [0, 9], size)) else { CopyText("", 0, false) }
+    assert rows.text == "one\nthree"
+    let long = logFile(("z".repeated(100000) + "\n").repeated(100))
+    let big = (await background copyPage(long, 0, 0, 0, 100, QFileInfo(long).size())) else { CopyText("", 0, false) }
+    assert big.cut
+    assert big.text.size() <= copyBytesLimit
+}
+
+@timeout(50000) async test "an export writes whole lines and nothing else" {
+    let long = "w".repeated(200000)
+    let path = logFile("keep 1\r\ndrop\n" + long + " keep 2\nkeep 3")
+    let out = Test.tempDir() + "/out.log"
+    let job = background exportLines(path, want("keep"), QFileInfo(path).size(), out)
+    while let p = await job.next() { assert !p.isEmpty() }
+    assert (await job)! == Ok(3)
+    let file = QFile(out)
+    assert file.open(QIODevice.ReadOnly)
+    assert file.readAll() == ("keep 1\r\n" + long + " keep 2\nkeep 3\n").toUtf8()
+}
+
+@timeout(50000) async test "an export that fails or is cancelled leaves no file, and never the log" {
+    let path = logFile(sample(50000))
+    let size = QFileInfo(path).size()
+    let self1 = background exportLines(path, want("request"), size, path)
+    while let p = await self1.next() {}
+    assert (await self1)! != Ok(50000)
+    assert QFileInfo(path).size() == size
+
+    let out = Test.tempDir() + "/out.log"
+    writeFile(out, "old".toUtf8())
+    let job = background exportLines(path, want("request"), size, out)
+    while let p = await job.next() { job.cancel() }
+    assert await job == null
+    assert QFileInfo(out).size() == 3
+
+    let nowhere = background exportLines(path, want("request"), size, "/no/such/folder/out")
+    while let p = await nowhere.next() {}
+    match (await nowhere)! {
+        Ok(n) => assert false, "wrote {n}"
+        Err(why) => assert why.contains("/no/such/folder/out"), why
+    }
+}
+
+@timeout(50000) async test "going to a time" {
+    let path = logFile(sample(3000))
+    let size = QFileInfo(path).size()
+    let at = stamp("2024-03-01 00:20:00")
+    assert (await background findTime(path, ScanState(), size, at)) == Ok(1200)
+    assert (await background findTime(path, ScanState(), size, at + 100000)) == Ok(2999)
+    let none = logFile("no times\nhere\n")
+    let found = await background findTime(none, ScanState(), 14, at)
+    assert (found else { 7 }) == null
+}
+
+@timeout(50000) async test "a page does not read a huge line to its end to show it" {
+    let path = logFile("h".repeated(pageSkipLimit * 2) + "\nnext\n")
+    let size = QFileInfo(path).size()
+    let early = (await background readPage(path, Marks(), 0, 5, size)) else { [] }
+    assert early.size() == 1
+    assert early[0].cut
+    let marks = Marks([0, 1], [0, size - 5])
+    let later = (await background readPage(path, marks, 0, 5, size)) else { [] }
+    assert later.map(|l| l.text.right(4)) == ["hhhh", "next"]
+}

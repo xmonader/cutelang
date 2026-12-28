@@ -1,0 +1,107 @@
+// What is kept between runs: the files opened last and the bookmarks of each.
+
+/// The files remembered, and the files whose bookmarks are remembered.
+let recentLimit: Int = 10
+let bookmarkFileLimit: Int = 100
+
+struct Settings {
+    recent: [String] = []
+    /// By path, the numbers of the bookmarked lines.
+    bookmarks: [String: [Int]] = [:]
+
+    fn remember(path: String) {
+        recent.removeAll(path)
+        recent.prepend(path)
+        while recent.size() > recentLimit { recent.removeAt(recent.size() - 1) }
+    }
+
+    fn setBookmarks(path: String, lines: [Int]) {
+        if lines.isEmpty() {
+            bookmarks.remove(path)
+            return
+        }
+        // Files that are no longer among the recent ones give up their place.
+        for other in bookmarks.keys() {
+            if bookmarks.size() < bookmarkFileLimit { break }
+            if !recent.contains(other) && other != path { bookmarks.remove(other) }
+        }
+        bookmarks[path] = lines
+    }
+}
+
+interface SettingsStore {
+    fn load() -> Result<Settings, String>
+    fn save(settings: Settings) -> Result<Unit, String>
+}
+
+fn settingsJson(settings: Settings) -> QByteArray {
+    var root = QJsonObject()
+    var recent = QJsonArray()
+    for path in settings.recent { recent.append(QJsonValue(path)) }
+    var marks = QJsonObject()
+    for path in settings.bookmarks.keys() {
+        var lines = QJsonArray()
+        for line in settings.bookmarks[path] ?? [] { lines.append(QJsonValue(line)) }
+        marks.insert(path, QJsonValue(lines))
+    }
+    root.insert("recent", QJsonValue(recent))
+    root.insert("bookmarks", QJsonValue(marks))
+    QJsonDocument(root).toJson()
+}
+
+/// The settings written in `bytes`. Entries of the wrong kind are left out.
+fn parseSettings(bytes: QByteArray) -> Result<Settings, String> {
+    var error = QJsonParseError()
+    let document = QJsonDocument.fromJson(bytes, error)
+    if document.isNull() || !document.isObject() {
+        return Err(if document.isNull() { error.errorString() } else { "it is not an object" })
+    }
+    let root = document.object()
+    var settings = Settings()
+    for value in root.value("recent").toArray() {
+        let path = value.toString()
+        if !path.isEmpty() && settings.recent.size() < recentLimit { settings.recent.append(path) }
+    }
+    let marks = root.value("bookmarks").toObject()
+    for path in marks.keys() {
+        var lines: [Int] = []
+        for value in marks.value(path).toArray() {
+            let line = value.toInteger(-1)
+            if line >= 0 { lines.append(line) }
+        }
+        if !lines.isEmpty() { settings.bookmarks[path] = lines }
+    }
+    Ok(settings)
+}
+
+class JsonStore: SettingsStore {
+    var path: String
+
+    init(path: String) { self.path = path }
+
+    /// A missing file gives empty settings. A damaged one is copied aside, so
+    /// that the next save does not destroy it.
+    fn load() -> Result<Settings, String> {
+        let file = QFile(path)
+        if !file.exists() { return Ok(Settings()) }
+        if !file.open(QIODevice.ReadOnly) { return Err("{path}: {file.errorString()}") }
+        match parseSettings(file.read(4194304)) {
+            Ok(settings) => Ok(settings)
+            Err(why) => {
+                let aside = path + ".bad"
+                QFile.remove(aside)
+                QFile.copy(path, aside)
+                Err("{path}: {why}. A copy is at {aside}")
+            }
+        }
+    }
+
+    fn save(settings: Settings) -> Result<Unit, String> {
+        if !QDir().mkpath(QFileInfo(path).absolutePath()) { return Err("{path}: the folder cannot be made") }
+        let file = QSaveFile(path)
+        if !file.open(QIODevice.WriteOnly) { return Err("{path}: {file.errorString()}") }
+        file.write(settingsJson(settings))
+        if !file.commit() { return Err("{path}: {file.errorString()}") }
+        Ok()
+    }
+}

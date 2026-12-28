@@ -1,0 +1,147 @@
+// One open log: what is known of its lines, the job that reads them, and the
+// watch for changes of the file.
+
+object LogDocument: QObject {
+    let path: String
+    var state: IndexState = IndexState()
+    /// Bytes read, and the size of the file when last looked at.
+    var scanned: Int = 0
+    var size: Int = 0
+    var histogram: Histogram = Histogram()
+    var print: Fingerprint? = null
+    var indexing: Stream<IndexDelta, Result<Unit, String>>? = null
+    var loading: Bool = false
+    var probing: Bool = false
+    /// The file is not there at the moment.
+    var gone: Bool = false
+    /// Why the file could not be read, or empty.
+    var problem: String = ""
+    child var timer: QTimer
+
+    /// More of the file is known, or `loading` or `problem` changed.
+    signal changed()
+    /// The file is read from the start again. When `replaced`, it was cut short
+    /// or is another file: line numbers mean other lines now.
+    signal restarted(replaced: Bool)
+
+    init(path: String, @parent parent: QObject? = null) {
+        super.init(parent)
+        self.path = path
+        timer = QTimer(parent: self)
+        timer.interval = 500
+    }
+
+    on timer.timeout { poll() }
+
+    /// Starts reading, and watching.
+    fn open() {
+        timer.start()
+        load()
+    }
+
+    /// The number of lines, with a last one that no line break ends yet.
+    fn total() -> Int { state.lines + (if scanned > state.offset { 1 } else { 0 }) }
+
+    fn percent() -> Int { if size <= 0 { 100 } else { min(100, scanned * 100 / size) } }
+
+    /// Forgets all and reads the file again.
+    fn reload(replaced: Bool = false) {
+        indexing?.cancel()
+        loading = false
+        state = IndexState()
+        scanned = 0
+        size = 0
+        histogram = Histogram()
+        print = null
+        gone = false
+        problem = ""
+        restarted(replaced)
+        changed()
+        load()
+    }
+
+    /// Reads from where the last reading stopped to the end of the file.
+    async fn load() {
+        if loading { return }
+        loading = true
+        problem = ""
+        let job = background indexFile(path, state, print)
+        indexing = job
+        changed()
+        var replaced = false
+        while let batch = await job.next() {
+            for delta in batch {
+                if delta.replaced { replaced = true } else { take(delta) }
+            }
+            if !replaced { changed() }
+        }
+        // Null when it was cancelled: then another load has taken over.
+        if let done = await job {
+            if let why = errorOf(done) { problem = "{path}: {why}" }
+            loading = false
+            if replaced { reload(true) } else { changed() }
+        }
+    }
+
+    private fn take(delta: IndexDelta) {
+        if delta.replaceMarks {
+            state.marks = delta.marks
+        } else {
+            state.marks.append(delta.marks.lines, delta.marks.offsets)
+        }
+        state.marks.everyLines = delta.marks.everyLines
+        state.marks.everyBytes = delta.marks.everyBytes
+        state.lines = delta.lines
+        state.offset = delta.offset
+        scanned = delta.scanned
+        size = max(delta.size, delta.scanned)
+        histogram.merge(delta.histogram)
+        if let p = delta.print { print = p }
+    }
+
+    /// Looks whether the file changed, and reads what is new.
+    async fn poll() {
+        if loading || probing { return }
+        if let old = print { await check(old) }
+    }
+
+    private async fn check(old: Fingerprint) {
+        probing = true
+        let found = await background probeFile(path, old)
+        probing = false
+        if loading || print == null { return }
+        match found.change {
+            Change.Same => {
+                if gone { restore() }
+            }
+            Change.Grown => {
+                restore()
+                size = found.size
+                load()
+            }
+            Change.Replaced => reload(true)
+            Change.Gone => {
+                if !gone {
+                    gone = true
+                    problem = "{path}: the file is gone; it is read again when it returns"
+                    changed()
+                }
+            }
+        }
+    }
+
+    private fn restore() {
+        if !gone { return }
+        gone = false
+        problem = ""
+        changed()
+    }
+}
+
+/// The reason of a failed job, or null.
+fn errorOf(done: Result<Unit, String>) -> String? {
+    match done {
+        Ok() => null
+        Err(why) => why
+    }
+}
