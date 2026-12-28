@@ -1,0 +1,11 @@
+import Models
+
+fn normalize(s: String) -> String { s }
+
+struct Cache {
+    size: Int
+}
+
+fn main() {
+    print(normalize(make("a").name) + "{Cache(1).size}")
+}

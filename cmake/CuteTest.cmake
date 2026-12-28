@@ -1,9 +1,52 @@
 # `cute_add_test`, included by CuteConfig.cmake.
 #
-# The sources of the tested executable are compiled once, without `fn main`,
-# into the library `<target>_testlib`. Each test executable adds its own file and
-# the helper files, and links that library. For a `qt_add_qml_module` target the
-# library is a QML module of the same URI with the same files.
+# The tests of a library with a MODULE link the library. The sources of a tested
+# executable are compiled once, without `fn main`, into the library
+# `<target>_testlib`; for a `qt_add_qml_module` target that is a QML module of
+# the same URI with the same files. Each test executable adds its own file and
+# the helper files, and links one of the two.
+
+# How cutec is told what to compile: the files themselves, or a manifest when
+# modules are involved. `helpers` and `test` are empty for the shared build.
+function(_cute_input out_args out_depends manifest target helpers test)
+  get_target_property(_app ${target} CUTE_SOURCES)
+  get_target_property(_module ${target} CUTE_MODULE)
+  get_target_property(_uses ${target} CUTE_USES)
+  if(NOT _uses)
+    set(_uses)
+  endif()
+  if(NOT _module AND NOT _uses)
+    set(_args ${_app})
+    foreach(_helper IN LISTS helpers)
+      list(APPEND _args --helper "${_helper}")
+    endforeach()
+    if(test)
+      list(APPEND _args --test "${test}")
+    endif()
+    set(_depends ${_app})
+  else()
+    _cute_uses(cute_add_test ${target} _lines _needs ${_uses})
+    set(_content "")
+    if(_module)
+      string(APPEND _content "module ${_module}\n")
+    endif()
+    foreach(_source IN LISTS _app)
+      string(APPEND _content "source ${_source}\n")
+    endforeach()
+    string(APPEND _content "${_lines}")
+    foreach(_helper IN LISTS helpers)
+      string(APPEND _content "helper ${_helper}\n")
+    endforeach()
+    if(test)
+      string(APPEND _content "test ${test}\n")
+    endif()
+    _cute_manifest("${manifest}" "${_content}")
+    set(_args --manifest "${manifest}")
+    set(_depends "${manifest}" ${_app} ${_needs})
+  endif()
+  set(${out_args} ${_args} PARENT_SCOPE)
+  set(${out_depends} ${_depends} ${helpers} ${test} PARENT_SCOPE)
+endfunction()
 
 # The `.cute.h` and `.cute.cpp` that cutec writes for each file.
 function(_cute_generated out dir)
@@ -87,11 +130,12 @@ function(_cute_test_library target)
     set(_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${target}.testlib")
     file(MAKE_DIRECTORY "${_gen_dir}")
     _cute_generated(_generated "${_gen_dir}" ${_app})
-    _cute_flags(_flags _bindings)
+    _cute_flags(_flags _tools)
+    _cute_input(_input _depends "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${_lib}.manifest" ${target} "" "")
     add_custom_command(
       OUTPUT ${_generated}
-      COMMAND "${CUTE_COMPILER}" compile ${_app} --for-tests --out-dir "${_gen_dir}" ${_flags}
-      DEPENDS ${_app} ${_bindings} "${CUTE_COMPILER}"
+      COMMAND "${CUTE_COMPILER}" compile ${_input} --for-tests --out-dir "${_gen_dir}" ${_flags}
+      DEPENDS ${_depends} ${_tools}
       COMMENT "cutec: ${_lib}"
       VERBATIM)
 
@@ -135,8 +179,9 @@ function(cute_add_test name)
     message(FATAL_ERROR "cute_add_test: there is no target `${_arg_TARGET}`")
   endif()
   get_target_property(_type ${_arg_TARGET} TYPE)
-  if(NOT _type STREQUAL "EXECUTABLE")
-    message(FATAL_ERROR "cute_add_test: `${_arg_TARGET}` is not an executable; libraries cannot be tested yet")
+  get_target_property(_module ${_arg_TARGET} CUTE_MODULE)
+  if(NOT _type STREQUAL "EXECUTABLE" AND NOT _module)
+    message(FATAL_ERROR "cute_add_test: the library `${_arg_TARGET}` needs a MODULE to be tested")
   endif()
   get_target_property(_app ${_arg_TARGET} CUTE_SOURCES)
   if(NOT _app)
@@ -147,19 +192,19 @@ function(cute_add_test name)
   endif()
 
   find_package(Qt6 REQUIRED COMPONENTS Test)
-  _cute_flags(_flags _bindings)
+  _cute_flags(_flags _tools)
   set(_helpers)
-  set(_helper_flags)
   foreach(_file IN LISTS _arg_HELPERS)
     get_filename_component(_abs "${_file}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     list(APPEND _helpers "${_abs}")
-    list(APPEND _helper_flags --helper "${_abs}")
   endforeach()
 
-  # One library per tested target and directory, however many calls.
-  get_property(_tests DIRECTORY PROPERTY CUTE_TESTS_OF_${_arg_TARGET})
-  if(NOT _tests)
-    cmake_language(EVAL CODE "cmake_language(DEFER CALL _cute_test_library [[${_arg_TARGET}]])")
+  # The library of the tested executable is made at the end of the directory.
+  if(NOT _module)
+    get_property(_tests DIRECTORY PROPERTY CUTE_TESTS_OF_${_arg_TARGET})
+    if(NOT _tests)
+      cmake_language(EVAL CODE "cmake_language(DEFER CALL _cute_test_library [[${_arg_TARGET}]])")
+    endif()
   endif()
   set(_lib_gen "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${_arg_TARGET}.testlib")
 
@@ -170,18 +215,36 @@ function(cute_add_test name)
     set(_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${_exe}.test")
     file(MAKE_DIRECTORY "${_gen_dir}")
     _cute_generated(_generated "${_gen_dir}" ${_helpers} "${_abs}")
+    _cute_input(_input _depends "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${_exe}.manifest" ${_arg_TARGET}
+      "${_helpers}" "${_abs}")
     add_custom_command(
       OUTPUT ${_generated}
-      COMMAND "${CUTE_COMPILER}" compile ${_app} ${_helper_flags} --test "${_abs}" --tests-only
-        --out-dir "${_gen_dir}" ${_flags}
-      DEPENDS ${_app} ${_helpers} "${_abs}" ${_bindings} "${CUTE_COMPILER}"
+      COMMAND "${CUTE_COMPILER}" compile ${_input} --tests-only --out-dir "${_gen_dir}" ${_flags}
+      DEPENDS ${_depends} ${_tools}
       COMMENT "cutec: ${_exe}"
       VERBATIM)
 
     add_executable(${_exe} ${_generated})
     set_property(DIRECTORY APPEND PROPERTY CUTE_TESTS_OF_${_arg_TARGET} ${_exe})
     set_target_properties(${_exe} PROPERTIES AUTOMOC ON)
-    target_include_directories(${_exe} PRIVATE "${_gen_dir}" "${_lib_gen}")
+    if(_module)
+      # What the library was built with, and it is linked whole: an importer of
+      # it, as the tests are, gets only what is public.
+      target_include_directories(${_exe} PRIVATE "${_gen_dir}"
+        $<TARGET_PROPERTY:${_arg_TARGET},INCLUDE_DIRECTORIES>)
+      target_compile_features(${_exe} PRIVATE cxx_std_20)
+      target_compile_definitions(${_exe} PRIVATE $<TARGET_PROPERTY:${_arg_TARGET},COMPILE_DEFINITIONS>)
+      target_compile_options(${_exe} PRIVATE $<TARGET_PROPERTY:${_arg_TARGET},COMPILE_OPTIONS>
+        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fwrapv>)
+      target_link_libraries(${_exe} PRIVATE ${_arg_TARGET}
+        $<TARGET_PROPERTY:${_arg_TARGET},LINK_LIBRARIES> Qt6::Test)
+      if(TARGET ${_arg_TARGET}plugin)
+        # Registers the QML types of a static library.
+        target_link_libraries(${_exe} PRIVATE ${_arg_TARGET}plugin)
+      endif()
+    else()
+      target_include_directories(${_exe} PRIVATE "${_gen_dir}" "${_lib_gen}")
+    endif()
     # `async test` needs QCoro even when the app does not.
     foreach(_source IN LISTS _helpers _abs)
       set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_source}")

@@ -145,6 +145,37 @@ FAIL!  : CuteTests::a_generic_helper_fails() assert got == want: got 2, wanted 3
    right: 3
    Loc: [generic_test.cute(10)]
 
+shop.self_deleted_test.a_method_of_the_object_that_owns_it Passed
+shop.self_deleted_test.an_element_of_an_owned_list_removes_itself Passed
+shop.self_deleted_test.what_is_stored_after_the_deletion Passed
+shop.self_deleted_test.the_next_turn_of_a_loop Passed
+shop.self_deleted_test.a_signal_handler Passed
+shop.self_deleted_test.a_closure Passed
+shop.self_deleted_test.a_default_method_of_an_interface Passed
+shop.self_deleted_test.an_instance_of_a_class Passed
+shop.self_deleted_test.a_handler_that_outlives_its_object Passed
+shop.self_deleted_test.leaving_is_fine_when_nothing_is_used_afterwards Passed
+shop.self_deleted_test.moved_out_of_its_field_into_a_local Passed
+shop.argument_deletes_test.an_instance_of_a_class_lives_until_the_call_returns Passed
+shop.argument_deletes_test.an_owned_object_that_an_argument_deletes Passed
+shop.argument_deletes_test.a_weak_reference_to_it Passed
+shop.argument_deletes_test.a_local_that_borrows_it Passed
+shop.argument_deletes_test.a_nullable_list_that_an_argument_takes_away Passed
+shop.argument_deletes_test.a_list_of_an_object_that_an_argument_deletes Passed
+shop.argument_deletes_test.arguments_that_delete_nothing_change_nothing Passed
+shop.argument_deletes_test.one_owner_for_two_owned_parameters Passed
+shop.dropped_items_test.a_column_takes_its_header_along Passed
+shop.dropped_items_test.what_stays_in_a_table_can_still_be_used Passed
+shop.dropped_items_test.a_row_of_a_model Passed
+shop.dropped_items_test.an_item_of_a_model_that_another_is_written_over Passed
+shop.dropped_items_test.fewer_columns_in_a_model Passed
+shop.dropped_items_test.rows_under_an_item Passed
+shop.dropped_items_test.what_stays_in_a_model_can_still_be_used Passed
+shop.dropped_items_test.a_widget_leaves_a_layout Passed
+shop.dropped_items_test.a_row_of_a_form Passed
+shop.client_test.a_store_creates_a_page_once Passed
+shop.client_test.a_spy_on_a_signal_through_an_interface Passed
+shop.client_test.a_spy_in_a_generic_function Passed
 shop_stock.price_test.the_shared_stock_has_a_total Passed
 shop_stock.scale_test.the_shared_stock_can_be_scaled Passed
 panel.panel_test.a_click_reaches_the_object_given_from_Cute Passed
@@ -175,8 +206,15 @@ panel.warnings_test.a_click_on_a_hidden_item ***Failed
 FAIL!  : CuteTests::a_click_on_a_hidden_item() cannot click Label "hidden": it is not visible
    Loc: [qml/test/warnings_test.cute(37)]
 
+counters.counter_test.a_click_counts__through_the_library_s_own_QML Passed
+counters.counter_test.a_virtual_method_is_replaced Passed
+counters.private_test.private_declarations_of_the_module_are_visible Passed
+board.board_test.the_application_s_QML_uses_the_library_s Passed
+board.board_test.the_helper_builds_its_objects Passed
+board.deletion_test.a_method_that_an_override_deletes_stops_at_its_next_use_of_self Passed
+board.deletion_test.so_does_one_that_an_implementation_of_an_interface_deletes Passed
 
-38% tests passed, 28 tests failed out of 45
+66% tests passed, 28 tests failed out of 83
 
 
 The following tests FAILED:

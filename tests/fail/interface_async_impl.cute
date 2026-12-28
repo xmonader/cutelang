@@ -1,0 +1,7 @@
+interface Loader { fn load() -> Int }
+
+class Slow: Loader { // error: `load` of `Slow` and `Loader.load` must both be `async`, or neither
+    async fn load() -> Int { 1 }
+}
+
+fn main() {}

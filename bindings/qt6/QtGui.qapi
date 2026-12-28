@@ -5814,22 +5814,22 @@ extern object QStandardItem {
     @const fn index() -> QModelIndex
     @const fn model() -> QStandardItemModel?
     @const fn rowCount() -> Int32
-    fn setRowCount(rows: Int32)
+    @drops fn setRowCount(rows: Int32)
     @const fn columnCount() -> Int32
-    fn setColumnCount(columns: Int32)
+    @drops fn setColumnCount(columns: Int32)
     @const fn hasChildren() -> Bool
     @const @lends fn child(row: Int32, column: Int32 = 0) -> QStandardItem?
-    fn setChild(row: Int32, column: Int32, @transfer @releases item: QStandardItem?)
-    fn setChild(row: Int32, @transfer @releases item: QStandardItem?)
+    @drops fn setChild(row: Int32, column: Int32, @transfer @releases item: QStandardItem?)
+    @drops fn setChild(row: Int32, @transfer @releases item: QStandardItem?)
     fn insertRow(row: Int32, @ref @transfer @releases items: [QStandardItem])
     fn insertColumn(column: Int32, @ref @transfer @releases items: [QStandardItem])
     fn insertRows(row: Int32, @ref @transfer @releases items: [QStandardItem])
     fn insertRows(row: Int32, count: Int32)
     fn insertColumns(column: Int32, count: Int32)
-    fn removeRow(row: Int32)
-    fn removeColumn(column: Int32)
-    fn removeRows(row: Int32, count: Int32)
-    fn removeColumns(column: Int32, count: Int32)
+    @drops fn removeRow(row: Int32)
+    @drops fn removeColumn(column: Int32)
+    @drops fn removeRows(row: Int32, count: Int32)
+    @drops fn removeColumns(column: Int32, count: Int32)
     fn appendRow(@ref @transfer @releases items: [QStandardItem])
     fn appendRows(@ref @transfer @releases items: [QStandardItem])
     fn appendColumn(@ref @transfer @releases items: [QStandardItem])
@@ -5865,8 +5865,8 @@ extern object QStandardItemModel: QAbstractItemModel {
     @virtual fn setHeaderData(section: Int32, orientation: Qt.Orientation, @ref value: QVariant, @optional role: Int32) -> Bool
     @virtual fn insertRows(row: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
     @virtual fn insertColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
-    @virtual fn removeRows(row: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
-    @virtual fn removeColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
+    @virtual @drops fn removeRows(row: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
+    @virtual @drops fn removeColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
     @const @virtual fn flags(@ref index: QModelIndex) -> Qt.ItemFlags
     @const @virtual fn supportedDropActions() -> Qt.DropActions
     @clears fn clear()
@@ -5875,17 +5875,17 @@ extern object QStandardItemModel: QAbstractItemModel {
     @const @lends fn itemFromIndex(@ref index: QModelIndex) -> QStandardItem?
     @const fn indexFromItem(item: QStandardItem?) -> QModelIndex
     @const @lends fn item(row: Int32, column: Int32 = 0) -> QStandardItem?
-    fn setItem(row: Int32, column: Int32, @transfer @releases item: QStandardItem?)
-    fn setItem(row: Int32, @transfer @releases item: QStandardItem?)
+    @drops fn setItem(row: Int32, column: Int32, @transfer @releases item: QStandardItem?)
+    @drops fn setItem(row: Int32, @transfer @releases item: QStandardItem?)
     @const @lends fn invisibleRootItem() -> QStandardItem
     @const @lends fn horizontalHeaderItem(column: Int32) -> QStandardItem?
-    fn setHorizontalHeaderItem(column: Int32, @transfer @releases item: QStandardItem?)
+    @drops fn setHorizontalHeaderItem(column: Int32, @transfer @releases item: QStandardItem?)
     @const @lends fn verticalHeaderItem(row: Int32) -> QStandardItem?
-    fn setVerticalHeaderItem(row: Int32, @transfer @releases item: QStandardItem?)
+    @drops fn setVerticalHeaderItem(row: Int32, @transfer @releases item: QStandardItem?)
     fn setHorizontalHeaderLabels(@ref labels: [String])
     fn setVerticalHeaderLabels(@ref labels: [String])
-    fn setRowCount(rows: Int32)
-    fn setColumnCount(columns: Int32)
+    @drops fn setRowCount(rows: Int32)
+    @drops fn setColumnCount(columns: Int32)
     fn appendRow(@ref @transfer @releases items: [QStandardItem])
     fn appendColumn(@ref @transfer @releases items: [QStandardItem])
     fn appendRow(@transfer @releases item: QStandardItem?)

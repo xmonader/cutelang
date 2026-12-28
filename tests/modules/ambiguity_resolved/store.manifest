@@ -1,0 +1,3 @@
+module Store
+source store.cute
+uses models.manifest

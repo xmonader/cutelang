@@ -1,0 +1,11 @@
+// A test of the application, which imports the libraries as the app does.
+import Catalog
+import Checkout
+
+test "tools are half price" {
+    let c = Inventory()
+    c.add("saw", 900, Category.Tool(warranty: 1))
+    let b = Basket()
+    assert b.add(c, "saw", 1) == Ok(Product("saw", 900, Category.Tool(warranty: 1)))
+    assert b.total(HalfOffTools()) == 450
+}

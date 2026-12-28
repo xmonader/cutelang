@@ -44,6 +44,11 @@ struct Test {
         return {std::make_shared<QSignalSpy>(sender, signal)};
     }
 
+    /// The signal of a value of an interface type.
+    static SignalSpy spy(const QObject *sender, const QMetaMethod &signal) {
+        return {std::make_shared<QSignalSpy>(sender, signal)};
+    }
+
     /// A new empty directory, removed after the test.
     static QString tempDir() {
         auto dir = std::make_unique<QTemporaryDir>();

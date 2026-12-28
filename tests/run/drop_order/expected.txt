@@ -1,0 +1,8 @@
+leaf deinit
+in the leaf field sees 1 label of the leaf, long enough to be on the heap, middle note, long enough to be on the heap
+base deinit, 1 rows
+in the list sees 1 label of the leaf, long enough to be on the heap, middle note, long enough to be on the heap
+in the base field sees 1 label of the leaf, long enough to be on the heap, middle note, long enough to be on the heap
+in the first field sees 1 label of the plain one, long enough to be on the heap
+helper sees label of the plain one, long enough to be on the heap
+done

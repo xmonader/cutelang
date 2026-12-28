@@ -1,0 +1,7 @@
+private struct Cache {
+    size: Int
+}
+
+class Item {
+    fn take(c: [Cache]) {} // error: public method `Item.take` uses `Cache`, which is private to this module
+}

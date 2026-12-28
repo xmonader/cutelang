@@ -1,0 +1,41 @@
+import Nodes
+
+object Killer: Node {
+    weak var shelf: Shelf? = null
+
+    override fn touch() {
+        shelf!.drop()
+    }
+
+    // Has the name of the method of `Shelf` that deletes, and deletes nothing.
+    fn drop() {}
+
+    override fn leave() -> String {
+        shelf!.drop()
+        name
+    }
+}
+
+class Closer: Listener {
+    weak var shelf: Shelf? = null
+
+    fn changed() {
+        shelf!.drop()
+    }
+}
+
+fn main(args: [String]) {
+    let s = Shelf()
+    let k = Killer()
+    k.shelf = s
+    s.node = k
+    match args.value(1) {
+        "virtual" => print(s.node!.run())
+        "listener" => {
+            let c = Closer()
+            c.shelf = s
+            print(s.node!.tell(c))
+        }
+        _ => print(s.node!.leave())
+    }
+}

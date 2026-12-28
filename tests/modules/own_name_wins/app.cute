@@ -1,0 +1,11 @@
+import Models
+
+struct Item {
+    mine: Int
+}
+
+fn main() {
+    let i = Item(1)
+    let j = Models.Item("b")
+    print("{i.mine}{j.name}")
+}

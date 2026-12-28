@@ -1,0 +1,16 @@
+import Counters
+import Qt.Quick
+
+test "a click counts, through the library's own QML" {
+    let ui = Test.qml()
+    ui.load("Counters", "Tally")
+    ui.click(ui.find("press"))
+    ui.click(ui.find("press"))
+    assert shownBy(ui) == "2"
+}
+
+test "a virtual method is replaced" {
+    let counter = Tens()
+    counter.bump()
+    assert counter.count == 10
+}

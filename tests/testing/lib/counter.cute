@@ -1,0 +1,10 @@
+import Qt.Qml
+
+@qml object Counter: QObject {
+    prop count: Int = 0
+
+    @invokable fn bump() { count += stepSize() }
+    @virtual fn stepSize() -> Int { firstStep() }
+}
+
+private fn firstStep() -> Int { 1 }

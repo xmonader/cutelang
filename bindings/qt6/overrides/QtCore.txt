@@ -11,3 +11,10 @@ QThread.currentThread.return @nonnull
 QCoreApplication.sendEvent.receiver @nonnull
 QObject.disconnect @skip
 QThreadPool.start.runnable @transfer
+
+# Calls that delete some of the items the receiver holds, which `@clears` does
+# not fit: the rest stay.
+QAbstractItemModel.removeRow @drops
+QAbstractItemModel.removeColumn @drops
+QAbstractItemModel.removeRows @drops
+QAbstractItemModel.removeColumns @drops

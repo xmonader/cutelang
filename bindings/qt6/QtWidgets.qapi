@@ -3495,9 +3495,9 @@ extern object QFormLayout: QLayout {
     fn insertRow(row: Int32, @ref labelText: String, @transfer field: QLayout?)
     fn insertRow(row: Int32, @transfer widget: QWidget?)
     fn insertRow(row: Int32, @transfer layout: QLayout?)
-    fn removeRow(row: Int32)
-    fn removeRow(widget: QWidget?)
-    fn removeRow(layout: QLayout?)
+    @drops fn removeRow(row: Int32)
+    @drops fn removeRow(widget: QWidget?)
+    @drops fn removeRow(layout: QLayout?)
     @releases_all fn takeRow(row: Int32) -> QFormLayout.TakeRowResult
     @releases_all fn takeRow(widget: QWidget?) -> QFormLayout.TakeRowResult
     @releases_all fn takeRow(layout: QLayout?) -> QFormLayout.TakeRowResult
@@ -5333,7 +5333,7 @@ extern object QLayout: QObject {
     fn update()
     fn addWidget(@transfer w: QWidget?)
     @virtual @pure fn addItem(@transfer @releases arg1: QLayoutItem?)
-    fn removeWidget(w: QWidget?)
+    @drops fn removeWidget(w: QWidget?)
     fn removeItem(@releases arg1: QLayoutItem?)
     @const @virtual fn expandingDirections() -> Qt.Orientations
     @const @virtual fn minimumSize() -> QSize
@@ -7402,21 +7402,21 @@ extern object QTableWidget: QTableView {
     signal cellEntered(row: Int32, column: Int32)
     signal cellChanged(row: Int32, column: Int32)
     signal currentCellChanged(currentRow: Int32, currentColumn: Int32, previousRow: Int32, previousColumn: Int32)
-    fn setRowCount(rows: Int32)
-    fn setColumnCount(columns: Int32)
+    @drops fn setRowCount(rows: Int32)
+    @drops fn setColumnCount(columns: Int32)
     @const fn row(item: QTableWidgetItem?) -> Int32
     @const fn column(item: QTableWidgetItem?) -> Int32
     @const @lends fn item(row: Int32, column: Int32) -> QTableWidgetItem?
-    fn setItem(row: Int32, column: Int32, @transfer @releases item: QTableWidgetItem?)
+    @drops fn setItem(row: Int32, column: Int32, @transfer @releases item: QTableWidgetItem?)
     @owned fn takeItem(row: Int32, column: Int32) -> QTableWidgetItem?
     @const fn items(data: QMimeData?) -> [QTableWidgetItem]
     @const fn indexFromItem(item: QTableWidgetItem?) -> QModelIndex
     @const @lends fn itemFromIndex(@ref index: QModelIndex) -> QTableWidgetItem?
     @const @lends fn verticalHeaderItem(row: Int32) -> QTableWidgetItem?
-    fn setVerticalHeaderItem(row: Int32, @transfer @releases item: QTableWidgetItem?)
+    @drops fn setVerticalHeaderItem(row: Int32, @transfer @releases item: QTableWidgetItem?)
     @owned fn takeVerticalHeaderItem(row: Int32) -> QTableWidgetItem?
     @const @lends fn horizontalHeaderItem(column: Int32) -> QTableWidgetItem?
-    fn setHorizontalHeaderItem(column: Int32, @transfer @releases item: QTableWidgetItem?)
+    @drops fn setHorizontalHeaderItem(column: Int32, @transfer @releases item: QTableWidgetItem?)
     @owned fn takeHorizontalHeaderItem(column: Int32) -> QTableWidgetItem?
     fn setVerticalHeaderLabels(@ref labels: [String])
     fn setHorizontalHeaderLabels(@ref labels: [String])
@@ -7452,10 +7452,10 @@ extern object QTableWidget: QTableView {
     fn scrollToItem(item: QTableWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
     fn insertRow(row: Int32)
     fn insertColumn(column: Int32)
-    fn removeRow(row: Int32)
-    fn removeColumn(column: Int32)
+    @drops fn removeRow(row: Int32)
+    @drops fn removeColumn(column: Int32)
     @clears fn clear()
-    fn clearContents()
+    @drops fn clearContents()
     @virtual @protected fn event(e: QEvent) -> Bool
     @const @virtual @protected fn mimeTypes() -> [String]
     @const @virtual @protected fn mimeData(@ref items: [QTableWidgetItem]) -> QMimeData?
@@ -7994,7 +7994,7 @@ extern object QTreeWidget: QTreeView {
     fn insertTopLevelItems(index: Int32, @ref @transfer @releases items: [QTreeWidgetItem])
     fn addTopLevelItems(@ref @transfer @releases items: [QTreeWidgetItem])
     @const @lends_kept fn headerItem() -> QTreeWidgetItem?
-    fn setHeaderItem(@transfer @releases item: QTreeWidgetItem?)
+    @drops fn setHeaderItem(@transfer @releases item: QTreeWidgetItem?)
     fn setHeaderLabels(@ref labels: [String])
     fn setHeaderLabel(@ref label: String)
     @const @lends fn currentItem() -> QTreeWidgetItem?

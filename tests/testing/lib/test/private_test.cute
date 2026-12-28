@@ -1,0 +1,6 @@
+import Counters
+
+test "private declarations of the module are visible" {
+    assert firstStep() == 1
+    assert Tens().stepSize() == 10
+}

@@ -1,0 +1,7 @@
+import Models
+
+object Square: Shape {
+    override fn name() -> String { "square" } // error: `name` of module `Models` is not `@virtual`, so it cannot be overridden here
+}
+
+fn main() {}

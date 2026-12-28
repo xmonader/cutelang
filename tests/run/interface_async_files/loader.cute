@@ -1,0 +1,5 @@
+// An `async` requirement in a file that has nothing else `async`.
+
+interface Loader {
+    async fn load() -> String
+}

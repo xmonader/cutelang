@@ -1,0 +1,14 @@
+import Counters
+import Qt.Quick
+
+test "the application's QML uses the library's" {
+    let ui = Test.qml()
+    ui.load("Board", "Board")
+    ui.click(ui.find("press"))
+    assert ui.find("shown").property("text").toString() == "1"
+}
+
+test "the helper builds its objects" {
+    let holder = holding()
+    assert holder.worker != null
+}

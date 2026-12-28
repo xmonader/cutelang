@@ -1,0 +1,69 @@
+struct Item {
+    name: String
+    count: Int = 0
+
+    fn label() -> String { "{count} {name}" }
+}
+
+enum Color {
+    Red
+    Custom(code: Int)
+}
+
+fn describe(i: Item) -> String { i.label() }
+
+interface Named {
+    prop name: String
+    fn greet(greeting: String) -> String { "{greeting}, {name}{suffix()}" }
+    fn suffix() -> String
+}
+
+interface Store {
+    fn add(item: String)
+    fn count() -> Int
+    fn summary() -> String { "{count()} items" }
+}
+
+class Bag<T> {
+    var items: [T] = []
+
+    fn add(x: T) { items.append(x) }
+    fn size() -> Int { items.size() }
+    fn show() -> String { "{items.map(|x| "{x}").join(",")}" }
+}
+
+class Counted<T> {
+    var value: T
+    var count: Int = 0
+    init(value: T) { self.value = value }
+    fn add() { count += 1 }
+    fn show() -> String { "{value} of {count}" }
+}
+
+fn hello() -> String { "hello" }
+
+fn welcome(word: String = hello()) -> String { word }
+
+struct Note {
+    text: String = hello()
+}
+
+private fn shout(s: String) -> String { s.toUpper() }
+
+private struct Cache {
+    size: Int = 3
+}
+
+fn loud(s: String) -> String { "{shout(s)} {Cache().size}" }
+
+fn largest<T: Comparable>(xs: [T]) -> T? {
+    var best: T? = null
+    for x in xs {
+        if best == null || best! < x { best = x }
+    }
+    best
+}
+
+fn fill(s: Store) { s.add("x") }
+
+fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }

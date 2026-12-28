@@ -1,6 +1,7 @@
 mod ast;
 mod borrow;
 mod callbacks;
+mod deletes;
 mod diag;
 mod emit;
 mod fmt;
@@ -10,8 +11,11 @@ mod golden;
 mod lexer;
 mod lower;
 mod lsp;
+mod manifest;
+mod modules;
 mod parser;
 mod qml;
+mod resolve;
 mod symbols;
 mod types;
 
@@ -19,13 +23,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::diag::SourceFile;
-use crate::emit::{emit_module, Checked};
-use crate::symbols::Symbols;
+use crate::emit::Checked;
+use crate::modules::{Built, Context, Unit};
 
 const USAGE: &str = "\
 usage: cutec compile <file.cute>... [--test FILE] [--helper FILE] --out-dir DIR [--bindings DIR] [--checked]
                      [--for-tests | --tests-only]
        cutec check <file.cute>... [--bindings DIR]
+       cutec compile --manifest FILE --out-dir DIR [--bindings DIR] [--checked]
+       cutec check --manifest FILE [--bindings DIR]
        cutec fmt [--check] <file.cute>...
        cutec lsp [--bindings DIR]
 
@@ -34,6 +40,7 @@ All files of one command form one module and see each other's declarations.
 `--helper FILE` adds test code without tests of its own.
 `--for-tests` compiles the program as its tests link it, without `fn main`.
 `--tests-only` writes only the test files, which use a `--for-tests` build.
+`--manifest FILE` names the files and the modules used, as CMake writes them.
 fmt rewrites files in place; with --check it only lists files that would change.
   --checked   guard borrowed objects and integer narrowing at run time";
 
@@ -47,6 +54,7 @@ struct Options {
     for_tests: bool,
     tests_only: bool,
     out_dir: Option<PathBuf>,
+    manifest: Option<PathBuf>,
     bindings: PathBuf,
     checked: bool,
 }
@@ -59,6 +67,7 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
         for_tests: false,
         tests_only: false,
         out_dir: None,
+        manifest: None,
         bindings: default_bindings(),
         checked: false,
     };
@@ -69,6 +78,7 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
             "--out-dir" => opts.out_dir = Some(value()?.into()),
             "--bindings" => opts.bindings = value()?.into(),
             "--checked" => opts.checked = true,
+            "--manifest" => opts.manifest = Some(value()?.into()),
             "--test" => opts.tests.push(value()?.clone()),
             "--helper" => opts.helpers.push(value()?.clone()),
             "--for-tests" => opts.for_tests = true,
@@ -77,7 +87,11 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
             file => opts.files.push(file.to_string()),
         }
     }
-    if opts.files.is_empty() && opts.tests.is_empty() {
+    let listed = !opts.files.is_empty() || !opts.tests.is_empty() || !opts.helpers.is_empty();
+    if opts.manifest.is_some() && listed {
+        return Err("--manifest names the files; do not list them too".into());
+    }
+    if opts.manifest.is_none() && !listed {
         return Err("no input files".into());
     }
     Ok(opts)
@@ -95,55 +109,14 @@ fn default_bindings() -> PathBuf {
         .unwrap_or_else(|| "bindings/qt6".into())
 }
 
-/// Parses and checks one module. Syntax errors are returned like others.
-pub fn analyze(
-    files: Vec<SourceFile>,
-    bindings: &Path,
-    checked: bool,
-    for_tests: bool,
-) -> Result<(Vec<SourceFile>, Checked), Failure> {
-    let mut programs = Vec::new();
-    let mut errors = Vec::new();
-    // The app's files first: a `fn assert` of theirs decides how the test
-    // files are read.
-    let mut mode = parser::Mode::Test;
-    let mut order: Vec<usize> = (0..files.len()).collect();
-    order.sort_by_key(|i| files[*i].is_test);
-    for i in order {
-        let file = &files[i];
-        let file_mode = if file.is_test { mode } else { parser::Mode::Program };
-        match parser::parse_in(&file.text, i, file_mode) {
-            Ok(p) => {
-                let is_assert = |item: &ast::Item| matches!(item, ast::Item::Fn(f) if f.name.text == "assert");
-                if p.items.iter().any(is_assert) {
-                    mode = parser::Mode::Program;
-                }
-                programs.push((i, p));
-            }
-            Err(d) => errors.push(d),
-        }
-    }
-    programs.sort_by_key(|(i, _)| *i);
-    let programs: Vec<ast::Program> = programs.into_iter().map(|(_, p)| p).collect();
-    if !errors.is_empty() {
-        let checked = Checked {
-            outputs: Vec::new(),
-            errors,
-            refs: Vec::new(),
-        };
-        return Ok((files, checked));
-    }
-    let testing = for_tests || files.iter().any(|f| f.is_test);
-    let mut sym = Symbols::build(files, &programs, bindings)?;
-    sym.testing = testing;
-    sym.find_qml(&programs);
-    sym.mark_const_methods(&programs);
-    sym.adapt_owned_returns();
-    sym.adapt_owned_params();
-    sym.adapt_raw_returns();
-    sym.check_conforming_signatures();
-    let checked = emit_module(&sym, &programs, checked);
-    Ok((sym.files, checked))
+/// Parses and checks a program of one unnamed module.
+pub fn analyze(files: Vec<SourceFile>, bindings: &Path, checked: bool) -> Result<(Vec<SourceFile>, Checked), Failure> {
+    let ctx = Context {
+        own: 0..files.len(),
+        ..Context::default()
+    };
+    let (files, checked, _) = modules::check(&files, ctx, bindings, checked)?;
+    Ok((files, checked))
 }
 
 /// Rewriting an unchanged file would make the C++ build recompile it.
@@ -161,64 +134,102 @@ fn build(args: &[String], write: bool) -> Result<ExitCode, Failure> {
         (None, true) => return Err("compile needs --out-dir".into()),
         _ => None,
     };
-    let mut files = Vec::new();
-    let app = opts.files.iter().map(|p| (p, false, false));
-    let helpers = opts.helpers.iter().map(|p| (p, true, true));
-    let tests = opts.tests.iter().map(|p| (p, true, false));
-    for (path, is_test, is_helper) in app.chain(helpers).chain(tests) {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-        let mut file = SourceFile::new(path.clone(), text);
-        file.is_test = is_test;
-        file.is_helper = is_helper;
-        files.push(file);
+    let mut units = match &opts.manifest {
+        Some(path) => {
+            let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
+            manifest::units(path, &read)?
+        }
+        None => vec![Unit {
+            module: None,
+            sources: opts.files.clone(),
+            helpers: opts.helpers.clone(),
+            tests: opts.tests.clone(),
+            uses: Vec::new(),
+            test_of: None,
+        }],
+    };
+    // A manifest is written by CMake, which has to see the change.
+    let hint = if opts.manifest.is_some() { "; re-run cmake" } else { "" };
+    let read = |path: &str| std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}{hint}"));
+    let (files, ranges) = modules::load(&units, &read)?;
+    let mut built = modules::build(
+        &units,
+        files,
+        &ranges,
+        &opts.bindings,
+        opts.checked,
+        opts.for_tests,
+        &[],
+    )?;
+    if opts.tests_only && built.errors.is_empty() {
+        // The tests of a library link the library itself; those of a program
+        // link one build of it, which these files must not change.
+        if let Some(last) = units.last_mut().filter(|u| !u.sources.is_empty()) {
+            // The same names are visible, so that only the tests make a difference.
+            let also = ranges
+                .last()
+                .map(|own| modules::test_imports(&built.files, own.clone()));
+            last.helpers.clear();
+            last.tests.clear();
+            let (files, ranges) = modules::load(&units, &read)?;
+            let alone = modules::build(
+                &units,
+                files,
+                &ranges,
+                &opts.bindings,
+                opts.checked,
+                true,
+                &also.unwrap_or_default(),
+            )?;
+            drop_app_outputs(&mut built, &alone);
+        }
     }
-    let shared: Vec<SourceFile> = files.iter().filter(|f| !f.is_test).cloned().collect();
-    let (files, mut result) = analyze(files, &opts.bindings, opts.checked, opts.for_tests)?;
-    if opts.tests_only && result.errors.is_empty() {
-        let (_, alone) = analyze(shared, &opts.bindings, opts.checked, true)?;
-        result.errors = changed_by_tests(&files, &result, &alone);
-        result.outputs = result
-            .outputs
-            .into_iter()
-            .zip(&files)
-            .filter_map(|(output, file)| file.is_test.then_some(output))
-            .collect();
-    }
-    if !result.errors.is_empty() {
-        for d in &result.errors {
-            eprint!("{}", files[d.span.file].render(d));
+    if !built.errors.is_empty() {
+        for d in &built.errors {
+            eprint!("{}", built.files[d.span.file].render(d));
         }
         return Ok(ExitCode::FAILURE);
     }
-    if let Some(dir) = out_dir {
+    if let (Some(dir), Some(result)) = (out_dir, built.checked.last()) {
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         for out in &result.outputs {
             write_if_changed(&dir.join(format!("{}.cute.h", out.stem)), &out.header)?;
             write_if_changed(&dir.join(format!("{}.cute.cpp", out.stem)), &out.source)?;
+            if let Some(templates) = &out.templates {
+                write_if_changed(&dir.join(format!("{}.cute.tpl.h", out.stem)), templates)?;
+            }
+        }
+        for (name, text) in &result.support {
+            write_if_changed(&dir.join(name), text)?;
         }
     }
     Ok(ExitCode::SUCCESS)
 }
 
-/// The tests of a program link one build of it, made without the test files.
-/// Each test file must see the same declarations that build was made from.
-fn changed_by_tests(files: &[SourceFile], with: &Checked, alone: &Checked) -> Vec<diag::Diagnostic> {
-    let test = files.iter().position(|f| f.is_test && !f.is_helper);
-    let differs = |(a, b): &(&emit::Output, &emit::Output)| a.header != b.header || a.source != b.source;
+/// Keeps the outputs of the test files, and reports test files that would need
+/// other C++ for the program than `alone`, its build without them.
+fn drop_app_outputs(built: &mut Built, alone: &Built) {
+    let (Some(with), Some(alone)) = (built.checked.last_mut(), alone.checked.last()) else {
+        return;
+    };
+    let differs = |(a, b): &(&emit::Output, &emit::Output)| {
+        a.header != b.header || a.source != b.source || a.templates != b.templates
+    };
     let changed = with.outputs.iter().zip(&alone.outputs).find(differs);
-    let (Some(test), Some((output, _))) = (test, changed) else {
-        return Vec::new();
-    };
-    let message = format!(
-        "these tests change the C++ of `{}.cute`, which all test files share",
-        output.stem
-    );
-    let span = ast::Span {
-        file: test,
-        start: 0,
-        end: 0,
-    };
-    vec![diag::Diagnostic::new(message, span)]
+    let test = built.files.iter().position(|f| f.is_test && !f.is_helper);
+    if let (Some(test), Some((output, _))) = (test, changed) {
+        let message = format!(
+            "these tests change the C++ of `{}.cute`, which all test files share",
+            output.stem
+        );
+        let span = ast::Span {
+            file: test,
+            start: 0,
+            end: 0,
+        };
+        built.errors.push(diag::Diagnostic::new(message, span));
+    }
+    with.outputs.drain(..alone.outputs.len().min(with.outputs.len()));
 }
 
 fn format_files(args: &[String]) -> Result<ExitCode, Failure> {

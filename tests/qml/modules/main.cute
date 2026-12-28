@@ -1,0 +1,27 @@
+import Qt.Quick
+import Gadgets
+
+object Special: Item {
+    override fn label(extra: Int?) -> String { "special {extra ?? 0}" }
+}
+
+@qml
+object Backend: QObject {
+    weak prop item: Item? = null
+    weak prop other: Item? = null
+    prop origin: Point = Point(x: 5)
+
+    init() {
+        item = Item(parent: self)
+        other = Special(parent: self)
+    }
+
+    @invokable fn say(text: String) { print(text) }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QGuiApplication(args)
+    let engine = QQmlApplicationEngine()
+    engine.loadFromModule("Demo", "Main")
+    app.exec()
+}

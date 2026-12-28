@@ -1,0 +1,6 @@
+import Models
+import Store
+
+fn main() {
+    let i = Item("a") // error: `Item` is declared in `Models` and `Store`; write `Models.Item`
+}

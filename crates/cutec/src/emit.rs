@@ -4,24 +4,34 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
+use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
+use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
+use crate::resolve;
 use crate::symbols::*;
 use crate::types::Ty;
 
 mod interfaces;
+pub(crate) use interfaces::async_name;
 mod testing;
 
 pub struct Output {
+    /// The name of the generated files without their endings.
     pub stem: String,
     pub header: String,
     pub source: String,
+    /// The template bodies of a named module, `<stem>.cute.tpl.h`.
+    pub templates: Option<String>,
 }
 
+#[derive(Default)]
 pub struct Checked {
     pub outputs: Vec<Output>,
+    /// Further files, by name: the export macro of a named module.
+    pub support: Vec<(String, String)>,
     pub errors: Vec<Diagnostic>,
     /// Use site to definition site.
     pub refs: Vec<(Span, Span)>,
@@ -32,6 +42,8 @@ const LINE_RESET: &str = "\u{2}";
 
 struct Emitter<'a> {
     lw: Lowerer<'a>,
+    /// The function or method whose body is lowered next.
+    body_name: String,
     sym: &'a Symbols,
     qml: &'a Interface,
     /// User methods that some `override fn` replaces: `(owner, name)`.
@@ -45,33 +57,35 @@ struct Emitter<'a> {
     defs: Vec<String>,
 }
 
-/// Checks and emits the module. `programs[i]` was parsed from `sym.files[i]`.
-pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checked {
+/// Checks and emits the module. `programs[i]` was parsed from the `i`th of its
+/// own files.
+pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Checked, Facts) {
     let mut out = Checked {
+        support: Vec::new(),
         outputs: Vec::new(),
         errors: sym.errors.clone(),
         refs: Vec::new(),
     };
     let virtuals = find_virtuals(sym, programs);
-    let stems: Vec<String> = programs
-        .iter()
-        .enumerate()
-        .map(|(i, _)| stem(&sym.files[i].path))
-        .collect();
+    let base = sym.ctx.own.start;
+    let stems: Vec<String> = (0..programs.len()).map(|i| sym.output_stem(base + i)).collect();
     for (i, s) in stems.iter().enumerate() {
         if stems[..i].contains(s) {
-            let message = format!("two files are named `{s}.cute`; their generated files would collide");
+            let message = format!(
+                "two files are named `{}.cute`; their generated files would collide",
+                resolve::local(s)
+            );
             out.errors.push(Diagnostic::new(
                 message,
                 Span {
-                    file: i,
+                    file: base + i,
                     start: 0,
                     end: 0,
                 },
             ));
         }
     }
-    let (includes, ahead) = header_order(sym, programs, &mut out.errors);
+    let (includes, ahead, imports) = header_order(sym, programs, &mut out.errors);
     let referenced: Vec<BTreeSet<usize>> = programs.iter().map(|p| referenced_files(sym, p)).collect();
     let interface = qml::interface(sym, programs);
     out.errors.extend(interface.errors.iter().cloned());
@@ -80,6 +94,9 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
     let mut needs = Vec::new();
     let mut uses = Vec::new();
     let mut applications = HashSet::new();
+    let mut bodies = Vec::new();
+    let mut app_bodies = Vec::new();
+    let mut units = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
             lw: {
@@ -95,11 +112,12 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             interfaces: Vec::new(),
             templates: Vec::new(),
             defs: Vec::new(),
+            body_name: String::new(),
         };
         let (mut decl_headers, has_qml) = em.program(program);
-        let is_test = sym.files[i].is_test;
+        let is_test = sym.files[base + i].is_test;
         em.check_test_file(program, is_test);
-        if sym.files[i].is_helper {
+        if sym.files[base + i].is_helper {
             em.helper_file(program, programs);
             decl_headers.insert("cute/test.h".into());
         } else if is_test {
@@ -109,30 +127,93 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
                 decl_headers.insert("cute/test_async.h".into());
             }
         }
+        // Printers name every struct and enum the test can see.
+        if is_test {
+            em.lw.used_files.extend(sym.ctx.deps.iter().flat_map(|d| d.own.clone()));
+        }
         out.errors.append(&mut em.lw.errors);
         out.refs.append(&mut em.lw.refs);
         key_uses.extend(em.lw.key_uses.drain());
         // The application of the program does not depend on what tests construct.
-        if !is_test || sym.files.iter().all(|f| f.is_test) {
+        if !is_test || sym.files[sym.ctx.own.clone()].iter().all(|f| f.is_test) {
             applications.extend(em.lw.applications.drain());
         }
         instances.append(&mut em.lw.instances);
         needs.append(&mut em.lw.needs);
         uses.append(&mut em.lw.uses);
-        out.outputs.push(render_file(
-            sym,
-            programs,
-            i,
-            &stems,
-            &includes[i],
-            &ahead[i],
-            &module_includes(i, &includes, &referenced),
+        if !is_test {
+            app_bodies.extend(em.lw.bodies.iter().cloned());
+        }
+        bodies.append(&mut em.lw.bodies);
+        units.push(Unit {
             em,
             decl_headers,
             has_qml,
-        ));
+        });
     }
-    set_application(&mut out.outputs, &applications);
+    let foreign = foreign_calls(sym, programs, &virtuals);
+    let deleting = deletes::can_delete(&bodies, foreign.clone());
+    let known: HashSet<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
+    // A file of the program is compiled without the tests, and comes out the
+    // same beside them: what they can do to it is in `foreign`.
+    let app_deleting = deletes::can_delete(&app_bodies, foreign);
+    let app_known: HashSet<&str> = app_bodies.iter().map(|(name, _)| name.as_str()).collect();
+    let is_test_unit = |i: usize| sym.files[base + i].is_test;
+    for (i, unit) in units.iter_mut().enumerate() {
+        let frames = std::mem::take(&mut unit.em.lw.frames);
+        let (deleting, known) = match is_test_unit(i) {
+            true => (&deleting, &known),
+            false => (&app_deleting, &app_known),
+        };
+        let checks: Vec<bool> = frames
+            .iter()
+            .map(|f| deletes::may_delete(&f.acts, deleting, known))
+            .collect();
+        deletes::resolve(&mut unit.em.defs, &frames, &checks);
+        deletes::resolve(&mut unit.em.templates, &frames, &checks);
+    }
+    // Every source of a module can instantiate the templates of any of its
+    // files, so what one of them uses all of them include.
+    // A file of the program does not include what only a test instantiates.
+    let used_by = |tests: bool| -> BTreeSet<String> {
+        let seen = units.iter().enumerate().filter(|(i, _)| tests || !is_test_unit(*i));
+        seen.flat_map(|(_, u)| u.em.lw.used_templates.clone()).collect()
+    };
+    let (app_templates, used_templates) = (used_by(false), used_by(true));
+    let templated: Vec<bool> = units.iter().map(|u| !u.em.templates.is_empty()).collect();
+    for (i, unit) in units.into_iter().enumerate() {
+        let module_part = module_includes(i, &includes, &referenced);
+        let file = Parts {
+            index: i,
+            stems: &stems,
+            includes: &includes[i],
+            imports: &imports[i],
+            ahead: &ahead[i],
+            module: &module_part,
+            used_templates: match is_test_unit(i) {
+                true => &used_templates,
+                false => &app_templates,
+            },
+            templated: &templated,
+        };
+        out.outputs.push(render_file(sym, programs, file, unit));
+    }
+    if let Some(module) = &sym.ctx.module {
+        out.support.push((format!("{module}.export.h"), export_header(module)));
+    }
+    let deps = &sym.ctx.deps;
+    let constructed: HashSet<String> = deps
+        .iter()
+        .flat_map(|d| d.facts.applications.iter())
+        .chain(&applications)
+        .cloned()
+        .collect();
+    set_application(&mut out.outputs, &constructed);
+    let own_needs = needs.len();
+    let own_uses = uses.len();
+    key_uses.extend(deps.iter().flat_map(|d| d.facts.key_uses.iter().cloned()));
+    needs.extend(modules::needs(deps).cloned());
+    uses.extend(modules::uses(deps).cloned());
     // A class may be created in one file and use its keys in another.
     for (class, args, at) in instances {
         let params = &sym.types[&class].type_params;
@@ -143,11 +224,12 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
         }
     }
     // A generic class that hashes a parameter does so for every instance.
+    let mut generated = Vec::new();
     for (class, info) in &sym.types {
         let keys = sym.key_params(class);
         let used = |(i, p): &(usize, &String)| keys.contains(i) || key_uses.contains(&(class.clone(), (*p).clone()));
         for (_, param) in info.type_params.iter().enumerate().filter(used) {
-            needs.push(Need {
+            generated.push(Need {
                 owner: Body::member(class, "init"),
                 param: param.clone(),
                 kind: Kind::Hashable,
@@ -157,11 +239,26 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> Checke
             });
         }
     }
+    needs.extend(generated);
     out.errors.extend(generics::check(sym, &needs, &uses, &out.errors));
+    // What the modules used contributed stays with them.
+    needs.truncate(own_needs);
+    uses.truncate(own_uses);
     // One mistake can be reported by the symbol table and by a body.
     out.errors.sort_by_key(|d| (d.span.file, d.span.start));
     out.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
-    out
+    let templates = out.outputs.iter().zip(&templated).filter(|(_, t)| **t);
+    let templates = templates.map(|(o, _)| o.stem.clone()).collect();
+    let facts = Facts {
+        templates,
+        needs,
+        uses,
+        key_uses,
+        applications,
+        virtuals,
+        interface,
+    };
+    (out, facts)
 }
 
 /// Stands for the class of the application that `run_async` creates, known
@@ -183,24 +280,11 @@ fn set_application(outputs: &mut [Output], constructed: &HashSet<String>) {
     }
 }
 
-/// The name of the generated files. CMake's automoc and autouic read an include
-/// of `ui_*`, `moc_*` or `qrc_*` as their own, so such a name gets a prefix, as
-/// `_cute_stem` in `CuteConfig.cmake` expects.
-fn stem(path: &str) -> String {
-    let name = std::path::Path::new(path)
-        .file_stem()
-        .map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned());
-    match ["ui_", "moc_", "qrc_"].iter().any(|p| name.starts_with(p)) {
-        true => format!("cute_{name}"),
-        false => name,
-    }
-}
-
 fn find_virtuals(sym: &Symbols, programs: &[Program]) -> HashSet<(String, String)> {
     let mut out = HashSet::new();
     for (file, item) in programs
         .iter()
-        .zip(&sym.files)
+        .zip(&sym.files[sym.ctx.own.clone()])
         .flat_map(|(p, f)| p.items.iter().map(move |i| (f, i)))
     {
         let Item::Type(t) = item else { continue };
@@ -312,8 +396,8 @@ fn referenced_files(sym: &Symbols, program: &Program) -> BTreeSet<usize> {
     names
         .iter()
         .filter_map(|n| sym.types.get(*n))
-        .filter(|t| !t.is_extern)
-        .map(|t| t.def.file)
+        .filter(|t| !t.is_extern && sym.is_own(t.def))
+        .map(|t| t.def.file - sym.ctx.own.start)
         .collect()
 }
 
@@ -349,25 +433,29 @@ fn stored_types(sym: &Symbols, name: &str) -> Vec<Ty> {
     cases.into_iter().flat_map(|c| c.fields).map(|(_, t)| t).collect()
 }
 
+/// For each file: the own files its header includes, what it declares ahead,
+/// and the files of other modules it includes.
+type HeaderOrder = (Vec<BTreeSet<usize>>, Vec<BTreeSet<String>>, Vec<BTreeSet<usize>>);
+
 /// Files each header must include, and an error for value-type cycles. Only
 /// what a header stores, or passes where C++ or moc needs the whole type, has to
 /// come first. What a signature only names is included too, unless that would
 /// be a cycle: then it is declared ahead, as the second list says.
-fn header_order(
-    sym: &Symbols,
-    programs: &[Program],
-    errors: &mut Vec<Diagnostic>,
-) -> (Vec<BTreeSet<usize>>, Vec<BTreeSet<String>>) {
+fn header_order(sym: &Symbols, programs: &[Program], errors: &mut Vec<Diagnostic>) -> HeaderOrder {
+    let base = sym.ctx.own.start;
     let mut includes: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); programs.len()];
     let mut named: Vec<Vec<(usize, String)>> = vec![Vec::new(); programs.len()];
+    // Files of the modules used, which can never include one of these.
+    let mut imports: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); programs.len()];
+    // By position among the own files.
     let def_of = |name: &str| {
-        let def = sym
-            .types
-            .get(name)
-            .map(|t| t.def)
-            .or_else(|| sym.enums.get(name).map(|e| e.def));
-        def.filter(|d| d.file < programs.len())
+        let def = sym.def_of(name).filter(|d| sym.is_own(*d));
+        def.map(|d| Span {
+            file: d.file - base,
+            ..d
+        })
     };
+    let imported = |name: &str| sym.def_of(name).filter(|d| !sym.is_own(*d)).map(|d| d.file);
     for (i, program) in programs.iter().enumerate() {
         for item in &program.items {
             let mut needed = Vec::new();
@@ -424,6 +512,19 @@ fn header_order(
                 inline_types(ty, &mut mentioned);
                 element_types(ty, &mut mentioned);
             }
+            // Those of another module are included whole.
+            let mut referred = Vec::new();
+            passed
+                .iter()
+                .chain(&types)
+                .for_each(|t| referenced_types(t, &mut referred));
+            let interfaces = match item {
+                Item::Type(t) => sym.types.get(&t.name.text).map(|t| t.interfaces.clone()),
+                _ => None,
+            };
+            let all = needed.iter().chain(&mentioned).map(String::as_str).chain(referred);
+            let all: Vec<&str> = all.chain(interfaces.iter().flatten().map(String::as_str)).collect();
+            imports[i].extend(all.into_iter().filter_map(imported));
             includes[i].extend(
                 needed
                     .iter()
@@ -444,7 +545,7 @@ fn header_order(
         let mut seen = HashSet::new();
         while let Some(f) = stack.pop() {
             if f == start {
-                let names: Vec<String> = includes[start].iter().map(|f| stem(&sym.files[*f].path)).collect();
+                let names: Vec<String> = includes[start].iter().map(|f| sym.output_stem(base + *f)).collect();
                 errors.push(Diagnostic::new(
                     format!(
                         "this file and `{}` use each other's value types; move the shared types into one file",
@@ -485,7 +586,7 @@ fn header_order(
             }
         }
     }
-    (includes, ahead)
+    (includes, ahead, imports)
 }
 
 /// Whether the header of file `from` includes that of `to`, at any depth.
@@ -503,21 +604,95 @@ fn reaches(includes: &[BTreeSet<usize>], from: usize, to: usize) -> bool {
     false
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_file(
-    sym: &Symbols,
-    programs: &[Program],
-    index: usize,
-    stems: &[String],
-    includes: &BTreeSet<usize>,
-    ahead: &BTreeSet<String>,
-    module: &BTreeSet<usize>,
-    em: Emitter,
+/// A file whose declarations and bodies are lowered.
+struct Unit<'a> {
+    em: Emitter<'a>,
     decl_headers: BTreeSet<String>,
     has_qml: bool,
-) -> Output {
+}
+
+/// The methods whose call may run code that this module does not see, by name:
+/// those of the modules it uses, in a named module those of an interface and
+/// the `@virtual` ones, which an importer can write, and in a program compiled
+/// for its tests those of an interface and every virtual one, which a test can.
+fn foreign_calls(sym: &Symbols, programs: &[Program], virtuals: &HashSet<(String, String)>) -> HashSet<String> {
+    let own = &sym.ctx.own;
+    let theirs = sym
+        .types
+        .values()
+        .filter(|t| !t.is_extern && !own.contains(&t.def.file));
+    let mut out: HashSet<String> = theirs.flat_map(|t| t.methods.keys().cloned()).collect();
+    if sym.ctx.open() {
+        for item in programs.iter().flat_map(|p| &p.items) {
+            let Item::Type(t) = item else { continue };
+            let open = |m: &&FnDecl| {
+                t.kind == TypeKind::Interface || m.is_override || m.attrs.iter().any(|a| a.name == "virtual")
+            };
+            out.extend(t.methods.iter().filter(open).map(|m| m.name.text.clone()));
+        }
+    }
+    if sym.testing {
+        out.extend(virtuals.iter().map(|(_, method)| method.clone()));
+        let files = &sym.files[own.clone()];
+        let interfaces = programs.iter().zip(files).filter(|(_, f)| !f.is_test);
+        for item in interfaces.flat_map(|(p, _)| &p.items) {
+            let Item::Type(t) = item else { continue };
+            if t.kind == TypeKind::Interface {
+                out.extend(t.methods.iter().map(|m| m.name.text.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// What the module as a whole says about one of its files.
+struct Parts<'a> {
+    index: usize,
+    stems: &'a [String],
+    includes: &'a BTreeSet<usize>,
+    /// Files of other modules that the declarations need.
+    imports: &'a BTreeSet<usize>,
+    ahead: &'a BTreeSet<String>,
+    module: &'a BTreeSet<usize>,
+    used_templates: &'a BTreeSet<String>,
+    templated: &'a [bool],
+}
+
+fn export_header(module: &str) -> String {
+    format!(
+        "// Generated by cutec. Do not edit.\n#pragma once\n#include <QtCore/qglobal.h>\n\
+         #if defined(CUTE_STATIC_{module})\n#  define CUTE_API_{module}\n\
+         #elif defined(CUTE_BUILD_{module})\n#  define CUTE_API_{module} Q_DECL_EXPORT\n\
+         #else\n#  define CUTE_API_{module} Q_DECL_IMPORT\n#endif\n"
+    )
+}
+
+/// The `#include` of the header of a file of a module that is used.
+fn include_of(sym: &Symbols, file: usize) -> String {
+    format!("#include \"{}.cute.h\"", sym.output_stem(file))
+}
+
+/// Includes of the template bodies of the modules in `used`.
+fn template_includes(sym: &Symbols, used: &BTreeSet<String>) -> Vec<String> {
+    let deps = sym.ctx.deps.iter().filter(|d| used.contains(&d.name));
+    deps.flat_map(|d| d.facts.templates.iter())
+        .map(|stem| format!("#include \"{stem}.cute.tpl.h\""))
+        .collect()
+}
+
+fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) -> Output {
+    let Unit {
+        em,
+        decl_headers,
+        has_qml,
+    } = unit;
+    let index = parts.index;
+    let file = sym.ctx.own.start + index;
+    let stems = parts.stems;
     let stem = &stems[index];
-    let source_name = std::path::Path::new(&sym.files[index].path)
+    let namespace = sym.ctx.module.as_deref();
+    let api = namespace.map(|m| format!("CUTE_API_{m} ")).unwrap_or_default();
+    let source_name = std::path::Path::new(&sym.files[file].path)
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let guard: String = stem
@@ -532,13 +707,19 @@ fn render_file(
         .collect();
     let note = format!("// Generated by cutec from {source_name}. Do not edit.");
     let mut h = vec![note.clone()];
-    if !module.is_empty() {
+    if !parts.module.is_empty() {
         // The headers included here skip this part. moc reads the includes of
         // a header for macros, and would take this file's guard as defined.
-        h.push("#if !defined(CUTE_GEN_MODULE) && !defined(Q_MOC_RUN)".into());
-        h.push("#define CUTE_GEN_MODULE".into());
-        h.extend(module.iter().map(|i| format!("#include \"{}.cute.h\"", stems[*i])));
-        h.push("#undef CUTE_GEN_MODULE".into());
+        let marker = namespace.map_or_else(|| "CUTE_GEN_MODULE".into(), |m| format!("CUTE_GEN_MODULE_{m}"));
+        h.push(format!("#if !defined({marker}) && !defined(Q_MOC_RUN)"));
+        h.push(format!("#define {marker}"));
+        h.extend(
+            parts
+                .module
+                .iter()
+                .map(|i| format!("#include \"{}.cute.h\"", stems[*i])),
+        );
+        h.push(format!("#undef {marker}"));
         h.push("#endif".into());
     }
     h.extend([
@@ -556,28 +737,39 @@ fn render_file(
     if em.lw.uses_qml_runtime {
         h.push("#include \"cute/qml.h\"".into());
     }
-    let own_includes = includes.iter().map(|i| format!("#include \"{}.cute.h\"", stems[*i]));
     // An application file never names a type of a test or helper file.
-    let seen = |file: usize| !sym.files[file].is_test || sym.files[index].is_test;
+    let base = sym.ctx.own.start;
+    let seen = |i: usize| !sym.files[base + i].is_test || sym.files[file].is_test;
     let visible = || programs.iter().enumerate().filter(|(i, _)| seen(*i)).map(|(_, p)| p);
+    if let Some(module) = namespace {
+        h.push(format!("#include \"{module}.export.h\""));
+    }
+    h.extend(parts.imports.iter().map(|f| include_of(sym, *f)));
+    let own_includes = parts
+        .includes
+        .iter()
+        .map(|i| format!("#include \"{}.cute.h\"", stems[*i]));
     // Pointers and shared pointers only need the names.
     let mut names = Vec::new();
     for program in visible() {
         for item in &program.items {
             let Item::Type(t) = item else { continue };
-            let name = cpp_name(&t.name.text);
+            let name = decl_name(&t.name.text);
             match t.kind {
-                TypeKind::Object => names.push(format!("class {name};")),
-                TypeKind::Class if t.type_params.is_empty() => names.push(format!("class {name};")),
+                TypeKind::Object => names.push(format!("class {api}{name};")),
+                TypeKind::Class if t.type_params.is_empty() => names.push(format!("class {api}{name};")),
                 TypeKind::Class => names.push(format!("{} class {name};", template_head(&t.type_params))),
-                TypeKind::Interface => names.push(format!("struct {name};")),
+                TypeKind::Interface => names.push(format!("struct {api}{name};")),
                 TypeKind::Struct => {}
             }
         }
     }
+    let open = namespace.map(|m| format!("namespace {m} {{"));
+    let close = namespace.map(|m| format!("}} // namespace {m}"));
     if em.interfaces.is_empty() {
         h.extend(own_includes);
         h.push(String::new());
+        h.extend(open.clone());
         h.extend(names);
         h.push(String::new());
     } else {
@@ -585,34 +777,71 @@ fn render_file(
         // file come before what it includes: two files may refer to each other.
         // What an interface mentions is only declared by them.
         h.push(String::new());
+        h.extend(open.clone());
         h.extend(names);
         h.extend(value_names(sym, visible()));
         h.push(String::new());
         h.extend(em.interfaces);
+        h.extend(close.clone());
         h.extend(own_includes);
         h.push(String::new());
+        h.extend(open.clone());
     }
-    for name in ahead {
+    for name in parts.ahead {
         let plain = sym.enums.get(name).is_some_and(|e| e.is_plain());
         if sym.enums.contains_key(name) && plain {
-            h.push(format!("enum class {};", cpp_name(name)));
+            h.push(format!("enum class {};", decl_name(name)));
         } else if sym.enums.contains_key(name) || sym.types[name].kind == TypeKind::Struct {
-            h.push(format!("struct {};", cpp_name(name)));
+            h.push(format!("struct {api}{};", decl_name(name)));
         }
     }
-    if !ahead.is_empty() {
+    if !parts.ahead.is_empty() {
         h.push(String::new());
     }
-    h.extend(em.decls);
+    // moc records types as they are written, and an importer writes them
+    // without the leading `::`.
+    let modules = sym.ctx.deps.iter().map(|d| d.name.as_str()).chain(namespace);
+    let modules: Vec<&str> = modules.collect();
+    let decls = em.decls.into_iter().map(|line| {
+        modules
+            .iter()
+            .fold(line, |line, m| line.replace(&format!("::{m}::"), &format!("{m}::")))
+    });
+    h.extend(decls);
+    h.extend(close.clone());
     h.push(format!("#endif // CUTE_GEN_{guard}_H"));
-    if !em.templates.is_empty() {
+    let bodies: Vec<String> = em
+        .lw
+        .headers
+        .iter()
+        .filter(|h| !decl_headers.contains(*h))
+        .map(|p| format!("#include <{p}>"))
+        .collect();
+    let mut templates = None;
+    // In a named module the bodies are a file of their own, so that a change
+    // to one recompiles only what instantiates a template. It is written when
+    // there is none too: the build has to know every file it can get.
+    if namespace.is_some() {
+        let mut t = vec![note.clone(), "#pragma once".into()];
+        if !em.templates.is_empty() {
+            t.push(format!("#include \"{stem}.cute.h\""));
+            let others = stems.iter().enumerate().filter(|(i, _)| *i != index);
+            t.extend(others.map(|(_, s)| format!("#include \"{s}.cute.h\"")));
+            t.extend(em.lw.used_files.iter().map(|f| include_of(sym, *f)));
+            t.extend(template_includes(sym, &em.lw.used_templates));
+            t.extend(bodies.clone());
+            t.extend(open.clone());
+            t.extend(em.templates);
+            t.extend(close.clone());
+        }
+        templates = Some(print_lines(sym, file, &t, &format!("{stem}.cute.tpl.h")));
+    } else if !em.templates.is_empty() {
         h.push(format!(
             "#if defined(CUTE_TEMPLATE_BODIES) && !defined(CUTE_GEN_{guard}_BODIES)"
         ));
         h.push(format!("#define CUTE_GEN_{guard}_BODIES"));
         // Other files of the module instantiate these too.
-        let bodies = em.lw.headers.iter().filter(|h| !decl_headers.contains(*h));
-        h.extend(bodies.map(|p| format!("#include <{p}>")));
+        h.extend(bodies.clone());
         h.extend(em.templates);
         h.push("#endif".into());
     }
@@ -621,40 +850,54 @@ fn render_file(
     // A file of the program is compiled the same with and without tests.
     let others = stems.iter().enumerate().filter(|(i, _)| *i != index && seen(*i));
     c.extend(others.map(|(_, s)| format!("#include \"{s}.cute.h\"")));
-    c.extend(
-        em.lw
-            .headers
+    c.extend(em.lw.used_files.iter().map(|f| include_of(sym, *f)));
+    c.extend(bodies);
+    c.extend(template_includes(sym, parts.used_templates));
+    if namespace.is_some() {
+        let generic = stems.iter().zip(parts.templated).filter(|(_, t)| **t);
+        c.extend(generic.map(|(s, _)| format!("#include \"{s}.cute.tpl.h\"")));
+    } else {
+        // Template bodies need every class of the module to be complete.
+        let generic_files: Vec<&String> = programs
             .iter()
-            .filter(|h| !decl_headers.contains(*h))
-            .map(|p| format!("#include <{p}>")),
-    );
-    // Template bodies need every class of the module to be complete.
-    let generic_files: Vec<&String> = programs
-        .iter()
-        .zip(stems)
-        .enumerate()
-        .filter(|(i, _)| seen(*i))
-        .map(|(_, pair)| pair)
-        .filter(|(p, _)| {
-            p.items.iter().any(|i| match i {
-                Item::Type(t) if t.kind == TypeKind::Interface => t.methods.iter().any(|m| m.body.is_some()),
-                Item::Type(t) => !t.type_params.is_empty(),
-                Item::Fn(f) => !f.type_params.is_empty(),
-                _ => false,
+            .zip(stems)
+            .enumerate()
+            .filter(|(i, _)| seen(*i))
+            .map(|(_, pair)| pair)
+            .filter(|(p, _)| {
+                p.items.iter().any(|i| match i {
+                    Item::Type(t) if t.kind == TypeKind::Interface => t.methods.iter().any(|m| m.body.is_some()),
+                    Item::Type(t) => !t.type_params.is_empty(),
+                    Item::Fn(f) => !f.type_params.is_empty(),
+                    _ => false,
+                })
             })
-        })
-        .map(|(_, s)| s)
-        .collect();
-    if !generic_files.is_empty() {
-        c.push("#define CUTE_TEMPLATE_BODIES".into());
-        c.extend(generic_files.iter().map(|s| format!("#include \"{s}.cute.h\"")));
+            .map(|(_, s)| s)
+            .collect();
+        if !generic_files.is_empty() {
+            c.push("#define CUTE_TEMPLATE_BODIES".into());
+            c.extend(generic_files.iter().map(|s| format!("#include \"{s}.cute.h\"")));
+        }
     }
     c.push(String::new());
-    c.extend(em.defs);
+    // The test class is of the module, and Qt Test's `main` is not.
+    let runner = em.defs.iter().position(|l| l == "QTEST_MAIN(CuteTests)");
+    let mut defs = em.defs;
+    let runner = runner.map(|at| defs.remove(at));
+    c.extend(open);
+    c.extend(defs);
+    c.extend(close);
+    if let Some(runner) = runner {
+        match namespace {
+            Some(m) => c.push(format!("QTEST_MAIN({m}::CuteTests)")),
+            None => c.push(runner),
+        }
+    }
     Output {
         stem: stem.clone(),
-        header: print_lines(sym, index, &h, &format!("{stem}.cute.h")),
-        source: print_lines(sym, index, &c, &format!("{stem}.cute.cpp")),
+        header: print_lines(sym, file, &h, &format!("{stem}.cute.h")),
+        source: print_lines(sym, file, &c, &format!("{stem}.cute.cpp")),
+        templates,
     }
 }
 
@@ -741,18 +984,54 @@ fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
         .collect()
 }
 
+/// The fields of one class that go before it does.
+#[derive(Default)]
+struct Dropped {
+    lists: Vec<String>,
+    owned: Vec<String>,
+    others: Vec<String>,
+}
+
+impl Dropped {
+    fn is_empty(&self) -> bool {
+        self.lists.is_empty() && self.owned.is_empty() && self.others.is_empty()
+    }
+}
+
+/// Whether destroying a value of this type can run a `deinit`. A reference to
+/// an object does not own it.
+fn runs_code(sym: &Symbols, ty: &Ty, seen: &mut HashSet<String>) -> bool {
+    match ty {
+        Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::Param(_) | Ty::Owned(_) => true,
+        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => runs_code(sym, t, seen),
+        Ty::Map(k, v) | Ty::Result(k, v) => runs_code(sym, k, seen) || runs_code(sym, v, seen),
+        Ty::Struct(name) => {
+            let fields = sym.types.get(name).filter(|t| !t.is_extern).map(|t| t.fields.clone());
+            seen.insert(name.clone()) && fields.into_iter().flatten().any(|f| runs_code(sym, &f.ty, seen))
+        }
+        Ty::Enum(name) => {
+            let cases = sym.enums.get(name).filter(|e| !e.is_extern).map(|e| e.cases.clone());
+            let mut fields = cases.into_iter().flatten().flat_map(|c| c.fields);
+            seen.insert(name.clone()) && fields.any(|(_, t)| runs_code(sym, &t, seen))
+        }
+        _ => false,
+    }
+}
+
 /// Declares the structs and enums of the module without defining them.
 fn value_names<'a>(sym: &Symbols, programs: impl Iterator<Item = &'a Program>) -> Vec<String> {
+    let module = sym.ctx.module.as_deref();
+    let api = module.map(|m| format!("CUTE_API_{m} ")).unwrap_or_default();
     let items = programs.flat_map(|p| &p.items);
     items
         .filter_map(|item| match item {
-            Item::Type(t) if t.kind == TypeKind::Struct => Some(format!("struct {};", cpp_name(&t.name.text))),
+            Item::Type(t) if t.kind == TypeKind::Struct => Some(format!("struct {api}{};", decl_name(&t.name.text))),
             Item::Enum(e) => sym.enums.get(&e.name.text).map(|info| {
-                let name = cpp_name(&info.name);
+                let name = decl_name(&info.name);
                 if info.is_plain() {
                     format!("enum class {name};")
                 } else {
-                    format!("struct {name};")
+                    format!("struct {api}{name};")
                 }
             }),
             _ => None,
@@ -814,6 +1093,12 @@ struct Signature {
 }
 
 impl<'a> Emitter<'a> {
+    /// What exports a declaration from a named module's shared library.
+    fn api(&self) -> String {
+        let module = self.sym.ctx.module.as_deref();
+        module.map(|m| format!("CUTE_API_{m} ")).unwrap_or_default()
+    }
+
     /// Returns the Qt headers the declarations need, and whether QML is used.
     fn program(&mut self, program: &Program) -> (BTreeSet<String>, bool) {
         let mut values: Vec<(&str, &Item)> = Vec::new();
@@ -951,7 +1236,8 @@ impl<'a> Emitter<'a> {
         for name in &out {
             let is_struct = self.sym.types.contains_key(name);
             if is_struct || self.sym.enums.get(name).is_some_and(|e| !e.is_plain()) {
-                self.decls.push(format!("struct {};", cpp_name(name)));
+                let api = self.api();
+                self.decls.push(format!("struct {api}{};", decl_name(name)));
             }
         }
         out
@@ -961,7 +1247,7 @@ impl<'a> Emitter<'a> {
         let Some(info) = self.sym.enums.get(&e.name.text) else {
             return;
         };
-        let name = cpp_name(&info.name);
+        let name = decl_name(&info.name);
         if info.is_plain() {
             let cases: Vec<String> = info.cases.iter().map(|c| cpp_name(&c.name)).collect();
             self.decls
@@ -976,7 +1262,8 @@ impl<'a> Emitter<'a> {
             self.decls.push(String::new());
             return;
         }
-        self.decls.push(format!("struct {name} {{"));
+        let api = self.api();
+        self.decls.push(format!("struct {api}{name} {{"));
         for case in &info.cases {
             let fields: Vec<(String, Ty)> = case.fields.iter().map(|(n, t)| (cpp_name(n), t.clone())).collect();
             self.value_struct(&case_name(&info.name, &case.name), &fields, &[], &[], "");
@@ -1004,7 +1291,9 @@ impl<'a> Emitter<'a> {
     /// none: Clang cannot use it before the end of the enclosing class, and
     /// `std::variant` clears its first alternative anyway.
     fn value_struct(&mut self, name: &str, fields: &[(String, Ty)], head: &[String], methods: &[String], zero: &str) {
-        self.decls.push(format!("struct {name} {{"));
+        // A case struct of an enum is nested, and shares what its enum has.
+        let api = if zero.is_empty() { String::new() } else { self.api() };
+        self.decls.push(format!("struct {api}{name} {{"));
         self.decls.extend_from_slice(head);
         for (field, ty) in fields {
             let cpp = self.lw.cpp(ty);
@@ -1054,7 +1343,7 @@ impl<'a> Emitter<'a> {
         } else {
             Vec::new()
         };
-        self.value_struct(&cpp_name(&t.name.text), &fields, &head, &methods, "{}");
+        self.value_struct(&decl_name(&t.name.text), &fields, &head, &methods, "{}");
         self.decls.push(String::new());
     }
 
@@ -1140,6 +1429,8 @@ impl<'a> Emitter<'a> {
 
     fn signature(&mut self, info: &Method) -> Signature {
         let ret = self.method_return(info, &info.ret);
+        // Also for a requirement of an interface, which has no body to say so.
+        self.lw.uses_async |= info.is_async;
         Signature {
             ret: if info.is_async {
                 format!("QCoro::Task<{ret}>")
@@ -1182,14 +1473,17 @@ impl<'a> Emitter<'a> {
         };
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
-                let ret = self.method_return(&info, &base.ret);
+                let mut ret = self.method_return(&info, &base.ret);
+                if info.is_async {
+                    ret = format!("QCoro::Task<{ret}>");
+                }
                 let suffix = if base.is_const { " const" } else { "" };
                 return format!("{invokable}{ret} {name}({}){suffix} override;", params.join(", "));
             }
             return String::new();
         }
         let sig = self.signature(&info);
-        let is_virtual = self.virtuals.contains(&(t.name.text.clone(), info.name.clone()));
+        let is_virtual = info.is_virtual || self.virtuals.contains(&(t.name.text.clone(), info.name.clone()));
         // An adapted method has another name, which no interface has.
         let mark = if adapted { "" } else { self.override_mark(t, m) };
         format!(
@@ -1280,6 +1574,21 @@ impl<'a> Emitter<'a> {
 
     /// The method an `override fn` replaces and its exact C++ parameters.
     /// `None` when there is none, or when the types differ; both are reported.
+    /// The module of the method that `ty` would override, when that does not
+    /// allow it.
+    fn closed_method(&self, ty: &str, method: &str) -> Option<String> {
+        let ancestors = self.sym.ancestors(ty);
+        let mut found = ancestors.iter().skip(1).filter(|a| a.methods.contains_key(method));
+        let nearest = found.find(|a| !a.is_extern)?;
+        let module = self.sym.module_of(&nearest.name)?;
+        let open = ancestors.iter().skip(1).any(|a| {
+            let declared = a.methods.get(method).into_iter().flatten();
+            let interfaces = a.interfaces.iter().filter_map(|i| self.sym.types.get(i));
+            declared.into_iter().any(|b| b.is_virtual) || interfaces.into_iter().any(|i| i.methods.contains_key(method))
+        });
+        (!open).then(|| module.to_string())
+    }
+
     fn override_target(&mut self, t: &TypeDecl, m: &FnDecl, info: &Method) -> Option<(Method, Vec<String>)> {
         let bases: Vec<Method> = self
             .sym
@@ -1290,6 +1599,16 @@ impl<'a> Emitter<'a> {
             .map(|m| (*m).clone())
             .filter(|b| b.is_virtual || !b.is_extern)
             .collect();
+        // What another module has does not become virtual for an override
+        // that it cannot know about.
+        if let Some(module) = self.closed_method(&t.name.text, &m.name.text) {
+            let message = format!(
+                "`{}` of module `{module}` is not `@virtual`, so it cannot be overridden here",
+                m.name.text
+            );
+            self.lw.error(message, m.name.span);
+            return None;
+        }
         if bases.is_empty() {
             let message = format!("`{}` does not override anything in the base types", m.name.text);
             self.lw.error(message, m.name.span);
@@ -1420,6 +1739,7 @@ impl<'a> Emitter<'a> {
             !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_) | Ty::List(_) | Ty::Map(..));
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.raw_ret = info.raw_lists && !info.is_async;
+        self.body_name = m.name.text.clone();
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.raw_ret = false;
         self.lw.ctx.releases_ret = false;
@@ -1554,7 +1874,26 @@ impl<'a> Emitter<'a> {
         } else {
             Vec::new()
         };
+        // `init` and `deinit` cannot delete what they are building or ending.
+        let kind = self.lw.ctx.self_ty.as_ref().map(|t| self.sym.types[t].kind);
+        let in_method = matches!(kind, Some(TypeKind::Object | TypeKind::Class | TypeKind::Interface))
+            && !self.lw.ctx.in_init
+            && !self.lw.ctx.in_deinit;
+        self.lw.ctx.running = in_method;
+        let around = std::mem::take(&mut self.lw.acts);
         let mut lines = self.lw.body(body, end);
+        self.lw.ctx.running = false;
+        let acts = std::mem::replace(&mut self.lw.acts, around);
+        self.lw.bodies.push((std::mem::take(&mut self.body_name), acts.clone()));
+        if in_method {
+            let this = if kind == Some(TypeKind::Interface) {
+                "cute_this"
+            } else {
+                "this"
+            };
+            deletes::wrap(&mut lines, self.lw.frames.len());
+            self.lw.frames.push(Framed { acts, this });
+        }
         self.lw.ctx.guarded = false;
         lines.splice(0..0, guards);
         let mut params = self.lw.finish_params();
@@ -1588,7 +1927,12 @@ impl<'a> Emitter<'a> {
                 lines.push("[[maybe_unused]] const auto cute_self = cute::self(this);".into());
             }
             Some(TypeKind::Object) => watched.push("this".to_string()),
-            Some(TypeKind::Interface) | None => {}
+            // A default method, whose `Self` is a `class` or an `object`.
+            Some(TypeKind::Interface) => {
+                lines.push("[[maybe_unused]] const auto cute_self = cute::keep_self(cute_this);".into());
+                watched.push("cute::watched_self(cute_this)".to_string());
+            }
+            None => {}
         }
         for (p, info) in params.iter().zip(infos) {
             let is_owned = info.ty.is_owner();
@@ -1635,9 +1979,9 @@ impl<'a> Emitter<'a> {
         self.enter_function(f, &info);
         let sig = self.signature(&info);
         let ret = self.generic_return(&info, sig.ret);
-        let name = cpp_name(&f.name.text);
+        let name = decl_name(&f.name.text);
         let head = if info.generics.is_empty() {
-            String::new()
+            self.api()
         } else {
             format!(
                 "{} ",
@@ -1712,6 +2056,7 @@ impl<'a> Emitter<'a> {
         };
         self.enter_function(f, &info);
         self.check_generic_defaults(f, &info);
+        self.body_name = f.name.text.clone();
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.in_test = f.is_test;
         self.lw.ctx.may_assert = f.is_test;
@@ -1730,7 +2075,7 @@ impl<'a> Emitter<'a> {
         };
         out.push(format!(
             "{ret} {FUNCTIONS}::{}({}) {{",
-            cpp_name(&f.name.text),
+            decl_name(&f.name.text),
             params.join(", ")
         ));
         out.extend(lines);
@@ -1854,7 +2199,7 @@ impl<'a> Emitter<'a> {
                 format!("[] {{\n{}\n}}()", lines.join("\n"))
             })
             .collect();
-        let name = cpp_name(&t.name.text);
+        let name = decl_name(&t.name.text);
         let head = format!("{name}::{name}() : {name}({}) {{", args.join(", "));
         self.define(t, head, Vec::new());
     }
@@ -1937,13 +2282,18 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.enter(t);
-        let name = cpp_name(&t.name.text);
+        let name = decl_name(&t.name.text);
         if !t.type_params.is_empty() {
             self.decls.push(template_head(&t.type_params));
         }
         let mut bases = self.interface_bases(info);
         bases.push(format!("public std::enable_shared_from_this<{}>", qualified(t)));
-        self.decls.push(format!("class {name} : {} {{", bases.join(", ")));
+        let api = if t.type_params.is_empty() {
+            self.api()
+        } else {
+            String::new()
+        };
+        self.decls.push(format!("class {api}{name} : {} {{", bases.join(", ")));
         self.decls.push("public:".into());
         let params = self.init_params(t).join(", ");
         self.decls.push(format!("explicit {name}({params});"));
@@ -1960,6 +2310,8 @@ impl<'a> Emitter<'a> {
         }
         let forwards = self.forward_decls(t);
         self.decls.extend(forwards);
+        // Says to running methods that the instance is gone.
+        self.decls.push("cute::Selves cute_selves;".into());
         self.decls.push("};".into());
         self.decls.push(String::new());
         self.leave();
@@ -1998,49 +2350,106 @@ impl<'a> Emitter<'a> {
         let (body, params) = self.init_body(t);
         lines.extend(body);
         let class = qualified(t);
-        let name = cpp_name(&t.name.text);
+        let name = decl_name(&t.name.text);
         self.define(t, format!("{class}::{name}({}) {{", params.join(", ")), lines);
         self.deinit(t);
         self.leave();
         self.methods(t);
     }
 
-    /// The destructor: `deinit`, then the lists and maps that own objects, last
-    /// declared first. They are emptied while every field is still there, for
-    /// the `deinit` of an element that reaches back.
+    /// What goes with an object when it does, and may run a `deinit`: its
+    /// lists and maps that own objects, its `owned` fields, and the fields
+    /// that hold anything else with code in it. All by C++ name.
+    fn dropped(&self, class: &str) -> Dropped {
+        let mut out = Dropped::default();
+        let Some(info) = self.sym.types.get(class) else {
+            return out;
+        };
+        for f in &info.fields {
+            let name = if f.kind == FieldKind::Prop {
+                format!("m_{}", f.name)
+            } else {
+                f.getter.clone()
+            };
+            match f.ref_kind {
+                _ if f.ty.owns_elements() => out.lists.push(name),
+                RefKind::Owned => out.owned.push(name),
+                RefKind::Plain if runs_code(self.sym, &f.ty, &mut HashSet::new()) => out.others.push(name),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// An object that drops something, itself or in a base class, does so in
+    /// `cute_end`: a member of a derived class is destroyed before the base
+    /// destructor runs, and a `deinit` may reach it through a `weak` reference.
+    fn ends_early(&self, class: &str) -> bool {
+        let chain = self.sym.ancestors(class);
+        let mut objects = chain.iter().filter(|a| !a.is_extern && a.kind == TypeKind::Object);
+        objects.any(|a| !self.dropped(&a.name).is_empty())
+    }
+
+    /// The destructor: `deinit`, then what the fields own, last declared first.
+    /// It goes while every field is still there, for a `deinit` that reaches
+    /// back: first the lists and `owned` fields, until all are empty.
     fn deinit(&mut self, t: &TypeDecl) {
-        let owning = self
-            .sym
-            .types
-            .get(&t.name.text)
-            .map(|info| owning_fields(&info.fields))
-            .unwrap_or_default();
+        let object = t.kind == TypeKind::Object;
+        // A `class` has no base and cannot be reached while it goes, so only
+        // its lists need the fields to be there.
+        let drops = if object {
+            self.dropped(&t.name.text)
+        } else {
+            Dropped {
+                lists: self.dropped(&t.name.text).lists,
+                ..Dropped::default()
+            }
+        };
+        let ends_early = object && self.ends_early(&t.name.text);
         let mut lines = Vec::new();
         if let Some(block) = &t.deinit {
             self.owned_by(t, "deinit");
             self.lw.ctx.in_deinit = true;
             (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
-        } else if owning.is_empty() {
+        } else if drops.is_empty() && !ends_early {
             return;
         }
-        if !owning.is_empty() {
+        let base = self.sym.types.get(&t.name.text).and_then(|i| i.base.clone());
+        let base = base.filter(|b| ends_early && self.ends_early(b));
+        if !drops.is_empty() || ends_early {
             if !lines.is_empty() {
                 // A `return` in `deinit` must not skip what follows.
                 lines.insert(0, "[&] {".into());
                 lines.push(LINE_RESET.into());
                 lines.push("}();".into());
             }
-            if t.kind == TypeKind::Object {
+            if object {
                 lines.push("this->cute_links.clear();".into());
             }
-            let empty: Vec<String> = owning.iter().map(|name| format!("this->{name}.isEmpty()")).collect();
-            lines.push("do {".into());
-            lines.extend(owning.iter().rev().map(|name| format!("this->{name}.clear();")));
-            lines.push(format!("}} while (!({}));", empty.join(" && ")));
+            let mut empty: Vec<String> = drops.lists.iter().map(|n| format!("this->{n}.isEmpty()")).collect();
+            empty.extend(drops.owned.iter().map(|n| format!("!this->{n}")));
+            if !empty.is_empty() {
+                lines.push("do {".into());
+                lines.extend(drops.lists.iter().rev().map(|n| format!("this->{n}.clear();")));
+                lines.extend(drops.owned.iter().rev().map(|n| format!("this->{n} = nullptr;")));
+                lines.push(format!("}} while (!({}));", empty.join(" && ")));
+            }
+            // Moved out, so that what is read meanwhile is empty, not destroyed.
+            let gone = |n: &String| format!("{{ [[maybe_unused]] const auto cute_gone = std::move(this->{n}); }}");
+            lines.extend(drops.others.iter().rev().map(gone));
+            if let Some(base) = &base {
+                lines.push(format!("this->{}::cute_end();", self.lw.use_type(base)));
+            }
         }
-        let name = cpp_name(&t.name.text);
-        self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
+        let name = decl_name(&t.name.text);
+        let class = qualified(t);
+        if ends_early {
+            lines.insert(0, "this->cute_ended = true;".into());
+            self.define(t, format!("void {class}::cute_end() {{"), lines);
+            lines = vec!["if (!this->cute_ended) this->cute_end();".into()];
+        }
+        self.define(t, format!("{class}::~{name}() {{"), lines);
     }
 
     fn object_decl(&mut self, t: &TypeDecl) {
@@ -2048,11 +2457,15 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.enter(t);
-        let name = cpp_name(&t.name.text);
+        let name = decl_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
         let mut bases = vec![format!("public {base}")];
         bases.extend(self.interface_bases(info));
-        let mut lines = vec![format!("class {name} : {} {{", bases.join(", ")), "Q_OBJECT".into()];
+        let api = self.api();
+        let mut lines = vec![
+            format!("class {api}{name} : {} {{", bases.join(", ")),
+            "Q_OBJECT".into(),
+        ];
         let is_element = attr(&t.attrs, "qml").is_some();
         let creation = if is_element {
             lines.push("QML_ELEMENT".into());
@@ -2098,7 +2511,16 @@ impl<'a> Emitter<'a> {
         if matches!(creation, Creation::WithDefaults(_)) {
             lines.push(format!("{name}();"));
         }
-        if t.deinit.is_some() || !owning_fields(&info.fields).is_empty() {
+        let ends_early = self.ends_early(&t.name.text);
+        if ends_early {
+            // What a destructor would do, run while the fields of the derived
+            // classes are still there.
+            lines.push("protected:".into());
+            lines.push("bool cute_ended = false;".into());
+            lines.push("void cute_end();".into());
+            lines.push("public:".into());
+        }
+        if t.deinit.is_some() || ends_early {
             lines.push(format!("~{name}() override;"));
         }
         let mut private = Vec::new();
@@ -2194,6 +2616,7 @@ impl<'a> Emitter<'a> {
         }
         // Last, so it goes first.
         lines.push("public:".into());
+        lines.push("cute::Selves cute_selves;".into());
         lines.push("cute::Links cute_links;".into());
         lines.push("};".into());
         lines.push(String::new());
@@ -2249,7 +2672,7 @@ impl<'a> Emitter<'a> {
             let takes_object = s.params.iter().any(|p| matches!(p.ty, Ty::Object(_)));
             self.adapted_signal(t, &s.name) || in_qml && takes_object
         });
-        let class = cpp_name(&t.name.text);
+        let class = decl_name(&t.name.text);
         let mut connections = Vec::new();
         for s in signals {
             let (typed, facing) = self.signal_params(t, &s);
@@ -2340,7 +2763,7 @@ impl<'a> Emitter<'a> {
         };
         self.enter(t);
         self.check_abstract(t);
-        let name = cpp_name(&t.name.text);
+        let name = decl_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
 
         // Bindings first: methods must know which properties are bound.
@@ -2741,7 +3164,7 @@ fn super_init(init: &InitDecl) -> Option<Span> {
 }
 
 fn qualified(t: &TypeDecl) -> String {
-    let name = cpp_name(&t.name.text);
+    let name = decl_name(&t.name.text);
     if t.type_params.is_empty() {
         name
     } else {

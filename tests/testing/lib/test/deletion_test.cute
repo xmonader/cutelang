@@ -1,0 +1,18 @@
+import Counters
+
+test "a method that an override deletes stops at its next use of self" {
+    let holder = holding()
+    assert stops("already deleted") {
+        holder.worker!.run()
+    }
+}
+
+test "so does one that an implementation of an interface deletes" {
+    let room = Room()
+    room.speaker = Speaker()
+    let silencer = Silencer()
+    silencer.room = room
+    assert stops("already deleted") {
+        room.speaker!.say(silencer)
+    }
+}

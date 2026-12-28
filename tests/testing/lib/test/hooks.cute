@@ -1,0 +1,30 @@
+// Shared by the tests of the application.
+import Counters
+
+object Vanishing: Worker {
+    var holder: weak Holder? = null
+
+    override fn finished() {
+        if let h = holder {
+            h.worker = null
+        }
+    }
+}
+
+class Silencer: Listener {
+    var room: weak Room? = null
+
+    fn heard() {
+        if let r = room {
+            r.speaker = null
+        }
+    }
+}
+
+test fn holding() -> owned Holder {
+    let holder = Holder()
+    let worker = Vanishing()
+    worker.holder = holder
+    holder.worker = worker
+    holder
+}

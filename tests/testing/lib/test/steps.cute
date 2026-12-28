@@ -1,0 +1,11 @@
+// Shared by the tests of the library.
+import Counters
+import Qt.Quick
+
+test fn shownBy(ui: QmlTest) -> String {
+    ui.find("shown").property("text").toString()
+}
+
+object Tens: Counter {
+    override fn stepSize() -> Int { 10 }
+}

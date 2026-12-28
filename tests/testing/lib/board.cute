@@ -1,0 +1,47 @@
+import Counters
+import Qt.Qml
+
+// A method of the program that a test replaces with one that deletes the
+// object it is called on.
+object Worker: QObject {
+    var done: Int = 0
+
+    fn finished() {}
+
+    fn run() {
+        finished()
+        done += 1
+    }
+}
+
+object Holder: QObject {
+    var worker: owned Worker? = null
+}
+
+interface Listener {
+    fn heard()
+}
+
+// The only implementation of the program, which deletes nothing.
+class Quiet: Listener {
+    fn heard() {}
+}
+
+object Speaker: QObject {
+    var said: Int = 0
+
+    fn say(listener: Listener) {
+        listener.heard()
+        said += 1
+    }
+}
+
+object Room: QObject {
+    var speaker: owned Speaker? = null
+}
+
+fn main() {
+    let counter = Counter()
+    counter.bump()
+    print("{counter.count}")
+}

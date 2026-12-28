@@ -207,18 +207,23 @@ A test file is compiled as part of the module it tests, so it sees `private`
 top-level declarations. It does not see `private` members of a type; those stay
 private to the type.
 
-- **Library target:** the test links the library and compiles only the test
-  file, against the module's headers. Needs user modules (see `modules.md`).
+- **Library target with a module name:** the test links the library as it is and
+  compiles only the test files and helpers, against the module's headers, so the
+  library's C++ is the same with and without tests. Only what `modules.md` lets
+  an importer override (`@virtual`, interfaces) can be overridden.
 - **Executable target:** an executable cannot be linked, so the target's `.cute`
   files are compiled once more, without `fn main`, into the library
   `<target>_testlib`, which every test executable of the target links. The test
-  copies the target's link libraries. Needs no modules.
+  copies the target's link libraries. With `MODULE` or `USES` the sources,
+  modules, helpers and tests are listed in a manifest.
 
 The shared library is compiled with `cutec compile --for-tests`, which makes
 every method of the program virtual so that any test may override one. A test
 file and its helpers are then compiled with `--tests-only`, which refuses tests
 that would change the C++ of an application file, since the other test files
-share it. C++ sources of the target that Cute code calls must be in a library
+share it. Because a test may override a method or implement an interface,
+the shared objects treat a call of any virtual or interface method of the
+program as one that may delete its object. C++ sources of the target that Cute code calls must be in a library
 the test can link.
 
 For a `qt_add_qml_module` target the library is a QML module with the same URI,
@@ -291,14 +296,14 @@ name with every character outside `[A-Za-z0-9_]` turned into `_`.
 | `symbols.rs` | mark test-only functions; `Test` namespace from a `Test.qapi` loaded for test files |
 | `lower.rs` | `assert` decomposition, placement rules, `stops` ids |
 | `emit.rs` | the test class and `QTEST_MAIN`; `repr` for user structs and enums; drop `fn main` of the tested module |
-| `main.rs` | `test <file>` lines in the manifest |
+| `main.rs` | `test <file>` and `helper <file>` lines in the manifest |
 | `lsp.rs` | a file listed as a test is analysed with its target's sources |
 | `runtime/cute/test.h` | new |
 | `cmake/CuteConfig.cmake`, `cmake/CuteTestDiscover.cmake` | `cute_add_test`, discovery, `check` |
 
 ## Dependencies on other work
 
-- **Modules:** only for testing library targets.
+- **Modules:** needed to test library targets.
 - **Function types:** a `test fn` passed as a value would escape the placement
   rule, so test helpers cannot be used as values.
 - **Generic functions:** a `repr` for a type parameter must pick the printer at

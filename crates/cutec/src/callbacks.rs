@@ -15,8 +15,9 @@ use crate::ast::*;
 /// A function by owner and name; `None` owns the free functions.
 type Key<'a> = (Option<&'a str>, &'a str);
 
-/// The name spans of the `@stored` parameters that are only called.
-pub fn only_called(programs: &[Program]) -> HashSet<Span> {
+/// The name spans of the `@stored` parameters that are only called. `open`
+/// when modules that are not known here may override a `@virtual` method.
+pub fn only_called(programs: &[&Program], open: bool) -> HashSet<Span> {
     let mut functions: HashMap<Key, &FnDecl> = HashMap::new();
     let mut overridden: HashSet<&str> = HashSet::new();
     for item in programs.iter().flat_map(|p| &p.items) {
@@ -28,7 +29,8 @@ pub fn only_called(programs: &[Program]) -> HashSet<Span> {
                 for m in &t.methods {
                     functions.insert((Some(&t.name.text), &m.name.text), m);
                     // A type replaces a default of its interface without `override`.
-                    if m.is_override || t.kind == TypeKind::Interface {
+                    let replaceable = open && m.attrs.iter().any(|a| a.name == "virtual");
+                    if m.is_override || t.kind == TypeKind::Interface || replaceable {
                         overridden.insert(&m.name.text);
                     }
                 }

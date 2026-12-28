@@ -1,0 +1,34 @@
+// Module `Checkout` uses `Catalog`, and has a `Line` of its own.
+import Catalog
+
+struct Line {
+    product: Product
+    count: Int
+}
+
+class FullPrice: PriceRule {
+    fn price(product: Product) -> Int { product.cents }
+    fn title() -> String { "full price" }
+}
+
+object Basket: QObject {
+    signal changed(items: Int)
+    var lines: [Line] = []
+
+    fn add(catalog: Inventory, name: String, count: Int = 1) -> Result<Product, String> {
+        if let product = catalog.find(name) {
+            lines.append(Line(product, count))
+            changed(lines.size())
+            return Ok(product)
+        }
+        Err("no product `{name}`")
+    }
+
+    fn total(rule: PriceRule) -> Int {
+        var sum = 0
+        for line in lines {
+            sum += rule.price(line.product) * line.count
+        }
+        sum
+    }
+}
