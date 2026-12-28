@@ -2892,7 +2892,7 @@ extern object QCloseEvent: QEvent {
     @const @virtual fn clone() -> QCloseEvent?
 }
 
-@cpp(header: "QtGui/QColor") @eq
+@cpp(header: "QtGui/QColor") @eq @sendable @background
 extern struct QColor {
     init()
     @implicit init(color: Qt.GlobalColor)
@@ -3779,7 +3779,7 @@ extern object QIconEnginePlugin: QObject {
     @virtual @pure fn create(@ref filename: String = "") -> QIconEngine?
 }
 
-@cpp(header: "QtGui/QImage") @also("QPaintDevice") @eq
+@cpp(header: "QtGui/QImage") @also("QPaintDevice") @eq @sendable @background
 extern struct QImage {
     init()
     init(@ref size: QSize, format: QImage.Format)
@@ -3916,7 +3916,7 @@ extern object QImageIOPlugin: QObject {
     @const @virtual @pure fn create(device: QIODevice?, @optional @ref format: QByteArray) -> QImageIOHandler?
 }
 
-@cpp(header: "QtGui/QImageReader")
+@cpp(header: "QtGui/QImageReader") @background
 extern object QImageReader {
     init()
     init(device: QIODevice?, @optional @ref format: QByteArray)
@@ -3925,7 +3925,7 @@ extern object QImageReader {
     @const fn format() -> QByteArray
     fn setAutoDetectImageFormat(enabled: Bool)
     @const fn autoDetectImageFormat() -> Bool
-    fn setDecideFormatFromContent(ignored: Bool)
+    @main fn setDecideFormatFromContent(ignored: Bool)
     @const fn decideFormatFromContent() -> Bool
     fn setDevice(device: QIODevice?)
     @const fn device() -> QIODevice?
@@ -3966,14 +3966,14 @@ extern object QImageReader {
     @const fn supportsOption(option: QImageIOHandler.ImageOption) -> Bool
     @static fn imageFormat(@ref fileName: String) -> QByteArray
     @static fn imageFormat(device: QIODevice?) -> QByteArray
-    @static fn supportedImageFormats() -> [QByteArray]
+    @static @background fn supportedImageFormats() -> [QByteArray]
     @static fn supportedMimeTypes() -> [QByteArray]
     @static fn imageFormatsForMimeType(@ref mimeType: QByteArray) -> [QByteArray]
     @static fn allocationLimit() -> Int32
     @static fn setAllocationLimit(mbLimit: Int32)
 }
 
-@cpp(header: "QtGui/QImageWriter")
+@cpp(header: "QtGui/QImageWriter") @background
 extern object QImageWriter {
     init()
     init(device: QIODevice?, @ref format: QByteArray)
@@ -4770,7 +4770,7 @@ extern object QPaintEvent: QEvent {
     @const fn region() -> QRegion
 }
 
-@cpp(header: "QtGui/QPainter")
+@cpp(header: "QtGui/QPainter") @background
 extern object QPainter {
     init()
     init(arg1: QPaintDevice?)

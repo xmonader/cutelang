@@ -377,15 +377,50 @@ Until step 7, everything not yet analysed is refused, so each step is sound alon
 
 ## What step 3 does, and where it differs
 
-- A job can be awaited but not kept: `let job = background f(x)` is refused until
-  step 4. Program 9 therefore reports the handle too.
 - A struct method can be started only if it does not change the struct, since
   the job would change a copy.
-- Nothing of Qt is marked safe yet apart from methods of `String`, and classes
-  are not analysed, so program 4 is still refused.
 - The analysis is not a list of unsafe things: a name, member or call that
   lowering did not mark is unsafe, and so is any value of a type that may not
   cross.
+
+## What step 4 does, and where it differs
+
+- A function value that a job made may be stored and called. Every one of them
+  comes from code that is analysed, so rule 3 does not need to refuse them.
+- `QDirIterator` is not marked: Qt's documentation says nothing about its
+  reentrancy. The walk in "Progress and streams" needs it.
+- `QObject`'s own members are not marked. A job's Cute objects use their own.
+- A method marked `@owned(deleteLater)` is refused whatever its marks are.
+- Which `QThread` members are safe is one: the static `msleep`.
+
+## What step 5 does, and where it differs
+
+- A handle counts as used when it is read, stored or passed on. A variable that
+  is written and never read is reported; one that is only assigned to later is
+  not.
+- The exit code is recorded as `main` returns, or as the event loop of an
+  `async fn main` ends, not by the job runtime.
+- After each test the runtime also delivers what it queued for the main thread,
+  so that a coroutine of one test does not resume in the next.
+
+## What step 6 does, and where it differs
+
+- A stream is not awaited at once: `await background f(x)` of a function with a
+  `Sink` is refused, since nothing could read the pieces.
+
+## What step 7 does, and where it differs
+
+- An importer does not analyse the bodies of a used module. It may run only what
+  is marked `@background` there, which the library's own build checks. This
+  replaces "the importer reads the sources of what it uses": a body edit in a
+  library cannot refuse an importer, and the library's author says what is
+  meant to run in a job.
+- So in a job of an importer, the classes and objects of a used module cannot be
+  created, nor its constants read. Its functions can return them, and a struct
+  without default values can be made.
+- Generic bodies record nothing per type parameter. A value of `T` can only have
+  come from the caller, which was checked, and a constraint's method is a call of
+  every implementation, not only of the type that was given.
 
 ## Ten programs
 

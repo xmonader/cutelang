@@ -1,0 +1,6 @@
+import Qt.Core
+object Base: QObject { @virtual @background fn name() -> String { "" } } // error: `Base.name` is `@background`, but cannot run in the background: it calls `Sub.name`, which calls `QDir.currentPath`, which is not marked safe there
+object Sub: Base {
+    override fn name() -> String { QDir.currentPath() }
+}
+fn main() {}

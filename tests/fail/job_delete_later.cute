@@ -1,0 +1,7 @@
+fn job() -> Unit {
+    let f = QFile("a")
+    f.deleteLater()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `QObject.deleteLater`, which is not marked safe there
+}

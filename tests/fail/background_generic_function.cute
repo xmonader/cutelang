@@ -1,5 +1,0 @@
-fn first<T>(x: T) -> T { x }
-fn job() -> Int { first(1) }
-async fn main() {
-    print("{await background job()}") // error: `job` cannot run in the background: it calls `first`, which is generic, which is not analysed in a job yet
-}

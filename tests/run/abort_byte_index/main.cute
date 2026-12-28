@@ -1,0 +1,6 @@
+// An index outside the bytes stops the program, as with a list.
+fn main() {
+    let data = "ab".toUtf8()
+    print("{data[1]}")
+    print("{data[2]}")
+}

@@ -1,0 +1,8 @@
+import Qt.Gui
+fn job() -> Unit {
+    var r = QImageReader("a")
+    r.setDecideFormatFromContent(true)
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `QImageReader.setDecideFormatFromContent`, which is not marked safe there
+}

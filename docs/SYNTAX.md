@@ -1222,6 +1222,11 @@ let doc = QJsonDocument.fromJson(bytes, error)
 if doc.isNull() { print(error.errorString()) }
 ```
 
+**Bytes and flags.** `data[i]` and `data.at(i)` give the byte of a `QByteArray`
+as a number from 0 to 255, and end the program outside it, as with a list.
+`data.split(separator)` gives the pieces between a separator of one byte or
+more. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag.
+
 **Nested types** are written with a dot: `QTextEdit.ExtraSelection()`.
 
 **Free functions** of Qt whose names start with `q` are called as in C++:
@@ -1246,8 +1251,8 @@ let colour = model.data(index, Qt.ForegroundRole).toColor()
 ## Background work
 
 `await background f(x)` runs a call on another thread and gives its result
-while the event loop goes on. It stands where `await` does, inside an
-`async fn`.
+while the event loop goes on. Without `await`, `background f(x)` starts the job
+and gives its handle.
 
 ```
 struct Point {
@@ -1263,10 +1268,68 @@ async fn main() {
 }
 ```
 
-The call is of a function of the module, or of a method of a struct that does not
-change it. The arguments are evaluated on this thread and copied; the job shares
+The call is of a function, or of a method of a struct that does not change it.
+A generic function takes its type arguments from the arguments. The arguments are evaluated on this thread and copied; the job shares
 nothing with the caller. When the object whose method is waiting is deleted, or
 the program quits, the job is cancelled and the code after `await` does not run.
+
+```
+let job = background words("a b c")   // Job<Int>
+job.cancel()
+let n = await job                     // Int?, null when the job was cancelled
+```
+
+`await job` gives `R?` (for `R?` itself nothing is added, and for a job that
+returns nothing it gives whether the job ran to its end). It may be written
+more than once. A job is cancelled by `cancel`, when the last handle to it is
+dropped, when an object is deleted that the awaiting function works on, and when
+the program quits. A cancel also takes a result that was not read yet. A handle
+that is not used is an error:
+
+```
+this job is cancelled at once: keep the handle or `await` it
+```
+
+Cancelling is a request: the job looks at `cancelled()`, which is `false` outside
+a job. At the end of the program the jobs get two seconds to stop, and then the
+process ends with the code of `main`. The tests of a file cancel and wait for
+their jobs after each test. An `async fn` of a `class` keeps its instance alive,
+so dropping the last reference outside it does not cancel what it awaits.
+
+A function whose last parameter is a `Sink<P>` sends pieces while it works, and
+the launch leaves that argument out:
+
+```
+fn numbers(count: Int, out: Sink<Int>) {
+    for i in 0..count {
+        if !out.send(i) { return }
+    }
+}
+
+async fn main() {
+    let s = background numbers(100)          // Stream<Int, Unit>
+    while let batch = await s.next() {       // everything that is queued, as [Int]
+        print("{batch.size()}")
+    }
+    print("{await s}")                       // true: it ran to its end
+}
+```
+
+`send` waits while the queue is full (1024 pieces, `out.setLimit(n)` changes it)
+and returns `false` when the job was cancelled. `next` gives `null` when the job
+has ended and everything was read, or when it was cancelled, and always goes
+through the event loop. `await s` gives the result and throws away the pieces
+that were not read. Two coroutines waiting in `next` of one stream stop the
+program. A stream is kept in a handle: `await background numbers(1)` is refused.
+A `Sink` is only a parameter: it can be passed on and captured by a local
+closure, never stored, returned or kept in a variable.
+
+A function that waits for a signal of an object that is deleted stops there, as
+it does when one of the objects it works on goes, and what it holds is freed.
+
+`Job<R>` is the type of a handle, for a field or a parameter. A program that
+declares a type of this name has its own instead. Handles stay on the main
+thread.
 
 What may go in and come out: `Unit`, numbers, `Bool`, `String`, `null`, ranges,
 lists, sets, maps, optionals and `Result` of these, and structs and enums of the
@@ -1285,16 +1348,48 @@ chain:
 `summarize` cannot run in the background: it calls `warn`, which calls `QMessageBox.information`, which is not marked safe there
 ```
 
-Safe are: values of the types above and local closures; the functions and struct
-methods of the module, under the same rule, with their default values; `print`,
-`abs`, `min`, `max`, `Int`, `Float`, `Ok`, `Err`; the methods of lists, sets,
-maps, ranges and most methods of `String`. Everything else is refused, because
-nothing has looked at it: classes and objects (also ones that the job would make
-itself), constants, generic functions, interface methods, functions of used
-modules, functions and types of Qt, `async` and `@unchecked` functions, function
-values from outside, and starting another job.
+Safe are: values of the types above and closures written in the job; the
+functions, constants, interfaces, classes, objects and struct types of the
+module, generic or not, under the same rule, with their default values, `init`,
+`deinit`, handlers and overrides. A call of a `@virtual` or interface method is
+a call of every version of it. A constant may be read when its type may cross.
+Also
+signals between objects that the job made; `print`, `abs`, `min`, `max`, `Int`,
+`Float`, `Ok`, `Err`; the methods of lists, sets, maps, ranges and most methods
+of `String`; and what the bindings mark.
 
-A job cannot be kept in a variable yet: `background` is written after `await`.
+The bindings mark a type `@background` when a job may create it and call its
+non-static methods, `@sendable` when a copy may also go to another thread, a
+single member `@background` (statics need this), and take one out with `@main`.
+The list is in `bindings/qt6/overrides`. It has `QByteArray`, `QDate`, `QTime`,
+`QDateTime`, `QUrl`, `QUuid`, `QRegularExpression`, the `QJson` values, points,
+sizes, rectangles, `QColor` and `QImage`, which may cross, and `QFile`,
+`QSaveFile`, `QDir`, `QFileInfo`, `QTextStream`, `QImageReader`,
+`QImageWriter`, `QPainter`, `QElapsedTimer`, `QCryptographicHash`, `QLocale`,
+`QThread.msleep` and a few static functions of `String`.
+
+Everything else is refused, because nothing has looked at it: object trees,
+unmarked parts of Qt, `async` and `@unchecked` code, and starting another job.
+
+`@background` on a function or method checks it where it is declared, so that a
+library finds its own mistakes:
+
+```
+@background
+fn width(p: Point) -> Int { p.x }
+
+object Meter: QObject {
+    @virtual @background fn unit() -> String { "m" }
+}
+```
+
+On a `@virtual` or interface method it holds for every override and
+implementation, in whatever module. A named module needs it on one that its jobs
+call, because an importer can add versions. A module that uses another can run
+in a job only what is marked `@background` there; it cannot create the classes
+and objects of the other module, or read its constants. `@background` on a
+`@cpp` declaration is a promise that nothing checks.
+
 `background` is a word of the language only when a name follows it on the line.
 
 ## Qt threads

@@ -1,0 +1,4 @@
+import Qt.Core
+
+@background
+fn home() -> String { QDir.currentPath() } // error: `home` is `@background`, but cannot run in the background: it calls `QDir.currentPath`, which is not marked safe there

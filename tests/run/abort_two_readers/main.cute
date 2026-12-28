@@ -1,0 +1,17 @@
+// Two coroutines in `next` of one stream would lose pieces: the program stops.
+fn slow(out: Sink<Int>) {
+    while !cancelled() {}
+}
+
+object Reader: QObject {
+    async fn read(s: Stream<Int, Unit>) { await s.next() }
+}
+
+async fn main() {
+    let reader = Reader()
+    let s = background slow()
+    reader.read(s)
+    print("one reads")
+    await s.next()
+    print("not reached")
+}

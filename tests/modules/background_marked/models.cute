@@ -1,0 +1,35 @@
+import Qt.Core
+
+struct Point {
+    x: Int
+    @background fn doubled() -> Int { x * 2 }
+}
+
+interface Named {
+    @background fn name() -> String
+}
+
+object Meter: QObject {
+    @virtual @background fn unit() -> String { "m" }
+}
+
+@background
+fn unit_of_a_meter() -> String { Meter().unit() }
+
+@background
+fn width(p: Point) -> Int { p.doubled() }
+
+@background
+fn largest<T: Comparable>(xs: [T]) -> T? {
+    var best: T? = null
+    for x in xs {
+        if let b = best { if x > b { best = x } } else { best = x }
+    }
+    best
+}
+
+@background
+fn names<T: Named>(x: T) -> String { x.name() }
+
+@background
+fn count(n: Int, out: Sink<Int>) { for i in 0..n { out.send(i) } }

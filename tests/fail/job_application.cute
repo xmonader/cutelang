@@ -1,0 +1,6 @@
+fn job() -> Unit {
+    let a = QCoreApplication.instance()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `QCoreApplication.instance`, which is not marked safe there
+}

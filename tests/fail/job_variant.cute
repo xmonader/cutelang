@@ -1,0 +1,4 @@
+fn job(v: QVariant) -> Int { 0 }
+async fn main() {
+    print("{await background job(QVariant(1))}") // error: `QVariant()` cannot go to the background: a `QVariant` is a Qt value that is not marked safe there
+}

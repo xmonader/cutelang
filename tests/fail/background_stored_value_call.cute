@@ -1,8 +1,0 @@
-struct Step { f: fn(Int) -> Int }
-fn job() -> Int {
-    let s = Step(|x| x)
-    s.f(1)
-}
-async fn main() {
-    print("{await background job()}") // error: `job` cannot run in the background: it calls a stored function value, which nothing says what it touches
-}

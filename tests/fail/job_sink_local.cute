@@ -1,0 +1,5 @@
+fn walk(out: Sink<Int>) {
+    let kept = out // error: `kept` cannot keep a `Sink`, which is only passed down
+    kept.send(1)
+}
+fn main() {}

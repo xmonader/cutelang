@@ -5,5 +5,5 @@ fn job() -> Int {
     log.n
 }
 async fn main() {
-    print("{await background job()}") // error: `job` cannot run in the background: it creates a `Log`, which is not analysed in a job yet
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `Log()`, which calls `QDir.currentPath`, which is not marked safe there
 }

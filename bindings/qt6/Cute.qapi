@@ -11,6 +11,11 @@ extern struct String {
     @call("cute::count_text") @const fn count(text: String) -> Int
 }
 
+extern struct QByteArray {
+    @call("cute::at") @const fn at(index: Int) -> Int
+    @call("cute::split_bytes") @const fn split(separator: QByteArray) -> [QByteArray]
+}
+
 extern struct List<T> {
     @const fn size() -> Int
     @const fn length() -> Int
@@ -81,6 +86,8 @@ extern struct Range {
 extern struct Flags {
 }
 
+// A job may connect the objects it makes; delivery is direct.
+@background
 @cpp(name: "QMetaObject::Connection")
 extern struct Connection {
     @call("cute::disconnect") @const @acts fn disconnect() -> Bool

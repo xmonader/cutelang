@@ -1,0 +1,79 @@
+// Handles of jobs: keeping, awaiting, cancelling, and what deletes cancel.
+import Qt.Core
+
+fn spin(limit: Int) -> Int {
+    var n = 0
+    while n < limit && !cancelled() {
+        QThread.msleep(1)
+        n += 1
+    }
+    n
+}
+
+fn double(n: Int) -> Int { n * 2 }
+
+fn maybe(n: Int) -> Int? { if n > 0 { n } else { null } }
+
+fn nothing() {}
+
+// Says in a file that it was cancelled, which the main thread can read.
+fn watched(marker: String) {
+    while !cancelled() { QThread.msleep(1) }
+    let file = QFile(marker)
+    if file.open(QIODevice.WriteOnly) { file.write("cancelled".toUtf8()) }
+}
+
+object Waiter: QObject {
+    var job: Job<Int>?
+    async fn run(marker: String) {
+        await background watched(marker)
+        print("not reached")
+    }
+}
+
+async fn main() {
+    print("{cancelled()}")
+    let first = background double(21)
+    let second = background double(4)
+    print("{(await second) ?? -1} {(await first) ?? -1}")
+    print("{(await first) ?? -1}")
+
+    let long = background spin(1000000)
+    await sleep(20)
+    long.cancel()
+    print("{(await long) ?? -1}")
+
+    // A cancel after the job ended and before its result is read.
+    let done = background double(1)
+    await sleep(100)
+    done.cancel()
+    print("{(await done) ?? -1}")
+
+    print("{(await background maybe(3)) ?? -1} {(await background maybe(0)) ?? -1}")
+    let some = background maybe(5)
+    print("{(await some) ?? -1}")
+    let unit = background nothing()
+    print("{await unit}")
+
+    // Held by an object, and replaced: the first job is not wanted any more.
+    let waiter = Waiter()
+    waiter.job = background spin(1000000)
+    waiter.job = background spin(3)
+    if let job = waiter.job { print("{(await job) ?? -1}") }
+    waiter.job?.cancel()
+
+    let marker = QDir.tempPath() + "/cute-background-handles.txt"
+    QFile.remove(marker)
+    var doomed: owned Waiter? = Waiter()
+    doomed!.run(marker)
+    await sleep(50)
+    print("{QFile.exists(marker)}")
+    doomed = null
+    var tries = 0
+    while !QFile.exists(marker) && tries < 1000 {
+        await sleep(5)
+        tries += 1
+    }
+    print("{QFile.exists(marker)}")
+    QFile.remove(marker)
+}

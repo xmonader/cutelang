@@ -1,0 +1,7 @@
+import Qt.Gui
+fn job() -> Unit {
+    let f = QFont("x")
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it creates a `QFont`, which is not marked safe there
+}

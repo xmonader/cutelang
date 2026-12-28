@@ -50,6 +50,12 @@ pub enum Ty {
     LocalFn(FnSig),
     /// Result of calling an `async fn` without awaiting it.
     Task(Box<Ty>),
+    /// The handle of a background job, by what the job returns.
+    Job(Box<Ty>),
+    /// The handle of a job that sends pieces: their type and the result's.
+    Stream(Box<Ty>, Box<Ty>),
+    /// What a job sends the pieces of its stream to.
+    Sink(Box<Ty>),
 }
 
 /// What a function value takes and returns.
@@ -220,6 +226,15 @@ impl Ty {
         }
     }
 
+    pub fn mentions_sink(&self) -> bool {
+        match self {
+            Ty::Sink(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => t.mentions_sink(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.mentions_sink() || v.mentions_sink(),
+            _ => false,
+        }
+    }
+
     /// Contains a generic object that can hold on to borrowed objects.
     pub fn holds_generic(&self) -> bool {
         match self {
@@ -316,6 +331,9 @@ impl Ty {
             Ty::Fn(sig) => Ty::Fn(sig.map(f)),
             Ty::LocalFn(sig) => Ty::LocalFn(sig.map(f)),
             Ty::Task(t) => Ty::Task(go(t)),
+            Ty::Job(t) => Ty::Job(go(t)),
+            Ty::Stream(p, r) => Ty::Stream(go(p), go(r)),
+            Ty::Sink(t) => Ty::Sink(go(t)),
             Ty::WeakClass(t) => Ty::WeakClass(go(t)),
             other => other.clone(),
         }
@@ -363,6 +381,9 @@ impl fmt::Display for Ty {
             Ty::WeakClass(t) => write!(f, "weak {t}?"),
             Ty::Fn(sig) | Ty::LocalFn(sig) => write!(f, "{sig}"),
             Ty::Task(t) => write!(f, "un-awaited {t}"),
+            Ty::Job(t) => write!(f, "Job<{t}>"),
+            Ty::Stream(p, r) => write!(f, "Stream<{p}, {r}>"),
+            Ty::Sink(t) => write!(f, "Sink<{t}>"),
         }
     }
 }

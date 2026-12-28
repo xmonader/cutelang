@@ -1,0 +1,7 @@
+@unchecked object C: QObject { init() {} }
+fn job() -> Unit {
+    let c = C()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `C()`, which is marked `@unchecked`, which nothing checks
+}

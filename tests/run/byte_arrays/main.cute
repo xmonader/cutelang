@@ -1,0 +1,19 @@
+// Bytes by index, splitting them, and asking Qt flags.
+import Qt.Core
+
+fn parts(data: QByteArray) -> [String] {
+    var out: [String] = []
+    for part in data.split("\n".toUtf8()) { out.append(String.fromUtf8(part)) }
+    out
+}
+
+fn main() {
+    let data = "ab\ncd\n".toUtf8()
+    print("{data[0]} {data[2]} {data.at(1)}")
+    print(parts(data).join("|"))
+    print("{"a::b".toUtf8().split("::".toUtf8()).size()} {"".toUtf8().split(",".toUtf8()).size()}")
+    let high = "é".toUtf8()
+    print("{high[0]} {high[1]}")
+    var mode = QIODevice.ReadOnly | QIODevice.Text
+    print("{mode.testFlag(QIODevice.Text)} {mode.testFlag(QIODevice.Append)}")
+}

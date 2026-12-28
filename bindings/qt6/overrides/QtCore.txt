@@ -18,3 +18,56 @@ QAbstractItemModel.removeRow @drops
 QAbstractItemModel.removeColumn @drops
 QAbstractItemModel.removeRows @drops
 QAbstractItemModel.removeColumns @drops
+
+# What a job may use (docs/design/background.md). An allow list: `@background`
+# on a type covers its constructors and the non-static members declared on it,
+# on a member that one member; `@sendable` lets a copy go to another thread;
+# `@main` takes a member out again. Each line needs a reason.
+#
+# Qt's documentation says "All functions in this class are reentrant" for every
+# class marked below, unless another reason is given.
+QByteArray @sendable @background
+QDate @sendable @background
+QTime @sendable @background
+QDateTime @sendable @background
+QUrl @sendable @background
+QUuid @sendable @background
+QRegularExpression @sendable @background
+QJsonDocument @sendable @background
+QJsonObject @sendable @background
+QJsonArray @sendable @background
+QJsonValue @sendable @background
+# Plain numbers: no pointers, nothing shared.
+QChar @sendable @background
+QPoint @sendable @background
+QPointF @sendable @background
+QSize @sendable @background
+QSizeF @sendable @background
+QRect @sendable @background
+QRectF @sendable @background
+# Made and used by one job; not copied to another thread.
+QRegularExpressionMatch @background
+QIODevice @background
+QFileDevice @background
+QFile @background
+QSaveFile @background
+QDir @background
+# It caches what it reads in data that copies share, so it does not cross.
+QFileInfo @background
+QTextStream @background
+QElapsedTimer @background
+QCryptographicHash @background
+QLocale @background
+# Sleeps the thread that calls it, and nothing else.
+QThread.msleep @background
+# Static functions that only read their arguments (QString is reentrant).
+String.fromUtf8 @background
+String.fromLatin1 @background
+String.number @background
+
+# Left unmarked, on purpose or in doubt:
+#   QDirIterator: the documentation says nothing about reentrancy.
+#   QVariant, QModelIndex: may hold a pointer to an object.
+#   QTemporaryFile, QRandomGenerator, QMimeDatabase, QStandardPaths, QSettings,
+#   QCoreApplication: state of the process; not looked at.
+#   QTimer, the network classes, QProcess, `deleteLater`: need an event loop.

@@ -157,6 +157,9 @@ pub struct Method {
     pub raw_lists: bool,
     pub is_static: bool,
     pub is_const: bool,
+    /// The binding's word on jobs: `@background` or `@main`. Without either
+    /// the type's mark decides.
+    pub job: Option<bool>,
     /// Changes something other than its receiver.
     pub acts: bool,
     pub is_virtual: bool,
@@ -220,6 +223,8 @@ pub struct Init {
     pub implicit: bool,
     /// Takes `argc, argv` in C++.
     pub argv: bool,
+    /// `@main` in a binding: not for a job, although the type is.
+    pub main: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -246,6 +251,10 @@ pub struct TypeInfo {
     pub also: Vec<String>,
     /// Bindings only: cannot be created directly.
     pub is_abstract: bool,
+    /// Bindings: a job may create it and call its non-static methods.
+    pub background: bool,
+    /// Bindings: a copy may be handed to another thread.
+    pub sendable: bool,
     /// Pure virtual methods that have no Cute spelling.
     pub unmapped_pure: Vec<String>,
     /// Pure virtual methods this class overrides privately.
@@ -257,6 +266,23 @@ pub struct TypeInfo {
     /// C++ operators of a bound value type; user structs compare by field.
     pub ops: Ops,
     pub def: Span,
+}
+
+impl TypeInfo {
+    /// What a second declaration of a type of the bindings says of it: the
+    /// prelude adds methods to a generated type and leaves the rest to it.
+    fn extend(&mut self, t: &TypeDecl) {
+        self.header = self.header.take().or_else(|| attr_value(&t.attrs, "cpp", "header"));
+        self.background |= attr(&t.attrs, "background").is_some();
+        self.sendable |= attr(&t.attrs, "sendable").is_some();
+        self.is_abstract |= attr(&t.attrs, "abstract").is_some();
+        self.ops.eq |= attr(&t.attrs, "eq").is_some();
+        self.ops.hash |= attr(&t.attrs, "hash").is_some();
+        self.ops.ordered |= attr(&t.attrs, "ordered").is_some();
+        self.ops.add |= attr(&t.attrs, "add").is_some();
+        self.ops.sub |= attr(&t.attrs, "sub").is_some();
+        self.also.extend(attr_values(&t.attrs, "also"));
+    }
 }
 
 #[derive(Debug)]
@@ -852,7 +878,8 @@ impl Symbols {
                 Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) | Ty::WeakClass(t) | Ty::Task(t) => {
                     named(t, out);
                 }
-                Ty::Map(a, b) | Ty::Result(a, b) => {
+                Ty::Job(t) | Ty::Sink(t) => named(t, out),
+                Ty::Map(a, b) | Ty::Result(a, b) | Ty::Stream(a, b) => {
                     named(a, out);
                     named(b, out);
                 }
@@ -967,6 +994,8 @@ impl Symbols {
                             self.built_in(&t.name.text, old.def);
                         } else if !t.is_extern {
                             self.duplicate(&t.name);
+                        } else if let Some(old) = self.types.get_mut(&t.name.text) {
+                            old.extend(t);
                         }
                         continue;
                     }
@@ -998,6 +1027,8 @@ impl Symbols {
                             interfaces: Vec::new(),
                             also: attr_values(&t.attrs, "also"),
                             is_abstract: attr(&t.attrs, "abstract").is_some(),
+                            background: t.is_extern && attr(&t.attrs, "background").is_some(),
+                            sendable: t.is_extern && attr(&t.attrs, "sendable").is_some(),
                             unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),
                             implements: attr_values(&t.attrs, "implements"),
                             fields: Vec::new(),
@@ -1693,6 +1724,7 @@ impl Symbols {
         for i in &t.inits {
             if let Some(ps) = self.params(&i.params, &params, t.is_extern) {
                 inits.push(Rc::new(Init {
+                    main: attr(&i.attrs, "main").is_some(),
                     params: ps,
                     implicit: attr(&i.attrs, "implicit").is_some(),
                     argv: attr(&i.attrs, "argv").is_some(),
@@ -1917,7 +1949,7 @@ impl Symbols {
                     ty => ty,
                 }
             } else {
-                let ty = self.resolve_param(&p.ty, type_params);
+                let ty = self.resolve_parameter(&p.ty, type_params);
                 self.param_kind(p, ty)
             };
             if !is_extern {
@@ -2015,6 +2047,9 @@ impl Symbols {
             raw_lists: is_extern,
             is_static: has("static"),
             is_const: has("const"),
+            job: has("main")
+                .then_some(false)
+                .or_else(|| has("background").then_some(true)),
             acts: has("acts"),
             is_virtual: has("virtual"),
             is_pure: has("pure"),
@@ -2589,6 +2624,12 @@ impl Symbols {
                     Ty::Set(elem)
                 }
                 ("Result", 2) => Ty::Result(inner(&args[0])?, inner(&args[1])?),
+                // Built-in, unless the program declares the name itself.
+                ("Job", 1) if self.is_built_in_name(name) => Ty::Job(inner(&args[0])?),
+                ("Stream", 2) if self.is_built_in_name(name) => Ty::Stream(inner(&args[0])?, inner(&args[1])?),
+                ("Sink", 1) if self.is_built_in_name(name) => {
+                    return fail("`Sink` can only be the type of a function's parameter".into());
+                }
                 ("Set", _) => return fail("`Set` takes one type argument".into()),
                 ("Result", _) => return fail("`Result` takes two type arguments".into()),
                 _ => self.resolve_name(name, args, type_params, tr.span)?,
@@ -2779,6 +2820,59 @@ impl Symbols {
         self.errors.extend(errors);
     }
 
+    /// Whether an importer of the module can put its own code behind a call of
+    /// `owner.name`.
+    pub fn is_overridable(&self, owner: &str, name: &str) -> bool {
+        self.is_interface(owner)
+            || self.ancestors(owner).iter().any(|a| {
+                a.methods.get(name).is_some_and(|m| m.iter().any(|m| m.is_virtual))
+                    || a.interfaces
+                        .iter()
+                        .filter_map(|i| self.types.get(i))
+                        .any(|i| i.methods.contains_key(name))
+            })
+    }
+
+    /// Whether `owner.name`, or a method it is a version of, is marked
+    /// `@background`: every version of it then has to run in a job.
+    pub fn marked_background(&self, owner: &str, name: &str) -> bool {
+        let marked = |t: &TypeInfo| {
+            t.methods
+                .get(name)
+                .is_some_and(|m| m.iter().any(|m| m.job == Some(true)))
+        };
+        self.ancestors(owner)
+            .iter()
+            .any(|a| marked(a) || a.interfaces.iter().filter_map(|i| self.types.get(i)).any(&marked))
+            || self.types.get(owner).is_some_and(marked)
+    }
+
+    /// Each method that the interfaces of `ty` require, with the one a call
+    /// through the interface runs: the type's own or an inherited one. `None`
+    /// is a default method of the interface.
+    pub fn implementations(&self, ty: &str) -> Vec<(&str, &str, Option<Rc<Method>>)> {
+        let mut out = Vec::new();
+        for interface in self.ancestors(ty).iter().flat_map(|a| &a.interfaces) {
+            let Some(info) = self.types.get(interface) else {
+                continue;
+            };
+            for (name, required) in &info.methods {
+                let Some(method) = self.methods_of(ty, name).into_iter().next() else {
+                    out.push((interface.as_str(), name.as_str(), None));
+                    continue;
+                };
+                // A given default is declared where the interface declares it.
+                let default = required.iter().any(|r| r.def == method.def);
+                out.push((interface.as_str(), name.as_str(), (!default).then_some(method)));
+            }
+        }
+        out
+    }
+
+    fn is_built_in_name(&self, name: &str) -> bool {
+        !self.types.contains_key(name) && !self.enums.contains_key(name)
+    }
+
     /// Whether `==` works on values of this type.
     pub fn comparable(&self, ty: &Ty) -> bool {
         self.comparable_in(ty, &mut Vec::new())
@@ -2787,6 +2881,7 @@ impl Symbols {
     fn comparable_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
             Ty::Fn(_) | Ty::LocalFn(_) | Ty::Task(_) | Ty::Range | Ty::Unit | Ty::Never => false,
+            Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_) => false,
             Ty::WeakClass(_) => false,
             // `Result<Unit, E>` has nothing to compare in its `Ok`.
             Ty::Result(t, e) => [t, e]
@@ -2874,6 +2969,19 @@ impl Symbols {
     /// inside a container, where they would outlive the call.
     pub fn resolve_param(&mut self, tr: &TypeRef, type_params: &[String]) -> Ty {
         self.resolve_reported(tr, type_params)
+    }
+
+    /// The type of a function's parameter, the one place where `Sink` can be
+    /// written: a sink is passed down and never kept.
+    fn resolve_parameter(&mut self, tr: &TypeRef, type_params: &[String]) -> Ty {
+        match &tr.base {
+            TypeBase::Named(name, args)
+                if name == "Sink" && args.len() == 1 && tr.kind == RefKind::Plain && self.is_built_in_name(name) =>
+            {
+                Ty::Sink(Box::new(self.resolve_reported(&args[0], type_params)))
+            }
+            _ => self.resolve_param(tr, type_params),
+        }
     }
 
     /// Types stored inside a value: no object references of any kind.

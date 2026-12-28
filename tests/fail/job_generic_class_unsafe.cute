@@ -1,0 +1,12 @@
+import Qt.Core
+class Box<T> {
+    var items: [T] = []
+    fn where_() -> String { QDir.currentPath() }
+}
+fn job() {
+    let b = Box<Int>()
+    print(b.where_())
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `Box.where_`, which calls `QDir.currentPath`, which is not marked safe there
+}

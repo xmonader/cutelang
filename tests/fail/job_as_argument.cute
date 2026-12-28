@@ -1,0 +1,6 @@
+fn one() -> Int { 1 }
+fn use(job: Job<Int>) -> Int { 1 }
+async fn main() {
+    let job = background one()
+    print("{await background use(job)}") // error: `job` cannot go to the background: a `Job<Int>` is not analysed in a job yet
+}

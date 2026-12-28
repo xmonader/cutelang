@@ -1,0 +1,8 @@
+import Qt.Core
+interface Named { fn name() -> String }
+class Bad: Named { fn name() -> String { QDir.currentPath() } }
+fn show<T: Named>(x: T) { print(x.name()) }
+fn job() { show(Bad()) }
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `show`, which calls `Named.name`, which calls `Bad.name`, which calls `QDir.currentPath`, which is not marked safe there
+}

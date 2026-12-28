@@ -1,6 +1,6 @@
 fn inner() -> Int { 1 }
 fn outer() -> Int {
-    let job = background inner() // error: a job handle cannot be kept yet
+    let job = background inner()
     job.cancel()
     0
 }

@@ -1,0 +1,6 @@
+import Models
+fn job() -> Int { names.size() }
+
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it reads the constant `names`, of a used module, which is not analysed in a job
+}

@@ -244,6 +244,8 @@ pub struct Ctx {
     pub self_checked: bool,
     /// The body of a `test`, `setup`, `cleanup` or `test fn`.
     pub in_test: bool,
+    /// The body of a `main` that is not `async`.
+    pub in_main: bool,
     /// ... and not of a handler inside one, so an `assert` may throw.
     pub may_assert: bool,
     /// Inside `setup` or `cleanup`.
@@ -259,6 +261,8 @@ pub struct Ctx {
 }
 
 /// What follows every `await` of a coroutine with a `cute_guard`.
+/// Marks an awaited job whose result is nullable already.
+const FLATTEN: &str = "\u{4}";
 const GUARD_CHECK: &str = "co_await cute_guard.alive();";
 
 /// C++ namespace of the module's functions: `clock` or `tr` as a global name
@@ -378,6 +382,8 @@ pub struct Lowerer<'a> {
     pub launches: Vec<crate::background::Launch>,
     /// The call that is being lowered.
     call_at: Span,
+    /// The expression that the `await` being lowered waits for.
+    awaited: Option<Span>,
     /// Generated code uses `cute/background.h`.
     pub uses_jobs: bool,
     /// That of each body by name, and those that may have to check `self`.
@@ -588,6 +594,7 @@ impl<'a> Lowerer<'a> {
                 end: 0,
             },
             uses_jobs: false,
+            awaited: None,
             acts: Acts::default(),
             bodies: Vec::new(),
             frames: Vec::new(),
@@ -776,6 +783,18 @@ impl<'a> Lowerer<'a> {
             Ty::Param(n) => n.clone(),
             Ty::Fn(sig) | Ty::LocalFn(sig) => self.cpp_fn(sig),
             Ty::Task(t) => format!("QCoro::Task<{}>", self.cpp(t)),
+            Ty::Job(t) => {
+                self.uses_jobs = true;
+                format!("cute::Job<{}>", self.cpp(t))
+            }
+            Ty::Stream(p, r) => {
+                self.uses_jobs = true;
+                format!("cute::Stream<{}, {}>", self.cpp(p), self.cpp(r))
+            }
+            Ty::Sink(t) => {
+                self.uses_jobs = true;
+                format!("cute::Sink<{}>", self.cpp(t))
+            }
         }
     }
 
@@ -950,8 +969,22 @@ impl<'a> Lowerer<'a> {
         self.scopes.push(Scope::default());
     }
 
+    /// A handle that is never read cancels its job where its scope ends, and a
+    /// sink is never anything but a parameter.
+    fn check_job_variable(&mut self, var: &Var) {
+        if !var.is_param && var.ty.mentions_sink() {
+            let message = format!("`{}` cannot keep a `Sink`, which is only passed down", var.name);
+            self.error(message, var.def);
+        }
+        let handle = var.ty.non_null().unwrap_or_else(|| var.ty.clone());
+        if !var.used && !var.is_param && matches!(handle, Ty::Job(_) | Ty::Stream(..)) {
+            self.error("this job is cancelled at once: keep the handle or `await` it", var.def);
+        }
+    }
+
     pub fn pop_scope(&mut self) {
         let Some(scope) = self.scopes.pop() else { return };
+        scope.vars.iter().for_each(|v| self.check_job_variable(v));
         for var in scope.vars.iter().filter(|v| !v.used) {
             if let Some(line) = var.decl.and_then(|i| self.buf.get_mut(i)) {
                 line.insert_str(0, "[[maybe_unused]] ");
@@ -999,7 +1032,7 @@ impl<'a> Lowerer<'a> {
     /// A job can only have values that may belong to it.
     fn job_type(&mut self, ty: &Ty) {
         if let Some(job) = &mut self.job {
-            if let Some(blocked) = crate::background::blocked(self.sym, ty, true) {
+            if let Some(blocked) = crate::background::blocked(self.sym, ty, crate::background::Where::Inside) {
                 job.refused.push(blocked.used());
             }
         }
@@ -1011,14 +1044,15 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// A field of a struct, read or changed through the node at `at`.
+    /// A field, read or changed through the node at `at`.
     fn mark_field(&mut self, owner: &str, at: Span, is_ident: bool) {
-        let is_struct = self
+        // Reading or writing a field touches only the object, which the job made.
+        let known = self
             .sym
             .types
             .get(owner)
-            .is_some_and(|t| t.kind == TypeKind::Struct && !t.is_extern);
-        if let (Some(job), true) = (&mut self.job, is_struct) {
+            .is_some_and(|t| t.kind != TypeKind::Interface && (!t.is_extern || t.background));
+        if let (Some(job), true) = (&mut self.job, known) {
             if is_ident {
                 job.mark_ident(at, Mark::Safe);
             } else {
@@ -1584,6 +1618,7 @@ impl<'a> Lowerer<'a> {
     /// Pops the parameter scope and renders the parameter list.
     pub fn finish_params(&mut self) -> Vec<String> {
         let vars = self.scopes.pop().map(|s| s.vars).unwrap_or_default();
+        vars.iter().for_each(|v| self.check_job_variable(v));
         vars.iter()
             .map(|v| {
                 let unused = if v.used { "" } else { "[[maybe_unused]] " };
@@ -2578,6 +2613,9 @@ impl<'a> Lowerer<'a> {
         }
         match sink {
             Sink::Discard => {
+                if matches!(val.ty, Ty::Job(_) | Ty::Stream(..)) && !matches!(e.kind, ExprKind::Ident(..)) {
+                    self.error("this job is cancelled at once: keep the handle or `await` it", e.span);
+                }
                 match &val.ty {
                     Ty::Result(..) => self.error("unused `Result`", e.span),
                     Ty::Task(t) if matches!(**t, Ty::Result(..)) => self.error("unused `Result`", e.span),
@@ -2606,6 +2644,12 @@ impl<'a> Lowerer<'a> {
                 if ty == Ty::Unit && val.ty == Ty::Unit {
                     self.emit(format!("{};", val.code));
                     return false;
+                }
+                // The application object is destroyed as `main` returns, and
+                // a job that does not stop then must not end with another code.
+                let mut val = val;
+                if self.ctx.in_main && !self.ctx.in_closure && ty == Ty::Int {
+                    val.code = format!("cute::program_code({})", val.code);
                 }
                 let limit = self.scopes.iter().rposition(|s| s.closure.is_some()).unwrap_or(0);
                 if ty.is_local_fn() && self.ctx.in_closure && !val.captures_nothing {
@@ -3440,6 +3484,7 @@ impl<'a> Lowerer<'a> {
                     let path = format!("{}.{}", expr_text(obj).trim_start_matches("self."), name.text);
                     self.check_unbound(&path, e.span);
                 }
+                self.mark_field(&field.owner, e.span, false);
                 self.field_target(recv.dot(), field, name.span, false)
             }
             ExprKind::Index(obj, index) => {
@@ -4179,11 +4224,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ExprKind::Await(inner) => self.await_expr(inner, expected, e.span),
-            ExprKind::Background(call) => {
-                // What it starts is checked all the same.
-                self.background(call);
-                self.fail("a job handle cannot be kept yet: write `await background ...`", e.span)
-            }
+            ExprKind::Background(call) => self.handle(call),
             ExprKind::Else(inner, fallback) => self.else_expr(inner, fallback),
         }
     }
@@ -4302,14 +4343,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn read_constant(&mut self, constant: &ConstInfo, span: Span) -> Val {
-        if let Some(job) = &mut self.job {
-            let name = resolve::local(&constant.name);
-            job.mark_ident(
-                span,
-                Mark::Refused(format!(
-                    "reads the constant `{name}`, which is not analysed in a job yet"
-                )),
-            );
+        if self.job.is_some() {
+            let mark = self.constant_mark(constant);
+            if let Some(job) = &mut self.job {
+                job.mark_ident(span, mark.clone());
+                job.mark_member(span, mark);
+            }
         }
         self.refs.push((span, constant.def));
         // One of a module that is used is declared by its header.
@@ -4320,6 +4359,20 @@ impl<'a> Lowerer<'a> {
         }
         let code = format!("{}()", self.sym.constant_ref(&constant.name));
         Val::new(code, constant.ty.clone())
+    }
+
+    /// What reading a constant is, to a job: its first reader makes it, on its
+    /// own thread.
+    fn constant_mark(&self, constant: &ConstInfo) -> Mark {
+        let name = resolve::local(&constant.name);
+        let refused = |why: &str| Mark::Refused(format!("reads the constant `{name}`, {why}"));
+        if !self.sym.is_own(constant.def) {
+            return refused("of a used module, which is not analysed in a job");
+        }
+        match crate::background::blocked(self.sym, &constant.ty, crate::background::Where::Crossing) {
+            Some(_) => refused(&format!("a `{}`, which threads cannot share", constant.ty)),
+            None => Mark::Calls(crate::background::BodyKey::constant(&constant.name)),
+        }
     }
 
     pub fn declare_constant(&mut self, constant: &ConstInfo) {
@@ -4722,6 +4775,9 @@ impl<'a> Lowerer<'a> {
         if let Some(info) = self.sym.constant(scope, &name.text) {
             let (enum_name, def) = (info.name.clone(), info.def);
             self.refs.push((name.span, def));
+            if let Some(job) = &mut self.job {
+                job.mark_member(span, Mark::Scoped);
+            }
             let code = self.enum_constant(&enum_name, &name.text);
             return Val::new(code, Ty::QtEnum(enum_name));
         }
@@ -4745,6 +4801,7 @@ impl<'a> Lowerer<'a> {
             types = match view.as_ref().unwrap_or(&recv.ty) {
                 Ty::List(t) => Some((Ty::Int, (**t).clone())),
                 Ty::String => Some((Ty::Int, Ty::String)),
+                Ty::Struct(n) if n == "QByteArray" => Some((Ty::Int, Ty::Int)),
                 Ty::Map(k, v) => Some(((**k).clone(), v.clone().optional())),
                 Ty::Error => None,
                 t => {
@@ -4766,6 +4823,16 @@ impl<'a> Lowerer<'a> {
         };
         let val = Val::new(self.element(code, &ty), ty);
         self.read(val)
+    }
+
+    /// `flags.testFlag(Enum.value)`.
+    fn test_flag(&mut self, recv: Val, flag: Ty, args: &[Arg], span: Span) -> Val {
+        let [only] = args else {
+            return self.fail("`testFlag` takes one flag", span);
+        };
+        let value = self.expr_as(&only.value, &flag);
+        self.mark_call(Mark::Safe);
+        Val::new(format!("{}testFlag({})", recv.dot(), value.code), Ty::Bool)
     }
 
     fn binary(&mut self, op: &'static str, l: &Expr, r: &Expr, span: Span) -> Val {
@@ -5296,15 +5363,19 @@ impl<'a> Lowerer<'a> {
             raw = self.raw_signal(&signal);
             (self.wait_for(&sender, &signal, &ty), ty)
         } else if let ExprKind::Background(call) = &inner.kind {
-            match self.background(call) {
+            match self.background_result(call) {
                 Some(job) => job,
                 None => return Val::error(),
             }
         } else {
             // The awaited call gives what is expected here, so a generic one
             // can infer from it.
+            let outer = self.awaited.replace(inner.span);
             let val = self.expr(inner, expected);
+            self.awaited = outer;
             match val.ty.clone() {
+                Ty::Job(result) => self.await_job(&val.code, *result),
+                Ty::Stream(_, result) => self.await_job(&val.code, *result),
                 // The result is moved out of the task, so it can be awaited once.
                 Ty::Task(t) if val.lvalue => {
                     let ty = val.ty.clone();
@@ -5325,6 +5396,14 @@ impl<'a> Lowerer<'a> {
                 }
             }
         };
+        if let (Ty::Optional(_), true) = (&ty, code.ends_with(FLATTEN)) {
+            let code = code.trim_end_matches(FLATTEN);
+            let tmp = self.fresh();
+            self.emit(format!("auto {tmp} = (co_await {code}).value_or(std::nullopt);"));
+            self.check_guard();
+            self.after_await();
+            return Val::new(format!("std::move({tmp})"), ty);
+        }
         if ty == Ty::Unit {
             self.emit(format!("co_await {code};"));
             self.check_guard();
@@ -5364,7 +5443,7 @@ impl<'a> Lowerer<'a> {
         };
         let name = &signal.name;
         format!(
-            "cute::emission<{cpp}>([cute_s = {sender}](auto cute_slot) \
+            "cute::emission<{cpp}>({sender}->cute_object(), [cute_s = {sender}](auto cute_slot) \
              {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }})"
         )
     }
@@ -5413,6 +5492,9 @@ impl<'a> Lowerer<'a> {
                 let owner = self.ctx.self_ty.clone()?;
                 let signal = self.sym.signals_of(&owner, name).first().cloned()?;
                 self.refs.push((e.span, signal.def));
+                if let Some(job) = &mut self.job {
+                    job.mark_ident(e.span, Mark::Safe);
+                }
                 Some((self.this().to_string(), signal))
             }
             ExprKind::Member {
@@ -5448,6 +5530,9 @@ impl<'a> Lowerer<'a> {
                     self.spill(&mut sender);
                 }
                 self.refs.push((name.span, signal.def));
+                if let Some(job) = &mut self.job {
+                    job.mark_member(e.span, Mark::Safe);
+                }
                 let code = if matches!(sender.ty, Ty::Owned(_)) {
                     format!("{}.get()", sender.op())
                 } else {
@@ -5829,10 +5914,20 @@ impl<'a> Lowerer<'a> {
     }
 
     fn builtin(&mut self, name: &str, args: &[Arg], expected: Option<&Ty>, at: Span, span: Span) -> Val {
-        if matches!(name, "print" | "abs" | "min" | "max" | "Int" | "Float" | "Ok" | "Err") {
+        if matches!(
+            name,
+            "cancelled" | "print" | "abs" | "min" | "max" | "Int" | "Float" | "Ok" | "Err"
+        ) {
             self.mark_call(Mark::Safe);
         }
         match name {
+            "cancelled" => {
+                if !args.is_empty() {
+                    return self.fail("`cancelled` takes no arguments", span);
+                }
+                self.uses_jobs = true;
+                Val::new("cute::cancelled()", Ty::Bool)
+            }
             "print" => {
                 let Some(arg) = self.single_arg(name, args, span) else {
                     return Val::error();
@@ -5988,6 +6083,13 @@ impl<'a> Lowerer<'a> {
             .unwrap_or(&signals[0])
             .clone();
         self.refs.push((at, signal.def));
+        self.mark_call(match self.sym.types.get(&signal.owner) {
+            Some(t) if t.is_extern && !t.background => Mark::Refused(format!(
+                "emits `{}`, a signal of Qt that is not marked safe there",
+                signal.name
+            )),
+            _ => Mark::Safe,
+        });
         self.effects += 1;
         self.check_private(signal.is_private, &signal.owner, &signal.name, at);
         if signal.qt_only {
@@ -6018,6 +6120,8 @@ impl<'a> Lowerer<'a> {
     }
 
     fn connect_call(&mut self, obj: &Expr, sender: &str, signal: &Rc<Signal>, args: &[Arg], span: Span) -> Val {
+        // Delivery is direct between objects of one thread.
+        self.mark_call(Mark::Safe);
         let Some(arg) = self.single_arg("connect", args, span) else {
             return Val::error();
         };
@@ -6072,6 +6176,8 @@ impl<'a> Lowerer<'a> {
             self.base_args = Some(String::new());
             return self.fail("`super.init` must be the first statement of `init`", span);
         }
+        // What the base does is part of creating the derived type.
+        self.mark_call(Mark::Safe);
         let inits = self.inits_of(base);
         let mut candidates: Vec<Vec<ParamInfo>> = inits.iter().map(|i| i.params.clone()).collect();
         let Some(is_extern) = self.sym.types.get(base).map(|t| t.is_extern) else {
@@ -6185,6 +6291,8 @@ impl<'a> Lowerer<'a> {
             return self.fail(format!("`{scope}` has no static function `{}`", name.text), name.span);
         }
         let class = self.use_type(scope);
+        // The type's name is not a value that is read.
+        self.mark_call(Mark::Scoped);
         self.invoke(
             format!("{class}::"),
             &methods,
@@ -6338,6 +6446,15 @@ impl<'a> Lowerer<'a> {
         let recv = self.through_constraint(recv, &name.text);
         if recv.ty == Ty::Error {
             return recv;
+        }
+        if let Ty::Flags(flags) = &recv.ty {
+            if name.text == "testFlag" {
+                let flag = Ty::QtEnum(flags.clone());
+                return self.test_flag(recv, flag, args, span);
+            }
+        }
+        if matches!(recv.ty, Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_)) {
+            return self.job_method(recv, name, args, span);
         }
         // Reading an owned list or map is reading a borrowed look at it.
         if recv.ty.owns_elements() {
@@ -6510,7 +6627,19 @@ impl<'a> Lowerer<'a> {
         let given = std::mem::take(&mut self.given);
         let container = matches!(ty, Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Class(..));
         if container && !is_const && (ty.holds_object() || self.sym.carries_interface(ty)) {
-            self.stored_in(obj, &given, span);
+            // Said of the argument, when that is what is wrong.
+            let temporary = args.iter().find(|a| self.is_new_object(&a.value));
+            match temporary.filter(|_| matches!(ty, Ty::Class(..)) && given.depth() == TEMPORARY) {
+                Some(arg) => {
+                    let message = format!(
+                        "`{}` is deleted at the end of its statement, and `{}`, an instance of a class, may keep it: keep it in a `let` first",
+                        expr_text(&arg.value),
+                        expr_text(obj)
+                    );
+                    self.error(message, arg.value.span);
+                }
+                None => self.stored_in(obj, &given, span),
+            }
         }
         if grows && !matches!(ty, Ty::Class(..)) {
             for a in args {
@@ -7290,6 +7419,7 @@ impl<'a> Lowerer<'a> {
             params: parent.into_iter().collect(),
             implicit: false,
             argv: false,
+            main: false,
         })]
     }
 
@@ -7306,12 +7436,9 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         };
         self.refs.push((at, info.def));
-        if info.kind != TypeKind::Struct || info.is_extern {
-            let what = format!(
-                "creates a `{}`, which is not analysed in a job yet",
-                resolve::local(name)
-            );
-            self.mark_call(Mark::Refused(what));
+        if info.kind != TypeKind::Interface {
+            let mark = crate::background::construction_mark(self.sym, name, info);
+            self.mark_call(mark);
         }
         if info.kind != TypeKind::Struct {
             self.effects += 1;
@@ -7323,7 +7450,6 @@ impl<'a> Lowerer<'a> {
                 self.fail(message, at)
             }
             TypeKind::Struct if !info.is_extern => {
-                self.mark_call(Mark::Safe);
                 let mut params = Vec::new();
                 for f in &info.fields {
                     let default = f.default.clone();

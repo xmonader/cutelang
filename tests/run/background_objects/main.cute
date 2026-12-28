@@ -1,0 +1,106 @@
+// Classes, objects and the Qt that the bindings allow, made and used inside
+// jobs. Each job makes its own; nothing of one thread is seen by another.
+import Qt.Core
+import Qt.Gui
+
+class Tally {
+    var lines: Int = 0
+    var seen: [String] = []
+    fn add(line: String) {
+        lines += 1
+        seen.append(line)
+    }
+    deinit { print("tally of {lines} goes") }
+}
+
+fn count(path: String) -> Int {
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) { return -1 }
+    let tally = Tally()
+    while !file.atEnd() {
+        tally.add(String.fromUtf8(file.readLine()))
+    }
+    tally.lines
+}
+
+fn write(path: String, lines: Int) -> Bool {
+    let file = QSaveFile(path)
+    if !file.open(QIODevice.WriteOnly) { return false }
+    for i in 0..lines { file.write("line {i}\n".toUtf8()) }
+    file.commit()
+}
+
+object Meter: QObject {
+    var total: Int = 0
+    var doubled: Int = 0
+    var heard: [Int] = []
+    signal stepped(n: Int)
+
+    init() {
+        on stepped(n) { heard.append(n) }
+    }
+
+    fn step(n: Int) {
+        total += n
+        stepped(n)
+    }
+
+    deinit { print("meter at {total} goes") }
+}
+
+object Shape: QObject {
+    var name: String = "shape"
+    @virtual fn area() -> Int { 0 }
+    fn describe() -> String { "{name}: {area()}" }
+}
+
+object Square: Shape {
+    var side: Int = 3
+    override fn area() -> Int { side * side }
+}
+
+struct Note { text: String, count: Int }
+
+fn measure(upTo: Int) -> Note {
+    let meter = Meter()
+    meter.stepped.connect(|n| { meter.doubled += 2 * n })
+    for i in 1..=upTo { meter.step(i) }
+    let square = Square()
+    square.side = upTo
+    Note("{meter.heard.size()} {meter.doubled} {square.describe()}", meter.total)
+}
+
+fn thumbnail(width: Int, height: Int) -> QImage {
+    var image = QImage(400, 300, QImage.Format_RGB32)
+    image.fill(Qt.red)
+    var painter = QPainter(image)
+    painter.fillRect(0, 0, 200, 300, QColor(0, 0, 255))
+    painter.end()
+    image.scaled(width, height)
+}
+
+fn digest(text: String) -> String {
+    var timer = QElapsedTimer()
+    timer.start()
+    QThread.msleep(2)
+    var hash = QCryptographicHash(QCryptographicHash.Sha256)
+    hash.addData(text.toUtf8())
+    let slept = timer.elapsed() >= 1
+    "{String.fromUtf8(hash.result().toHex().left(16))} {slept}"
+}
+
+fn stamp(day: QDate) -> QDate { day.addDays(40) }
+
+async fn main() {
+    let path = QDir.tempPath() + "/cute-background-objects.txt"
+    print("{await background write(path, 5000)}")
+    print("{await background count(path)}")
+    let note = await background measure(4)
+    print("{note.text} {note.count}")
+    let image = await background thumbnail(4, 3)
+    print("{image.width()}x{image.height()} {image.pixelColor(0, 0).name()} {image.pixelColor(3, 0).name()}")
+    print(await background digest("cute"))
+    let day = await background stamp(QDate(2026, 12, 28))
+    print(day.toString("yyyy-MM-dd"))
+    print("{QFile.remove(path)}")
+}

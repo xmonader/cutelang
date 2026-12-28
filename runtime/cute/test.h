@@ -323,6 +323,9 @@ inline void begin(void (*cleanup)()) {
 
 inline void end() {
     if (auto *cleanup = std::exchange(state().cleanup, nullptr)) run(cleanup);
+    if (bool (*jobs)() = jobs_after_test(); jobs != nullptr && !jobs()) {
+        QTest::qFail("a background job of this test did not stop", "", 0);
+    }
     state().dirs.clear();
     if (std::exchange(qml_messages().watching, false)) qInstallMessageHandler(qml_messages().previous);
     const QStringList messages = take_qml_messages();

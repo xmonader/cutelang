@@ -1,0 +1,7 @@
+import Qt.Gui
+let logo: QPixmap = QPixmap()
+fn job() -> Int { logo.width() }
+fn main() {}
+async fn run() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `QPixmap.width`, which is not marked safe there
+}

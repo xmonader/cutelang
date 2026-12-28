@@ -716,14 +716,29 @@ An unused `Result` is a compile error.
 
 ## Background jobs
 
-`await background f(x)` is the one form the language has so far. Lowering
+`background f(x)` gives a `cute::Job<R>`, and `await background f(x)` a `R`
+that stops the function like any wait when the job is cancelled. Lowering
 (`lower/jobs.rs`) checks what crosses, copies each argument into a variable of
 its own and moves those into the lambda that
-`cute::run_in_background` runs. `crate::background` decides which functions may
+`cute::background` or
+`cute::run_in_background` runs. A function with a trailing `Sink<P>` is
+started with `cute::stream<P>`. `Sink` can be written only as a parameter's type,
+is no type argument and is not captured by a stored closure; `P` must be able to
+cross. A generated `main` records its exit code before
+the application object goes, for the `std::_Exit` below. `crate::background` decides which functions may
 run there. It is deny by default: while a body is lowered, each name, member and
 call that was looked at is marked, and the walk over the body takes a node
-without a mark as unsafe; the type of every value and variable must be one that
-may cross, so no object, class instance or stored function can exist in a job.
+without a mark as unsafe; the type of every value and variable must be one a job
+may hold. A job holds only what it made itself: its arguments are values, and no
+unmarked static function or constant can be read, so every object, class
+instance and function value in it comes from code that is followed. Creating a
+type is a body of its own (`T()` in a chain): field defaults, `init`, `deinit`,
+handlers, overrides and the same of its bases. A call of an overridden or interface method is
+a call of every version. Generic bodies are analysed once, with `T` accepted:
+the values of `T` were checked where the job got them, and a method of a
+constraint is an interface call. A constant is a body of its own. A module is
+analysed alone: `@background` is what another module may rely on, and marked
+methods, with every version of them, are checked where they are declared.
 The calls then form a graph over the files of the module, and the first unsafe
 step found on each path gives the chain in the message. A construct that lowering
 learns later is refused in jobs until it is marked.

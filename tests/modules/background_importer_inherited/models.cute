@@ -1,0 +1,6 @@
+interface Named {
+    @background fn name() -> String
+}
+
+@background
+fn names<T: Named>(x: T) -> String { x.name() }

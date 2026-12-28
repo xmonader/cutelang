@@ -1,0 +1,81 @@
+// What a job may do through dispatch, generics and constants.
+
+interface Shape {
+    fn area() -> Int
+    fn label() -> String { "area {area()}" }
+}
+
+class Square: Shape {
+    var side: Int
+    init(side: Int) { self.side = side }
+    fn area() -> Int { side * side }
+}
+
+class Row: Shape {
+    var width: Int
+    init(width: Int) { self.width = width }
+    fn area() -> Int { width }
+    fn label() -> String { "row of {width}" }
+}
+
+object Meter: QObject {
+    @virtual fn unit() -> String { "m" }
+    fn show(n: Int) -> String { "{n} {unit()}" }
+}
+
+object Feet: Meter {
+    override fn unit() -> String { "ft" }
+}
+
+class Stack<T> {
+    var items: [T] = []
+    fn push(item: T) { items.append(item) }
+    fn size() -> Int { items.size() }
+    fn top() -> T? { items.last() }
+}
+
+let steps: [Int] = [1, 2, 3]
+let scale: Int = steps.size() * 100
+
+fn largest<T: Comparable>(xs: [T]) -> T? {
+    var best: T? = null
+    for x in xs {
+        if let b = best {
+            if x > b { best = x }
+        } else {
+            best = x
+        }
+    }
+    best
+}
+
+fn labels() -> [String] {
+    let shapes: [Shape] = [Square(3), Row(7)]
+    var out: [String] = []
+    for s in shapes { out.append(s.label()) }
+    out
+}
+
+fn measures() -> String {
+    let plain = Meter()
+    let feet = Feet()
+    let meters: [Meter] = [plain, feet]
+    var out: [String] = []
+    for m in meters { out.append(m.show(scale)) }
+    out.join(", ")
+}
+
+fn stacked() -> Int {
+    let stack = Stack<String>()
+    stack.push("a")
+    stack.push(largest(["b", "c", "a"]) ?? "")
+    stack.size() + (largest(steps) ?? 0)
+}
+
+async fn main() {
+    print((await background labels()).join(", "))
+    print(await background measures())
+    print("{await background stacked()}")
+    print("{(await background largest([2.5, 9.5, 1.0])) ?? 0.0}")
+    print("{(await background largest(["x", "y"])) ?? ""}")
+}

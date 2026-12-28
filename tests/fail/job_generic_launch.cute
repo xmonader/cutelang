@@ -1,0 +1,6 @@
+class Cache { var hits: Int = 0 }
+fn same<T>(x: T) -> T { x }
+async fn main() {
+    let c = Cache()
+    let back = await background same(c) // error: `c` cannot go to the background: `Cache` is a class, which would be shared by two threads
+}

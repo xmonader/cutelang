@@ -45,6 +45,24 @@
 
 namespace cute {
 
+/// What the program ends with, recorded before the application object is
+/// destroyed: what runs then may have to end the process itself.
+CUTE_ONE_PER_PROCESS inline int &program_code_slot() {
+    static int value = 0;
+    return value;
+}
+inline qint64 program_code(qint64 code) {
+    program_code_slot() = static_cast<int>(code);
+    return code;
+}
+
+/// What a test run calls after each test to end the background jobs, set by the
+/// first job. False when one did not stop.
+CUTE_ONE_PER_PROCESS inline bool (*&jobs_after_test())() {
+    static bool (*hook)() = nullptr;
+    return hook;
+}
+
 /// What a Qt function returns that does not own its text: a view, or
 /// `const char *`. Cute copies it at once, so that nothing can dangle.
 template <class View> auto owned_text(const View &view) {
@@ -1263,6 +1281,25 @@ template <class T> T at(QList<T> &&list, qint64 i) {
 inline QString at(const QString &text, qint64 i) {
     check_index(i, text.size());
     return QString(text.at(i));
+}
+
+/// The byte at `i`, as a number from 0 to 255.
+inline qint64 at(const QByteArray &bytes, qint64 i) {
+    check_index(i, bytes.size());
+    return static_cast<quint8>(bytes.at(i));
+}
+
+/// The pieces between the separators, as `split` of a `String` gives them.
+inline QList<QByteArray> split_bytes(const QByteArray &bytes, const QByteArray &separator) {
+    if (separator.isEmpty()) fail("`split` needs a separator that is not empty");
+    QList<QByteArray> out;
+    qsizetype from = 0;
+    for (qsizetype at = bytes.indexOf(separator); at >= 0; at = bytes.indexOf(separator, from)) {
+        out.append(bytes.sliced(from, at - from));
+        from = at + separator.size();
+    }
+    out.append(bytes.sliced(from));
+    return out;
 }
 
 /// What `T?` is in C++: the pointer itself, or `std::optional`.

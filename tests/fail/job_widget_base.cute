@@ -1,0 +1,8 @@
+import Qt.Widgets
+object W: QWidget {}
+fn job() -> Unit {
+    let w = W()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `W()`, which derives from `QWidget`, which is not marked safe there
+}

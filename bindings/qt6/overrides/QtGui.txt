@@ -87,3 +87,16 @@ QStandardItem.removeColumns @drops
 QStandardItem.setRowCount @drops
 QStandardItem.setColumnCount @drops
 QStandardItem.setChild @drops
+
+# What a job may use; see QtCore.txt. Reentrant by Qt's documentation.
+QImage @sendable @background
+QImageReader @background
+QImageWriter @background
+QPainter @background
+# A plain value without shared data.
+QColor @sendable @background
+QImageReader.supportedImageFormats @background
+# Makes Qt load every image plugin of the process.
+QImageReader.setDecideFormatFromContent @main
+# Left unmarked: QPixmap, QBitmap, QIcon, QCursor belong to the GUI thread;
+# QFont, QPainterPath and QTextDocument fill caches or hold GUI resources.

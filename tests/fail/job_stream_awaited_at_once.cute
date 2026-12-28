@@ -1,0 +1,4 @@
+fn walk(out: Sink<Int>) {}
+async fn main() {
+    await background walk() // error: a stream is kept: `let s = background ...`, then `await s.next()` or `await s`
+}

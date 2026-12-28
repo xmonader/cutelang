@@ -1,0 +1,4 @@
+interface Named { fn name() -> String }
+
+@background
+fn names<T: Named>(x: T) -> String { x.name() } // error: `names` is `@background`, but cannot run in the background: it calls `Named.name`, which an importer may replace: mark it `@background`

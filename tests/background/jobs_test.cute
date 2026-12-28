@@ -1,0 +1,29 @@
+// The jobs of a test are over before the next one runs, and so is what waited
+// for them.
+
+// Takes a while to stop, then says in a file that it has.
+fn slow(marker: String) {
+    while !cancelled() { QThread.msleep(1) }
+    QThread.msleep(200)
+    let file = QFile(marker)
+    if file.open(QIODevice.WriteOnly) { file.write("done".toUtf8()) }
+}
+
+fn marker() -> String { QDir.tempPath() + "/cute-background-jobs-test.txt" }
+
+object Holder: QObject {
+    var job: Job<Unit>?
+}
+
+async test "leaves a job running" {
+    QFile.remove(marker())
+    let holder = Holder()
+    holder.job = background slow(marker())
+    await sleep(20)
+    assert !QFile.exists(marker())
+}
+
+test "starts when it is over" {
+    assert QFile.exists(marker())
+    QFile.remove(marker())
+}

@@ -1,0 +1,9 @@
+fn unsafe_() { print(QDir.currentPath()) }
+object Base: QObject { deinit { unsafe_() } }
+object Derived: Base {}
+fn job() -> Unit {
+    let d = Derived()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `Derived()`, which calls `Base()`, which calls `unsafe_`, which calls `QDir.currentPath`, which is not marked safe there
+}

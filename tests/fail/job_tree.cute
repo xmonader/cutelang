@@ -1,0 +1,9 @@
+object T: QObject {
+    tree { QObject { objectName: "a" } }
+}
+fn job() -> Unit {
+    let t = T()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `T()`, which builds a tree, which is not analysed in a job yet
+}

@@ -122,8 +122,18 @@ impl<'a> Emitter<'a> {
     pub(super) fn interface_bodies(&mut self, t: &TypeDecl) {
         self.enter(t);
         for m in &t.methods {
-            let Some(body) = &m.body else { continue };
+            let key = crate::background::BodyKey {
+                owner: Some(t.name.text.clone()),
+                name: m.name.text.clone(),
+            };
+            let Some(body) = &m.body else {
+                // A call of it is a call of every implementation.
+                let empty = crate::background::summary(key, &Default::default(), &[], Vec::new());
+                self.lw.summaries.push(empty);
+                continue;
+            };
             let Some(info) = self.method_info(t, m) else { continue };
+            self.lw.job = Some(Default::default());
             let releases = info.ret_ownership != Ownership::Borrowed;
             let ret = if releases {
                 Ty::Owned(Box::new(info.ret.clone()))
@@ -134,6 +144,7 @@ impl<'a> Emitter<'a> {
             self.lw.ctx.checked_ret = !info.raw_return;
             self.body_name = m.name.text.clone();
             let (lines, params) = self.function_body(&m.params, &info.params, &ret, info.is_async, body, m.name.span);
+            self.job_summary(key, m, &info, body);
             self.lw.ctx.releases_ret = false;
             self.lw.ctx.checked_ret = false;
             let mut ret = self.method_return(&info, &info.ret);

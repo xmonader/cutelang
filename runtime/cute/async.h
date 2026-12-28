@@ -124,6 +124,34 @@ template <class T> const QObject *watched_self(T *object) {
     }
 }
 
+/// A wait for a signal that also ends when the sender is deleted, which would
+/// never emit: the function stops there and its frame is freed.
+template <class Awaiter> struct UntilDeleted {
+    Awaiter signal;
+    QPointer<QObject> sender;
+    bool deleted = false;
+    std::unique_ptr<QObject> receiver{};
+
+    bool await_ready() { return signal.await_ready(); }
+    void await_suspend(std::coroutine_handle<> waiting) {
+        // Connected after the signal, so that an emission that is queued
+        // already arrives first, also of `destroyed` itself.
+        signal.await_suspend(waiting);
+        receiver = std::make_unique<QObject>();
+        QObject::connect(
+            sender.data(), &QObject::destroyed, receiver.get(),
+            [this, waiting] {
+                deleted = true;
+                waiting.resume();
+            },
+            Qt::QueuedConnection);
+    }
+    decltype(auto) await_resume() {
+        if (deleted) throw Stopped{};
+        return signal.await_resume();
+    }
+};
+
 /// Awaits one emission of a signal that only `connect` can reach, as through an
 /// interface. `T` is what the signal sends, or `void`.
 template <class T, class Connect> struct Emission {
@@ -144,12 +172,28 @@ template <class T, class Connect> struct Emission {
         if constexpr (!std::is_void_v<T>) return std::move(*value);
     }
 };
-template <class T, class Connect> Emission<T, Connect> emission(Connect connect) { return {std::move(connect)}; }
+template <class T, class Connect> UntilDeleted<Emission<T, Connect>> emission(QObject *sender, Connect connect) {
+    return {{std::move(connect)}, sender};
+}
 
 /// Awaits one emission of a signal.
-template <class T, class Signal> auto wait(T *sender, Signal signal) { return qCoro(sender, signal); }
+/// The awaiter of QCoro, without the two coroutines `qCoro` wraps around it,
+/// which would stay suspended for a sender that is deleted.
+template <class T, class Signal> struct SignalValue {
+    QCoro::detail::QCoroSignal<T, Signal> inner;
+
+    bool await_ready() const noexcept { return inner.await_ready(); }
+    void await_suspend(std::coroutine_handle<> waiting) noexcept { inner.await_suspend(waiting); }
+    auto await_resume() { return std::move(*inner.await_resume()); }
+};
+
+template <class T, class Signal> auto wait(T *sender, Signal signal) {
+    using Inner = QCoro::detail::QCoroSignal<T, Signal>;
+    return UntilDeleted<SignalValue<T, Signal>>{
+        {Inner(sender, std::move(signal), std::chrono::milliseconds{-1})}, sender};
+}
 template <class T, class Signal> auto wait(const Checked<T> &sender, Signal signal) {
-    return qCoro(static_cast<T *>(sender), signal);
+    return wait(static_cast<T *>(sender), signal);
 }
 
 inline QCoro::Task<void> sleep(qint64 ms) {
@@ -212,11 +256,11 @@ template <class App, class T> int run_async(QCoro::Task<T> (*start)()) {
     int code = 0;
     bool done = false;
     const auto task = finish(start, &code, &done);
-    if (done) return code;
+    if (done) return static_cast<int>(program_code(code));
     for (;;) {
         const int quit = QCoreApplication::exec();
-        if (done) return code;
-        if (!std::exchange(inner_loop_ended(), false)) return quit;
+        if (done) return static_cast<int>(program_code(code));
+        if (!std::exchange(inner_loop_ended(), false)) return static_cast<int>(program_code(quit));
     }
 }
 

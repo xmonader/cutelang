@@ -1,0 +1,9 @@
+true
+tally of 5000 goes
+5000
+meter at 10 goes
+4 20 shape: 16 10
+4x3 #0000ff #ff0000
+17550e2bb9ff2c26 true
+2027-02-06
+true
