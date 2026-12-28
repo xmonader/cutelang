@@ -554,6 +554,8 @@ async test "the window closes while only the list is read after a save" {
     assert !window.isWindowModified(), "the save itself is done"
     assert !window.workspace.isSaving()
     assert window.close()
+    // The list is still on its way; let it arrive before the test ends.
+    await sleep(400)
 }
 
 fn renamed(project: Project, name: String) -> Project {
