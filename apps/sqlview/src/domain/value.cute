@@ -65,12 +65,6 @@ fn kindName(kind: ValueKind) -> String {
     }
 }
 
-/// An empty string that is not null. `""` is a null QString, which the SQLite
-/// driver stores as NULL, so empty text is always bound as this.
-fn emptyText() -> String { "-".left(0) }
-
-fn emptyBytes() -> QByteArray { emptyText().toUtf8() }
-
 /// A whole number written the only way SQLite itself writes it: no plus sign,
 /// no leading zero, no spaces.
 fn wholeNumber(text: String) -> Int? {
@@ -126,7 +120,7 @@ fn bytesColumn(name: String) -> String {
 /// not, the stored text is no valid UTF-8 and writing it back would change it.
 fn sameBytes(value: Value, stored: Value) -> Bool {
     if let text = textOf(value) {
-        return stored == Value.Blob(if text.isEmpty() { emptyBytes() } else { text.toUtf8() })
+        return stored == Value.Blob(if text.isEmpty() { "".toUtf8() } else { text.toUtf8() })
     }
     true
 }
@@ -156,7 +150,7 @@ fn bytesFromHex(text: String) -> QByteArray? {
         }
     }
     if digits.isEmpty() {
-        return emptyBytes()
+        return "".toUtf8()
     }
     QByteArray.fromHex(digits.toUtf8())
 }
@@ -164,7 +158,7 @@ fn bytesFromHex(text: String) -> QByteArray? {
 /// The value as text that `typed` reads back into the same value.
 fn editText(value: Value) -> String {
     match value {
-        Null => emptyText()
+        Null => ""
         Integer(v) => "{v}"
         Real(v) => realText(v)
         Text(v) => v
@@ -237,7 +231,7 @@ fn failureOf(result: Result<Unit, String>) -> String? {
 fn typed(text: String, kind: ValueKind) -> Result<Value, String> {
     match kind {
         ValueKind.NullKind => Ok(Value.Null)
-        ValueKind.TextKind => Ok(Value.Text(if text.isEmpty() { emptyText() } else { text }))
+        ValueKind.TextKind => Ok(Value.Text(if text.isEmpty() { "" } else { text }))
         ValueKind.IntegerKind => {
             if let n = text.trimmed().toInt() {
                 return Ok(Value.Integer(n))
@@ -264,7 +258,7 @@ fn typed(text: String, kind: ValueKind) -> Result<Value, String> {
 /// would make of the text.
 fn typedInto(text: String, current: Value, column: Affinity) -> Value {
     match current {
-        Text(_) => Value.Text(if text.isEmpty() { emptyText() } else { text })
+        Text(_) => Value.Text(if text.isEmpty() { "" } else { text })
         Integer(_) => numberOr(text)
         Real(_) => {
             // A whole number that a real cannot hold stays one, and the column
@@ -303,7 +297,7 @@ private fn numberOr(text: String) -> Value {
             return Value.Real(x)
         }
     }
-    Value.Text(if text.isEmpty() { emptyText() } else { text })
+    Value.Text(if text.isEmpty() { "" } else { text })
 }
 
 /// A string that two lists of values share only when they are equal, for use

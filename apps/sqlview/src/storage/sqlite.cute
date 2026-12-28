@@ -28,8 +28,8 @@ fn bound(value: Value) -> QVariant {
         Integer(v) => QVariant(v)
         Real(v) => QVariant(v)
         // A null string or byte array would be stored as NULL.
-        Text(v) => QVariant(if v.isEmpty() { emptyText() } else { v })
-        Blob(v) => QVariant(if v.isEmpty() { emptyBytes() } else { v })
+        Text(v) => QVariant(if v.isEmpty() { "" } else { v })
+        Blob(v) => QVariant(if v.isEmpty() { "".toUtf8() } else { v })
     }
 }
 

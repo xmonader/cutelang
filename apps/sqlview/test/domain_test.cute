@@ -4,19 +4,19 @@ import Qt.Widgets
 
 test "kinds of values are told apart in a cell" {
     assert cellText(Value.Null) == "NULL"
-    assert cellText(Value.Text(emptyText())) == "(empty)"
+    assert cellText(Value.Text("")) == "(empty)"
     assert cellText(Value.Text("12")) == "\"12\""
     assert cellText(Value.Integer(12)) == "12"
     assert cellText(Value.Real(12.0)) == "12.0"
     assert cellText(Value.Text("NULL")) == "NULL", "the text NULL looks alike, and is told apart by colour and tooltip"
     assert cellText(Value.Text("a\nb")) == "a\u{21B5}b"
     assert cellText(Value.Blob(QByteArray.fromHex("00ff".toUtf8()))) == "blob, 2 bytes: 00ff"
-    assert cellText(Value.Blob(emptyBytes())) == "blob, empty"
+    assert cellText(Value.Blob("".toUtf8())) == "blob, empty"
     assert cellText(Value.Text("x".repeated(500))).size() == shownCharacters + 3
 }
 
 test "a typed value is what the person chose" {
-    assert typed("", ValueKind.TextKind) == Ok(Value.Text(emptyText()))
+    assert typed("", ValueKind.TextKind) == Ok(Value.Text(""))
     assert typed("9223372036854775807", ValueKind.IntegerKind) == Ok(Value.Integer(9223372036854775807))
     assert typed("9223372036854775808", ValueKind.IntegerKind) != Ok(Value.Integer(9223372036854775807))
     assert typed("007", ValueKind.TextKind) == Ok(Value.Text("007"))
@@ -43,7 +43,7 @@ test "typing into a cell keeps its kind" {
     assert typedInto("12", Value.Null, Affinity.TextAffinity) == Value.Text("12")
     assert typedInto("12", Value.Null, Affinity.IntegerAffinity) == Value.Integer(12)
     assert typedInto("1.5", Value.Null, Affinity.RealAffinity) == Value.Real(1.5)
-    assert typedInto("", text, Affinity.TextAffinity) == Value.Text(emptyText())
+    assert typedInto("", text, Affinity.TextAffinity) == Value.Text("")
 }
 
 test "edit text reads back as the same value" {
@@ -57,7 +57,7 @@ test "edit text reads back as the same value" {
 test "keys of different values differ" {
     assert keyText([Value.Integer(1)]) != keyText([Value.Text("1")])
     assert keyText([Value.Text("a"), Value.Text("b")]) != keyText([Value.Text("a1:b")])
-    assert keyText([Value.Null]) != keyText([Value.Text(emptyText())])
+    assert keyText([Value.Null]) != keyText([Value.Text("")])
 }
 
 test "column types follow the rules of SQLite" {
@@ -142,7 +142,7 @@ test "an edit that restores the value is forgotten" {
     assert changes.size() == 1
     changes.edit(row, 0, Value.Text("a"))
     assert changes.isEmpty()
-    changes.edit(row, 1, Value.Text(emptyText()))
+    changes.edit(row, 1, Value.Text(""))
     assert changes.size() == 1, "empty text is not NULL"
     changes.remove(row)
     assert changes.pending()[0].deleted
@@ -190,7 +190,7 @@ test fn parsed(text: String, separator: String = ",") -> [[Value]] {
 }
 
 test "CSV keeps NULL, empty text, quotes, separators and line breaks" {
-    let values: [Value] = [Value.Null, Value.Text(emptyText()), Value.Text("a,b"), Value.Text("say \"hi\""),
+    let values: [Value] = [Value.Null, Value.Text(""), Value.Text("a,b"), Value.Text("say \"hi\""),
         Value.Text("one\r\ntwo\nthree"), Value.Text("  padded "), Value.Blob(QByteArray.fromHex("00ff".toUtf8())),
         Value.Text("X'00ff'"), Value.Integer(5)]
     let line = csvLine(values.map(|v| csvText(v, ",")), ",")

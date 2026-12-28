@@ -214,7 +214,7 @@ object PageModel: QAbstractTableModel {
         if role == Qt.FontRole {
             var font = QFont()
             font.setStrikeOut(isDeleted(row))
-            font.setItalic(value == null || value == Value.Null || value == Value.Text(emptyText()))
+            font.setItalic(value == null || value == Value.Null || value == Value.Text(""))
             return QVariant(font)
         }
         if let v = value {

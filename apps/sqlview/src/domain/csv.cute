@@ -113,7 +113,7 @@ class CsvReader {
     }
 
     private fn closeField() {
-        fields.append(CsvField(pieces.join(emptyText()), quoted))
+        fields.append(CsvField(pieces.join(""), quoted))
         pieces = []
         quoted = false
     }
@@ -145,7 +145,7 @@ private fn quoted(text: String) -> String {
 
 fn csvText(value: Value, separator: String) -> String {
     match value {
-        Null => emptyText()
+        Null => ""
         Integer(v) => "{v}"
         Real(v) => realText(v)
         Blob(v) => "X'{hexOf(v)}'"
@@ -175,7 +175,7 @@ fn csvValue(field: CsvField) -> Value {
             }
         }
     }
-    Value.Text(if field.text.isEmpty() { emptyText() } else { field.text })
+    Value.Text(if field.text.isEmpty() { "" } else { field.text })
 }
 
 private fn isInfinity(text: String) -> Bool { text == "inf" || text == "-inf" }

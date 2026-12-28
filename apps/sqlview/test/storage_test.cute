@@ -19,9 +19,9 @@ test "every kind of value comes back as it is stored" {
     assert rows[0].key == [Value.Integer(1)]
     assert rows[0].cells[3] == Value.Blob(QByteArray.fromHex("00ff".toUtf8()))
     assert rows[0].cells[4] == Value.Null
-    assert rows[1].cells[1] == Value.Text(emptyText())
+    assert rows[1].cells[1] == Value.Text("")
     assert rows[1].cells[2] == Value.Integer(9223372036854775807)
-    assert rows[1].cells[3] == Value.Blob(emptyBytes())
+    assert rows[1].cells[3] == Value.Blob("".toUtf8())
     assert rows[1].cells[4] == Value.Text("12")
     assert rows[2].cells[1] == Value.Text("two\nlines")
     assert rows[2].cells[4] == Value.Real(1.5)
@@ -31,8 +31,8 @@ test "edits survive with their kinds" {
     let store = opened(database(sample))
     let rows = rowsOf(store, "item")
     let changes = ChangeSet()
-    changes.edit(rows[0], 1, Value.Text(emptyText()))
-    changes.edit(rows[0], 3, Value.Blob(emptyBytes()))
+    changes.edit(rows[0], 1, Value.Text(""))
+    changes.edit(rows[0], 3, Value.Blob("".toUtf8()))
     changes.edit(rows[0], 4, Value.Text("007"))
     changes.edit(rows[1], 1, Value.Null)
     changes.edit(rows[1], 4, Value.Integer(-9223372036854775807))
@@ -41,7 +41,7 @@ test "edits survive with their kinds" {
     assert report.updated == 3
     assert column(store, "select typeof(name) from item order by id") == [Value.Text("text"), Value.Text("null"), Value.Text("text")]
     let after = rowsOf(store, "item")
-    assert after[0].cells[3] == Value.Blob(emptyBytes())
+    assert after[0].cells[3] == Value.Blob("".toUtf8())
     assert after[0].cells[4] == Value.Text("007")
     assert after[1].cells[4] == Value.Integer(-9223372036854775807)
     assert after[2].cells[1] == Value.Text("a\r\nb\u{0}c")

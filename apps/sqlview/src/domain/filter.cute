@@ -41,7 +41,7 @@ fn condition(column: String, filter: String) -> Query {
 /// A number is compared both as a number and as text, so that `=12` finds the
 /// integer 12 and the text `12`.
 private fn comparison(name: String, op: String, operand: String) -> Query {
-    let text = Value.Text(if operand.isEmpty() { emptyText() } else { operand })
+    let text = Value.Text(if operand.isEmpty() { "" } else { operand })
     var number: Value? = null
     if let n = wholeNumber(operand) {
         number = Value.Integer(n)
