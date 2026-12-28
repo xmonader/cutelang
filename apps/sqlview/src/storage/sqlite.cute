@@ -1,0 +1,690 @@
+// A SQLite file through Qt SQL. The file is read on a connection that cannot
+// write, so that looking at it changes nothing. A connection that can write is
+// opened for one change and closed again.
+
+enum Mode {
+    Closed
+    Reading
+    // A write-ahead database with no log beside it, read without making one.
+    Frozen
+    Writing
+}
+
+/// What a statement did.
+struct Ran {
+    columns: [String] = []
+    affected: Int = 0
+}
+
+/// What the writing and the CSV code need of a connection.
+interface SqlRunner {
+    /// Runs one statement and gives `visit` each row until it answers false.
+    fn run(sql: String, params: [Value], visit: fn([Value]) -> Bool) -> Result<Ran, String>
+}
+
+fn bound(value: Value) -> QVariant {
+    match value {
+        Null => QVariant()
+        Integer(v) => QVariant(v)
+        Real(v) => QVariant(v)
+        // A null string or byte array would be stored as NULL.
+        Text(v) => QVariant(if v.isEmpty() { emptyText() } else { v })
+        Blob(v) => QVariant(if v.isEmpty() { emptyBytes() } else { v })
+    }
+}
+
+private fn valueOf(v: QVariant) -> Value {
+    if v.isNull() {
+        return Value.Null
+    }
+    let type = v.typeId()
+    if type == 4 || type == 2 {
+        return Value.Integer(v.toLongLong())
+    }
+    if type == 6 {
+        return Value.Real(v.toDouble())
+    }
+    if type == 12 {
+        return Value.Blob(v.toByteArray())
+    }
+    Value.Text(v.toString())
+}
+
+private fn explain(error: QSqlError) -> String {
+    var text = error.databaseText()
+    if text.isEmpty() {
+        text = error.driverText()
+    }
+    if text.contains("is locked") {
+        return "another program has the database locked ({text})"
+    }
+    if text.contains("file is not a database") {
+        return "this is not a SQLite database, or it is encrypted ({text})"
+    }
+    if text.contains("malformed") {
+        return "the file is damaged ({text})"
+    }
+    if text.contains("readonly database") {
+        return "the database is read only ({text})"
+    }
+    text
+}
+
+object SqliteStore: QObject, Store, SqlRunner {
+    // How long a locked file is waited for, in milliseconds.
+    var busyWait: Int = 2000
+    private var file: String = ""
+    private var connection: String = ""
+    private var mode: Mode = Mode.Closed
+
+    init(@parent parent: QObject? = null) {
+        connection = "sqlview-" + QUuid.createUuid().toString()
+    }
+
+    deinit { disconnect() }
+
+    fn path() -> String { file }
+
+    fn open(path: String) -> Result<Unit, String> {
+        close()
+        let info = QFileInfo(path)
+        if !info.exists() {
+            return Err("there is no such file")
+        }
+        if !info.isFile() {
+            return Err("this is not a file")
+        }
+        if !info.isReadable() {
+            return Err("you have no permission to read it")
+        }
+        file = info.absoluteFilePath()
+        let opened = checkHeader()
+        if let reason = failureOf(opened) {
+            file = ""
+            return Err(reason)
+        }
+        let connected = connect(readingMode())
+        if let reason = failureOf(connected) {
+            close()
+            return Err(reason)
+        }
+        Ok()
+    }
+
+    /// Whether a writer died and left a journal that only a writing connection
+    /// can undo.
+    fn needsRecovery(path: String) -> Bool {
+        QFileInfo.exists(path + "-journal") && QFileInfo(path + "-journal").size() > 0
+    }
+
+    fn recover(path: String) -> Result<Unit, String> {
+        close()
+        file = QFileInfo(path).absoluteFilePath()
+        // Opening for writing and reading once rolls the journal back.
+        let undone = writing()
+        disconnect()
+        if let reason = failureOf(undone) {
+            file = ""
+            return Err(reason)
+        }
+        open(path)
+    }
+
+    fn create(path: String) -> Result<Unit, String> {
+        close()
+        if QFileInfo.exists(path) {
+            return Err("there is already a file with this name")
+        }
+        file = QFileInfo(path).absoluteFilePath()
+        var made = connect(Mode.Writing, create: true)
+        if made == Ok() {
+            // Writes the first page, so that the file is a database at once.
+            made = command("VACUUM")
+        }
+        if let reason = failureOf(made) {
+            close()
+            return Err(reason)
+        }
+        connect(readingMode())
+    }
+
+    fn close() {
+        disconnect()
+        file = ""
+    }
+
+    private fn checkHeader() -> Result<Unit, String> {
+        var source = QFile(file)
+        if !source.open(QIODevice.ReadOnly) {
+            return Err(source.errorString())
+        }
+        let start = source.read(16)
+        // An empty file is a database that nothing was written to yet.
+        if !start.isEmpty() && hexOf(start) != hexOf("SQLite format 3".toUtf8()) + "00" {
+            return Err("this is not a SQLite database, or it is encrypted")
+        }
+        Ok()
+    }
+
+    /// Reading a database in write-ahead mode makes `-wal` and `-shm` files
+    /// that a reader cannot remove again. Without a log there is nothing to
+    /// read but the file, which is then read as it lies.
+    private fn readingMode() -> Mode {
+        var source = QFile(file)
+        if !source.open(QIODevice.ReadOnly) {
+            return Mode.Reading
+        }
+        let header = hexOf(source.read(20))
+        if header.mid(36, 2) == "02" && !QFileInfo.exists(file + "-wal") {
+            return Mode.Frozen
+        }
+        Mode.Reading
+    }
+
+    private fn uri(wanted: Mode, create: Bool) -> String {
+        let base = QVariant(QUrl.fromLocalFile(file).toEncoded()).toString()
+        if wanted == Mode.Writing {
+            return base + if create { "?mode=rwc" } else { "?mode=rw" }
+        }
+        base + if wanted == Mode.Frozen { "?mode=ro&immutable=1" } else { "?mode=ro" }
+    }
+
+    private fn disconnect() {
+        if mode == Mode.Closed {
+            return
+        }
+        closeConnection()
+        // The database value of `closeConnection` has ended by now.
+        QSqlDatabase.removeDatabase(connection)
+        mode = Mode.Closed
+    }
+
+    private fn closeConnection() {
+        var db = QSqlDatabase.database(connection, false)
+        db.close()
+    }
+
+    private fn openConnection(wanted: Mode, create: Bool) -> Result<Unit, String> {
+        var db = QSqlDatabase.addDatabase("QSQLITE", connection)
+        db.setDatabaseName(uri(wanted, create))
+        let readOnly = if wanted == Mode.Writing { "" } else { ";QSQLITE_OPEN_READONLY" }
+        db.setConnectOptions("QSQLITE_OPEN_URI;QSQLITE_BUSY_TIMEOUT={busyWait}{readOnly}")
+        if !db.open() {
+            return Err(explain(db.lastError()))
+        }
+        Ok()
+    }
+
+    private fn connect(wanted: Mode, create: Bool = false) -> Result<Unit, String> {
+        disconnect()
+        if !create && !QFileInfo.exists(file) {
+            return Err("the file is no longer there")
+        }
+        mode = wanted
+        openConnection(wanted, create)?
+        // A database of unknown origin may not call functions from its views
+        // and triggers, and its pages are checked as they are read. Loading
+        // extensions is off unless a program turns it on, which this one never
+        // does.
+        for pragma in ["PRAGMA trusted_schema = OFF", "PRAGMA cell_size_check = ON", "PRAGMA foreign_keys = ON",
+            "SELECT count(*) FROM sqlite_schema"] {
+                run(pragma, [], |_| true)?
+            }
+        Ok()
+    }
+
+    /// The connection for reading, opened again when it was frozen and another
+    /// program has started a log since.
+    private fn reading() -> Result<Unit, String> {
+        if mode == Mode.Closed {
+            if file.isEmpty() {
+                return Err("no database is open")
+            }
+            return connect(readingMode())
+        }
+        // A frozen connection does not see what others write, so it is opened
+        // anew for every read.
+        if mode == Mode.Frozen {
+            return connect(readingMode())
+        }
+        Ok()
+    }
+
+    private fn writing() -> Result<Unit, String> {
+        if file.isEmpty() {
+            return Err("no database is open")
+        }
+        let info = QFileInfo(file)
+        if info.exists() && !info.isWritable() {
+            return Err("you have no permission to write to {file}")
+        }
+        if !QFileInfo(info.absolutePath()).isWritable() {
+            return Err("you have no permission to write to the folder {info.absolutePath()}, where SQLite keeps its journal")
+        }
+        connect(Mode.Writing)
+    }
+
+    /// Ends a write: closing the writing connection removes what SQLite made
+    /// beside the file.
+    private fn doneWriting() {
+        disconnect()
+        // A failure here shows at the next read, which tries again.
+        if let reason = failureOf(connect(readingMode())) {
+            print("cannot read {file} again: {reason}")
+            disconnect()
+        }
+    }
+
+    fn run(sql: String, params: [Value], visit: fn([Value]) -> Bool) -> Result<Ran, String> {
+        var query = QSqlQuery(QSqlDatabase.database(connection, false))
+        query.setForwardOnly(true)
+        if !query.prepare(sql) {
+            return Err(explain(query.lastError()))
+        }
+        for p in params {
+            query.addBindValue(bound(p))
+        }
+        if !query.exec() {
+            return Err(explain(query.lastError()))
+        }
+        var ran = Ran()
+        let record = query.record()
+        let width = record.count()
+        for i in 0..width {
+            ran.columns.append(record.fieldName(i))
+        }
+        while query.next() {
+            var cells: [Value] = []
+            for i in 0..width {
+                cells.append(valueOf(query.value(i)))
+            }
+            if !visit(cells) {
+                return Ok(ran)
+            }
+        }
+        if query.lastError().isValid() {
+            return Err(explain(query.lastError()))
+        }
+        ran.affected = query.numRowsAffected()
+        Ok(ran)
+    }
+
+    private fn all(sql: String, params: [Value] = []) -> Result<[[Value]], String> {
+        reading()?
+        var found: [[Value]] = []
+        run(sql, params, |cells| {
+            found.append(cells)
+            true
+        })?
+        Ok(found)
+    }
+
+    fn schema() -> Result<[SchemaObject], String> {
+        let found = all("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")?
+        var objects: [SchemaObject] = []
+        for cells in found {
+            let type = editText(cells[0])
+            let kind = if type == "table" {
+                ObjectKind.TableObject
+            } else if type == "view" {
+                ObjectKind.ViewObject
+            } else if type == "index" {
+                ObjectKind.IndexObject
+            } else {
+                ObjectKind.TriggerObject
+            }
+            objects.append(SchemaObject(kind, editText(cells[1]), editText(cells[2]), editText(cells[3])))
+        }
+        Ok(objects)
+    }
+
+    fn tableInfo(name: String) -> Result<TableInfo, String> {
+        let kinds = all("SELECT type, wr FROM pragma_table_list WHERE schema = 'main' AND name = ?", [Value.Text(name)])?
+        if kinds.isEmpty() {
+            return Err("there is no table or view named `{name}`")
+        }
+        let type = editText(kinds[0][0])
+        var info = TableInfo(name, type == "view", type == "virtual" || type == "shadow", kinds[0][1] == Value.Integer(1))
+        let columns = all("SELECT name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(?)", [Value.Text(name)])?
+        for cells in columns {
+            // 1 marks a hidden column of a virtual table, 2 and 3 computed ones.
+            if cells[5] == Value.Integer(1) {
+                continue
+            }
+            let position = match cells[4] {
+                Integer(n) => n
+                _ => 0
+            }
+            let fallback = if cells[3] == Value.Null { "" } else { editText(cells[3]) }
+            info.columns.append(Column(editText(cells[0]), editText(cells[1]), cells[2] == Value.Integer(1), fallback,
+                position, cells[5] != Value.Integer(0)))
+        }
+        Ok(info)
+    }
+
+    fn count(table: TableInfo, filters: [Int: String]) -> Result<Int, String> {
+        let filter = whereClause(table, filters)
+        let found = all("SELECT count(*) FROM {quoteName(table.name)}{filter.sql}", filter.params)?
+        match found[0][0] {
+            Integer(n) => Ok(n)
+            _ => Err("counting the rows gave no number")
+        }
+    }
+
+    fn rows(table: TableInfo, request: PageRequest, total: Int) -> Result<[Row], String> {
+        var page = pageQuery(table, request, total)
+        let keys = table.keyNames().size()
+        // A row number is always right. A text in a primary key may not be.
+        let checked = if table.rowidName().isEmpty() { keys } else { 0 }
+        let exact = checked > 0 && utf8Database()?
+        if exact {
+            // The bytes of each key, between the keys and the columns.
+            let names = table.keyNames().map(|k| quoteName(k)).join(", ")
+            let raw = table.keyNames().map(|k| bytesColumn(k)).join(", ")
+            var sql = page.query.sql
+            sql = "SELECT {names}, {raw}" + sql.mid("SELECT {names}".size())
+            page.query.sql = sql
+        }
+        let found = all(page.query.sql, page.query.params)?
+        var rows: [Row] = []
+        for cells in found {
+            var key = cells.mid(0, keys)
+            var values = cells.mid(keys)
+            if exact {
+                let raw = values.mid(0, keys)
+                values = values.mid(keys)
+                for i in 0..keys {
+                    if !sameBytes(key[i], raw[i]) {
+                        key = []
+                        break
+                    }
+                }
+            } else if checked > 0 && key.filter(|v| (textOf(v) ?? "").contains("\u{FFFD}")).size() > 0 {
+                key = []
+            }
+            rows.append(Row(key, values))
+        }
+        if page.reversed {
+            var turned: [Row] = []
+            for i in 0..rows.size() {
+                turned.append(rows[rows.size() - 1 - i])
+            }
+            return Ok(turned)
+        }
+        Ok(rows)
+    }
+
+    private fn utf8Database() -> Result<Bool, String> {
+        let found = all("PRAGMA encoding")?
+        Ok(editText(found[0][0]) == "UTF-8")
+    }
+
+    fn row(table: TableInfo, key: [Value]) -> Result<Row?, String> {
+        reading()?
+        findRow(self, table, key)
+    }
+
+    fn apply(table: TableInfo, changes: ChangeSet) -> Result<ApplyReport, ApplyError> {
+        let opened = writing()
+        if let reason = failureOf(opened) {
+            doneWriting()
+            return Err(ApplyError.Failed(reason))
+        }
+        let result = transaction(table, changes)
+        doneWriting()
+        result
+    }
+
+    private fn transaction(table: TableInfo, changes: ChangeSet) -> Result<ApplyReport, ApplyError> {
+        // Takes the write lock at once: nobody can change a row between the
+        // moment it is compared and the moment it is written.
+        if let reason = failureOf(command("BEGIN IMMEDIATE")) {
+            return Err(ApplyError.Failed(reason))
+        }
+        var result = written(table, changes)
+        var done = false
+        match result {
+            Ok(_) => {
+                if let reason = failureOf(command("COMMIT")) {
+                    result = Err(ApplyError.Failed(reason))
+                } else {
+                    done = true
+                }
+            }
+            Err(_) => {}
+        }
+        if !done {
+            rollback()
+        }
+        result
+    }
+
+    private fn written(table: TableInfo, changes: ChangeSet) -> Result<ApplyReport, ApplyError> {
+        if let e = checkStructure(table) {
+            return Err(e)
+        }
+        writeChanges(self, table, changes)
+    }
+
+    private fn checkStructure(table: TableInfo) -> ApplyError? {
+        // `tableInfo` reads on the connection that is open now.
+        match tableInfo(table.name) {
+            Ok(now) => {
+                if now != table {
+                    return ApplyError.Failed("the columns of `{table.name}` have changed since they were read; reload the database")
+                }
+                null
+            }
+            Err(reason) => ApplyError.Failed(reason)
+        }
+    }
+
+    /// Nothing to undo when SQLite has given the transaction up itself, so a
+    /// failure here says nothing new.
+    private fn rollback() -> Bool { failureOf(command("ROLLBACK")) == null }
+
+    fn command(sql: String) -> Result<Unit, String> {
+        run(sql, [], |_| true)?
+        Ok()
+    }
+
+    fn createTable(definition: TableDefinition) -> Result<Unit, String> {
+        let sql = createTableSql(definition)?
+        var result = writing()
+        if result == Ok() {
+            result = command(sql)
+        }
+        doneWriting()
+        result
+    }
+
+    fn execute(script: String, limit: Int, keepGoing: fn() -> Bool) -> ScriptReport {
+        var report = ScriptReport()
+        let statements = splitStatements(script)
+        if statements.isEmpty() {
+            report.log.append("There is no statement to run.")
+            return report
+        }
+        report.wrote = !statements.filter(|s| !onlyReads(s.text)).isEmpty()
+        let ready = if report.wrote { writing() } else { reading() }
+        if let reason = failureOf(ready) {
+            report.failed = true
+            report.log.append(reason)
+            if report.wrote {
+                doneWriting()
+            }
+            return report
+        }
+        var number = 0
+        for statement in statements {
+            number += 1
+            if !keepGoing() {
+                report.cancelled = true
+                break
+            }
+            var result = runStatement(statement.text, limit, keepGoing)
+            // A PRAGMA that writes was taken for one that reads.
+            if result.failure.contains("read only") && !report.wrote {
+                report.wrote = true
+                if writing() == Ok() {
+                    result = runStatement(statement.text, limit, keepGoing)
+                }
+            }
+            if !result.failure.isEmpty() {
+                report.failed = true
+                let found = errorPosition(statement.text, result.failure)
+                report.errorPosition = statement.start + max(found, 0)
+                let place = placeOf(script, report.errorPosition)
+                report.log.append("Statement {number}, {place}: {result.failure}")
+                break
+            }
+            if result.cancelled {
+                report.cancelled = true
+            }
+            if !result.table.columns.isEmpty() {
+                report.result = result.table
+                report.hasResult = true
+                let more = if result.table.truncated { ", more were not read" } else { "" }
+                report.log.append("Statement {number}: {result.table.rows.size()} rows{more}")
+            } else {
+                report.log.append("Statement {number}: done{changedText(statement.text, result.affected)}")
+            }
+            if report.cancelled {
+                break
+            }
+        }
+        if report.cancelled {
+            report.log.append("Cancelled. Statements that had finished stay in effect.")
+        }
+        if report.wrote {
+            // Succeeds only when the script left a transaction open.
+            if rollback() {
+                report.failed = true
+                report.log.append("The script left a transaction open, so it was rolled back. End it with COMMIT.")
+            }
+            doneWriting()
+        }
+        report
+    }
+
+    private fn runStatement(sql: String, limit: Int, keepGoing: fn() -> Bool) -> StatementResult {
+        var out = StatementResult()
+        var seen = 0
+        // A statement that writes commits after its last row. Stopping before it
+        // would hide whether the commit failed, so all its rows are read.
+        let reads = onlyReads(sql)
+        let ran = run(sql, [], |cells| {
+            seen += 1
+            if out.table.rows.size() >= limit {
+                out.table.truncated = true
+                return !reads
+            }
+            out.table.rows.append(cells)
+            if reads && seen % 256 == 0 && !keepGoing() {
+                out.cancelled = true
+                out.table.truncated = true
+                return false
+            }
+            true
+        })
+        match ran {
+            Ok(r) => {
+                out.table.columns = r.columns
+                out.affected = r.affected
+            }
+            Err(reason) => {
+                out.failure = reason
+            }
+        }
+        out
+    }
+
+    fn plan(statement: String) -> Result<[PlanStep], String> {
+        let statements = splitStatements(statement)
+        if statements.isEmpty() {
+            return Err("there is no statement to explain")
+        }
+        let found = all("EXPLAIN QUERY PLAN " + statements[0].text)?
+        var depths: [String: Int] = [:]
+        var steps: [PlanStep] = []
+        for cells in found {
+            let parent = editText(cells[1])
+            let depth = if depths.contains(parent) { (depths[parent] ?? 0) + 1 } else { 0 }
+            depths[editText(cells[0])] = depth
+            steps.append(PlanStep(depth, editText(cells[3])))
+        }
+        Ok(steps)
+    }
+
+    fn checkIntegrity() -> Result<[String], String> {
+        let found = all("PRAGMA quick_check(100)")?
+        Ok(found.map(|cells| editText(cells[0])))
+    }
+
+    fn exportTable(table: TableInfo, request: PageRequest, path: String, keepGoing: fn() -> Bool) -> Result<Int, String> {
+        if isDatabaseFile(path, file) {
+            return Err("this is the open database")
+        }
+        let exact = utf8Database()?
+        reading()?
+        writeTable(self, table, request, path, exact, keepGoing)
+    }
+
+    fn previewImport(path: String, header: Bool) -> Result<ImportPreview, String> { previewCsv(path, header) }
+
+    fn importCsv(options: ImportOptions, keepGoing: fn() -> Bool) -> Result<Int, String> {
+        var definition: TableDefinition? = null
+        if options.create {
+            let preview = previewCsv(options.path, options.header)?
+            definition = newTable(options.table, preview)
+        }
+        var result: Result<Int, String> = Err("")
+        let opened = writing()
+        match opened {
+            Ok() => {
+                result = imported(options, definition, keepGoing)
+                match result {
+                    Ok(_) => {}
+                    Err(_) => {
+                        rollback()
+                    }
+                }
+            }
+            Err(reason) => {
+                result = Err(reason)
+            }
+        }
+        doneWriting()
+        result
+    }
+
+    private fn imported(options: ImportOptions, definition: TableDefinition?, keepGoing: fn() -> Bool) -> Result<Int, String> {
+        command("BEGIN IMMEDIATE")?
+        if let wanted = definition {
+            command(createTableSql(wanted)?)?
+        }
+        let info = tableInfo(options.table)?
+        let count = importRows(self, info, options, keepGoing)?
+        command("COMMIT")?
+        Ok(count)
+    }
+}
+
+private struct StatementResult {
+    table: ResultTable = ResultTable()
+    affected: Int = 0
+    failure: String = ""
+    cancelled: Bool = false
+}
+
+private fn changedText(statement: String, affected: Int) -> String {
+    let tokens = scan(statement).tokens
+    if tokens.isEmpty() {
+        return ""
+    }
+    let first = statement.mid(tokens[0].start, tokens[0].length).toUpper()
+    if first == "INSERT" || first == "UPDATE" || first == "DELETE" || first == "REPLACE" || first == "WITH" {
+        return ", {affected} rows changed"
+    }
+    ""
+}

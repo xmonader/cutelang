@@ -1,0 +1,19 @@
+driver true
+value
+NULL
+text []
+integer 9223372036854775807
+real 1.5
+text [12]
+text [two
+lines]
+blob of 2 bytes
+transaction true
+deleted 7
+rollback true
+rows 7
+exec false
+no such table: missing
+tables item
+model 3x2
+connections 0

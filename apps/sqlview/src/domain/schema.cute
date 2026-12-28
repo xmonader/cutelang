@@ -1,0 +1,172 @@
+// What a database holds: its tables, views, indexes and triggers, and for a
+// table the columns and the way its rows are addressed.
+
+enum ObjectKind {
+    TableObject
+    ViewObject
+    IndexObject
+    TriggerObject
+}
+
+struct SchemaObject {
+    kind: ObjectKind = ObjectKind.TableObject
+    name: String = ""
+    // The table that an index or trigger belongs to.
+    table: String = ""
+    sql: String = ""
+}
+
+struct Column {
+    name: String = ""
+    declared: String = ""
+    notNull: Bool = false
+    defaultSql: String = ""
+    // Position in the primary key, counted from 1; 0 when not part of it.
+    pkPosition: Int = 0
+    // Computed by the database, so it cannot be written.
+    generated: Bool = false
+
+    fn affinity() -> Affinity { affinityOf(declared) }
+}
+
+struct TableInfo {
+    name: String = ""
+    isView: Bool = false
+    isVirtual: Bool = false
+    withoutRowid: Bool = false
+    columns: [Column] = []
+
+    /// The name under which the row number of a row can be read: a column of
+    /// the table may take one of the three.
+    fn rowidName() -> String {
+        if isView || isVirtual || withoutRowid {
+            return ""
+        }
+        for candidate in ["rowid", "_rowid_", "oid"] {
+            if !hasColumn(candidate) {
+                return candidate
+            }
+        }
+        ""
+    }
+
+    fn hasColumn(wanted: String) -> Bool {
+        for c in columns {
+            if c.name.toLower() == wanted.toLower() {
+                return true
+            }
+        }
+        false
+    }
+
+    /// The columns of the primary key, in the order of the key.
+    fn primaryKey() -> [Int] {
+        var found: [Int] = []
+        var position = 1
+        var looking = true
+        while looking {
+            looking = false
+            for i in 0..columns.size() {
+                if columns[i].pkPosition == position {
+                    found.append(i)
+                    looking = true
+                }
+            }
+            position += 1
+        }
+        found
+    }
+
+    /// The names that address one row: the row number, or else the primary
+    /// key. Empty when the rows cannot be addressed.
+    fn keyNames() -> [String] {
+        if isView || isVirtual {
+            return []
+        }
+        let rowid = rowidName()
+        if !rowid.isEmpty() {
+            return [rowid]
+        }
+        primaryKey().map(|i| columns[i].name)
+    }
+
+    /// Why the rows cannot be edited, or nothing when they can.
+    fn readOnlyReason() -> String? {
+        if isView {
+            return "A view cannot be edited."
+        }
+        if isVirtual {
+            return "A virtual table cannot be edited here."
+        }
+        if keyNames().isEmpty() {
+            return "This table has no row number and no primary key, so a row cannot be addressed."
+        }
+        null
+    }
+
+    fn columnNames() -> [String] { columns.map(|c| c.name) }
+}
+
+/// One row as it was read. `key` is empty when the table cannot be edited.
+struct Row {
+    key: [Value] = []
+    cells: [Value] = []
+}
+
+struct NewColumn {
+    name: String = ""
+    type: String = "TEXT"
+    primaryKey: Bool = false
+    notNull: Bool = false
+    // Empty for none; a number is written as a number, other text as text.
+    defaultText: String = ""
+}
+
+struct TableDefinition {
+    name: String = ""
+    columns: [NewColumn] = []
+}
+
+/// The `CREATE TABLE` statement, or why there cannot be one.
+fn createTableSql(table: TableDefinition) -> Result<String, String> {
+    if table.name.trimmed().isEmpty() {
+        return Err("The table needs a name.")
+    }
+    if table.name.toLower().startsWith("sqlite_") {
+        return Err("Names that start with `sqlite_` belong to SQLite.")
+    }
+    if table.columns.isEmpty() {
+        return Err("The table needs at least one column.")
+    }
+    var seen: Set<String> = []
+    var parts: [String] = []
+    var keys: [String] = []
+    for c in table.columns {
+        if c.name.trimmed().isEmpty() {
+            return Err("Every column needs a name.")
+        }
+        if seen.contains(c.name.toLower()) {
+            return Err("There are two columns named `{c.name}`.")
+        }
+        seen.insert(c.name.toLower())
+        var part = quoteName(c.name)
+        if !c.type.isEmpty() {
+            part += " {c.type}"
+        }
+        if c.notNull {
+            part += " NOT NULL"
+        }
+        if !c.defaultText.isEmpty() {
+            let number = keepsSpelling(c.defaultText)
+            part += " DEFAULT {if number { c.defaultText } else { quoteText(c.defaultText) }}"
+        }
+        parts.append(part)
+        if c.primaryKey {
+            keys.append(quoteName(c.name))
+        }
+    }
+    if !keys.isEmpty() {
+        parts.append("PRIMARY KEY ({keys.join(", ")})")
+    }
+    Ok("CREATE TABLE {quoteName(table.name)} ({parts.join(", ")})")
+}

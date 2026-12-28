@@ -1,0 +1,133 @@
+// The filters and the order of the rows of a table, as SQL with parameters.
+
+struct Query {
+    sql: String = ""
+    params: [Value] = []
+}
+
+struct PageRequest {
+    offset: Int = 0
+    limit: Int = 500
+    // The column the rows are sorted by, -1 for the order of the key.
+    sortColumn: Int = -1
+    descending: Bool = false
+    // Column number to the text of its filter.
+    filters: [Int: String] = [:]
+}
+
+/// One filter. `NULL` and `!NULL` ask for missing and present values; `=x`,
+/// `!=x`, `<x`, `<=x`, `>x` and `>=x` compare; any other text must be a part of
+/// the value, without regard to the case of ASCII letters.
+fn condition(column: String, filter: String) -> Query {
+    let name = quoteName(column)
+    if filter.toUpper() == "NULL" {
+        return Query("{name} IS NULL")
+    }
+    if filter.toUpper() == "!NULL" {
+        return Query("{name} IS NOT NULL")
+    }
+    for op in ["!=", "<=", ">=", "=", "<", ">"] {
+        if filter.startsWith(op) {
+            return comparison(name, op, filter.mid(op.size()))
+        }
+    }
+    var pattern = filter
+    pattern.replace("\\", "\\\\")
+    pattern.replace("%", "\\%")
+    pattern.replace("_", "\\_")
+    Query("{name} LIKE ? ESCAPE '\\'", [Value.Text("%{pattern}%")])
+}
+
+/// A number is compared both as a number and as text, so that `=12` finds the
+/// integer 12 and the text `12`.
+private fn comparison(name: String, op: String, operand: String) -> Query {
+    let text = Value.Text(if operand.isEmpty() { emptyText() } else { operand })
+    var number: Value? = null
+    if let n = wholeNumber(operand) {
+        number = Value.Integer(n)
+    } else if let x = realNumber(operand) {
+        number = Value.Real(x)
+    }
+    if let n = number {
+        if op == "=" {
+            return Query("({name} = ? OR {name} = ?)", [n, text])
+        }
+        if op == "!=" {
+            return Query("({name} <> ? AND {name} <> ?)", [n, text])
+        }
+        return Query("{name} {op} ?", [n])
+    }
+    Query("{name} {if op == "!=" { "<>" } else { op }} ?", [text])
+}
+
+fn whereClause(table: TableInfo, filters: [Int: String]) -> Query {
+    var parts: [String] = []
+    var params: [Value] = []
+    for column in filters.keys().sorted() {
+        let filter = filters[column] ?? ""
+        if filter.isEmpty() || column >= table.columns.size() {
+            continue
+        }
+        let part = condition(table.columns[column].name, filter)
+        parts.append(part.sql)
+        for p in part.params {
+            params.append(p)
+        }
+    }
+    if parts.isEmpty() {
+        return Query()
+    }
+    Query(" WHERE " + parts.join(" AND "), params)
+}
+
+/// The order of the rows, with the key as the last word so that pages do not
+/// overlap. `reversed` gives the same rows from the end.
+fn orderClause(table: TableInfo, request: PageRequest, reversed: Bool) -> String {
+    var parts: [String] = []
+    let descending = request.descending != reversed
+    if request.sortColumn >= 0 && request.sortColumn < table.columns.size() {
+        let direction = if descending { "DESC" } else { "ASC" }
+        parts.append("{quoteName(table.columns[request.sortColumn].name)} {direction}")
+    }
+    // Ties keep the direction of the sort, so that an index can give both.
+    let ties = if request.sortColumn >= 0 { descending } else { reversed }
+    for key in table.keyNames() {
+        parts.append("{quoteName(key)} {if ties { "DESC" } else { "ASC" }}")
+    }
+    if parts.isEmpty() {
+        return ""
+    }
+    " ORDER BY " + parts.join(", ")
+}
+
+/// The statement that reads one page: the key first, then every column. Rows
+/// near the end are read backwards from the end, which costs what reading the
+/// first page does. `total` is the number of rows that pass the filters.
+struct PageQuery {
+    query: Query = Query()
+    reversed: Bool = false
+}
+
+fn pageQuery(table: TableInfo, request: PageRequest, total: Int) -> PageQuery {
+    let keys = table.keyNames()
+    var columns = keys.map(|k| quoteName(k))
+    for c in table.columns {
+        columns.append(quoteName(c.name))
+    }
+    let filter = whereClause(table, request.filters)
+    var limit = max(min(request.limit, total - request.offset), 0)
+    var offset = request.offset
+    // A view has no key, so nothing says that its order can be turned round.
+    let reversed = !keys.isEmpty() && offset > total / 2
+    if reversed {
+        offset = total - request.offset - limit
+    } else {
+        limit = request.limit
+    }
+    var params = filter.params
+    params.append(Value.Integer(limit))
+    params.append(Value.Integer(offset))
+    let order = orderClause(table, request, reversed)
+    let sql = "SELECT {columns.join(", ")} FROM {quoteName(table.name)}{filter.sql}{order} LIMIT ? OFFSET ?"
+    PageQuery(Query(sql, params), reversed)
+}

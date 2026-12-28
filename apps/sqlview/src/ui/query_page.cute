@@ -1,0 +1,138 @@
+// The query editor, the rows of the last statement and what the statements
+// said.
+
+import Qt.Widgets
+
+let resultLimit: Int = 10000
+
+struct Script {
+    // Where the text to run starts in the editor.
+    start: Int = 0
+    text: String = ""
+}
+
+object QueryPage: QWidget {
+    child var editor: QPlainTextEdit
+    child var history: QComboBox
+    child var runButton: QPushButton
+    child var stopButton: QPushButton
+    child var explainButton: QPushButton
+    child var exportButton: QPushButton
+    child var view: QTableView
+    child var results: ResultModel
+    child var log: QPlainTextEdit
+    child var tabs: QTabWidget
+    owned var highlighter: SqlHighlighter? = null
+
+    init(@parent parent: QWidget? = null) {
+        editor = QPlainTextEdit(parent: self)
+        history = QComboBox(parent: self)
+        runButton = QPushButton("Run", parent: self)
+        stopButton = QPushButton("Stop", parent: self)
+        explainButton = QPushButton("Explain", parent: self)
+        exportButton = QPushButton("Export result...", parent: self)
+        view = QTableView(parent: self)
+        results = ResultModel(parent: self)
+        log = QPlainTextEdit(parent: self)
+        tabs = QTabWidget(parent: self)
+        let font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        editor.setFont(font)
+        editor.setPlaceholderText("SQL statements, separated by semicolons. Ctrl+Return runs them all, or only the selection.")
+        editor.setTabStopDistance(Float(editor.fontMetrics().horizontalAdvance("    ")))
+        highlighter = SqlHighlighter(editor.document())
+        history.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        history.setMinimumContentsLength(30)
+        history.setPlaceholderText("History")
+        history.setToolTip("Statements that were run; choosing one puts it into the editor")
+        runButton.setToolTip("Run the selection, or everything (Ctrl+Return)")
+        stopButton.setToolTip("Stop after the statement or row that is running (Esc)")
+        explainButton.setToolTip("How SQLite would run the first statement (Ctrl+E)")
+        stopButton.setEnabled(false)
+        exportButton.setEnabled(false)
+        log.setReadOnly(true)
+        view.setModel(results)
+        view.verticalHeader().setDefaultSectionSize(view.fontMetrics().height() + 8)
+        tabs.addTab(view, "Result")
+        tabs.addTab(log, "Messages")
+
+        let top = QWidget()
+        let topLayout = QVBoxLayout(top)
+        topLayout.setContentsMargins(0, 0, 0, 0)
+        let bar = QHBoxLayout()
+        bar.addWidget(runButton)
+        bar.addWidget(stopButton)
+        bar.addWidget(explainButton)
+        bar.addWidget(history)
+        bar.addStretch()
+        bar.addWidget(exportButton)
+        topLayout.addWidget(editor)
+        topLayout.addLayout(bar)
+
+        let splitter = QSplitter(Qt.Vertical)
+        splitter.addWidget(top)
+        splitter.addWidget(tabs)
+        splitter.setSizes([220, 320])
+        let layout = QVBoxLayout(self)
+        layout.addWidget(splitter)
+    }
+
+    /// The selection, or else everything.
+    fn script() -> Script {
+        let text = exactText(editor.document())
+        let cursor = editor.textCursor()
+        if !cursor.hasSelection() {
+            return Script(0, text)
+        }
+        let start = cursor.selectionStart()
+        Script(start, text.mid(start, cursor.selectionEnd() - start))
+    }
+
+    fn setRunning(running: Bool) {
+        runButton.setEnabled(!running)
+        explainButton.setEnabled(!running)
+        history.setEnabled(!running)
+        stopButton.setEnabled(running)
+        editor.setReadOnly(running)
+    }
+
+    fn showReport(script: Script, report: ScriptReport) {
+        log.setPlainText(report.log.join("\n"))
+        results.load(report.result)
+        view.resizeColumnsToContents()
+        for c in 0..results.columnCount() {
+            if view.columnWidth(c) > 320 {
+                view.setColumnWidth(c, 320)
+            }
+        }
+        exportButton.setEnabled(report.hasResult)
+        tabs.setCurrentIndex(if report.hasResult && !report.failed { 0 } else { 1 })
+        if report.errorPosition >= 0 {
+            var cursor = editor.textCursor()
+            cursor.setPosition(script.start + report.errorPosition)
+            editor.setTextCursor(cursor)
+            editor.setFocus()
+        }
+    }
+
+    fn showMessage(text: String) {
+        log.setPlainText(text)
+        tabs.setCurrentIndex(1)
+    }
+
+    fn showPlan(steps: [PlanStep]) {
+        let lines = steps.map(|s| "  ".repeated(s.depth) + s.detail)
+        showMessage("Query plan:\n" + lines.join("\n"))
+    }
+
+    fn showHistory(entries: [String]) {
+        history.clear()
+        for entry in entries {
+            var line = entry.simplified()
+            if line.size() > 80 {
+                line = line.left(80) + "..."
+            }
+            history.addItem(line)
+        }
+        history.setCurrentIndex(-1)
+    }
+}

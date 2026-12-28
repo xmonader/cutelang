@@ -1,0 +1,235 @@
+// The rows of one table or view: filters over the columns, sorting by a click
+// on a header, and one page at a time.
+
+import Qt.Widgets
+
+let pageSizes: [Int] = [100, 500, 1000, 5000]
+
+object DataPage: QWidget {
+    var store: Store
+    child var model: PageModel
+    child var table: QTableView
+    child var filters: FilterRow
+    child var firstButton: QPushButton
+    child var previousButton: QPushButton
+    child var nextButton: QPushButton
+    child var lastButton: QPushButton
+    child var goTo: QLineEdit
+    child var sizes: QComboBox
+    child var position: QLabel
+    child var note: QLabel
+
+    var request: PageRequest = PageRequest()
+    // Rows that pass the filters.
+    var total: Int = 0
+
+    signal failed(reason: String)
+
+    init(store: Store, @parent parent: QWidget? = null) {
+        self.store = store
+        model = PageModel(parent: self)
+        table = QTableView(parent: self)
+        filters = FilterRow(table, parent: self)
+        firstButton = QPushButton("First", parent: self)
+        previousButton = QPushButton("Previous", parent: self)
+        nextButton = QPushButton("Next", parent: self)
+        lastButton = QPushButton("Last", parent: self)
+        goTo = QLineEdit(parent: self)
+        sizes = QComboBox(parent: self)
+        position = QLabel(parent: self)
+        note = QLabel(parent: self)
+        table.setModel(model)
+        table.setSelectionBehavior(QAbstractItemView.SelectItems)
+        table.horizontalHeader().setSectionsClickable(true)
+        table.horizontalHeader().setDefaultSectionSize(130)
+        table.verticalHeader().setDefaultSectionSize(table.fontMetrics().height() + 8)
+        for n in pageSizes {
+            sizes.addItem("{n} rows")
+        }
+        sizes.setCurrentIndex(1)
+        sizes.setToolTip("Rows on a page")
+        goTo.setPlaceholderText("Go to row")
+        goTo.setMaximumWidth(110)
+        goTo.setToolTip("Type a row number and press Enter")
+        note.setWordWrap(true)
+        note.hide()
+        let layout = QVBoxLayout(self)
+        layout.addWidget(note)
+        layout.addWidget(filters)
+        layout.addWidget(table)
+        let bar = QHBoxLayout()
+        bar.addWidget(firstButton)
+        bar.addWidget(previousButton)
+        bar.addWidget(position)
+        bar.addWidget(nextButton)
+        bar.addWidget(lastButton)
+        bar.addStretch()
+        bar.addWidget(goTo)
+        bar.addWidget(sizes)
+        layout.addLayout(bar)
+        layout.setSpacing(3)
+        on firstButton.clicked { goToOffset(0) }
+        on previousButton.clicked { goToOffset(request.offset - request.limit) }
+        on nextButton.clicked { goToOffset(request.offset + request.limit) }
+        on lastButton.clicked { goToOffset(total - request.limit) }
+        on goTo.returnPressed { jump() }
+        on sizes.currentIndexChanged(index) {
+            request.limit = pageSizes[index]
+            goToOffset(request.offset)
+        }
+        on table.horizontalHeader().sectionClicked(column) { sortBy(column) }
+        on filters.changed(column, text) { setFilter(column, text) }
+        updateBar()
+    }
+
+    fn tableName() -> String { model.info.name }
+
+    /// Forgets the table, and with it the edits.
+    fn closeTable() {
+        model.discard()
+        model.load(TableInfo(), [], 0)
+        request = PageRequest(0, request.limit)
+        total = 0
+        filters.build([])
+        note.hide()
+        updateBar()
+    }
+
+    /// A line above the empty table that says what to do next.
+    fn hint(text: String) {
+        note.setText(text)
+        note.setVisible(!text.isEmpty())
+    }
+
+    /// Shows a table from its start. The edits of the table before are dropped,
+    /// so the window asks about them first.
+    fn showTable(name: String) -> Bool {
+        closeTable()
+        match store.tableInfo(name) {
+            Ok(info) => {
+                request = PageRequest(0, request.limit)
+                if let reason = info.readOnlyReason() {
+                    note.setText("Read only. {reason}")
+                    note.show()
+                }
+                model.load(info, [], 0)
+                filters.build(info.columnNames())
+                table.horizontalHeader().setSortIndicatorShown(false)
+                reload()
+            }
+            Err(reason) => {
+                failed("{name}: {reason}")
+                false
+            }
+        }
+    }
+
+    /// Counts and reads the page again. The edits stay.
+    fn reload() -> Bool {
+        if model.info.name.isEmpty() {
+            return true
+        }
+        match store.count(model.info, request.filters) {
+            Ok(n) => {
+                total = n
+                goToOffset(request.offset)
+            }
+            Err(reason) => {
+                failed("{model.info.name}: {reason}")
+                false
+            }
+        }
+    }
+
+    fn goToOffset(wanted: Int) -> Bool {
+        if model.info.name.isEmpty() {
+            return true
+        }
+        request.offset = max(min(wanted, total - 1), 0)
+        match store.rows(model.info, request, total) {
+            Ok(rows) => {
+                model.load(model.info, rows, request.offset)
+                updateBar()
+                true
+            }
+            Err(reason) => {
+                model.load(model.info, [], request.offset)
+                updateBar()
+                failed("{model.info.name}: {reason}")
+                false
+            }
+        }
+    }
+
+    private fn jump() {
+        let number = goTo.text.trimmed().toInt()
+        if let n = number {
+            if n >= 1 && goToOffset(n - 1) {
+                table.selectRow(0)
+                goTo.clear()
+            }
+        }
+    }
+
+    fn sortBy(column: Int) {
+        if request.sortColumn != column {
+            request.sortColumn = column
+            request.descending = false
+        } else if !request.descending {
+            request.descending = true
+        } else {
+            request.sortColumn = -1
+            request.descending = false
+        }
+        let header = table.horizontalHeader()
+        header.setSortIndicatorShown(request.sortColumn >= 0)
+        if request.sortColumn >= 0 {
+            header.setSortIndicator(column, if request.descending { Qt.DescendingOrder } else { Qt.AscendingOrder })
+        }
+        goToOffset(0)
+    }
+
+    fn setFilter(column: Int, text: String) {
+        if (request.filters[column] ?? "") == text {
+            return
+        }
+        if text.isEmpty() {
+            request.filters.remove(column)
+        } else {
+            request.filters[column] = text
+        }
+        request.offset = 0
+        reload()
+    }
+
+    private fn updateBar() {
+        let shown = model.rows.size()
+        let locale = QLocale()
+        if model.info.name.isEmpty() {
+            position.setText("No table")
+        } else if total == 0 {
+            position.setText(if request.filters.isEmpty() { "No rows" } else { "No rows pass the filters" })
+        } else {
+            let from = locale.toString(request.offset + 1)
+            let to = locale.toString(request.offset + shown)
+            position.setText("Rows {from} to {to} of {locale.toString(total)}")
+        }
+        firstButton.setEnabled(request.offset > 0)
+        previousButton.setEnabled(request.offset > 0)
+        nextButton.setEnabled(request.offset + shown < total)
+        lastButton.setEnabled(request.offset + shown < total)
+    }
+
+    /// The rows that have a selected cell, in order.
+    fn selectedRows() -> [Int] {
+        var rows: [Int] = []
+        if let selection = table.selectionModel() {
+            for index in selection.selectedIndexes {
+                if !rows.contains(index.row()) {
+                    rows.append(index.row())
+                }
+            }
+        }
+        rows.sorted()
+    }
+}

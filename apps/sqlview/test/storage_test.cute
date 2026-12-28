@@ -1,0 +1,364 @@
+// The store against real files.
+
+import Qt.Widgets
+
+test fn applied(store: SqliteStore, table: String, changes: ChangeSet) -> ApplyReport {
+    match store.apply(info(store, table), changes) {
+        Ok(report) => report
+        Err(e) => {
+            assert false, reasonOf(e)
+            ApplyReport()
+        }
+    }
+}
+
+test "every kind of value comes back as it is stored" {
+    let store = opened(database(sample))
+    let rows = rowsOf(store, "item")
+    assert rows.size() == 3
+    assert rows[0].key == [Value.Integer(1)]
+    assert rows[0].cells[3] == Value.Blob(QByteArray.fromHex("00ff".toUtf8()))
+    assert rows[0].cells[4] == Value.Null
+    assert rows[1].cells[1] == Value.Text(emptyText())
+    assert rows[1].cells[2] == Value.Integer(9223372036854775807)
+    assert rows[1].cells[3] == Value.Blob(emptyBytes())
+    assert rows[1].cells[4] == Value.Text("12")
+    assert rows[2].cells[1] == Value.Text("two\nlines")
+    assert rows[2].cells[4] == Value.Real(1.5)
+}
+
+test "edits survive with their kinds" {
+    let store = opened(database(sample))
+    let rows = rowsOf(store, "item")
+    let changes = ChangeSet()
+    changes.edit(rows[0], 1, Value.Text(emptyText()))
+    changes.edit(rows[0], 3, Value.Blob(emptyBytes()))
+    changes.edit(rows[0], 4, Value.Text("007"))
+    changes.edit(rows[1], 1, Value.Null)
+    changes.edit(rows[1], 4, Value.Integer(-9223372036854775807))
+    changes.edit(rows[2], 1, Value.Text("a\r\nb\u{0}c"))
+    let report = applied(store, "item", changes)
+    assert report.updated == 3
+    assert column(store, "select typeof(name) from item order by id") == [Value.Text("text"), Value.Text("null"), Value.Text("text")]
+    let after = rowsOf(store, "item")
+    assert after[0].cells[3] == Value.Blob(emptyBytes())
+    assert after[0].cells[4] == Value.Text("007")
+    assert after[1].cells[4] == Value.Integer(-9223372036854775807)
+    assert after[2].cells[1] == Value.Text("a\r\nb\u{0}c")
+}
+
+test "a type that would change on the way is refused and nothing is written" {
+    let store = opened(database(sample))
+    let rows = rowsOf(store, "item")
+    let changes = ChangeSet()
+    changes.edit(rows[0], 1, Value.Text("changed"))
+    changes.edit(rows[1], 2, Value.Text("007"))
+    assert refused(store, "item", changes).contains("would store integer 7")
+    assert rowsOf(store, "item")[0].cells[1] == Value.Text("first"), "the whole transaction was taken back"
+}
+
+test "rows are added and deleted" {
+    let store = opened(database(sample))
+    let rows = rowsOf(store, "item")
+    let changes = ChangeSet()
+    changes.remove(rows[1])
+    changes.added.append(NewRow([1: Value.Text("new"), 2: Value.Integer(5)]))
+    changes.added.append(NewRow())
+    let report = applied(store, "item", changes)
+    assert report.deleted == 1
+    assert report.inserted == 2
+    assert column(store, "select id from item order by id") == [Value.Integer(1), Value.Integer(3), Value.Integer(4), Value.Integer(5)]
+}
+
+test "a row that somebody else changed is not overwritten" {
+    let path = database(sample)
+    let store = opened(path)
+    let rows = rowsOf(store, "item")
+    let changes = ChangeSet()
+    changes.edit(rows[0], 1, Value.Text("mine"))
+    let other = opened(path)
+    assert !other.execute("update item set amount = 11 where id = 1", 10, || true).failed
+    assert refused(store, "item", changes).contains("changed by another program")
+    assert rowsOf(store, "item")[0].cells[1] == Value.Text("first")
+    assert rowsOf(store, "item")[0].cells[2] == Value.Integer(11)
+    changes.rebase(rowsOf(store, "item")[0])
+    assert applied(store, "item", changes).updated == 1, "agreeing to overwrite writes it"
+    assert rowsOf(store, "item")[0].cells[1] == Value.Text("mine")
+    assert rowsOf(store, "item")[0].cells[2] == Value.Integer(11), "and keeps their other column"
+}
+
+test "a deleted row and a changed structure are reported" {
+    let path = database(sample)
+    let store = opened(path)
+    let rows = rowsOf(store, "item")
+    let changes = ChangeSet()
+    changes.edit(rows[0], 1, Value.Text("mine"))
+    let other = opened(path)
+    assert !other.execute("delete from item where id = 1", 10, || true).failed
+    assert refused(store, "item", changes).contains("deleted by another program")
+    let old = info(store, "item")
+    assert !other.execute("alter table item add column extra", 10, || true).failed
+    match store.apply(old, changes) {
+        Ok(_) => {
+            assert false
+        }
+        Err(e) => {
+            assert reasonOf(e).contains("columns")
+        }
+    }
+}
+
+test "a failure half way takes back the whole transaction" {
+    let store = opened(database("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT UNIQUE ON CONFLICT REPLACE); INSERT INTO t VALUES(1,'x'),(2,'y'),(3,'z')"))
+    let rows = rowsOf(store, "t")
+    let changes = ChangeSet()
+    changes.remove(rows[2])
+    changes.edit(rows[0], 1, Value.Text("y"))
+    assert refused(store, "t", changes).contains("UNIQUE")
+    assert column(store, "select a from t order by id") == [Value.Text("x"), Value.Text("y"), Value.Text("z")]
+}
+
+test "tables without rowid are addressed by their key, others are read only" {
+    let store = opened(database("CREATE TABLE w(a TEXT, b INTEGER, v, PRIMARY KEY(b, a)) WITHOUT ROWID; INSERT INTO w VALUES('k', 1, 'old'); CREATE VIEW vw AS SELECT * FROM w"))
+    let table = info(store, "w")
+    assert table.keyNames() == ["b", "a"]
+    let changes = ChangeSet()
+    changes.edit(rowsOf(store, "w")[0], 1, Value.Integer(2))
+    assert applied(store, "w", changes).updated == 1
+    assert rowsOf(store, "w")[0].key == [Value.Integer(2), Value.Text("k")]
+    assert info(store, "vw").readOnlyReason() != null
+    assert rowsOf(store, "vw").size() == 1
+}
+
+test "names with quotes and spaces work everywhere" {
+    let store = opened(database("CREATE TABLE `a``b \"c'` (`x y` INTEGER PRIMARY KEY, `q\"'`` ` TEXT); INSERT INTO `a``b \"c'` VALUES(1,'v')"))
+    let name = "a`b \"c'"
+    let table = info(store, name)
+    assert table.columnNames() == ["x y", "q\"'` "]
+    var request = PageRequest()
+    request.sortColumn = 1
+    request.filters = [1: "v"]
+    let rows = rowsOf(store, name, request)
+    assert rows.size() == 1
+    let changes = ChangeSet()
+    changes.edit(rows[0], 1, Value.Text("w"))
+    changes.added.append(NewRow([1: Value.Text("u")]))
+    assert applied(store, name, changes).updated == 1
+}
+
+test "sorting, filters and the last page" {
+    let store = opened(database("CREATE TABLE n(v INTEGER); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 100) INSERT INTO n SELECT x FROM c"))
+    var request = PageRequest(90, 30)
+    let last = rowsOf(store, "n", request)
+    assert last.size() == 10
+    assert last[0].cells[0] == Value.Integer(91) && last[9].cells[0] == Value.Integer(100)
+    request = PageRequest(0, 3, 0, true)
+    assert rowsOf(store, "n", request).map(|r| r.cells[0]) == [Value.Integer(100), Value.Integer(99), Value.Integer(98)]
+    request.offset = 97
+    assert rowsOf(store, "n", request).map(|r| r.cells[0]) == [Value.Integer(3), Value.Integer(2), Value.Integer(1)]
+    request = PageRequest(0, 500)
+    request.filters = [0: ">95"]
+    assert rowsOf(store, "n", request).size() == 5
+}
+
+test "opening and reading changes nothing and leaves no files" {
+    let path = database("PRAGMA journal_mode = WAL; CREATE TABLE t(a); INSERT INTO t VALUES(1)")
+    assert !QFileInfo.exists(path + "-wal")
+    let before = bytesOf(path)
+    let folder = QFileInfo(path).absolutePath()
+    let store = opened(path)
+    assert rowsOf(store, "t").size() == 1
+    store.close()
+    assert QDir(folder).entryList(QDir.Files | QDir.Hidden).size() == 1, QDir(folder).entryList(QDir.Files).join(" ")
+    assert bytesOf(path) == before
+    let again = opened(path)
+    let changes = ChangeSet()
+    changes.edit(rowsOf(again, "t")[0], 0, Value.Integer(2))
+    assert applied(again, "t", changes).updated == 1
+    assert rowsOf(again, "t")[0].cells[0] == Value.Integer(2)
+}
+
+test "files that are no database are reported" {
+    let folder = Test.tempDir()
+    write(folder + "/text.db", "this is not a database at all, not even close")
+    let store = SqliteStore()
+    assert message(store.open(folder + "/text.db")).contains("not a SQLite database")
+    assert message(store.open(folder + "/missing.db")).contains("no such file")
+    assert message(store.open(folder)).contains("not a file")
+    assert message(store.create(folder + "/text.db")).contains("already")
+}
+
+test "a locked file is reported and left as it was" {
+    let path = database(sample)
+    let store = opened(path)
+    store.busyWait = 100
+    let rows = rowsOf(store, "item")
+    let changes = ChangeSet()
+    changes.edit(rows[0], 1, Value.Text("mine"))
+    let table = info(store, "item")
+    let holder = holdLock(path)
+    match store.apply(table, changes) {
+        Ok(_) => {
+            assert false, "written while another program held the lock"
+        }
+        Err(e) => {
+            assert reasonOf(e).contains("locked"), reasonOf(e)
+        }
+    }
+    assert message(store.open(path)).contains("locked")
+    release(holder)
+    assert store.open(path) == Ok()
+    assert applied(store, "item", changes).updated == 1
+}
+
+/// Takes the lock that keeps everybody else out, as a second program would.
+test fn holdLock(path: String) -> String {
+    var db = QSqlDatabase.addDatabase("QSQLITE", "holder")
+    db.setDatabaseName(path)
+    assert db.open()
+    var query = QSqlQuery(db)
+    assert query.exec("BEGIN EXCLUSIVE")
+    "holder"
+}
+
+test fn release(connection: String) {
+    rollbackOn(connection)
+    QSqlDatabase.removeDatabase(connection)
+}
+
+test fn rollbackOn(connection: String) {
+    var db = QSqlDatabase.database(connection, false)
+    var query = QSqlQuery(db)
+    assert query.exec("ROLLBACK")
+    query.finish()
+    db.close()
+}
+
+test "a read-only file can be read and not written" {
+    let path = database(sample)
+    assert QFile.setPermissions(path, QFileDevice.ReadOwner)
+    let store = opened(path)
+    let rows = rowsOf(store, "item")
+    let changes = ChangeSet()
+    changes.edit(rows[0], 1, Value.Text("mine"))
+    assert refused(store, "item", changes).contains("permission")
+    assert QFile.setPermissions(path, QFileDevice.ReadOwner | QFileDevice.WriteOwner)
+}
+
+test "a script runs statement by statement and stops at the first error" {
+    let store = opened(database("CREATE TABLE t(a)"))
+    let report = store.execute("insert into t values(1);\ninsert into t values(2);\nselect * form t;\ninsert into t values(3)", 100, || true)
+    assert report.failed
+    assert report.log.join("\n").contains("line 3, column 10"), report.log.join("\n")
+    assert column(store, "select count(*) from t") == [Value.Integer(2)]
+}
+
+test "a transaction left open is rolled back and said" {
+    let store = opened(database("CREATE TABLE t(a)"))
+    let report = store.execute("begin; insert into t values(1)", 100, || true)
+    assert report.failed
+    assert report.log.join("\n").contains("rolled back")
+    assert column(store, "select count(*) from t") == [Value.Integer(0)]
+}
+
+test "cancel stops between rows and between statements" {
+    let store = opened(database("CREATE TABLE t(a)"))
+    let endless = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c"
+    var asked = 0
+    let report = store.execute(endless, 1000000, || {
+        asked += 1
+        asked < 4
+    })
+    assert report.cancelled
+    assert report.result.rows.size() < 1000
+    let limited = store.execute(endless, 10, || true)
+    assert limited.result.rows.size() == 10 && limited.result.truncated
+}
+
+test "a strange database cannot load code" {
+    let store = opened(database("CREATE TABLE t(a)"))
+    let report = store.execute("select load_extension('anything')", 10, || true)
+    assert report.failed
+    assert report.log.join("\n").contains("not authorized"), report.log.join("\n")
+}
+
+test "a PRAGMA that writes is allowed to" {
+    let store = opened(database("CREATE TABLE t(a)"))
+    assert !store.execute("PRAGMA user_version = 7", 10, || true).failed
+    assert column(store, "PRAGMA user_version") == [Value.Integer(7)]
+}
+
+test "the plan and the check of a database" {
+    let store = opened(database("CREATE TABLE t(a); CREATE INDEX ta ON t(a)"))
+    match store.plan("select * from t where a = 1") {
+        Ok(steps) => {
+            assert steps.size() > 0 && steps[0].detail.contains("ta")
+        }
+        Err(reason) => {
+            assert false, reason
+        }
+    }
+    assert store.checkIntegrity() == Ok(["ok"])
+    let names = schemaNames(store)
+    assert names == ["t", "ta"]
+}
+
+test fn schemaNames(store: SqliteStore) -> [String] {
+    match store.schema() {
+        Ok(objects) => objects.map(|o| o.name)
+        Err(reason) => {
+            assert false, reason
+            []
+        }
+    }
+}
+
+test "CSV out and back in gives the same table" {
+    let store = opened(database(sample))
+    let folder = Test.tempDir()
+    let out = folder + "/item.csv"
+    assert store.exportTable(info(store, "item"), PageRequest(), out, || true) == Ok(3)
+    let report = store.execute("CREATE TABLE copy(id INTEGER PRIMARY KEY, name TEXT, amount INTEGER, data BLOB, note)", 1, || true)
+    assert !report.failed
+    assert imported(store, ImportOptions(out, "copy", ",")) == Ok(3)
+    let was = rowsOf(store, "item")
+    let now = rowsOf(store, "copy")
+    for i in 0..3 {
+        for c in 0..5 {
+            assert now[i].cells[c] == was[i].cells[c], "row {i} column {c}"
+        }
+    }
+    assert now[2].cells[4] == was[2].cells[4] && now[1].cells[4] == was[1].cells[4],
+    "text that looks like a number is quoted, a number is not"
+}
+
+test "an import that fails half way leaves nothing" {
+    let store = opened(database("CREATE TABLE t(a INTEGER NOT NULL, b)"))
+    let folder = Test.tempDir()
+    write(folder + "/bad.csv", "a,b\n1,x\n2,y\n,z\n")
+    let result = imported(store, ImportOptions(folder + "/bad.csv", "t"))
+    assert countFailure(result).contains("line 4"), countFailure(result)
+    assert column(store, "select count(*) from t") == [Value.Integer(0)]
+    write(folder + "/zeros.csv", "a,b\n007,x\n")
+    assert countFailure(imported(store, ImportOptions(folder + "/zeros.csv", "t"))).contains("would not keep")
+    write(folder + "/short.csv", "a,b\n1\n")
+    assert countFailure(imported(store, ImportOptions(folder + "/short.csv", "t"))).contains("1 fields")
+}
+
+test "an import can make its table" {
+    let store = opened(database("CREATE TABLE other(a)"))
+    let folder = Test.tempDir()
+    write(folder + "/new.csv", "\u{FEFF}id;price;label\r\n1;2.5;\"a;b\"\r\n2;3;007\r\n")
+    assert imported(store, ImportOptions(folder + "/new.csv", "goods", "", true, true)) == Ok(2)
+    let table = info(store, "goods")
+    assert table.columns.map(|c| c.declared) == ["INTEGER", "REAL", "TEXT"]
+    assert rowsOf(store, "goods")[1].cells[2] == Value.Text("007")
+}
+
+test "a cancelled export writes no file" {
+    let store = opened(database("CREATE TABLE n(v); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 1000) INSERT INTO n SELECT x FROM c"))
+    let out = Test.tempDir() + "/n.csv"
+    let result = store.exportTable(info(store, "n"), PageRequest(), out, || false)
+    assert countFailure(result).contains("cancelled")
+    assert !QFileInfo.exists(out)
+}

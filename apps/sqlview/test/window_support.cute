@@ -1,0 +1,99 @@
+// The window with its answers, and the database it starts with.
+
+import Qt.Widgets
+
+class Answers: Prompts {
+    var path: String = ""
+    var csv: String = ""
+    var yes: Bool = true
+    var pendingChoice: PendingChoice = PendingChoice.StayHere
+    var value: Value? = null
+    var definition: TableDefinition? = null
+    var importInto: String = ""
+    var errors: [String] = []
+    var questions: [String] = []
+    var asked: Int = 0
+
+    private fn file(name: String) -> String? {
+        if name.isEmpty() {
+            return null
+        }
+        name
+    }
+    fn openDatabase(parent: QWidget) -> String? { file(path) }
+    fn newDatabase(parent: QWidget) -> String? { file(path) }
+    fn openCsv(parent: QWidget) -> String? { file(csv) }
+    fn saveCsv(parent: QWidget, suggested: String) -> String? { file(csv) }
+    fn confirm(parent: QWidget, title: String, text: String) -> Bool {
+        questions.append(text)
+        yes
+    }
+    fn askPending(parent: QWidget, count: Int) -> PendingChoice {
+        asked += 1
+        pendingChoice
+    }
+    fn showError(parent: QWidget, text: String) { errors.append(text) }
+    fn editValue(parent: QWidget, column: String, value: Value) -> Value? { self.value }
+    fn newTable(parent: QWidget) -> TableDefinition? { definition }
+    fn importOptions(parent: QWidget, file: String, tables: [String], current: String,
+        @stored look: fn(Bool) -> Result<ImportPreview, String>) -> ImportOptions? {
+            match look(true) {
+                Ok(preview) => ImportOptions(file, importInto, preview.separator, true, !tables.contains(importInto))
+                Err(reason) => {
+                    errors.append(reason)
+                    null
+                }
+            }
+        }
+}
+
+let shop: String = """
+    CREATE TABLE goods(id INTEGER PRIMARY KEY, name TEXT, price REAL, stock INTEGER);
+    INSERT INTO goods VALUES(1, 'bread', 2.5, 10), (2, 'milk', 1.2, 0), (3, 'eggs', 3.1, 7);
+    CREATE TABLE staff(name TEXT);
+    CREATE VIEW cheap AS SELECT name FROM goods WHERE price < 2;
+    CREATE INDEX goods_name ON goods(name);
+    """
+
+object Rig: QObject {
+    var answers: Answers = Answers()
+    var path: String = ""
+    var folder: String = ""
+    owned var window: MainWindow? = null
+
+    init(path: String, folder: String) {
+        self.path = path
+        self.folder = folder
+        window = MainWindow(SqliteStore(), answers, folder + "/history.json")
+        window!.show()
+        window!.openPath(path)
+    }
+
+    fn cell(row: Int, column: Int) -> Value { window!.data.model.valueAt(row, column) ?? Value.Text("<none>") }
+
+    fn select(row: Int, column: Int) {
+        window!.data.table.setCurrentIndex(window!.data.model.index(row, column))
+    }
+}
+
+test fn rig(script: String = shop) -> owned Rig {
+    let path = database(script)
+    Rig(path, Test.tempDir())
+}
+
+/// Opens the line edit of the current cell, types over it and presses Enter.
+test fn typeInCell(r: Rig, row: Int, column: Int, text: String) {
+    r.select(row, column)
+    let table = r.window!.data.table
+    Test.key(table, Qt.Key_F2)
+    if let edit = table.indexWidget(table.currentIndex()) as? QLineEdit {
+        edit.selectAll()
+        Test.type(edit, text)
+        Test.key(edit, Qt.Key_Return)
+    } else {
+        assert false, "no line edit opened for the cell"
+    }
+    QCoreApplication.processEvents()
+}
+
+test fn stored(r: Rig, query: String) -> [Value] { column(opened(r.path), query) }

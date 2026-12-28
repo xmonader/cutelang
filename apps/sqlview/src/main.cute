@@ -1,0 +1,41 @@
+// sqlview, a browser and editor for SQLite files.
+//
+//   sqlview [FILE]
+
+import Qt.Widgets
+
+fn historyPath() -> String {
+    QStandardPaths.writableLocation(QStandardPaths.AppDataLocation) + "/history.json"
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    QCoreApplication.setApplicationName("cute-sqlview")
+    var path = ""
+    var quitAfter = 0
+    var i = 1
+    while i < args.size() {
+        if args[i] == "--quit-after" && i + 1 < args.size() {
+            quitAfter = args[i + 1].toInt() ?? 0
+            i += 2
+            continue
+        }
+        if args[i].startsWith("-") {
+            print("usage: sqlview [--quit-after SECONDS] [FILE]")
+            return 2
+        }
+        path = args[i]
+        i += 1
+    }
+    let window = MainWindow(SqliteStore(), DialogPrompts(), historyPath())
+    window.show()
+    if !path.isEmpty() {
+        window.openPath(path)
+    }
+    if quitAfter > 0 {
+        QTimer.singleShot(quitAfter * 1000, window, || {
+            window.close()
+        })
+    }
+    app.exec()
+}

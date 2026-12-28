@@ -24,7 +24,7 @@ module, reason and signature, separated by tabs.
 
 Paths default to what `qmake6` reports.";
 
-const MODULES: &[&str] = &["QtCore", "QtGui", "QtWidgets", "QtNetwork", "QtQml", "QtQuick"];
+const MODULES: &[&str] = &["QtCore", "QtGui", "QtWidgets", "QtNetwork", "QtQml", "QtQuick", "QtSql"];
 
 fn qmake(property: &str) -> Result<String, String> {
     let out = Command::new("qmake6")

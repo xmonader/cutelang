@@ -1,0 +1,199 @@
+// Writing the edits of a table. The caller holds a write transaction and takes
+// it back when this fails.
+
+private fn keyMatch(table: TableInfo) -> String {
+    table.keyNames().map(|k| "{quoteName(k)} IS ?").join(" AND ")
+}
+
+/// The row with this key as it is now.
+fn findRow(db: SqlRunner, table: TableInfo, key: [Value]) -> Result<Row?, String> {
+    let keys = table.keyNames()
+    var names = keys.map(|k| quoteName(k))
+    for c in table.columns {
+        names.append(quoteName(c.name))
+    }
+    let sql = "SELECT {names.join(", ")} FROM {quoteName(table.name)} WHERE {keyMatch(table)}"
+    var found: [[Value]] = []
+    db.run(sql, key, |cells| {
+        found.append(cells)
+        true
+    })?
+    if found.isEmpty() {
+        return Ok(null)
+    }
+    if found.size() > 1 {
+        return Err("more than one row has this key")
+    }
+    Ok(Row(found[0].mid(0, keys.size()), found[0].mid(keys.size())))
+}
+
+private fn totalChanges(db: SqlRunner) -> Result<Int, String> {
+    var total = 0
+    db.run("SELECT total_changes()", [], |cells| {
+        total = intOf(cells[0]) ?? 0
+        true
+    })?
+    Ok(total)
+}
+
+/// Every row that is to be written must still be what it was when it was read.
+/// All are compared before anything is written, so that what the first write
+/// sets off in triggers is not taken for another program's work.
+private fn stillAsRead(db: SqlRunner, table: TableInfo, change: RowChange) -> ApplyError? {
+    match findRow(db, table, change.key) {
+        Ok(found) => {
+            if let now = found {
+                if now.cells == change.original {
+                    return null
+                }
+                return ApplyError.Conflict(change.key, "was changed by another program since you read it")
+            }
+            ApplyError.Conflict(change.key, "was deleted by another program")
+        }
+        Err(reason) => ApplyError.Failed(reason)
+    }
+}
+
+fn writeChanges(db: SqlRunner, table: TableInfo, changes: ChangeSet) -> Result<ApplyReport, ApplyError> {
+    let pending = changes.pending()
+    for change in pending {
+        if let e = stillAsRead(db, table, change) {
+            return Err(e)
+        }
+    }
+    var report = ApplyReport()
+    let result = writeAll(db, table, changes, report)
+    match result {
+        Ok(done) => Ok(done)
+        Err(reason) => Err(ApplyError.Failed(reason))
+    }
+}
+
+private fn writeAll(db: SqlRunner, table: TableInfo, changes: ChangeSet, start: ApplyReport) -> Result<ApplyReport, String> {
+    var report = start
+    let before = totalChanges(db)?
+    let pending = changes.pending()
+    let names = table.keyNames()
+    for change in pending.filter(|c| c.deleted) {
+        let sql = "DELETE FROM {quoteName(table.name)} WHERE {keyMatch(table)}"
+        let ran = db.run(sql, change.key, |_| true)?
+        if ran.affected != 1 {
+            return Err("the database did not delete the row with {describeKey(names, change.key)}")
+        }
+        report.deleted += 1
+    }
+    for change in pending.filter(|c| !c.deleted) {
+        updateRow(db, table, change)?
+        report.updated += 1
+    }
+    for row in changes.added {
+        insertRow(db, table, row)?
+        report.inserted += 1
+    }
+    let after = totalChanges(db)?
+    report.others = max(after - before - report.deleted - report.updated - report.inserted, 0)
+    Ok(report)
+}
+
+private fn updateRow(db: SqlRunner, table: TableInfo, change: RowChange) -> Result<Unit, String> {
+    var sets: [String] = []
+    var params: [Value] = []
+    let columns = change.edits.keys().sorted()
+    for column in columns {
+        sets.append("{quoteName(table.columns[column].name)} = ?")
+        params.append(change.edits[column]!)
+    }
+    for k in change.key {
+        params.append(k)
+    }
+    // `OR ABORT` overrides a table that would rather drop or replace other rows.
+    let sql = "UPDATE OR ABORT {quoteName(table.name)} SET {sets.join(", ")} WHERE {keyMatch(table)}"
+    let ran = db.run(sql, params, |_| true)?
+    let name = describeKey(table.keyNames(), change.key)
+    if ran.affected != 1 {
+        return Err("the database did not change the row with {name}")
+    }
+    let found = findRow(db, table, keyAfter(table, change))?
+    if let now = found {
+        for column in columns {
+            checkStored(table.columns[column].name, change.edits[column]!, now.cells[column])?
+        }
+        return Ok()
+    }
+    Err("the row with {name} cannot be found after it was written")
+}
+
+/// The key of a row once its edits are written.
+private fn keyAfter(table: TableInfo, change: RowChange) -> [Value] {
+    var key: [Value] = []
+    let names = table.keyNames()
+    let primary = table.primaryKey()
+    for i in 0..change.key.size() {
+        var column = table.columnNames().indexOf(names[i])
+        // A column declared `INTEGER PRIMARY KEY` is the row number.
+        if column < 0 && primary.size() == 1 && table.columns[primary[0]].declared.toUpper() == "INTEGER" {
+            column = primary[0]
+        }
+        key.append(if column >= 0 && change.edits.contains(column) { change.edits[column]! } else { change.key[i] })
+    }
+    key
+}
+
+private fn insertRow(db: SqlRunner, table: TableInfo, row: NewRow) -> Result<Unit, String> {
+    let columns = row.values.keys().sorted()
+    var sql = "INSERT OR ABORT INTO {quoteName(table.name)} DEFAULT VALUES"
+    if !columns.isEmpty() {
+        let names = columns.map(|c| quoteName(table.columns[c].name))
+        let marks = columns.map(|c| "?")
+        sql = "INSERT OR ABORT INTO {quoteName(table.name)} ({names.join(", ")}) VALUES ({marks.join(", ")})"
+    }
+    let ran = db.run(sql, columns.map(|c| row.values[c]!), |_| true)?
+    if ran.affected != 1 {
+        return Err("the database did not add the new row")
+    }
+    // The row is read back to see that it holds what was asked for.
+    var key: [Value] = []
+    if !table.rowidName().isEmpty() {
+        db.run("SELECT last_insert_rowid()", [], |cells| {
+            key.append(cells[0])
+            true
+        })?
+    } else {
+        for column in table.primaryKey() {
+            if !row.values.contains(column) {
+                return Ok()
+            }
+            key.append(row.values[column]!)
+        }
+    }
+    let found = findRow(db, table, key)?
+    if let now = found {
+        for column in columns {
+            checkStored(table.columns[column].name, row.values[column]!, now.cells[column])?
+        }
+        return Ok()
+    }
+    Err("the new row cannot be found after it was written")
+}
+
+/// A column's type may turn a value into another, as text `007` into the
+/// integer 7. Only a change that keeps the number exactly is let through.
+fn checkStored(column: String, wanted: Value, stored: Value) -> Result<Unit, String> {
+    if wanted == stored {
+        return Ok()
+    }
+    match wanted {
+        Integer(n) => {
+            if stored == Value.Real(Float(n)) && Int(Float(n)) == n {
+                return Ok()
+            }
+        }
+        Real(x) => {
+            if abs(x) < 9.0e18 && stored == Value.Integer(Int(x)) && Float(Int(x)) == x {
+                return Ok()
+            }
+        }
+        _ => {}
+    }
+    Err("`{column}` would store {kindName(kindOf(stored))} {cellText(stored)} in place of {kindName(kindOf(wanted))} {cellText(wanted)}; the column's type or a trigger changes it")
+}

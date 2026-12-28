@@ -1,0 +1,214 @@
+// Ways in which data was lost or changed, or could have been: each was found by
+// a review that tried to damage a database, and failed here before the fix.
+
+import Qt.Widgets
+
+test fn run(r: Rig, script: String) {
+    r.window!.tabs.setCurrentIndex(2)
+    r.window!.query.editor.setPlainText(script)
+    Test.click(r.window!.query.runButton)
+}
+
+test "a PRAGMA that writes asks before the edits are left" {
+    let r = rig()
+    r.window!.selectObject("goods")
+    typeInCell(r, 0, 1, "rye bread")
+    run(r, "PRAGMA user_version = 5")
+    assert r.answers.asked == 1
+    assert r.window!.pendingCount() == 1
+    assert r.cell(0, 1) == Value.Text("rye bread")
+    assert !onlyReads("PRAGMA journal_mode(wal)")
+    assert onlyReads("PRAGMA table_info(goods)")
+    assert onlyReads("PRAGMA user_version")
+}
+
+test "a pragma that writes without a value is known" {
+    for pragma in ["PRAGMA incremental_vacuum", "PRAGMA optimize", "PRAGMA wal_checkpoint(TRUNCATE)"] {
+        assert !onlyReads(pragma), pragma
+    }
+}
+
+test "a statement cut off at the limit does not report a commit that failed" {
+    let store = opened(database("""
+        CREATE TABLE p(id INTEGER PRIMARY KEY);
+        CREATE TABLE c(p INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED, n);
+        """))
+    let report = store.execute("INSERT INTO c VALUES(9,1),(9,2),(9,3) RETURNING n", 1, || true)
+    assert report.failed, report.log.join("; ")
+    assert report.log.join(" ").contains("FOREIGN KEY")
+    let good = store.execute("INSERT INTO c(n) VALUES(1),(2),(3) RETURNING n", 1, || true)
+    assert !good.failed && good.result.truncated
+    assert column(store, "select count(*) from c") == [Value.Integer(3)]
+}
+
+test "a key that is not valid UTF-8 cannot stand for another row" {
+    let store = opened(database("""
+        CREATE TABLE t(k TEXT PRIMARY KEY, v) WITHOUT ROWID;
+        INSERT INTO t VALUES(CAST(x'FF' AS TEXT), 'same'), (CAST(x'EFBFBD' AS TEXT), 'same'),
+            (CAST(x'80' AS TEXT), 'same'), (CAST(x'C280' AS TEXT), 'same'), ('', 'empty');
+        """))
+    let rows = rowsOf(store, "t")
+    assert rows.size() == 5
+    // In byte order: empty, 80, C280, EFBFBD, FF.
+    assert rows.map(|r| r.key.isEmpty()) == [false, true, false, false, true]
+    assert rows[4].cells[1] == Value.Text("same")
+}
+
+test "NULL comes back from a CSV file with one column" {
+    let store = opened(database("CREATE TABLE a(v TEXT); INSERT INTO a VALUES('x'), (NULL), ('y'), (NULL); CREATE TABLE b(v TEXT)"))
+    let out = Test.tempDir() + "/a.csv"
+    assert store.exportTable(info(store, "a"), PageRequest(), out, || true) == Ok(4)
+    assert imported(store, ImportOptions(out, "b", ",")) == Ok(4)
+    assert column(store, "select v from b") == column(store, "select v from a")
+}
+
+test "a new table keeps spellings that a number would lose" {
+    let store = opened(database("CREATE TABLE other(a)"))
+    let file = Test.tempDir() + "/v.csv"
+    write(file, "version,price,count\r\n1.10,2.50,1\r\n1.9,1e3,2\r\n")
+    assert imported(store, ImportOptions(file, "goods", "", true, true)) == Ok(2)
+    assert info(store, "goods").columns.map(|c| c.declared) == ["TEXT", "TEXT", "INTEGER"]
+    assert rowsOf(store, "goods")[0].cells[0] == Value.Text("1.10")
+}
+
+test "numbers in a column without a type stay numbers through CSV" {
+    let store = opened(database("CREATE TABLE a(v); INSERT INTO a VALUES(5), (2.5), (9e999), ('5'), ('inf'); CREATE TABLE b(v)"))
+    let out = Test.tempDir() + "/a.csv"
+    assert store.exportTable(info(store, "a"), PageRequest(), out, || true) == Ok(5)
+    assert imported(store, ImportOptions(out, "b", ",")) == Ok(5)
+    assert column(store, "select typeof(v) from b") == column(store, "select typeof(v) from a")
+}
+
+test "an export does not change text that is not valid UTF-8" {
+    let store = opened(database("CREATE TABLE a(v TEXT); INSERT INTO a VALUES(CAST(x'41FF42' AS TEXT))"))
+    let out = Test.tempDir() + "/a.csv"
+    assert countFailure(store.exportTable(info(store, "a"), PageRequest(), out, || true)).contains("not valid UTF-8")
+    assert !QFileInfo.exists(out)
+}
+
+test "an export cannot replace the open database" {
+    let path = database(sample)
+    let store = opened(path)
+    let before = bytesOf(path)
+    assert countFailure(store.exportTable(info(store, "item"), PageRequest(), path, || true)).contains("open database")
+    assert bytesOf(path) == before
+    assert isDatabaseFile(path + "-wal", path)
+}
+
+test "a WAL database shows what another program wrote on the next read" {
+    let path = database("PRAGMA journal_mode = WAL; CREATE TABLE t(a); INSERT INTO t VALUES('old')")
+    let store = opened(path)
+    assert rowsOf(store, "t").size() == 1
+    let other = opened(path)
+    assert !other.execute("update t set a = 'new'; insert into t values('more')", 10, || true).failed
+    other.close()
+    assert rowsOf(store, "t").map(|r| r.cells[0]) == [Value.Text("new"), Value.Text("more")]
+}
+
+test "typing the old value over another program's change is an edit" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    typeInCell(r, 0, 3, "11")
+    assert !opened(r.path).execute("update goods set name = 'theirs' where id = 1", 1, || true).failed
+    w.data.reload()
+    typeInCell(r, 0, 1, "bread")
+    assert w.data.model.isEdited(0, 1)
+    r.answers.yes = true
+    assert w.apply()
+    assert stored(r, "select name from goods where id = 1") == [Value.Text("bread")]
+}
+
+test "a changed text keeps the ending of each line" {
+    let dialog = CellDialog("c", Value.Text("a\r\nb\nc"))
+    dialog.text.setPlainText("a\nb\nc!")
+    assert dialog.current() == Ok(Value.Text("a\r\nb\nc!"))
+}
+
+test "a row that a trigger leaves out is not counted as imported" {
+    let store = opened(database("""
+        CREATE TABLE t(a);
+        CREATE TRIGGER skip BEFORE INSERT ON t WHEN new.a = 'x' BEGIN SELECT RAISE(IGNORE); END;
+        """))
+    let file = Test.tempDir() + "/t.csv"
+    write(file, "a\nok\nx\n")
+    assert countFailure(imported(store, ImportOptions(file, "t", ","))).contains("line 3")
+    assert column(store, "select count(*) from t") == [Value.Integer(0)]
+}
+
+test "a header goes to the column that is spelled like it" {
+    let store = opened(database("CREATE TABLE t(`ä` TEXT, `Ä` TEXT)"))
+    let file = Test.tempDir() + "/t.csv"
+    write(file, "Ä\nvalue\n")
+    assert imported(store, ImportOptions(file, "t", ",")) == Ok(1)
+    assert column(store, "select `Ä` from t") == [Value.Text("value")]
+}
+
+test "cancelling a file question after edits loses nothing" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    typeInCell(r, 0, 1, "x")
+    r.answers.pendingChoice = PendingChoice.DiscardThem
+    w.exportTable()
+    w.importCsv()
+    w.newDatabase()
+    w.newTable()
+    assert w.pendingCount() == 1 && r.answers.asked == 0
+}
+
+test "a number too large for a real is not rounded in silence" {
+    let store = opened(database("CREATE TABLE t(a REAL); INSERT INTO t VALUES(1.5)"))
+    let value = typedInto("9007199254740993", Value.Real(1.5), Affinity.RealAffinity)
+    assert value == Value.Integer(9007199254740993)
+    let changes = ChangeSet()
+    changes.edit(rowsOf(store, "t")[0], 0, value)
+    assert refused(store, "t", changes).contains("would store")
+}
+
+test "a default that reads as a number keeps its spelling" {
+    let definition = TableDefinition("t", [NewColumn("a", "TEXT", false, false, "007")])
+    assert createTableSql(definition) == Ok("CREATE TABLE `t` (`a` TEXT DEFAULT '007')")
+}
+
+/// Copies a database in the middle of a writer's transaction, which is what a
+/// writer that was killed leaves behind.
+test fn killedWriter() -> String {
+    let path = database("""
+        CREATE TABLE t(a INTEGER, pad TEXT);
+        WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 500) INSERT INTO t SELECT x, hex(zeroblob(200)) FROM c;
+        """)
+    let copy = Test.tempDir() + "/killed.db"
+    spill(path, copy)
+    QSqlDatabase.removeDatabase("killed")
+    copy
+}
+
+test fn spill(path: String, copy: String) {
+    var db = QSqlDatabase.addDatabase("QSQLITE", "killed")
+    db.setDatabaseName(path)
+    assert db.open()
+    var query = QSqlQuery(db)
+    assert query.exec("PRAGMA cache_size = 1")
+    assert query.exec("BEGIN")
+    assert query.exec("UPDATE t SET a = 0")
+    assert QFile.copy(path, copy)
+    assert QFile.copy(path + "-journal", copy + "-journal")
+    assert query.exec("ROLLBACK")
+}
+
+test "an unfinished change of a dead writer is undone only on request" {
+    let path = killedWriter()
+    let before = bytesOf(path)
+    let answers = Answers()
+    answers.yes = false
+    let w = MainWindow(SqliteStore(), answers, "")
+    w.show()
+    assert !w.openPath(path)
+    assert answers.questions.size() == 1 && bytesOf(path) == before
+    assert QFileInfo.exists(path + "-journal")
+    answers.yes = true
+    assert w.openPath(path)
+    assert w.data.model.valueAt(0, 0) == Value.Integer(1)
+    assert !QFileInfo.exists(path + "-journal")
+}

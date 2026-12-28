@@ -32,7 +32,7 @@ import json, pathlib, re, sys
 
 bindings, metatypes, headers = map(pathlib.Path, sys.argv[1:])
 failed = False
-for module in ["Core", "Gui", "Widgets", "Network", "Qml", "Quick"]:
+for module in ["Core", "Gui", "Widgets", "Network", "Qml", "Quick", "Sql"]:
     text = (bindings / f"Qt{module}.qapi").read_text()
     declared = set(re.findall(r"^extern (?:struct|object) ([\w.]+)", text, re.M))
     path = sorted(metatypes.glob(f"qt6{module.lower()}_*metatypes.json"))[0]

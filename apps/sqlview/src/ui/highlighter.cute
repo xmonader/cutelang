@@ -1,0 +1,51 @@
+// Colours for SQL, one line of the document at a time. The block state carries
+// an open comment or string to the next line.
+
+import Qt.Widgets
+
+private let openMarks: [String] = ["'", "\"", "`", "[", "/*"]
+
+object SqlHighlighter: QSyntaxHighlighter {
+    init(document: QTextDocument) {
+        super.init(document)
+    }
+
+    override fn highlightBlock(text: String) {
+        let before = previousBlockState()
+        let open = if before > 0 { openMarks[before - 1] } else { "" }
+        let result = scan(text, open)
+        for token in result.tokens {
+            var color = QColor()
+            var bold = false
+            if token.kind == TokenKind.Keyword {
+                color = QColor("#1f5fbf")
+                bold = true
+            } else if token.kind == TokenKind.StringLiteral {
+                color = QColor("#0b7a39")
+            } else if token.kind == TokenKind.QuotedName {
+                color = QColor("#8a5a00")
+            } else if token.kind == TokenKind.NumberLiteral {
+                color = QColor("#a02c6d")
+            } else if token.kind == TokenKind.Comment {
+                color = QColor("#7a7a7a")
+            }
+            if color.isValid() {
+                var format = QTextCharFormat()
+                format.setForeground(QBrush(color))
+                if bold {
+                    format.setFontWeight(QFont.Bold)
+                }
+                setFormat(token.start, token.length, format)
+            }
+        }
+        setCurrentBlockState(if result.open.isEmpty() { 0 } else { openMarks.indexOf(result.open) + 1 })
+    }
+}
+
+/// The text of a document as it was typed: `toPlainText` turns a non-breaking
+/// space into a plain one.
+fn exactText(document: QTextDocument) -> String {
+    var text = document.toRawText()
+    text.replace("\u{2029}", "\n")
+    text
+}

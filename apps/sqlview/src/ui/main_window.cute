@@ -1,0 +1,709 @@
+// The window: the objects of the database on the left; the rows, the SQL of the
+// chosen object and the query editor on the right.
+
+import Qt.Widgets
+
+private let groupNames: [String] = ["Tables", "Views", "Indexes", "Triggers"]
+
+object MainWindow: QMainWindow {
+    var store: Store
+    var prompts: Prompts
+    var history: QueryHistory
+    child var tree: QTreeWidget
+    child var tabs: QTabWidget
+    child var data: DataPage
+    child var structure: QPlainTextEdit
+    child var query: QueryPage
+    child var pending: QLabel
+    owned var highlighter: SqlHighlighter? = null
+    var actions: [child QAction] = []
+    child var stopAction: QAction
+    child var applyAction: QAction
+    child var discardAction: QAction
+
+    var objects: [SchemaObject] = []
+    // Whether a statement, an import or an export is running.
+    var busy: Bool = false
+    var cancelRequested: Bool = false
+    private var rebuilding: Bool = false
+
+    init(store: Store, prompts: Prompts, historyFile: String, @parent parent: QWidget? = null) {
+        self.store = store
+        self.prompts = prompts
+        history = QueryHistory(historyFile)
+        tree = QTreeWidget(parent: self)
+        tabs = QTabWidget(parent: self)
+        data = DataPage(store, parent: self)
+        structure = QPlainTextEdit(parent: self)
+        query = QueryPage(parent: self)
+        pending = QLabel(parent: self)
+        stopAction = QAction("Stop", parent: self)
+        applyAction = QAction("Apply changes", parent: self)
+        discardAction = QAction("Discard changes", parent: self)
+
+        tree.setHeaderHidden(true)
+        structure.setReadOnly(true)
+        structure.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        highlighter = SqlHighlighter(structure.document())
+        tabs.addTab(data, "Data")
+        tabs.addTab(structure, "SQL")
+        tabs.addTab(query, "Query")
+        let splitter = QSplitter()
+        splitter.addWidget(tree)
+        splitter.addWidget(tabs)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([220, 880])
+        setCentralWidget(splitter)
+        statusBar().addPermanentWidget(pending)
+        buildMenus()
+        resize(1100, 700)
+
+        on tree.currentItemChanged(current, previous) { chosen(current) }
+        on data.failed(reason) { report(reason) }
+        on data.model.edited { showState() }
+        on data.table.doubleClicked(index) { opened(index) }
+        on query.runButton.clicked { runScript() }
+        on query.stopButton.clicked { stop() }
+        on query.explainButton.clicked { explain() }
+        on query.exportButton.clicked { exportResult() }
+        on query.history.activated(index) { recall(index) }
+
+        query.editor.setPlainText(history.draft)
+        query.showHistory(history.entries)
+        if !history.problem.isEmpty() {
+            statusBar().showMessage(history.problem)
+        }
+        data.hint("No database is open. Open one with Ctrl+O, or make a new one with Ctrl+N.")
+        showState()
+    }
+
+    private fn action(menu: QMenu, title: String, keys: String, tip: String) -> QAction {
+        let made = QAction(title, parent: self)
+        if !keys.isEmpty() {
+            made.setShortcut(QKeySequence(keys))
+        }
+        made.setStatusTip(tip)
+        menu.addAction(made)
+        actions.append(made)
+        made
+    }
+
+    private fn buildMenus() {
+        let file = menuBar().addMenu("&File")
+        let create = action(file, "&New database...", "Ctrl+N", "Make an empty database file")
+        on create.triggered { newDatabase() }
+        let open = action(file, "&Open...", "Ctrl+O", "Open a SQLite file")
+        on open.triggered { chooseDatabase() }
+        let reload = action(file, "&Reload", "F5", "Read the database again")
+        on reload.triggered { reloadAll() }
+        file.addSeparator()
+        let importing = action(file, "&Import CSV...", "Ctrl+I", "Add the records of a CSV file to a table")
+        on importing.triggered { importCsv() }
+        let exporting = action(file, "&Export table as CSV...", "Ctrl+Shift+S", "Write the shown rows, with their filters")
+        on exporting.triggered { exportTable() }
+        file.addSeparator()
+        let table = action(file, "New &table...", "Ctrl+T", "Create a table")
+        on table.triggered { newTable() }
+        let check = action(file, "&Check integrity", "", "Let SQLite look for damage")
+        on check.triggered { checkIntegrity() }
+        file.addSeparator()
+        let quit = action(file, "&Quit", "Ctrl+Q", "Close the window")
+        on quit.triggered { close() }
+
+        let edit = menuBar().addMenu("&Edit")
+        let value = action(edit, "Edit &value...", "Shift+F2", "Choose the type and text of the current cell")
+        on value.triggered { editCell() }
+        let clear = action(edit, "Set &NULL", "Ctrl+0", "Set the selected cells to NULL")
+        on clear.triggered { setNull() }
+        let add = action(edit, "&Add row", "Ctrl+Ins", "Add a row, written when the changes are applied")
+        on add.triggered { addRow() }
+        let remove = action(edit, "&Delete rows", "Ctrl+Del", "Mark the selected rows for deletion")
+        on remove.triggered { deleteRows() }
+        let revert = action(edit, "&Revert rows", "Ctrl+Z", "Take back the changes of the selected rows")
+        on revert.triggered { data.model.revertRows(data.selectedRows()) }
+        edit.addSeparator()
+        applyAction.setShortcut(QKeySequence("Ctrl+S"))
+        applyAction.setStatusTip("Write all changes in one transaction")
+        edit.addAction(applyAction)
+        on applyAction.triggered { apply() }
+        discardAction.setStatusTip("Forget all changes that were not written")
+        edit.addAction(discardAction)
+        on discardAction.triggered { discard() }
+
+        let run = menuBar().addMenu("&Query")
+        let go = action(run, "&Run", "Ctrl+Return", "Run the selection, or every statement")
+        on go.triggered { runScript() }
+        let plan = action(run, "E&xplain", "Ctrl+E", "Show how SQLite would run the statement")
+        on plan.triggered { explain() }
+        stopAction.setShortcut(QKeySequence("Esc"))
+        stopAction.setStatusTip("Stop what is running")
+        stopAction.setEnabled(false)
+        run.addAction(stopAction)
+        on stopAction.triggered { stop() }
+
+        let bar = addToolBar("Main")
+        bar.setMovable(false)
+        for a in [create, open, reload] {
+            bar.addAction(a)
+        }
+        bar.addSeparator()
+        for a in [add, remove, applyAction, discardAction] {
+            bar.addAction(a)
+        }
+    }
+
+    fn report(reason: String) {
+        statusBar().showMessage(reason)
+        prompts.showError(self, reason)
+    }
+
+    fn pendingCount() -> Int { data.model.changes.size() }
+
+    private fn showState() {
+        let count = pendingCount()
+        pending.setText(if count == 0 { "" } else { "{count} unwritten changes" })
+        applyAction.setEnabled(count > 0 && !busy)
+        discardAction.setEnabled(count > 0 && !busy)
+        let path = store.path()
+        let title = if path.isEmpty() { "sqlview" } else { "{QFileInfo(path).fileName()}[*] - sqlview" }
+        setWindowTitle(title)
+        setWindowModified(count > 0)
+    }
+
+    private fn setBusy(running: Bool) {
+        busy = running
+        cancelRequested = false
+        for a in actions {
+            a.setEnabled(!running)
+        }
+        stopAction.setEnabled(running)
+        tree.setEnabled(!running)
+        data.setEnabled(!running)
+        query.setRunning(running)
+        if running {
+            QApplication.setOverrideCursor(QCursor(Qt.BusyCursor))
+        } else {
+            QApplication.restoreOverrideCursor()
+        }
+        showState()
+    }
+
+    /// Lets the window answer between rows, so that Stop can be pressed.
+    private fn keepGoing() -> Bool {
+        QCoreApplication.processEvents()
+        !cancelRequested
+    }
+
+    fn stop() {
+        if busy {
+            cancelRequested = true
+            statusBar().showMessage("Stopping...")
+        }
+    }
+
+    // ----- the database -----
+
+    /// Takes over what a line edit in a cell still holds. Moving the focus alone
+    /// would do nothing in a window that is not the active one.
+    private fn commitEditor() {
+        let index = data.table.currentIndex()
+        if let edit = data.table.indexWidget(index) as? QLineEdit {
+            data.model.setData(index, QVariant(edit.text), Qt.EditRole)
+        }
+        data.table.setFocus()
+    }
+
+    /// Whether the edits may be left behind: written, dropped on request, or
+    /// there are none.
+    fn mayLeave() -> Bool {
+        commitEditor()
+        if data.model.changes.isEmpty() {
+            return true
+        }
+        match prompts.askPending(self, pendingCount()) {
+            PendingChoice.ApplyThem => apply()
+            PendingChoice.DiscardThem => {
+                data.model.discard()
+                true
+            }
+            PendingChoice.StayHere => false
+        }
+    }
+
+    fn chooseDatabase() {
+        if let path = prompts.openDatabase(self) {
+            openPath(path)
+        }
+    }
+
+    fn openPath(path: String) -> Bool {
+        if busy || !mayLeave() {
+            return false
+        }
+        data.closeTable()
+        var result = store.open(path)
+        if failureOf(result) != null && store.needsRecovery(path) {
+            let text = "{path} holds a change that another program did not finish. Undo that change now? This writes to the file."
+            if prompts.confirm(self, "Unfinished change", text) {
+                result = store.recover(path)
+            }
+        }
+        refreshSchema("")
+        if let reason = failureOf(result) {
+            report("Cannot open {path}: {reason}")
+            return false
+        }
+        statusBar().showMessage(path)
+        true
+    }
+
+    fn newDatabase() {
+        if busy {
+            return
+        }
+        if let path = prompts.newDatabase(self) {
+            if !mayLeave() {
+                return
+            }
+            data.closeTable()
+            let result = store.create(path)
+            refreshSchema("")
+            if let reason = failureOf(result) {
+                report("Cannot create {path}: {reason}")
+                return
+            }
+            statusBar().showMessage("Created {path}. Add a table with File, New table.")
+        }
+    }
+
+    fn reloadAll() {
+        if busy || store.path().isEmpty() || !mayLeave() {
+            return
+        }
+        refreshSchema(data.tableName())
+    }
+
+    /// Reads the list of objects again and shows `wanted`, or the first table.
+    fn refreshSchema(wanted: String) {
+        objects = []
+        if !store.path().isEmpty() {
+            match store.schema() {
+                Ok(found) => {
+                    objects = found
+                }
+                Err(reason) => {
+                    report("{store.path()}: {reason}")
+                }
+            }
+        }
+        data.closeTable()
+        structure.setPlainText("")
+        rebuilding = true
+        tree.clear()
+        var select: QTreeWidgetItem? = null
+        var first: QTreeWidgetItem? = null
+        for group in 0..groupNames.size() {
+            let header = QTreeWidgetItem([groupNames[group]])
+            tree.addTopLevelItem(header)
+            var count = 0
+            for i in 0..objects.size() {
+                let object_ = objects[i]
+                if groupOf(object_.kind) != group {
+                    continue
+                }
+                let item = QTreeWidgetItem(header, [object_.name])
+                item.setData(0, Qt.UserRole, QVariant(i))
+                item.setToolTip(0, object_.name)
+                if object_.name == wanted {
+                    select = item
+                }
+                if first == null && group <= 1 {
+                    first = item
+                }
+                count += 1
+            }
+            header.setText(0, "{groupNames[group]} ({count})")
+            header.setExpanded(true)
+        }
+        rebuilding = false
+        if store.path().isEmpty() {
+            data.hint("No database is open. Open one with Ctrl+O, or make a new one with Ctrl+N.")
+        } else if first == null {
+            data.hint("This database has no tables yet. Make one with Ctrl+T, or import a CSV file with Ctrl+I.")
+        }
+        if let item = select {
+            tree.setCurrentItem(item)
+        } else if let item = first {
+            tree.setCurrentItem(item)
+        }
+        showState()
+    }
+
+    private fn groupOf(kind: ObjectKind) -> Int {
+        match kind {
+            ObjectKind.TableObject => 0
+            ObjectKind.ViewObject => 1
+            ObjectKind.IndexObject => 2
+            ObjectKind.TriggerObject => 3
+        }
+    }
+
+    private fn objectAt(item: QTreeWidgetItem?) -> SchemaObject? {
+        if let found = item {
+            let number = found.data(0, Qt.UserRole)
+            if !number.isNull() {
+                return objects.value(number.toInt())
+            }
+        }
+        null
+    }
+
+    private fn chosen(item: QTreeWidgetItem?) {
+        if rebuilding {
+            return
+        }
+        if let object_ = objectAt(item) {
+            structure.setPlainText(object_.sql)
+            if object_.kind == ObjectKind.IndexObject || object_.kind == ObjectKind.TriggerObject {
+                tabs.setCurrentIndex(1)
+                return
+            }
+            showData(object_.name)
+        }
+    }
+
+    fn showData(name: String) {
+        if name == data.tableName() {
+            return
+        }
+        if !mayLeave() {
+            // The tree cannot be changed from inside its own signal.
+            let previous = data.tableName()
+            QTimer.singleShot(0, self, || selectObject(previous))
+            return
+        }
+        data.showTable(name)
+        showState()
+    }
+
+    /// Selects a table or view in the tree, which shows it.
+    fn selectObject(name: String) {
+        for g in 0..tree.topLevelItemCount {
+            if let header = tree.topLevelItem(g) {
+                for i in 0..header.childCount() {
+                    if let item = header.child(i) {
+                        if item.text(0) == name {
+                            tree.setCurrentItem(item)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- edits -----
+
+    private fn opened(index: QModelIndex) {
+        if let value = data.model.valueAt(index.row(), index.column()) {
+            if editsInLine(value) && data.model.canEdit(index.row(), index.column()) {
+                return
+            }
+        } else if data.model.canEdit(index.row(), index.column()) {
+            return
+        }
+        editCell()
+    }
+
+    fn editCell() {
+        if busy {
+            return
+        }
+        commitEditor()
+        let index = data.table.currentIndex()
+        if !index.isValid() {
+            statusBar().showMessage("Select a cell first.")
+            return
+        }
+        if !data.model.canEdit(index.row(), index.column()) {
+            statusBar().showMessage(data.model.info.readOnlyReason() ?? "This cell cannot be edited.")
+            return
+        }
+        let row = index.row()
+        let column = index.column()
+        let current = data.model.valueAt(row, column) ?? Value.Null
+        if let value = prompts.editValue(self, data.model.info.columns[column].name, current) {
+            data.model.setValueAt(row, column, value)
+        }
+    }
+
+    fn setNull() {
+        commitEditor()
+        if let selection = data.table.selectionModel() {
+            for index in selection.selectedIndexes {
+                data.model.setValueAt(index.row(), index.column(), Value.Null)
+            }
+        }
+    }
+
+    fn addRow() {
+        commitEditor()
+        if !data.model.addRow() {
+            statusBar().showMessage(data.model.info.readOnlyReason() ?? "Open a table first.")
+            return
+        }
+        tabs.setCurrentIndex(0)
+        data.table.scrollToBottom()
+    }
+
+    fn deleteRows() {
+        commitEditor()
+        data.model.deleteRows(data.selectedRows())
+    }
+
+    fn discard() {
+        commitEditor()
+        data.model.discard()
+    }
+
+    /// Writes all edits in one transaction. Rows that somebody else changed are
+    /// overwritten only after asking.
+    fn apply() -> Bool {
+        commitEditor()
+        let changes = data.model.changes
+        while !changes.isEmpty() {
+            match store.apply(data.model.info, changes) {
+                Ok(done) => {
+                    changes.clear()
+                    data.reload()
+                    showState()
+                    let others = if done.others > 0 { ", {done.others} more by triggers and foreign keys" } else { "" }
+                    statusBar().showMessage("Written: {done.updated} changed, {done.inserted} added, {done.deleted} deleted{others}")
+                    return true
+                }
+                Err(Failed(reason)) => {
+                    report("Nothing was written to {store.path()}: {reason}")
+                    return false
+                }
+                Err(Conflict(key, reason)) => {
+                    if !resolve(key, reason) {
+                        showState()
+                        return false
+                    }
+                }
+            }
+        }
+        showState()
+        true
+    }
+
+    /// Asks what to do about a row that is not what it was. True to try again.
+    private fn resolve(key: [Value], reason: String) -> Bool {
+        let name = describeKey(data.model.info.keyNames(), key)
+        match store.row(data.model.info, key) {
+            Ok(found) => {
+                if let now = found {
+                    let text = "The row with {name} {reason}. Nothing has been written. Write your changes over theirs?"
+                    if !prompts.confirm(self, "The row has changed", text) {
+                        data.reload()
+                        return false
+                    }
+                    data.model.changes.rebase(now)
+                    return true
+                }
+                let text = "The row with {name} {reason}. Nothing has been written. Drop your change of this row and write the others?"
+                if !prompts.confirm(self, "The row is gone", text) {
+                    return false
+                }
+                data.model.changes.revert(key)
+                data.reload()
+                true
+            }
+            Err(problem) => {
+                report("Cannot read the row with {name} again: {problem}")
+                false
+            }
+        }
+    }
+
+    // ----- queries -----
+
+    private fn remember(text: String) {
+        history.add(text)
+        history.draft = exactText(query.editor.document())
+        if !history.save() {
+            statusBar().showMessage(history.problem)
+        }
+        query.showHistory(history.entries)
+    }
+
+    private fn recall(index: Int) {
+        if index >= 0 && index < history.entries.size() {
+            let text = history.entries[index]
+            // What was typed is kept, so that choosing loses nothing.
+            remember(exactText(query.editor.document()))
+            query.editor.setPlainText(text)
+            query.history.setCurrentIndex(-1)
+        }
+    }
+
+    fn runScript() {
+        if busy {
+            return
+        }
+        if store.path().isEmpty() {
+            query.showMessage("Open a database first.")
+            return
+        }
+        tabs.setCurrentIndex(2)
+        let script = query.script()
+        remember(script.text)
+        let writes = !splitStatements(script.text).filter(|s| !onlyReads(s.text)).isEmpty()
+        // A script may change the rows or columns that the edits refer to.
+        if writes && !mayLeave() {
+            return
+        }
+        let shown = data.tableName()
+        setBusy(true)
+        query.showMessage("Running...")
+        let done = store.execute(script.text, resultLimit, || keepGoing())
+        setBusy(false)
+        query.showReport(script, done)
+        // Reading the objects again closes the table. Edits that are still there,
+        // after a statement that was not seen to write, stay; applying them
+        // checks the columns again.
+        if done.wrote && data.model.changes.isEmpty() {
+            refreshSchema(shown)
+            tabs.setCurrentIndex(2)
+        }
+        statusBar().showMessage(if done.failed { "Failed" } else if done.cancelled { "Cancelled" } else { "Done" })
+    }
+
+    fn explain() {
+        if busy || store.path().isEmpty() {
+            return
+        }
+        tabs.setCurrentIndex(2)
+        match store.plan(query.script().text) {
+            Ok(steps) => query.showPlan(steps)
+            Err(reason) => query.showMessage(reason)
+        }
+    }
+
+    // ----- files -----
+
+    fn exportTable() {
+        if busy || data.tableName().isEmpty() {
+            return
+        }
+        commitEditor()
+        if let path = prompts.saveCsv(self, data.tableName() + ".csv") {
+            setBusy(true)
+            let result = store.exportTable(data.model.info, data.request, path, || keepGoing())
+            setBusy(false)
+            match result {
+                Ok(count) => {
+                    let unwritten = pendingCount()
+                    let note = if unwritten > 0 { "; {unwritten} unwritten changes are not in it" } else { "" }
+                    statusBar().showMessage("Wrote {count} rows to {path}{note}")
+                }
+                Err(reason) => report("Cannot export to {path}: {reason}")
+            }
+        }
+    }
+
+    fn exportResult() {
+        if let path = prompts.saveCsv(self, "result.csv") {
+            if isDatabaseFile(path, store.path()) {
+                report("Cannot write {path}: it is the open database")
+                return
+            }
+            let table = query.results.table
+            match writeRows(path, table.columns, table.rows) {
+                Ok(count) => {
+                    let part = if table.truncated { " (the result was cut off at these)" } else { "" }
+                    statusBar().showMessage("Wrote {count} rows to {path}{part}")
+                }
+                Err(reason) => report("Cannot write {path}: {reason}")
+            }
+        }
+    }
+
+    fn importCsv() {
+        if busy || store.path().isEmpty() {
+            return
+        }
+        commitEditor()
+        if let path = prompts.openCsv(self) {
+            let tables = objects.filter(|o| o.kind == ObjectKind.TableObject).map(|o| o.name)
+            let source = store
+            let options = prompts.importOptions(self, path, tables, data.tableName(), |header| source.previewImport(path, header))
+            if let chosenOptions = options {
+                if !mayLeave() {
+                    return
+                }
+                let shown = data.tableName()
+                setBusy(true)
+                let result = store.importCsv(chosenOptions, || keepGoing())
+                setBusy(false)
+                match result {
+                    Ok(count) => {
+                        refreshSchema(chosenOptions.table)
+                        statusBar().showMessage("Imported {count} rows into {chosenOptions.table}")
+                    }
+                    Err(reason) => {
+                        refreshSchema(shown)
+                        report("Cannot import {path}: {reason}")
+                    }
+                }
+            }
+        }
+    }
+
+    fn newTable() {
+        if busy || store.path().isEmpty() {
+            return
+        }
+        commitEditor()
+        if let definition = prompts.newTable(self) {
+            if !mayLeave() {
+                return
+            }
+            let shown = data.tableName()
+            let result = store.createTable(definition)
+            if let reason = failureOf(result) {
+                refreshSchema(shown)
+                report("Cannot create the table `{definition.name}`: {reason}")
+                return
+            }
+            refreshSchema(definition.name)
+        }
+    }
+
+    fn checkIntegrity() {
+        if busy || store.path().isEmpty() {
+            return
+        }
+        tabs.setCurrentIndex(2)
+        match store.checkIntegrity() {
+            Ok(lines) => query.showMessage("Integrity check of {store.path()}:\n" + lines.join("\n"))
+            Err(reason) => query.showMessage("Integrity check failed: {reason}")
+        }
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        if busy {
+            stop()
+            event.ignore()
+            return
+        }
+        if !mayLeave() {
+            event.ignore()
+            return
+        }
+        history.draft = exactText(query.editor.document())
+        if !history.save() {
+            statusBar().showMessage(history.problem)
+        }
+        event.accept()
+    }
+}

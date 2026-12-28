@@ -1,0 +1,76 @@
+// The statements that were run, newest first, and the text left in the editor,
+// kept in one JSON file.
+
+let historyLength: Int = 100
+// Longer scripts are run but not remembered.
+let historyEntrySize: Int = 100000
+
+class QueryHistory {
+    var entries: [String] = []
+    var draft: String = ""
+    // Why the file could not be read or written, empty when it could.
+    var problem: String = ""
+    private var file: String = ""
+
+    init(file: String) {
+        self.file = file
+        load()
+    }
+
+    private fn load() {
+        var source = QFile(file)
+        if !source.exists() {
+            return
+        }
+        if !source.open(QIODevice.ReadOnly) {
+            problem = "Cannot read {file}: {source.errorString()}"
+            return
+        }
+        var error = QJsonParseError()
+        let document = QJsonDocument.fromJson(source.readAll(), error)
+        if !document.isObject() {
+            // Kept under another name, so that saving does not destroy it.
+            QFile.remove(file + ".bad")
+            QFile.rename(file, file + ".bad")
+            problem = "{file} was damaged and has been set aside as {file}.bad"
+            return
+        }
+        let root = document.object()
+        draft = root.value("draft").toString()
+        for value in root.value("entries").toArray() {
+            entries.append(value.toString())
+        }
+    }
+
+    fn add(script: String) {
+        let text = script.trimmed()
+        if text.isEmpty() || text.size() > historyEntrySize {
+            return
+        }
+        entries.removeAll(text)
+        entries.prepend(text)
+        while entries.size() > historyLength {
+            entries.removeAt(entries.size() - 1)
+        }
+    }
+
+    fn save() -> Bool {
+        if file.isEmpty() {
+            return true
+        }
+        var list = QJsonArray()
+        for entry in entries {
+            list.append(QJsonValue(entry))
+        }
+        var root = QJsonObject()
+        root.insert("draft", QJsonValue(draft))
+        root.insert("entries", QJsonValue(list))
+        QDir().mkpath(QFileInfo(file).absolutePath())
+        var target = QSaveFile(file)
+        if !target.open(QIODevice.WriteOnly) || target.write(QJsonDocument(root).toJson()) < 0 || !target.commit() {
+            problem = "Cannot save the history to {file}: {target.errorString()}"
+            return false
+        }
+        true
+    }
+}
