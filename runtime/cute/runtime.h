@@ -45,6 +45,17 @@
 
 namespace cute {
 
+/// What the program ends with, recorded before the application object is
+/// destroyed: what runs then may have to end the process itself.
+CUTE_ONE_PER_PROCESS inline int &program_code_slot() {
+    static int value = 0;
+    return value;
+}
+inline qint64 program_code(qint64 code) {
+    program_code_slot() = static_cast<int>(code);
+    return code;
+}
+
 /// What a test run calls after each test to end the background jobs, set by the
 /// first job. False when one did not stop.
 CUTE_ONE_PER_PROCESS inline bool (*&jobs_after_test())() {
