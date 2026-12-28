@@ -192,7 +192,7 @@ object MainWindow: QMainWindow {
         on workspace.listed() { fillProjects() }
         on workspace.opened() { showOpened() }
         on workspace.busyChanged() { showBusy() }
-        on workspace.replacing() { editor.commit() }
+        workspace.takeForm = || formApplied()
         on workspace.status(message) { statusBar().showMessage(message) }
         on workspace.session.changed() { refreshViews() }
         on projects.itemClicked(item) { openItem(item.data(Qt.UserRole).toString()) }

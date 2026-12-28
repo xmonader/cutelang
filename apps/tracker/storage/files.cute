@@ -138,6 +138,18 @@ class FileStore: ProjectStore {
     }
 
     fn remove(id: String, expected: Int) -> Result<Unit, StoreError> {
+        // Say what is wrong with the project before waiting for the lock.
+        read(id)?
+        let lock = QLockFile(pathOf(id) + ".lock")
+        if !lock.tryLock(lockWaitMs) {
+            return Err(StoreError.Unavailable("Cannot lock {pathOf(id)}: another program is writing it."))
+        }
+        let result = removeChecked(id, expected)
+        lock.unlock()
+        result
+    }
+
+    private fn removeChecked(id: String, expected: Int) -> Result<Unit, StoreError> {
         let there = read(id)?
         if there.version != expected { return Err(StoreError.Conflict(there.version)) }
         if let problem = writeAtomically(tombstone(id), "{there.version}".toUtf8()) {

@@ -1,0 +1,198 @@
+// Cards dragged on the board with a real mouse. The offscreen platform cannot
+// drag: `QDrag.exec` returns at once there, so no drop ever has a source. Each
+// test therefore runs itself again under a private X server, `xvfb-run`, where
+// `xdotool` moves the pointer.
+
+import Qt.Widgets
+import Models
+import Storage
+
+/// True when the test ran in a child under Xvfb and passed there.
+test fn relayed(name: String) -> Bool {
+    if qEnvironmentVariable("QT_QPA_PLATFORM") == "xcb" { return false }
+    let child = QProcess()
+    child.setProcessChannelMode(QProcess.MergedChannels)
+    child.start("xvfb-run", ["-a", "-s", "-screen 0 1600x900x24", "env", "QT_QPA_PLATFORM=xcb",
+        QCoreApplication.applicationFilePath(), name])
+    assert child.waitForStarted(5000), "these tests need xvfb-run and xdotool"
+    assert child.waitForFinished(45000), "the test under Xvfb did not end"
+    let output = String.fromUtf8(child.readAllStandardOutput())
+    assert child.exitCode() == 0 && output.contains("PASS   : CuteTests::{name}()"), output
+    true
+}
+
+test async fn boardOn(folder: String, prompts: FakePrompts) -> owned MainWindow {
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    window.move(0, 0)
+    window.tabs.setCurrentIndex(1)
+    await sleep(300)
+    window
+}
+
+fn cardAt(window: MainWindow, column: Int, row: Int) -> QPoint {
+    let list = window.board.columns[column]
+    list.viewport().mapToGlobal(list.visualItemRect(list.item(row)!).center())
+}
+
+/// A place in the column below its cards.
+fn roomIn(window: MainWindow, column: Int) -> QPoint {
+    let list = window.board.columns[column]
+    list.viewport().mapToGlobal(QPoint(40, list.viewport().height - 40))
+}
+
+/// Presses, moves and releases the pointer as a hand does, in steps.
+test async fn drag(from: QPoint, to: QPoint) {
+    let tool = QProcess()
+    tool.start("xdotool", ["mousemove", "{from.x()}", "{from.y()}", "sleep", "0.1",
+        "mousedown", "1", "sleep", "0.1",
+        "mousemove", "{from.x() + 20}", "{from.y() + 20}", "sleep", "0.2",
+        "mousemove", "{to.x()}", "{to.y()}", "sleep", "0.2",
+        "mousemove", "{to.x() + 3}", "{to.y() + 3}", "sleep", "0.2",
+        "mouseup", "1", "sleep", "0.2"])
+    assert tool.waitForStarted(5000), "these tests need xdotool"
+    for i in 0..400 {
+        if tool.state() == QProcess.NotRunning { break }
+        await sleep(20)
+    }
+    assert tool.state() == QProcess.NotRunning && tool.exitCode() == 0
+    await sleep(300)
+}
+
+/// The task numbers on the cards, column by column.
+test fn cards(window: MainWindow) -> [String] {
+    var result: [String] = []
+    for column in window.board.columns {
+        var ids: [Int] = []
+        for i in 0..column.count {
+            ids.append(column.item(i)!.data(Qt.UserRole).toInt())
+        }
+        ids.sort(|a, b| a < b)
+        result.append(ids.map(|n| "{n}").join(" "))
+    }
+    // Every task has exactly one card, in the column of its state.
+    var total = 0
+    for column in window.board.columns {
+        total += column.count
+    }
+    let tasks = window.workspace.session.project.tasks
+    assert total == tasks.size(), "a card is lost or doubled: {result.join(" | ")}"
+    for t in tasks {
+        assert result[stateRank(t.state)].split(" ").contains("{t.id}"), "task {t.id} is in the wrong column"
+    }
+    result
+}
+
+@timeout(50000) async test "one card is dragged to another column" {
+    if relayed("one_card_is_dragged_to_another_column") { return }
+    let window = await boardOn(Test.tempDir(), FakePrompts())
+    assert cards(window) == ["3", "2", "", "1"]
+    await drag(cardAt(window, 0, 0), roomIn(window, 2))
+    assert cards(window) == ["", "2", "3", "1"]
+    assert window.workspace.session.undoTitles() == ["Move 1 task to Review"]
+}
+
+@timeout(50000) async test "several selected cards move together" {
+    if relayed("several_selected_cards_move_together") { return }
+    let window = await boardOn(Test.tempDir(), FakePrompts())
+    enterTask(window, "Water")
+    enterTask(window, "Weed")
+    let todo = window.board.columns[0]
+    window.board.select([])
+    for i in 0..todo.count {
+        todo.item(i)!.setSelected(true)
+    }
+    assert cards(window) == ["3 4 5", "2", "", "1"]
+    await drag(cardAt(window, 0, 1), roomIn(window, 1))
+    assert cards(window) == ["", "2 3 4 5", "", "1"]
+    assert window.workspace.session.undoTitles()[0] == "Move 3 tasks to Doing"
+}
+
+@timeout(50000) async test "a drop on the same column changes nothing" {
+    if relayed("a_drop_on_the_same_column_changes_nothing") { return }
+    let window = await boardOn(Test.tempDir(), FakePrompts())
+    await drag(cardAt(window, 0, 0), roomIn(window, 0))
+    assert cards(window) == ["3", "2", "", "1"]
+    assert !window.workspace.session.canUndo()
+}
+
+@timeout(50000) async test "text in the form goes with the dragged card" {
+    if relayed("text_in_the_form_goes_with_the_dragged_card") { return }
+    let window = await boardOn(Test.tempDir(), FakePrompts())
+    window.select([3])
+    window.editor.notes.setPlainText("Typed notes")
+    await drag(cardAt(window, 0, 0), roomIn(window, 1))
+    assert cards(window) == ["", "2 3", "", "1"]
+    assert window.workspace.session.project.task(3)!.notes == "Typed notes"
+    assert window.editor.notes.toPlainText() == "Typed notes"
+}
+
+@timeout(50000) async test "a drag does not throw away text that cannot be applied" {
+    if relayed("a_drag_does_not_throw_away_text_that_cannot_be_applied") { return }
+    let prompts = FakePrompts()
+    let window = await boardOn(Test.tempDir(), prompts)
+    window.select([3])
+    window.editor.waitsFor.setText("seven")
+    await drag(cardAt(window, 0, 0), roomIn(window, 1))
+    assert cards(window) == ["3", "2", "", "1"]
+    assert window.editor.waitsFor.text == "seven"
+    assert prompts.reports.size() == 1
+}
+
+@timeout(50000) async test "a blocked task can be dropped on Done" {
+    if relayed("a_blocked_task_can_be_dropped_on_Done") { return }
+    let window = await boardOn(Test.tempDir(), FakePrompts())
+    await drag(cardAt(window, 0, 0), roomIn(window, 3))
+    assert cards(window) == ["", "2", "", "1 3"]
+    let task = window.workspace.session.project.task(3)!
+    assert task.finished == QDate(2026, 3, 10)
+    assert task.dependencies == [2], "it still waits for the unfinished one"
+}
+
+@timeout(50000) async test "undo puts dragged cards back" {
+    if relayed("undo_puts_dragged_cards_back") { return }
+    let window = await boardOn(Test.tempDir(), FakePrompts())
+    await drag(cardAt(window, 0, 0), roomIn(window, 2))
+    await drag(cardAt(window, 2, 0), roomIn(window, 3))
+    await drag(cardAt(window, 1, 0), roomIn(window, 0))
+    assert cards(window) == ["2", "", "", "1 3"]
+    window.undoAction.trigger()
+    window.undoAction.trigger()
+    window.undoAction.trigger()
+    assert cards(window) == ["3", "2", "", "1"]
+    assert !window.isWindowModified()
+}
+
+/// Delivers a whole drag to a column, as the platform does.
+test fn dropOn(target: BoardColumn, data: QMimeData) -> Bool {
+    let at = QPoint(20, 100)
+    let enter = QDragEnterEvent(at, Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier)
+    QCoreApplication.sendEvent(target.viewport(), enter)
+    let move = QDragMoveEvent(at, Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier)
+    QCoreApplication.sendEvent(target.viewport(), move)
+    let drop = QDropEvent(QPointF(20.0, 100.0), Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier)
+    QCoreApplication.sendEvent(target.viewport(), drop)
+    drop.isAccepted() && drop.dropAction() != Qt.IgnoreAction
+}
+
+async test "a drop from another program is refused" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.tabs.setCurrentIndex(1)
+    let text = QMimeData()
+    text.setText("3")
+    dropOn(window.board.columns[2], text)
+    // Another tracker offers the same format as our lists. Accepting it would
+    // tell that program that its card has moved here.
+    let cardsElsewhere = QMimeData()
+    cardsElsewhere.setData("application/x-qabstractitemmodeldatalist", "x".toUtf8())
+    assert !dropOn(window.board.columns[2], cardsElsewhere)
+    await sleep(100)
+    assert cards(window) == ["3", "2", "", "1"]
+    assert !window.workspace.session.canUndo()
+}

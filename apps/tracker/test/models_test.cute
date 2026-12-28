@@ -166,6 +166,20 @@ test "undoing past the oldest kept step still counts as changed" {
     assert s.isDirty()
 }
 
+test "redoing everything after a trimmed history is clean again" {
+    let s = opened()
+    for i in 0..205 {
+        added(s.add("task {i}"))
+    }
+    s.markSaved(s.stateNumber())
+    s.undoSteps(200)
+    assert s.isDirty()
+    for i in 0..200 {
+        assert s.redo()
+    }
+    assert !s.isDirty()
+}
+
 test "a change signals once and an equal update not at all" {
     let s = opened()
     let spy = Test.spy(s.changed)

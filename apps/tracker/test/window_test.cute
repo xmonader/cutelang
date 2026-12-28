@@ -537,3 +537,198 @@ async test "moving a card keeps the text in the form" {
     assert window.workspace.session.project.task(3)!.notes == "Typed notes"
     assert window.editor.notes.toPlainText() == "Typed notes"
 }
+
+async test "the window closes while only the list is read after a save" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.listDelayMs = 300
+    window.workspace.store = slow
+    enterTask(window, "Saved")
+    window.save()
+    await sleep(50)
+    assert !window.isWindowModified(), "the save itself is done"
+    assert !window.workspace.isSaving()
+    assert window.close()
+    // The list is still on its way; let it arrive before the test ends.
+    await sleep(400)
+}
+
+fn renamed(project: Project, name: String) -> Project {
+    var result = project
+    result.name = name
+    result
+}
+
+fn recreate(store: FileStore, project: Project) {
+    match store.save(project, 0, newToken()) {
+        Ok(_) => {}
+        Err(problem) => print(describeError(problem))
+    }
+}
+
+async test "no question about saving while a save is running" {
+    let folder = Test.tempDir()
+    stockTwo(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.saveDelayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "On its way")
+    window.save()
+    window.openItem("house")
+    assert prompts.asked.isEmpty()
+    assert window.workspace.session.project.id == "garden"
+    await sleep(400)
+    assert !window.isWindowModified()
+    window.openItem("house")
+    await sleep(200)
+    assert window.workspace.session.project.id == "house", "no flag stays set"
+}
+
+async test "text typed while theirs is fetched can still be saved" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.conflictAnswer = ConflictChoice.TakeTheirs
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.delayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "Mine")
+    assert FileStore(folder).save(renamed(sampleProject(), "Theirs"), 1, newToken()) == Ok(2)
+    window.save()
+    await sleep(50)
+    prompts.saveAnswer = SaveChoice.Save
+    enterTask(window, "Typed meanwhile")
+    await sleep(500)
+    let asked = prompts.asked.join("; ")
+    assert asked.count("conflict") == 2, asked
+}
+
+async test "a project is not deleted while it is being saved" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.saveDelayMs = 200
+    slow.delayMs = 20
+    window.workspace.store = slow
+    enterTask(window, "On its way")
+    window.save()
+    assert !(await window.workspace.deleteProject())
+    await sleep(500)
+    assert prompts.asked.isEmpty(), prompts.asked.join("; ")
+    assert prompts.reports.isEmpty(), prompts.reports.join("; ")
+    assert await window.workspace.deleteProject()
+    assert !QFile.exists(folder + "/garden.json")
+}
+
+async test "a new project that is being saved cannot be deleted and come back" {
+    let folder = Test.tempDir()
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    let slow = SlowStore(folder)
+    slow.saveDelayMs = 150
+    window.workspace.store = slow
+    window.workspace.create("Shed")
+    assert !(await window.workspace.deleteProject())
+    await sleep(400)
+    assert window.workspace.session.project.id == "shed"
+    assert QFile.exists(folder + "/shed.json")
+}
+
+async test "a project is not saved while it is being deleted" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.delayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "Too late")
+    window.workspace.deleteProject()
+    assert !(await window.workspace.save())
+    await sleep(400)
+    assert prompts.reports.isEmpty(), prompts.reports.join("; ")
+    assert prompts.asked.size() == 1, prompts.asked.join("; ")
+    assert !QFile.exists(folder + "/garden.json")
+}
+
+async test "text that cannot be applied stops a slow load from replacing the project" {
+    let folder = Test.tempDir()
+    stockTwo(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    window.workspace.store = SlowStore(folder)
+    window.select([3])
+    window.openItem("house")
+    window.editor.waitsFor.setText("seven")
+    await sleep(300)
+    assert window.workspace.session.project.id == "garden"
+    assert window.editor.waitsFor.text == "seven"
+    assert prompts.reports.size() == 1
+    window.editor.waitsFor.setText("2")
+    window.openItem("house")
+    await sleep(300)
+    assert window.workspace.session.project.id == "house"
+}
+
+async test "keeping mine after a delete still asks when the id is taken again" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.conflictAnswer = ConflictChoice.KeepMine
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    enterTask(window, "Mine")
+    let others = FileStore(folder)
+    assert others.remove("garden", 1) == Ok()
+    let other = renamed(sampleProject(), "Made again")
+    prompts.onConflict = || recreate(others, other)
+    await window.save()
+    assert prompts.asked.size() == 2, prompts.asked.join("; ")
+    assert window.workspace.session.project.id == "garden"
+    assert storedProject(folder, "garden").tasks.size() == 4
+}
+
+async test "a save started while theirs is fetched still counts as running" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.conflictAnswer = ConflictChoice.TakeTheirs
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.delayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "Mine")
+    assert FileStore(folder).save(renamed(sampleProject(), "Theirs"), 1, newToken()) == Ok(2)
+    window.save()
+    await sleep(50)
+    slow.saveDelayMs = 400
+    enterTask(window, "Typed meanwhile")
+    window.save()
+    await sleep(250)
+    assert window.workspace.isSaving(), "the second save has not ended"
+    await sleep(400)
+    assert !window.workspace.isSaving()
+}

@@ -10,24 +10,34 @@ private struct Attempt {
     var version: Int = 0
 }
 
+/// How writing the project ended.
+private enum Written {
+    Stored
+    Failed
+    /// Somebody else saved first, and theirs is wanted.
+    TakeTheirs(id: String, theirs: Int)
+}
+
 object Workspace: QObject {
     /// The list of projects changed.
     signal listed()
     /// Another project is open, or none.
     signal opened()
-    /// The open project is about to give way to one that was just read; text
-    /// that was typed but not applied goes into it now.
-    signal replacing()
     signal busyChanged()
     signal status(message: String)
     child var session: Session
     var store: ProjectStore
     var prompts: Prompts
+    /// Puts what is typed but not applied into the open project, before that
+    /// gives way to another one. False when the text cannot be applied, and
+    /// then the project stays.
+    var takeForm: (fn() -> Bool)? = null
     var listing: Listing = Listing()
     /// The stored version of the open project; 0 when it is not stored yet.
     var version: Int = 0
     var running: Int = 0
     private var saving: Bool = false
+    private var deleting: Bool = false
     private var wanted: Int = 0
     private var lastAttempt: Attempt = Attempt()
 
@@ -89,11 +99,21 @@ object Workspace: QObject {
 
     // Opening.
 
+    private fn formTaken() -> Bool {
+        if let take = takeForm { return take() }
+        true
+    }
+
     /// Asks about unsaved changes. False when the user stays with the project.
     async fn settle() -> Bool {
         while hasProject() {
-            replacing()
+            if !formTaken() { return false }
             if !session.isDirty() { break }
+            // "Discard" would be a false offer for what is already on its way.
+            if saving {
+                status("Still saving; try again in a moment")
+                return false
+            }
             match prompts.askSave(session.project.name) {
                 // The window stays usable while this saves, so look again.
                 SaveChoice.Save => {
@@ -124,7 +144,7 @@ object Workspace: QObject {
             Ok(stored) => {
                 // The window stays usable while the answer is on its way, so the
                 // project may have changed since the question about saving.
-                replacing()
+                if !formTaken() { return false }
                 if session.stateNumber() != before && !(await settle()) { return false }
                 if number != wanted { return false }
                 version = stored.version
@@ -186,18 +206,32 @@ object Workspace: QObject {
             status("Still saving; try again in a moment")
             return false
         }
+        // Saving now would bring back what is being deleted.
+        if deleting {
+            status("Still deleting; try again in a moment")
+            return false
+        }
         if !session.isDirty() {
             status("No changes to save")
             return true
         }
         saving = true
-        let done = await write()
+        let written = await write()
+        // Nothing is being written from here on. What follows may take long,
+        // and another save may start meanwhile.
         saving = false
         busyChanged()
-        done
+        match written {
+            Written.Stored => {
+                await refresh()
+                true
+            }
+            Written.Failed => false
+            Written.TakeTheirs(id, theirs) => await takeTheirs(id, theirs)
+        }
     }
 
-    private async fn write() -> Bool {
+    private async fn write() -> Written {
         var id = session.project.id
         var expected = version
         var tried: [String] = []
@@ -221,15 +255,14 @@ object Workspace: QObject {
                         session.markSaved(number)
                     }
                     status("Saved {project.name}")
-                    await refresh()
-                    return true
+                    return Written.Stored
                 }
                 Err(problem) => match problem {
                     StoreError.Conflict(theirs) => {
-                        if !stillOpen { return false }
+                        if !stillOpen { return Written.Failed }
                         // A project that was never stored cannot have been
                         // changed by others: somebody has one with the same id.
-                        if expected == 0 && theirs > 0 {
+                        if version == 0 && theirs > 0 {
                             tried.append(id)
                             id = projectIdFor(project.name, takenIds() + tried)
                             session.rekey(id)
@@ -240,22 +273,22 @@ object Workspace: QObject {
                                 expected = theirs
                             }
                             ConflictChoice.TakeTheirs => {
-                                return await takeTheirs(id, theirs)
+                                return Written.TakeTheirs(id, theirs)
                             }
                             ConflictChoice.Cancel => {
                                 status("Not saved")
-                                return false
+                                return Written.Failed
                             }
                         }
                     }
                     _ => {
                         fail("Saving {project.name}", problem)
-                        return false
+                        return Written.Failed
                     }
                 }
             }
         }
-        false
+        Written.Failed
     }
 
     private async fn takeTheirs(id: String, theirs: Int) -> Bool {
@@ -268,7 +301,12 @@ object Workspace: QObject {
     }
 
     async fn deleteProject() -> Bool {
-        if !hasProject() { return false }
+        if !hasProject() || deleting { return false }
+        // The save would write the project again after it was deleted.
+        if saving {
+            status("Still saving; try again in a moment")
+            return false
+        }
         let name = session.project.name
         let id = session.project.id
         if !prompts.confirm("Delete project", "Delete {name} with all its tasks? This cannot be undone.") {
@@ -276,7 +314,9 @@ object Workspace: QObject {
         }
         if version > 0 {
             begin("Deleting {name}")
+            deleting = true
             let result = await store.remove(id, version)
+            deleting = false
             end()
             match result {
                 Ok(_) => {}
