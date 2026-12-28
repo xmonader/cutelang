@@ -485,3 +485,50 @@ async test "a typed message is not lost without asking" {
     await answer(w, "Close")
     await until(|| !w.isVisible())
 }
+
+async test "amending is refused when the last commit changed since the box was ticked" {
+    let repo = await fortyLines()
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    page.amend.setChecked(true)
+    await settled(w)
+    assert page.message.toPlainText() == "base"
+    await commitAll(repo, "made in a terminal")
+    w.refreshAction.trigger()
+    await settled(w)
+    Test.click(page.commitButton)
+    let why = await answer(w, "OK")
+    assert why.contains("changed since you ticked Amend"), why
+    assert (await git(repo, ["log", "-1", "--format=%s"])) == "made in a terminal\n"
+    assert !page.amend.isChecked()
+}
+
+async test "a folder that does not open leaves the message, and a file saved during the question is kept" {
+    let repo = await fortyLines()
+    changed(repo)
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    Test.type(w.changes.message, "half a thought")
+    w.openFolder(Test.tempDir())
+    await answer(w, "OK")
+    await settled(w)
+    assert w.changes.message.toPlainText() == "half a thought"
+
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    select(page.unstaged, "f")
+    await settled(w)
+    Test.click(page.discardButton)
+    let dialog = await dialogOf(w)
+    repo.write("f", "written by an editor just now\n")
+    press(dialog, "Discard")
+    await sleep(10)
+    let why = await answer(w, "OK")
+    assert why.contains("changed while you were asked"), why
+    await settled(w)
+    assert repo.read("f") == "written by an editor just now\n"
+}

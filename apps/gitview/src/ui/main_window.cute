@@ -31,6 +31,7 @@ object MainWindow: QMainWindow {
     child var blameAction: QAction
     var blameShown: Int = 0
     private var closing: Bool = false
+    private var asking: Bool = false
     private var readyToClose: Bool = false
 
     init(runner: GitRunner, @parent parent: QWidget? = null) {
@@ -221,8 +222,8 @@ object MainWindow: QMainWindow {
                 return
             }
         }
+        // The message is cleared only when another repository did open.
         if let folder = await dialogs.askFolder(session.root()) {
-            changes.clearMessage()
             await openFolder(folder)
         }
     }
@@ -323,6 +324,15 @@ object MainWindow: QMainWindow {
         await run("Unstage", |repo, job| await repo.unstage(entries, unborn, job))
     }
 
+    // Size and time of each file, to notice that one was written.
+    private fn stamps(entries: [FileEntry]) -> [String] {
+        let root = session.root()
+        entries.map(|e| {
+            let info = QFileInfo("{root}/{utf8(e.path)}")
+            if info.exists() { "{info.size()} {info.lastModified().toMSecsSinceEpoch()}" } else { "gone" }
+        })
+    }
+
     async fn discard(entries: [FileEntry]) {
         if entries.isEmpty() {
             return
@@ -341,8 +351,15 @@ object MainWindow: QMainWindow {
         if names.size() > 12 {
             list += "\nand {names.size() - 12} more"
         }
+        let before = stamps(entries)
         let yes = await dialogs.confirm("Discard changes", "This loses {lost.join(" and ")}. It cannot be undone.\n\n{list}", "Discard")
         if !yes {
+            return
+        }
+        // An editor may have saved while the question was open.
+        if stamps(entries) != before {
+            showError("Discard did not work", "A file changed while you were asked. Nothing was discarded.")
+            session.refresh()
             return
         }
         await run("Discard", |repo, job| {
@@ -390,6 +407,13 @@ object MainWindow: QMainWindow {
             showError("Commit did not work", if status.conflicts().size() > 0 { "There are unresolved conflicts. Resolve and stage them first." } else { "The message is empty." })
             return
         }
+        // The message in the box may be the one of a commit that is no longer
+        // the last: amending would give it to the new one.
+        if amend && changes.amendHead != status.head {
+            changes.amend.setChecked(false)
+            showError("Commit did not work", "The last commit changed since you ticked Amend. Look at it and tick the box again.")
+            return
+        }
         if amend && !status.upstream.isEmpty() && status.ahead == 0 && !status.isUnborn() {
             let yes = await dialogs.confirm("Amend a pushed commit", "The last commit is already on {status.upstream}. Amending it rewrites it: a push will then be rejected, and others may have it.", "Amend anyway")
             if !yes {
@@ -411,8 +435,11 @@ object MainWindow: QMainWindow {
             }
         })
         // Text typed while git ran is the next message; keep it.
-        if done && changes.message.toPlainText() == text {
-            changes.clearMessage()
+        if done {
+            changes.amend.setChecked(false)
+            if changes.message.toPlainText() == text {
+                changes.clearMessage()
+            }
         }
     }
 
@@ -648,28 +675,30 @@ object MainWindow: QMainWindow {
             return
         }
         event.ignore()
-        if !closing {
+        if !asking {
             prepareClose()
         }
     }
 
-    // Asks about what would be lost, stops git and waits for it to end.
+    // Asks about what would be lost, stops git and waits for it to end. While
+    // the questions are open the window goes on as before.
     private async fn prepareClose() {
-        closing = true
+        asking = true
         if !session.busy.isEmpty() {
             let yes = await dialogs.confirm("Still running", "\"{session.busy}\" is still running. Stop it and close?", "Stop and close")
             if !yes {
-                closing = false
+                asking = false
                 return
             }
         }
         if changes.hasMessage() {
             let yes = await dialogs.confirm("Unsent commit message", "The commit message you typed is not saved anywhere. Close and lose it?", "Close")
             if !yes {
-                closing = false
+                asking = false
                 return
             }
         }
+        closing = true
         // A change that was stopped reads the state again, so ask until
         // nothing is left.
         while !session.isIdle() || !session.busy.isEmpty() {

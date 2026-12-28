@@ -28,6 +28,8 @@ object ChangesPage: QWidget {
     private var filling: Bool = false
     // What the amend box put into the message, to take it out again.
     private var borrowed: String = ""
+    // The commit that was the last one when the amend box was ticked.
+    var amendHead: String = ""
 
     signal stageRequested(entries: [FileEntry])
     signal unstageRequested(entries: [FileEntry])
@@ -280,6 +282,7 @@ object ChangesPage: QWidget {
     }
 
     private async fn amendToggled(on: Bool) {
+        amendHead = session?.status?.head ?? ""
         updateButtons()
         if !on {
             // What was taken from the last commit and not changed goes again.

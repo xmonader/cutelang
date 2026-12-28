@@ -89,10 +89,12 @@ object Session: QObject {
                 let next = Repository(runner, root)
                 let dir = await next.gitDir(job)
                 // The person may have asked for another folder meanwhile.
-                if mine == opening && busy.isEmpty() {
-                    takeOver(next, dir else { "" })
-                } else {
+                if mine != opening {
                     error = "superseded"
+                } else if !busy.isEmpty() {
+                    error = "\"{busy}\" was started meanwhile. Open the folder again when it is done."
+                } else {
+                    takeOver(next, dir else { "" })
                 }
             }
             Err(reason) => {
