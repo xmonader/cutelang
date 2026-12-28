@@ -1,0 +1,614 @@
+// The operations against real repositories that each test creates.
+
+setup { isolateGit() }
+
+async test "a folder that is no repository, a missing git and an old git are told apart" {
+    let dir = Test.tempDir()
+    let runner = ProcessRunner()
+    match await findRoot(runner, dir, Job()) {
+        Ok(_) => { assert false }
+        Err(reason) => { assert reason.contains("not a git repository"), reason }
+    }
+    match await findRoot(runner, dir + "/nowhere", Job()) {
+        Ok(_) => { assert false }
+        Err(reason) => { assert reason.contains("is not there"), reason }
+    }
+    runner.program = dir + "/no-git"
+    match await findRoot(runner, dir, Job()) {
+        Ok(_) => { assert false }
+        Err(reason) => { assert reason.contains("Could not start"), reason }
+    }
+    match await findRoot(OldGit(), dir, Job()) {
+        Ok(_) => { assert false }
+        Err(reason) => { assert reason.contains("2.26 or newer") && reason.contains("2.11.0"), reason }
+    }
+}
+
+class OldGit: GitRunner {
+    fn run(command: GitCommand, job: Job) -> GitOutput {
+        GitOutput(code: 0, out: "git version 2.11.0\n".toUtf8())
+    }
+}
+
+test "versions" {
+    assert versionIsSupported("git version 2.26.0")
+    assert versionIsSupported("git version 3.0.0")
+    assert versionIsSupported("git version 2.53.0.windows.1")
+    assert !versionIsSupported("git version 2.25.9")
+    assert !versionIsSupported("something else")
+}
+
+async test "a repository is found from a folder inside it, and a bare one is refused" {
+    let repo = await newRepo()
+    repo.write("a/b/c", "1\n")
+    match await findRoot(repo.runner, repo.path("a/b"), Job()) {
+        Ok(root) => { assert root == QFileInfo(repo.dir).canonicalFilePath() }
+        Err(reason) => { assert false, reason }
+    }
+    let bare = Test.tempDir()
+    let made = await repo.runner.run(GitCommand(args: ["init", "-q", "--bare"], directory: bare), Job())
+    assert made.ok()
+    match await findRoot(repo.runner, bare, Job()) {
+        Ok(_) => { assert false }
+        Err(reason) => { assert reason.contains("work tree"), reason }
+    }
+}
+
+async test "a repository without commits: stage, unstage and the first commit" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("first", "1\n")
+    var status = await statusOf(repository)
+    assert status.isUnborn()
+    assert entry(status, "first").untracked
+    assert (await historyOf(repository)).isEmpty()
+    ok(await repository.stage(["first".toUtf8()], Job()))
+    status = await statusOf(repository)
+    assert entry(status, "first").index == "A"
+    ok(await repository.unstage(status.staged(), true, Job()))
+    status = await statusOf(repository)
+    assert entry(status, "first").untracked
+    ok(await repository.stage(["first".toUtf8()], Job()))
+    ok(await repository.commit("Begin\n\nWith a body.\n# not a comment\n", false, Job()))
+    let commits = await historyOf(repository)
+    assert commits.size() == 1
+    assert commits[0].subject == "Begin"
+    assert commits[0].author == "Test Author"
+    match await repository.commitMessage(commits[0].sha, Job()) {
+        Ok(text) => { assert text == "Begin\n\nWith a body.\n# not a comment" }
+        Err(reason) => { assert false, reason }
+    }
+}
+
+async test "history: branches, tags, a merge, a detached head and the searches" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("base", "0\n")
+    await commitAll(repo, "base")
+    await git(repo, ["tag", "v1"])
+    await git(repo, ["switch", "-q", "-c", "topic"])
+    repo.write("src/topic.txt", "t\n")
+    await commitAll(repo, "topic work")
+    await git(repo, ["switch", "-q", "main"])
+    repo.write("base", "1\n")
+    await git(repo, ["add", "-A"])
+    await git(repo, ["commit", "-q", "--author=Other Person <o@test.invalid>", "-m", "main work (100%)"])
+    await git(repo, ["merge", "-q", "--no-ff", "-m", "merge topic", "topic"])
+
+    let commits = await historyOf(repository)
+    assert commits.size() == 4
+    assert commits[0].subject == "merge topic"
+    assert commits[0].parents.size() == 2
+    assert commits[0].refs.map(|r| shortRef(r)) == ["HEAD -> main"]
+    assert commits[3].subject == "base"
+    assert commits[3].refs.map(|r| shortRef(r)) == ["tag: v1"]
+
+    assert (await historyOf(repository, HistoryFilter(message: "WORK (100%)"))).map(|c| c.subject) == ["main work (100%)"]
+    assert (await historyOf(repository, HistoryFilter(author: "other"))).map(|c| c.subject) == ["main work (100%)"]
+    assert (await historyOf(repository, HistoryFilter(path: "Topic.TXT"))).map(|c| c.subject) == ["topic work"]
+    assert (await historyOf(repository, HistoryFilter(message: "nothing like it"))).isEmpty()
+    assert (await historyOf(repository, HistoryFilter(path: "*"))).isEmpty(), "a star is not a pattern"
+
+    match await repository.commitFiles(commits[0].sha, commits[0].parents.value(0) ?? "", Job()) {
+        Ok(files) => { assert files.map(|f| utf8(f.path)) == ["src/topic.txt"], "a merge is compared with its first parent" }
+        Err(reason) => { assert false, reason }
+    }
+    match await repository.commitFiles(commits[3].sha, "", Job()) {
+        Ok(files) => {
+            assert files.map(|f| f.status) == ["A"]
+            let diff = await repository.diff(DiffSource.OfCommit(commits[3].sha, ""), files[0], Job())
+            match diff {
+                Ok(d) => { assert d.additions() == 1 }
+                Err(reason) => { assert false, reason }
+            }
+        }
+        Err(reason) => { assert false, reason }
+    }
+
+    await git(repo, ["switch", "-q", "--detach", "v1"])
+    let status = await statusOf(repository)
+    assert status.isDetached()
+    let loose = await historyOf(repository)
+    assert loose.size() == 4
+    assert loose[3].refs.map(|r| shortRef(r)) == ["HEAD", "tag: v1"]
+}
+
+async test "refs and stashes are listed" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", "1\n")
+    await commitAll(repo, "one")
+    await git(repo, ["branch", "other"])
+    await git(repo, ["tag", "-a", "-m", "note", "release"])
+    match await repository.refs(Job()) {
+        Ok(refs) => {
+            assert refs.map(|r| r.name) == ["main", "other", "release"]
+            assert refs[0].current
+            assert refs[2].kind == RefKind.Tag
+        }
+        Err(reason) => { assert false, reason }
+    }
+    repo.write("f", "2\n")
+    repo.write("new", "n\n")
+    ok(await repository.stashPush("keep, this", true, Job()))
+    assert repo.read("f") == "1\n"
+    assert !repo.exists("new")
+    match await repository.stashes(Job()) {
+        Ok(stashes) => {
+            assert stashes.size() == 1
+            assert stashes[0].subject == "On main: keep, this"
+            ok(await repository.stashApply(stashes[0], Job()))
+            assert repo.read("f") == "2\n"
+            assert repo.read("new") == "n\n"
+            await git(repo, ["restore", "f"])
+            QFile.remove(repo.path("new"))
+            // Another stash takes the place of the first one.
+            repo.write("f", "3\n")
+            ok(await repository.stashPush("second", false, Job()))
+            let refused = failure(await repository.stashDrop(stashes[0], Job()))
+            assert refused.contains("has changed"), refused
+            assert (await git(repo, ["stash", "list"])).split("\n", Qt.SkipEmptyParts).size() == 2
+        }
+        Err(reason) => { assert false, reason }
+    }
+    match await repository.stashes(Job()) {
+        Ok(stashes) => {
+            ok(await repository.stashDrop(stashes[0], Job()))
+            ok(await repository.stashPop(Stash(name: "stash@\{0\}", sha: stashes[1].sha, subject: ""), Job()))
+            assert repo.read("f") == "2\n"
+        }
+        Err(reason) => { assert false, reason }
+    }
+}
+
+async test "names with spaces, quotes, line breaks and a leading dash" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    let names = ["a b", "quo\"te", "line\nbreak", "-dash", ":colon", "star*", "back\\slash", "ünï"]
+    for name in names {
+        repo.write(name, "one\n")
+    }
+    var status = await statusOf(repository)
+    assert status.entries.size() == names.size()
+    for e in status.entries {
+        let diff = await diffOf(repository, DiffSource.Untracked, e)
+        assert diff.additions() == 1, e.name()
+    }
+    ok(await repository.stage(status.entries.map(|e| e.path), Job()))
+    status = await statusOf(repository)
+    assert status.staged().size() == names.size()
+    for e in status.entries {
+        assert (await diffOf(repository, DiffSource.Staged, e)).additions() == 1, e.name()
+    }
+    ok(await repository.unstage([entry(status, "-dash")], true, Job()))
+    ok(await repository.commit("all", false, Job()))
+    ok(await repository.stage(["-dash".toUtf8()], Job()))
+    ok(await repository.commit("dash", false, Job()))
+    for name in names {
+        repo.write(name, "two\n")
+    }
+    status = await statusOf(repository)
+    for e in status.entries {
+        assert (await diffOf(repository, DiffSource.Unstaged, e)).additions() == 1, e.name()
+    }
+    // Only the one that was named is put back; `star*` is not a pattern.
+    ok(await repository.discard([entry(status, "star*")], Job()))
+    assert repo.read("star*") == "one\n"
+    assert repo.read("a b") == "two\n"
+    ok(await repository.discard((await statusOf(repository)).unstaged(), Job()))
+    assert (await statusOf(repository)).entries.isEmpty()
+}
+
+async test "a name that is not UTF-8" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("seed", "one\ntwo\n")
+    await commitAll(repo, "seed")
+    let blob = (await git(repo, ["rev-parse", "HEAD:seed"])).trimmed()
+    var name = "caf".toUtf8()
+    name.append(QByteArray.fromHex("e9".toUtf8()))
+    var info = "100644 {blob}\t".toUtf8()
+    info.append(name)
+    info.append(nulByte())
+    await git(repo, ["update-index", "--add", "-z", "--index-info"], info)
+    await git(repo, ["checkout-index", "-a", "-f"])
+    var status = await statusOf(repository)
+    let added = status.entries[0]
+    assert added.path == name
+    assert added.index == "A"
+    assert (await diffOf(repository, DiffSource.Staged, added)).additions() == 2
+    ok(await repository.commit("bytes", false, Job()))
+
+    // Change it through git, since no Qt call can write to such a name.
+    let changed = (await git(repo, ["hash-object", "-w", "--stdin"], "one\n".toUtf8())).trimmed()
+    var next = "100644 {changed}\t".toUtf8()
+    next.append(name)
+    next.append(nulByte())
+    await git(repo, ["update-index", "-z", "--index-info"], next)
+    status = await statusOf(repository)
+    let modified = status.entries[0]
+    assert modified.index == "M"
+    assert modified.work == "M"
+    assert (await diffOf(repository, DiffSource.Staged, modified)).removals() == 1
+    assert (await diffOf(repository, DiffSource.Unstaged, modified)).additions() == 1
+    ok(await repository.unstage([modified], false, Job()))
+    status = await statusOf(repository)
+    assert status.entries.isEmpty(), "the file in the folder never changed"
+
+    // A new file of this kind can be staged, and discarded.
+    let loose = (await git(repo, ["hash-object", "-w", "--stdin"], "x\n".toUtf8())).trimmed()
+    var other = "new".toUtf8()
+    other.append(QByteArray.fromHex("ff".toUtf8()))
+    var third = "100644 {loose}\t".toUtf8()
+    third.append(other)
+    third.append(nulByte())
+    await git(repo, ["update-index", "--add", "-z", "--index-info"], third)
+    await git(repo, ["checkout-index", "-a", "-f"])
+    await git(repo, ["rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], pathList([other]))
+    status = await statusOf(repository)
+    assert status.entries.size() == 1
+    assert status.entries[0].untracked
+    ok(await repository.discard([status.entries[0]], Job()))
+    assert (await statusOf(repository)).entries.isEmpty()
+}
+
+async test "hunks are staged, unstaged and discarded one at a time" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    var lines: [String] = []
+    for i in 1..=40 {
+        lines.append("line {i}")
+    }
+    repo.write("f", lines.join("\r\n"))
+    await commitAll(repo, "base")
+    lines[1] = "second changed"
+    lines[20] = "middle changed"
+    lines[39] = "last changed"
+    repo.write("f", lines.join("\r\n"))
+    var file = entry(await statusOf(repository), "f")
+    var diff = await diffOf(repository, DiffSource.Unstaged, file)
+    assert diff.hunks.size() == 3
+    assert diff.hunksApply()
+
+    ok(await repository.applyPatch(diff.patchFor(1), true, false, Job()))
+    assert (await git(repo, ["show", ":f"])).contains("middle changed")
+    assert !(await git(repo, ["show", ":f"])).contains("second changed")
+
+    file = entry(await statusOf(repository), "f")
+    let staged = await diffOf(repository, DiffSource.Staged, file)
+    assert staged.hunks.size() == 1
+    ok(await repository.applyPatch(staged.patchFor(0), true, true, Job()))
+    assert !(await git(repo, ["show", ":f"])).contains("middle changed")
+
+    diff = await diffOf(repository, DiffSource.Unstaged, file)
+    // The last line has no line break, and stays that way.
+    ok(await repository.applyPatch(diff.patchFor(2), false, true, Job()))
+    let now = repo.read("f")
+    assert now.contains("second changed\r\n")
+    assert now.contains("middle changed")
+    assert now.endsWith("line 40")
+
+    // A patch of a hunk that is gone is refused and changes nothing.
+    let again = failure(await repository.applyPatch(diff.patchFor(2), false, true, Job()))
+    assert !again.isEmpty()
+    assert repo.read("f") == now
+}
+
+async test "discard, rename, delete and a folder that is a repository" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("keep", "1\n2\n3\n4\n5\n")
+    repo.write("gone", "g\n")
+    await commitAll(repo, "base")
+    await git(repo, ["mv", "keep", "moved"])
+    QFile.remove(repo.path("gone"))
+    var status = await statusOf(repository)
+    let renamed = entry(status, "moved")
+    assert utf8(renamed.original) == "keep"
+    ok(await repository.discard([entry(status, "gone")], Job()))
+    assert repo.exists("gone")
+    ok(await repository.unstage([renamed], false, Job()))
+    status = await statusOf(repository)
+    assert entry(status, "keep").work == "D"
+    assert entry(status, "moved").untracked
+
+    repo.write("inner/x", "x\n")
+    let inner = await repo.runner.run(GitCommand(args: ["init", "-q"], directory: repo.path("inner")), Job())
+    assert inner.ok()
+    status = await statusOf(repository)
+    let refused = failure(await repository.discard([entry(status, "inner/")], Job()))
+    assert refused.contains("repository of its own"), refused
+    assert repo.exists("inner/x")
+}
+
+async test "a merge conflict: shown, not discarded, aborted" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", "a\nb\n")
+    await commitAll(repo, "base")
+    await git(repo, ["switch", "-q", "-c", "side"])
+    repo.write("f", "a\nside\n")
+    await commitAll(repo, "side")
+    await git(repo, ["switch", "-q", "main"])
+    repo.write("f", "a\nmain\n")
+    await commitAll(repo, "main")
+    let merge = await repo.runner.run(GitCommand(args: ["merge", "side"], directory: repo.dir), Job())
+    assert !merge.ok()
+    var status = await statusOf(repository)
+    assert await repository.isMerging(Job())
+    let file = entry(status, "f")
+    assert file.conflicted
+    assert hasConflictMarkers(repo.path("f"))
+    let diff = await diffOf(repository, DiffSource.Conflicted, file)
+    assert diff.additions() >= 3, "both sides and the markers"
+    assert !failure(await repository.discard([file], Job())).isEmpty()
+    ok(await repository.abortMerge(Job()))
+    assert repo.read("f") == "a\nmain\n"
+    assert !await repository.isMerging(Job())
+    assert !hasConflictMarkers(repo.path("f"))
+}
+
+async test "amend replaces the last commit" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", "1\n")
+    await commitAll(repo, "first wording")
+    ok(await repository.commit("better wording", true, Job()))
+    let commits = await historyOf(repository)
+    assert commits.map(|c| c.subject) == ["better wording"]
+    assert !failure(await repository.commit("", false, Job())).isEmpty()
+}
+
+async test "binary and large files" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("bin", "a\u{0}b\n")
+    repo.write("large", "x".repeated(99) + "\n")
+    await commitAll(repo, "base")
+    repo.write("bin", "a\u{0}c\n")
+    repo.write("large", ("y".repeated(99) + "\n").repeated(30000))
+    let status = await statusOf(repository)
+    let binary = await diffOf(repository, DiffSource.Unstaged, entry(status, "bin"))
+    assert binary.binary
+    assert !binary.hunksApply()
+    let large = await diffOf(repository, DiffSource.Unstaged, entry(status, "large"))
+    assert large.truncated
+    assert !large.hunksApply()
+    assert large.additions() > 1000
+}
+
+async test "blame names the commit of each line, and what is not committed" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("-f", "one\ntwo\n")
+    await commitAll(repo, "first")
+    repo.write("-f", "one\ntwo\nthree\n")
+    await commitAll(repo, "second")
+    repo.write("-f", "one\nchanged\nthree\n")
+    match await repository.blame("-f".toUtf8(), "", Job()) {
+        Ok(lines) => {
+            assert lines.map(|l| l.text) == ["one", "changed", "three"]
+            assert lines[0].summary == "first"
+            assert lines[1].isUncommitted()
+            assert lines[2].summary == "second"
+            assert lines[2].author == "Test Author"
+        }
+        Err(reason) => { assert false, reason }
+    }
+    let head = (await git(repo, ["rev-parse", "HEAD~1"])).trimmed()
+    match await repository.blame("-f".toUtf8(), head, Job()) {
+        Ok(lines) => { assert lines.size() == 2 }
+        Err(reason) => { assert false, reason }
+    }
+    match await repository.blame("absent".toUtf8(), "", Job()) {
+        Ok(_) => { assert false }
+        Err(reason) => { assert reason.contains("no such path"), reason }
+    }
+}
+
+async test "a submodule is shown and not discarded" {
+    let lib = await newRepo()
+    lib.write("l", "1\n")
+    await commitAll(lib, "lib")
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", "1\n")
+    await commitAll(repo, "base")
+    await git(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.dir, "sub"])
+    await commitAll(repo, "add sub")
+    await git(repo, ["-C", "sub", "commit", "-q", "--allow-empty", "-m", "moved"])
+    let status = await statusOf(repository)
+    let sub = entry(status, "sub")
+    assert sub.submodule
+    let diff = await diffOf(repository, DiffSource.Unstaged, sub)
+    assert diff.hunks[0].lines.map(|l| l.text).join("|").contains("Subproject commit")
+    assert !failure(await repository.discard([sub], Job())).isEmpty()
+}
+
+async test "branches: create, rename, switch, and delete with a warning" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", "1\n")
+    await commitAll(repo, "base")
+    ok(await repository.createBranch("work", "", Job()))
+    repo.write("f", "2\n")
+    await commitAll(repo, "only here")
+    ok(await repository.switchTo("main", Job()))
+    ok(await repository.renameBranch("work", "topic/x", Job()))
+    match await repository.onlyOn("topic/x", Job()) {
+        Ok(n) => { assert n == 1 }
+        Err(reason) => { assert false, reason }
+    }
+    let kept = failure(await repository.deleteBranch("topic/x", false, Job()))
+    assert kept.contains("not fully merged"), kept
+    ok(await repository.deleteBranch("topic/x", true, Job()))
+    for bad in ["-f", "a..b", "with space", "", "@\{-1\}"] {
+        assert !failure(await repository.createBranch(bad, "", Job())).isEmpty(), bad
+    }
+    assert !failure(await repository.deleteBranch("--all", true, Job())).isEmpty()
+    // A change that the other branch would overwrite stops the switch.
+    ok(await repository.createBranch("other", "", Job()))
+    repo.write("f", "3\n")
+    await commitAll(repo, "on other")
+    ok(await repository.switchTo("main", Job()))
+    repo.write("f", "not saved\n")
+    assert failure(await repository.switchTo("other", Job())).contains("would be overwritten")
+    assert repo.read("f") == "not saved\n"
+}
+
+async test "push, fetch and pull with a repository in a folder" {
+    let server = Test.tempDir()
+    let origin = await newRepo()
+    await git(origin, ["init", "-q", "--bare", "-b", "main", server])
+    let repository = origin.repository()
+    origin.write("f", "1\n")
+    await commitAll(origin, "one")
+    await git(origin, ["remote", "add", "origin", server])
+    let progress = Lines()
+    let job = Job()
+    on job.progress(line) in progress { progress.all.append(line) }
+    ok(await repository.push("main", "origin", job))
+    assert !progress.all.isEmpty()
+    assert (await statusOf(repository)).upstream == "origin/main"
+
+    let other = TestRepo(Test.tempDir())
+    await git(other, ["clone", "-q", server, "."])
+    let second = other.repository()
+    other.write("g", "2\n")
+    await commitAll(other, "two")
+    ok(await second.push("main", "", Job()))
+
+    ok(await repository.fetch(Job()))
+    assert (await statusOf(repository)).behind == 1
+    ok(await repository.pull(false, Job()))
+    assert origin.read("g") == "2\n"
+
+    // Both sides move: a push is rejected and a plain pull says so.
+    origin.write("mine", "m\n")
+    await commitAll(origin, "mine")
+    other.write("theirs", "t\n")
+    await commitAll(other, "theirs")
+    ok(await second.push("main", "", Job()))
+    let rejected = failure(await repository.push("main", "", Job()))
+    assert rejected.contains("rejected"), rejected
+    let diverged = failure(await repository.pull(false, Job()))
+    assert isDiverged(diverged), diverged
+    ok(await repository.pull(true, Job()))
+    assert origin.exists("theirs")
+    ok(await repository.push("main", "", Job()))
+
+    // A remote that is not there.
+    await git(origin, ["remote", "set-url", "origin", server + "/gone"])
+    let missing = failure(await repository.fetch(Job()))
+    assert missing.contains("gone"), missing
+}
+
+object Lines: QObject {
+    var all: [String] = []
+}
+
+test fn hook(repo: TestRepo, name: String, script: String) {
+    repo.write(".git/hooks/{name}", "#!/bin/sh\n{script}\n")
+    assert QFile.setPermissions(repo.path(".git/hooks/{name}"), QFileDevice.ReadOwner | QFileDevice.WriteOwner | QFileDevice.ExeOwner)
+}
+
+@timeout(30000) async test "a running operation is cancelled and leaves no lock" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", "1\n")
+    await commitAll(repo, "base")
+    hook(repo, "pre-commit", "exec sleep 8")
+    repo.write("f", "2\n")
+    ok(await repository.stage(["f".toUtf8()], Job()))
+    let job = Job()
+    QTimer.singleShot(300, job, || job.cancel())
+    let clock = QElapsedTimer()
+    var watch = clock
+    watch.start()
+    let reason = failure(await repository.commit("never", false, job))
+    assert reason == "Cancelled.", reason
+    assert watch.elapsed() < 6000
+    assert !repo.exists(".git/index.lock")
+    assert (await historyOf(repository)).size() == 1
+    // A job that was cancelled before runs nothing.
+    assert failure(await repository.stage(["f".toUtf8()], job)) == "Cancelled."
+}
+
+@timeout(30000) async test "git that hangs is given up" {
+    let repo = await newRepo()
+    let command = GitCommand(args: ["-c", "alias.wait=!sleep 8", "wait"], directory: repo.dir, timeout: 500)
+    let result = await repo.runner.run(command, Job())
+    assert !result.ok()
+    assert result.failure.contains("did not finish"), result.failure
+}
+
+async test "a hook that refuses is reported with what it said" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", "1\n")
+    ok(await repository.stage(["f".toUtf8()], Job()))
+    hook(repo, "pre-commit", "echo 'not on a Friday' >&2; exit 1")
+    let reason = failure(await repository.commit("x", false, Job()))
+    assert reason.contains("not on a Friday"), reason
+}
+
+async test "reading runs no program that the repository names" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f.dat", "1\n")
+    repo.write(".gitattributes", "*.dat diff=conv\n")
+    await commitAll(repo, "base")
+    let trap = repo.path("ran")
+    repo.write("trap.sh", "#!/bin/sh\necho ran >> '{trap}'\n")
+    assert QFile.setPermissions(repo.path("trap.sh"), QFileDevice.ReadOwner | QFileDevice.ExeOwner)
+    let script = repo.path("trap.sh")
+    for setting in ["core.fsmonitor", "diff.external", "diff.conv.textconv", "core.pager"] {
+        await git(repo, ["config", setting, script])
+    }
+    await git(repo, ["config", "log.showSignature", "true"])
+    await git(repo, ["config", "diff.noprefix", "true"])
+    repo.write("f.dat", "2\n")
+    let status = await statusOf(repository)
+    let diff = await diffOf(repository, DiffSource.Unstaged, entry(status, "f.dat"))
+    assert diff.additions() == 1
+    ok(await repository.applyPatch(diff.patchFor(0), true, false, Job()))
+    let commits = await historyOf(repository)
+    match await repository.commitFiles(commits[0].sha, "", Job()) {
+        Ok(files) => { let _ = await repository.diff(DiffSource.OfCommit(commits[0].sha, ""), files[0], Job()) }
+        Err(reason) => { assert false, reason }
+    }
+    let _ = await repository.blame("f.dat".toUtf8(), "", Job())
+    assert !repo.exists("ran")
+}
+
+async test "git's own variables of the environment do not redirect it" {
+    let repo = await newRepo()
+    let elsewhere = await newRepo()
+    repo.write("here", "1\n")
+    qputenv("GIT_DIR", (elsewhere.dir + "/.git").toUtf8())
+    qputenv("GIT_INDEX_FILE", (elsewhere.dir + "/index").toUtf8())
+    let status = await statusOf(repo.repository())
+    qunsetenv("GIT_DIR")
+    qunsetenv("GIT_INDEX_FILE")
+    assert status.entries.map(|e| utf8(e.path)) == ["here"]
+}

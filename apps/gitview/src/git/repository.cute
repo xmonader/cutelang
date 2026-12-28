@@ -1,0 +1,376 @@
+// One repository and what can be done with it. Every result of reading is a
+// value; every change says why it did not happen.
+
+// Reading that takes longer than this is given up.
+private let readTimeout: Int = 120000
+// The diff and the blame of one file beyond this are cut off.
+let diffLimit: Int = 2000000
+let blameLimit: Int = 8000000
+
+private fn command(directory: String, args: [String], input: QByteArray = QByteArray(), limit: Int = 0, timeout: Int = 0, stream: Bool = false) -> GitCommand {
+    var all = baseArgs()
+    all.append(args)
+    GitCommand(args: all, directory: directory, input: input, limit: limit, timeout: timeout, stream: stream)
+}
+
+// "git version 2.53.0" is new enough from 2.26, which reads names from a file.
+fn versionIsSupported(text: String) -> Bool {
+    let parts = text.trimmed().split(" ").value(2) ?? ""
+    let numbers = parts.split(".")
+    let major = (numbers.value(0) ?? "").toInt() ?? 0
+    let minor = (numbers.value(1) ?? "").toInt() ?? 0
+    major > 2 || (major == 2 && minor >= 26)
+}
+
+// The top folder of the repository that `folder` is in.
+async fn findRoot(runner: GitRunner, folder: String, job: Job) -> Result<String, String> {
+    let version = await runner.run(GitCommand(args: ["version"], timeout: readTimeout), job)
+    if !version.ok() {
+        return Err("Git does not work. {version.message()}")
+    }
+    let said = utf8(version.out).trimmed()
+    if !versionIsSupported(said) {
+        return Err("Git 2.26 or newer is needed. Found: {said}")
+    }
+    let top = await runner.run(command(folder, ["rev-parse", "--show-toplevel"], timeout: readTimeout), job)
+    if !top.ok() {
+        return Err("{folder} cannot be opened.\n{top.message()}")
+    }
+    var root = utf8(top.out)
+    if root.endsWith("\n") {
+        root.chop(1)
+    }
+    if root.isEmpty() {
+        return Err("{folder} has no files to show: it is not a working copy.")
+    }
+    Ok(root)
+}
+
+object Repository: QObject {
+    var runner: GitRunner
+    var root: String
+
+    init(runner: GitRunner, root: String, @parent parent: QObject? = null) {
+        self.runner = runner
+        self.root = root
+    }
+
+    private async fn read(args: [String], job: Job, limit: Int = 0) -> GitOutput {
+        await runner.run(command(root, args, limit: limit, timeout: readTimeout), job)
+    }
+
+    private async fn output(args: [String], job: Job) -> Result<QByteArray, String> {
+        let result = await read(args, job)
+        if !result.ok() {
+            return Err(result.message())
+        }
+        Ok(result.out)
+    }
+
+    // Changes have no time limit: a hook or a network may be slow, and the
+    // person can cancel.
+    private async fn change(args: [String], job: Job, input: QByteArray = QByteArray()) -> Result<Unit, String> {
+        let result = await runner.run(command(root, args, input: input), job)
+        if !result.ok() {
+            return Err(result.message())
+        }
+        Ok()
+    }
+
+    // For names, which go to git as bytes on its input.
+    private async fn changeNames(args: [String], paths: [QByteArray], job: Job) -> Result<Unit, String> {
+        var all = ["--literal-pathspecs"]
+        all.append(args)
+        all.append(["--pathspec-from-file=-", "--pathspec-file-nul"])
+        await change(all, job, input: pathList(paths))
+    }
+
+    async fn status(job: Job) -> Result<RepoStatus, String> {
+        let data = (await output(statusArgs(), job))?
+        Ok(parseStatus(data))
+    }
+
+    async fn refs(job: Job) -> Result<[Ref], String> {
+        let data = (await output(["for-each-ref", refFormat, "refs/heads", "refs/remotes", "refs/tags"], job))?
+        Ok(parseRefs(data))
+    }
+
+    async fn stashes(job: Job) -> Result<[Stash], String> {
+        let data = (await output(["stash", "list", "-z", "--format=%gd%x00%H%x00%s"], job))?
+        Ok(parseStashes(data))
+    }
+
+    async fn isMerging(job: Job) -> Bool {
+        let result = await read(["rev-parse", "-q", "--verify", "MERGE_HEAD"], job)
+        result.ok()
+    }
+
+    async fn remotes(job: Job) -> Result<[String], String> {
+        let data = (await output(["remote"], job))?
+        Ok(utf8(data).split("\n", Qt.SkipEmptyParts))
+    }
+
+    // The history arrives in pieces on `job.output`.
+    async fn history(filter: HistoryFilter, unborn: Bool, job: Job) -> Result<Unit, String> {
+        let result = await runner.run(command(root, logArgs(filter, unborn), stream: true), job)
+        if !result.ok() {
+            return Err(result.message())
+        }
+        Ok()
+    }
+
+    async fn commitMessage(sha: String, job: Job) -> Result<String, String> {
+        let data = (await output(["show", "-s", "--no-show-signature", "--format=%B", sha, "--"], job))?
+        Ok(utf8(data).trimmed())
+    }
+
+    async fn commitFiles(sha: String, parent: String, job: Job) -> Result<[FileChange], String> {
+        let data = (await output(commitFilesArgs(sha, parent), job))?
+        Ok(parseRaw(data).changes)
+    }
+
+    async fn diff(source: DiffSource, wanted: FileChange, job: Job) -> Result<FileDiff, String> {
+        if source == DiffSource.Untracked && !wanted.path.isValidUtf8() {
+            return Err("A new file whose name is not UTF-8 cannot be previewed. It can still be staged.")
+        }
+        let result = await read(fileDiffArgs(source, wanted), job, limit: diffLimit)
+        // Comparing two files ends with 1 when they differ.
+        let differs = source == DiffSource.Untracked && result.failure.isEmpty() && result.code == 1
+        if !result.ok() && !differs {
+            return Err(result.message())
+        }
+        let parsed = parseDiff(result.out, result.truncated)
+        if source == DiffSource.Untracked {
+            var file = parsed.files.value(0) ?? FileDiff(change: wanted)
+            file.change = wanted
+            return Ok(file)
+        }
+        if let file = parsed.find(wanted.path) {
+            return Ok(file)
+        }
+        var empty = FileDiff(change: wanted)
+        empty.truncated = result.truncated
+        Ok(empty)
+    }
+
+    // `revision` empty means the file in the folder, with what is not committed.
+    async fn blame(path: QByteArray, revision: String, job: Job) -> Result<[BlameLine], String> {
+        if !path.isValidUtf8() {
+            return Err("Git can only be asked about a file by a name that is UTF-8.")
+        }
+        var args = ["blame", "--porcelain", "--no-textconv"]
+        if !revision.isEmpty() {
+            args.append(revision)
+        }
+        args.append(["--", utf8(path)])
+        let result = await read(args, job, limit: blameLimit)
+        if result.truncated {
+            return Err("The file is too large to blame here.")
+        }
+        if !result.ok() {
+            return Err(result.message())
+        }
+        Ok(parseBlame(result.out))
+    }
+
+    async fn stage(paths: [QByteArray], job: Job) -> Result<Unit, String> {
+        await changeNames(["add"], paths, job)
+    }
+
+    async fn unstage(entries: [FileEntry], unborn: Bool, job: Job) -> Result<Unit, String> {
+        var paths: [QByteArray] = []
+        for entry in entries {
+            paths.append(entry.path)
+            if !entry.original.isEmpty() {
+                paths.append(entry.original)
+            }
+        }
+        // Without a commit there is nothing to reset to.
+        if unborn {
+            return await changeNames(["rm", "--cached", "-r", "-q", "-f"], paths, job)
+        }
+        await changeNames(["reset", "-q"], paths, job)
+    }
+
+    // Throws away what is not staged. The caller has asked.
+    async fn discard(entries: [FileEntry], job: Job) -> Result<Unit, String> {
+        var tracked: [QByteArray] = []
+        var newNames: [String] = []
+        var rawNew: [QByteArray] = []
+        for entry in entries {
+            if entry.submodule || entry.conflicted || entry.isFolder() {
+                return Err("{entry.name()} cannot be discarded here: it is a conflict, a submodule or a repository of its own.")
+            }
+            if !entry.untracked {
+                tracked.append(entry.path)
+            } else if entry.path.isValidUtf8() {
+                newNames.append(pathspec(entry.path))
+            } else {
+                rawNew.append(entry.path)
+            }
+        }
+        if !tracked.isEmpty() {
+            (await changeNames(["restore", "--worktree"], tracked, job))?
+        }
+        if !newNames.isEmpty() {
+            var args = ["clean", "-f", "-q", "--"]
+            args.append(newNames)
+            (await change(args, job))?
+        }
+        // `clean` takes names only as arguments. These are staged, then
+        // removed; if the second step fails the file is left staged.
+        if !rawNew.isEmpty() {
+            (await changeNames(["add"], rawNew, job))?
+            (await changeNames(["rm", "-f", "-q"], rawNew, job))?
+        }
+        Ok()
+    }
+
+    // `cached` changes the index, otherwise the file; `reverse` takes away.
+    async fn applyPatch(patch: QByteArray, cached: Bool, reverse: Bool, job: Job) -> Result<Unit, String> {
+        var args = ["apply", "--whitespace=nowarn"]
+        if cached {
+            args.append("--cached")
+        }
+        if reverse {
+            args.append("--reverse")
+        }
+        args.append("-")
+        await change(args, job, input: patch)
+    }
+
+    async fn commit(message: String, amend: Bool, job: Job) -> Result<Unit, String> {
+        var args = ["commit", "--cleanup=whitespace", "-F", "-"]
+        if amend {
+            args.append("--amend")
+        }
+        await change(args, job, input: message.toUtf8())
+    }
+
+    private async fn checkName(name: String, job: Job) -> Result<Unit, String> {
+        if name.startsWith("-") {
+            return Err("\"{name}\" is not a branch name: it starts with a dash.")
+        }
+        let result = await read(["check-ref-format", "--branch", name], job)
+        if !result.ok() || utf8(result.out).trimmed() != name {
+            return Err("\"{name}\" is not a branch name.")
+        }
+        Ok()
+    }
+
+    async fn createBranch(name: String, start: String, job: Job) -> Result<Unit, String> {
+        (await checkName(name, job))?
+        var args = ["switch", "-c", name]
+        if !start.isEmpty() {
+            args.append(start)
+        }
+        await change(args, job)
+    }
+
+    async fn switchTo(name: String, job: Job) -> Result<Unit, String> {
+        (await checkName(name, job))?
+        await change(["switch", "--no-guess", name], job)
+    }
+
+    // A new local branch that follows `remote`, such as "origin/topic".
+    async fn trackRemote(remote: String, job: Job) -> Result<Unit, String> {
+        await change(["switch", "--track", "refs/remotes/{remote}"], job)
+    }
+
+    // A commit that is not on a branch: HEAD is left detached.
+    async fn checkoutCommit(sha: String, job: Job) -> Result<Unit, String> {
+        await change(["switch", "--detach", sha], job)
+    }
+
+    async fn renameBranch(from: String, to: String, job: Job) -> Result<Unit, String> {
+        (await checkName(to, job))?
+        await change(["branch", "-m", from, to], job)
+    }
+
+    // How many commits would be on no branch, remote or tag any more.
+    async fn onlyOn(branch: String, job: Job) -> Result<Int, String> {
+        let data = (await output(["rev-list", "--count", "refs/heads/{branch}", "--not", "--exclude={branch}", "--branches", "--remotes", "--tags", "HEAD", "--"], job))?
+        Ok(utf8(data).trimmed().toInt() ?? 0)
+    }
+
+    // Refused by git when commits would be lost, unless `force`.
+    async fn deleteBranch(name: String, force: Bool, job: Job) -> Result<Unit, String> {
+        if name.startsWith("-") {
+            return Err("\"{name}\" is not a branch name: it starts with a dash.")
+        }
+        await change(["branch", if force { "-D" } else { "-d" }, name], job)
+    }
+
+    async fn stashPush(message: String, untracked: Bool, job: Job) -> Result<Unit, String> {
+        var args = ["stash", "push"]
+        if untracked {
+            args.append("--include-untracked")
+        }
+        if !message.isEmpty() {
+            args.append(["-m", message])
+        }
+        await change(args, job)
+    }
+
+    // The number in "stash@{1}" moves when stashes change, so the commit is
+    // compared first: the wrong one must never be dropped.
+    private async fn stashUse(verb: String, stash: Stash, job: Job) -> Result<Unit, String> {
+        let found = await read(["rev-parse", "--verify", "-q", stash.name], job)
+        if !found.ok() || utf8(found.out).trimmed() != stash.sha {
+            return Err("The list of stashes has changed. Nothing was done; look again.")
+        }
+        await change(["stash", verb, stash.name], job)
+    }
+
+    async fn stashApply(stash: Stash, job: Job) -> Result<Unit, String> {
+        await stashUse("apply", stash, job)
+    }
+
+    async fn stashPop(stash: Stash, job: Job) -> Result<Unit, String> {
+        await stashUse("pop", stash, job)
+    }
+
+    async fn stashDrop(stash: Stash, job: Job) -> Result<Unit, String> {
+        await stashUse("drop", stash, job)
+    }
+
+    async fn fetch(job: Job) -> Result<Unit, String> {
+        await change(["fetch", "--all", "--progress"], job)
+    }
+
+    async fn pull(merge: Bool, job: Job) -> Result<Unit, String> {
+        if merge {
+            return await change(["pull", "--progress", "--no-rebase", "--no-edit"], job)
+        }
+        await change(["pull", "--progress", "--ff-only"], job)
+    }
+
+    // `remote` is named only for a branch that does not follow one yet.
+    async fn push(branch: String, remote: String, job: Job) -> Result<Unit, String> {
+        var args = ["push", "--progress"]
+        if !remote.isEmpty() {
+            args.append(["--set-upstream", "--", remote, branch])
+        }
+        await change(args, job)
+    }
+
+    async fn abortMerge(job: Job) -> Result<Unit, String> {
+        await change(["merge", "--abort"], job)
+    }
+}
+
+// Whether a file still has the lines a merge leaves in a conflict.
+fn hasConflictMarkers(path: String) -> Bool {
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) {
+        return false
+    }
+    var data = "\n".toUtf8()
+    data.append(file.read(diffLimit * 4))
+    data.indexOf("\n<<<<<<< ".toUtf8()) >= 0 && data.indexOf("\n>>>>>>> ".toUtf8()) >= 0
+}
+
+// Whether a pull failed only because both sides have new commits.
+fn isDiverged(error: String) -> Bool {
+    error.contains("Not possible to fast-forward") || error.contains("Need to specify how to reconcile")
+}

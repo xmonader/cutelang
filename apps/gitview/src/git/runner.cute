@@ -1,0 +1,225 @@
+// Runs git. Arguments are a list, never a shell line, and nothing blocks: the
+// caller awaits the result.
+
+struct GitCommand {
+    args: [String]
+    // The folder git runs in. Only `git version` may run without one.
+    directory: String = ""
+    input: QByteArray = QByteArray()
+    // Bytes of output to keep; git is stopped when there is more. 0 for all.
+    limit: Int = 0
+    // Milliseconds until git is stopped. 0 for no limit.
+    timeout: Int = 0
+    // Give the output to `Job.output` as it comes, and keep none.
+    stream: Bool = false
+}
+
+struct GitOutput {
+    code: Int = -1
+    out: QByteArray = QByteArray()
+    err: String = ""
+    // Why there is no exit code to judge: not started, cancelled, too slow.
+    failure: String = ""
+    truncated: Bool = false
+    cancelled: Bool = false
+
+    fn ok() -> Bool { failure.isEmpty() && code == 0 }
+
+    // What to tell the person when it did not work.
+    fn message() -> String {
+        if !failure.isEmpty() {
+            return failure
+        }
+        var text = err.trimmed()
+        if text.isEmpty() {
+            text = utf8(out).trimmed()
+        }
+        if text.isEmpty() {
+            text = "git ended with code {code}"
+        }
+        text
+    }
+}
+
+// One piece of work that can be stopped, and that reports as it goes.
+object Job: QObject {
+    var cancelled: Bool = false
+    signal cancelRequested()
+    signal output(chunk: QByteArray)
+    signal progress(line: String)
+
+    fn cancel() {
+        if !cancelled {
+            cancelled = true
+            cancelRequested()
+        }
+    }
+}
+
+interface GitRunner {
+    async fn run(command: GitCommand, job: Job) -> GitOutput
+}
+
+// Error text beyond this is cut from the front.
+private let errorLimit: Int = 65536
+
+// One git process from start to end.
+private object ProcessRun: QObject {
+    child var process: QProcess
+    var command: GitCommand
+    var collected: QByteArray = QByteArray()
+    var errors: QByteArray = QByteArray()
+    var result: GitOutput = GitOutput()
+    var ended: Bool = false
+    weak var job: Job? = null
+    signal done()
+
+    init(command: GitCommand, job: Job, @parent parent: QObject? = null) {
+        self.command = command
+        self.job = job
+        process = QProcess(parent: self)
+        on process.readyReadStandardOutput { takeOutput() }
+        on process.readyReadStandardError { takeErrors() }
+        on process.finished(code, status) { finish(code, status) }
+        // A program that cannot be started has no `finished`, and Qt may
+        // say so during `start` or later.
+        on process.errorOccurred(error) {
+            if error == QProcess.FailedToStart && !ended {
+                ended = true
+                result.failure = "Could not start \"{process.program()}\": {process.errorString()}"
+                done()
+            }
+        }
+        on job.cancelRequested {
+            result.cancelled = true
+            stop("Cancelled.")
+        }
+    }
+
+    fn start(program: String) {
+        var env = QProcessEnvironment.systemEnvironment()
+        // Git must never wait for an answer nobody can give, and its messages
+        // and formats must be the ones that are parsed here.
+        env.insert("GIT_TERMINAL_PROMPT", "0")
+        env.insert("LC_ALL", "C")
+        env.insert("GIT_OPTIONAL_LOCKS", "0")
+        env.insert("GIT_EDITOR", "true")
+        env.insert("GIT_SEQUENCE_EDITOR", "true")
+        // These would point git at another repository than the folder's.
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_LITERAL_PATHSPECS"] {
+            env.remove(name)
+        }
+        process.setProcessEnvironment(env)
+        // Without a controlling terminal ssh cannot ask for a password on it.
+        process.setUnixProcessParameters(QProcess.UnixProcessFlag.CreateNewSession)
+        if !command.directory.isEmpty() {
+            process.setWorkingDirectory(command.directory)
+        }
+        process.start(program, command.args)
+        if ended {
+            return
+        }
+        if !command.input.isEmpty() {
+            process.write(command.input)
+        }
+        process.closeWriteChannel()
+        if command.timeout > 0 {
+            let seconds = command.timeout / 1000
+            QTimer.singleShot(command.timeout, self, || stop("Git did not finish within {seconds} seconds."))
+        }
+    }
+
+    private fn takeOutput() {
+        let chunk = process.readAllStandardOutput()
+        if command.stream {
+            job?.output(chunk)
+            return
+        }
+        if result.truncated {
+            return
+        }
+        collected.append(chunk)
+        if command.limit > 0 && collected.size() > command.limit {
+            collected.truncate(command.limit)
+            result.truncated = true
+            process.kill()
+        }
+    }
+
+    private fn takeErrors() {
+        let chunk = process.readAllStandardError()
+        errors.append(chunk)
+        if errors.size() > errorLimit {
+            errors = errors.last(errorLimit)
+        }
+        // Progress lines end in a carriage return and replace each other.
+        var text = utf8(chunk)
+        text.replace("\r", "\n")
+        let lines = text.split("\n", Qt.SkipEmptyParts)
+        if !lines.isEmpty() {
+            job?.progress(lines[lines.size() - 1].trimmed())
+        }
+    }
+
+    // Asks git to end, so that it removes its lock files, and insists later.
+    private fn stop(reason: String) {
+        if ended || !result.failure.isEmpty() {
+            return
+        }
+        result.failure = reason
+        process.terminate()
+        QTimer.singleShot(3000, self, || process.kill())
+    }
+
+    private fn finish(code: Int32, status: QProcess.ExitStatus) {
+        takeOutput()
+        takeErrors()
+        ended = true
+        result.out = collected
+        result.err = cleanErrors(utf8(errors))
+        if result.truncated {
+            result.code = 0
+        } else if status == QProcess.CrashExit {
+            if result.failure.isEmpty() {
+                result.failure = "Git was stopped by a signal."
+            }
+        } else {
+            result.code = code
+        }
+        done()
+    }
+}
+
+// Of each line only what was left after the last carriage return.
+private fn cleanErrors(text: String) -> String {
+    text.split("\n").map(|line| {
+        var kept = line
+        while kept.endsWith("\r") {
+            kept = kept.left(kept.size() - 1)
+        }
+        let at = kept.lastIndexOf("\r")
+        if at < 0 { kept } else { kept.mid(at + 1) }
+    }).join("\n")
+}
+
+object ProcessRunner: QObject, GitRunner {
+    var program: String = "git"
+
+    async fn run(command: GitCommand, job: Job) -> GitOutput {
+        if command.directory.isEmpty() && command.args != ["version"] {
+            return GitOutput(failure: "No folder to run git in.")
+        }
+        if !command.directory.isEmpty() && !QFileInfo(command.directory).isDir() {
+            return GitOutput(failure: "The folder {command.directory} is not there.")
+        }
+        if job.cancelled {
+            return GitOutput(failure: "Cancelled.", cancelled: true)
+        }
+        let process = ProcessRun(command, job)
+        process.start(program)
+        if !process.ended {
+            await process.done
+        }
+        process.result
+    }
+}

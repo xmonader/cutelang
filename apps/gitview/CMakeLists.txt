@@ -16,9 +16,14 @@ cute_target_sources(gitview
     src/domain/graph.cute
     src/domain/diff.cute
     src/domain/blame.cute
+    src/git/runner.cute
+    src/git/commands.cute
+    src/git/repository.cute
     src/main.cute)
 target_link_libraries(gitview PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets QCoro::Core)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
 cute_add_test(gitview TARGET gitview FILES
     test/parse_test.cute)
+cute_add_test(gitview TARGET gitview HELPERS test/repos.cute FILES
+    test/git_test.cute)

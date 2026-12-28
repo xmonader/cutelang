@@ -1,0 +1,135 @@
+// How git is called. Reading must not run programs that the repository names,
+// and settings of the person or the repository must not change the formats.
+
+// Before the name of every command.
+fn baseArgs() -> [String] {
+    [
+        "-c", "core.fsmonitor=false",
+        "-c", "core.quotepath=false",
+        "-c", "log.showSignature=false",
+        "-c", "color.ui=false",
+    ]
+}
+
+private fn diffArgs() -> [String] {
+    ["--no-ext-diff", "--no-textconv", "--no-color", "--raw", "-z", "-p", "--full-index", "-M", "-U3", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/"]
+}
+
+struct HistoryFilter {
+    message: String = ""
+    author: String = ""
+    path: String = ""
+
+    fn isEmpty() -> Bool { message.isEmpty() && author.isEmpty() && path.isEmpty() }
+}
+
+fn statusArgs() -> [String] {
+    ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"]
+}
+
+fn logArgs(filter: HistoryFilter, unborn: Bool) -> [String] {
+    var args = ["log", "--topo-order", "--decorate=full", "-z", logFormat, "--ignore-missing"]
+    if !filter.message.isEmpty() {
+        args.append("--grep={filter.message}")
+    }
+    if !filter.author.isEmpty() {
+        args.append("--author={filter.author}")
+    }
+    if !filter.message.isEmpty() || !filter.author.isEmpty() {
+        args.append("--fixed-strings")
+        args.append("--regexp-ignore-case")
+    }
+    args.append("--branches")
+    args.append("--tags")
+    args.append("--remotes")
+    if !unborn {
+        args.append("HEAD")
+    }
+    args.append("--")
+    if !filter.path.isEmpty() {
+        args.append(":(icase)*{escapedPattern(filter.path)}*")
+    }
+    args
+}
+
+private fn escapedPattern(text: String) -> String {
+    var out = text
+    for special in ["\\", "*", "?", "["] {
+        out.replace(special, "\\" + special)
+    }
+    out
+}
+
+// Where a diff of one file comes from.
+enum DiffSource {
+    Unstaged
+    Staged
+    Untracked
+    Conflicted
+    // `parent` is empty for the first commit.
+    OfCommit(sha: String, parent: String)
+}
+
+fn fileDiffArgs(source: DiffSource, change: FileChange) -> [String] {
+    var paths = [pathspec(change.path)]
+    if !change.original.isEmpty() {
+        paths.append(pathspec(change.original))
+    }
+    match source {
+        DiffSource.Unstaged => {
+            var args = ["diff"]
+            args.append(diffArgs())
+            args.append("--")
+            args.append(paths)
+            args
+        }
+        DiffSource.Staged => {
+            var args = ["diff", "--cached"]
+            args.append(diffArgs())
+            args.append("--")
+            args.append(paths)
+            args
+        }
+        DiffSource.Untracked => {
+            var args = ["diff", "--no-index"]
+            args.append(diffArgs())
+            // Not a pathspec here: two file names.
+            args.append(["--", "/dev/null", utf8(change.path)])
+            args
+        }
+        // A conflict is shown against the commit that is checked out, with
+        // the markers in the file.
+        DiffSource.Conflicted => {
+            var args = ["diff", "HEAD"]
+            args.append(diffArgs())
+            args.append("--")
+            args.append(paths)
+            args
+        }
+        DiffSource.OfCommit(sha, parent) => {
+            var args = commitTreeArgs()
+            args.append(diffArgs())
+            args.append(commitRange(sha, parent))
+            args.append("--")
+            args.append(paths)
+            args
+        }
+    }
+}
+
+private fn commitTreeArgs() -> [String] {
+    ["diff-tree", "-r", "--no-commit-id"]
+}
+
+// A merge is compared with its first parent, the first commit with nothing.
+private fn commitRange(sha: String, parent: String) -> [String] {
+    if parent.isEmpty() { ["--root", sha] } else { [parent, sha] }
+}
+
+fn commitFilesArgs(sha: String, parent: String) -> [String] {
+    var args = commitTreeArgs()
+    args.append(["--raw", "-z", "-M"])
+    args.append(commitRange(sha, parent))
+    args.append("--")
+    args
+}
