@@ -5432,7 +5432,7 @@ impl<'a> Lowerer<'a> {
         };
         let name = &signal.name;
         format!(
-            "cute::emission<{cpp}>([cute_s = {sender}](auto cute_slot) \
+            "cute::emission<{cpp}>({sender}->cute_object(), [cute_s = {sender}](auto cute_slot) \
              {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }})"
         )
     }

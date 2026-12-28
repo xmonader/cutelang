@@ -1,0 +1,56 @@
+// A function that waits for a signal of an object that is deleted stops there,
+// and what it holds is freed.
+
+object Source: QObject {
+    signal ready(n: Int)
+    fn fire(n: Int) { ready(n) }
+}
+
+interface Feed {
+    signal ready(n: Int)
+}
+
+object Live: QObject, Feed {
+    signal ready(n: Int)
+}
+
+class Held {
+    var name: String
+    init(name: String) { self.name = name }
+    deinit { print("freed {name}") }
+}
+
+object Waiter: QObject {
+    async fn source(s: Source) {
+        let held = Held("after an object")
+        let n = await s.ready
+        print("got {n} {held.name}")
+    }
+    async fn feed(f: Feed) {
+        let held = Held("after an interface")
+        let n = await f.ready
+        print("got {n} {held.name}")
+    }
+}
+
+async fn main() {
+    let waiter = Waiter()
+    var first: owned Source? = Source()
+    waiter.source(first!)
+    var second: owned Live? = Live()
+    waiter.feed(second!)
+    await sleep(10)
+    first = null
+    second = null
+    await sleep(10)
+    print("deleted")
+
+    // Emitted and then deleted: the function still works on the object, so it
+    // stops as well.
+    var last: owned Source? = Source()
+    waiter.source(last!)
+    last!.fire(3)
+    last = null
+    await sleep(10)
+    print("done")
+}
