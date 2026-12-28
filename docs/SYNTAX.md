@@ -1291,6 +1291,34 @@ process ends with the code of `main`. The tests of a file cancel and wait for
 their jobs after each test. An `async fn` of a `class` keeps its instance alive,
 so dropping the last reference outside it does not cancel what it awaits.
 
+A function whose last parameter is a `Sink<P>` sends pieces while it works, and
+the launch leaves that argument out:
+
+```
+fn numbers(count: Int, out: Sink<Int>) {
+    for i in 0..count {
+        if !out.send(i) { return }
+    }
+}
+
+async fn main() {
+    let s = background numbers(100)          // Stream<Int, Unit>
+    while let batch = await s.next() {       // everything that is queued, as [Int]
+        print("{batch.size()}")
+    }
+    print("{await s}")                       // true: it ran to its end
+}
+```
+
+`send` waits while the queue is full (1024 pieces, `out.setLimit(n)` changes it)
+and returns `false` when the job was cancelled. `next` gives `null` when the job
+has ended and everything was read, or when it was cancelled, and always goes
+through the event loop. `await s` gives the result and throws away the pieces
+that were not read. Two coroutines waiting in `next` of one stream stop the
+program. A stream is kept in a handle: `await background numbers(1)` is refused.
+A `Sink` is only a parameter: it can be passed on and captured by a local
+closure, never stored, returned or kept in a variable.
+
 `Job<R>` is the type of a handle, for a field or a parameter. A program that
 declares a type of this name has its own instead. Handles stay on the main
 thread.

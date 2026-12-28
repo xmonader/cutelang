@@ -226,6 +226,15 @@ impl Ty {
         }
     }
 
+    pub fn mentions_sink(&self) -> bool {
+        match self {
+            Ty::Sink(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => t.mentions_sink(),
+            Ty::Map(k, v) | Ty::Result(k, v) => k.mentions_sink() || v.mentions_sink(),
+            _ => false,
+        }
+    }
+
     /// Contains a generic object that can hold on to borrowed objects.
     pub fn holds_generic(&self) -> bool {
         match self {

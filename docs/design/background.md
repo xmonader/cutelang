@@ -403,6 +403,11 @@ Until step 7, everything not yet analysed is refused, so each step is sound alon
 - After each test the runtime also delivers what it queued for the main thread,
   so that a coroutine of one test does not resume in the next.
 
+## What step 6 does, and where it differs
+
+- A stream is not awaited at once: `await background f(x)` of a function with a
+  `Sink` is refused, since nothing could read the pieces.
+
 ## Ten programs
 
 **1. Accepted.**

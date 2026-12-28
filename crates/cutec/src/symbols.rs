@@ -1930,7 +1930,7 @@ impl Symbols {
                     ty => ty,
                 }
             } else {
-                let ty = self.resolve_param(&p.ty, type_params);
+                let ty = self.resolve_parameter(&p.ty, type_params);
                 self.param_kind(p, ty)
             };
             if !is_extern {
@@ -2608,7 +2608,9 @@ impl Symbols {
                 // Built-in, unless the program declares the name itself.
                 ("Job", 1) if self.is_built_in_name(name) => Ty::Job(inner(&args[0])?),
                 ("Stream", 2) if self.is_built_in_name(name) => Ty::Stream(inner(&args[0])?, inner(&args[1])?),
-                ("Sink", 1) if self.is_built_in_name(name) => Ty::Sink(inner(&args[0])?),
+                ("Sink", 1) if self.is_built_in_name(name) => {
+                    return fail("`Sink` can only be the type of a function's parameter".into());
+                }
                 ("Set", _) => return fail("`Set` takes one type argument".into()),
                 ("Result", _) => return fail("`Result` takes two type arguments".into()),
                 _ => self.resolve_name(name, args, type_params, tr.span)?,
@@ -2899,6 +2901,19 @@ impl Symbols {
     /// inside a container, where they would outlive the call.
     pub fn resolve_param(&mut self, tr: &TypeRef, type_params: &[String]) -> Ty {
         self.resolve_reported(tr, type_params)
+    }
+
+    /// The type of a function's parameter, the one place where `Sink` can be
+    /// written: a sink is passed down and never kept.
+    fn resolve_parameter(&mut self, tr: &TypeRef, type_params: &[String]) -> Ty {
+        match &tr.base {
+            TypeBase::Named(name, args)
+                if name == "Sink" && args.len() == 1 && tr.kind == RefKind::Plain && self.is_built_in_name(name) =>
+            {
+                Ty::Sink(Box::new(self.resolve_reported(&args[0], type_params)))
+            }
+            _ => self.resolve_param(tr, type_params),
+        }
     }
 
     /// Types stored inside a value: no object references of any kind.

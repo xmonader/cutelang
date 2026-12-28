@@ -1,0 +1,4 @@
+object Keeper {
+    var out: Sink<Int>? // error: `Sink` can only be the type of a function's parameter
+}
+fn main() {}

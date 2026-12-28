@@ -265,6 +265,8 @@ fn look(sym: &Symbols, ty: &Ty, at: Where, seen: &mut HashSet<String>) -> Option
         }
         Ty::Fn(_) | Ty::LocalFn(_) => here(Kind::Function),
         Ty::Param(name) => here(Kind::Other(local(name))),
+        // The job's own end of its stream.
+        Ty::Sink(piece) if inside_a_job => blocked(sym, piece, Where::Crossing),
         Ty::Task(_) | Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_) => here(Kind::Other(ty.to_string())),
     }
 }

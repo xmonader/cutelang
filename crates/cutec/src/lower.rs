@@ -969,8 +969,13 @@ impl<'a> Lowerer<'a> {
         self.scopes.push(Scope::default());
     }
 
-    /// A handle that is never read cancels its job where its scope ends.
-    fn dropped_job(&mut self, var: &Var) {
+    /// A handle that is never read cancels its job where its scope ends, and a
+    /// sink is never anything but a parameter.
+    fn check_job_variable(&mut self, var: &Var) {
+        if !var.is_param && var.ty.mentions_sink() {
+            let message = format!("`{}` cannot keep a `Sink`, which is only passed down", var.name);
+            self.error(message, var.def);
+        }
         let handle = var.ty.non_null().unwrap_or_else(|| var.ty.clone());
         if !var.used && !var.is_param && matches!(handle, Ty::Job(_) | Ty::Stream(..)) {
             self.error("this job is cancelled at once: keep the handle or `await` it", var.def);
@@ -979,8 +984,8 @@ impl<'a> Lowerer<'a> {
 
     pub fn pop_scope(&mut self) {
         let Some(scope) = self.scopes.pop() else { return };
+        scope.vars.iter().for_each(|v| self.check_job_variable(v));
         for var in scope.vars.iter().filter(|v| !v.used) {
-            self.dropped_job(var);
             if let Some(line) = var.decl.and_then(|i| self.buf.get_mut(i)) {
                 line.insert_str(0, "[[maybe_unused]] ");
             }
@@ -1613,7 +1618,7 @@ impl<'a> Lowerer<'a> {
     /// Pops the parameter scope and renders the parameter list.
     pub fn finish_params(&mut self) -> Vec<String> {
         let vars = self.scopes.pop().map(|s| s.vars).unwrap_or_default();
-        vars.iter().for_each(|v| self.dropped_job(v));
+        vars.iter().for_each(|v| self.check_job_variable(v));
         vars.iter()
             .map(|v| {
                 let unused = if v.used { "" } else { "[[maybe_unused]] " };

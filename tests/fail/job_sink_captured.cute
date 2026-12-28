@@ -1,0 +1,5 @@
+fn keep(@stored f: fn()) {}
+fn walk(out: Sink<Int>) {
+    keep(|| { out.send(1) }) // error: a stored closure cannot capture `out`: a `Sink` is only passed down
+}
+fn main() {}

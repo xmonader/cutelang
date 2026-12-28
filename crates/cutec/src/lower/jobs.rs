@@ -18,18 +18,43 @@ struct Target {
     receiver: Option<Option<Expr>>,
 }
 
+/// A parameter of a built-in method of the job types.
+fn param(name: &str, ty: Ty) -> ParamInfo {
+    ParamInfo {
+        name: name.to_string(),
+        ty,
+        default: None,
+        optional: false,
+        transfer: false,
+        releases: false,
+        parent: false,
+        by_ref: false,
+        only_called: false,
+        pass: Pass::Value,
+    }
+}
+
 impl Lowerer<'_> {
     /// `background f(x)` as a value: the handle of the job.
     pub(super) fn handle(&mut self, call: &Expr) -> Val {
         match self.background(call) {
-            Some((work, result)) => Val::new(format!("cute::background({work})"), Ty::Job(Box::new(result))),
+            Some((work, result, None)) => Val::new(format!("cute::background({work})"), Ty::Job(Box::new(result))),
+            Some((work, result, Some(piece))) => {
+                let code = format!("cute::stream<{}>({work})", self.cpp(&piece));
+                Val::new(code, Ty::Stream(Box::new(piece), Box::new(result)))
+            }
             None => Val::error(),
         }
     }
 
     /// `await background f(x)`: what `co_await` is given and the type it gives.
     pub(super) fn background_result(&mut self, call: &Expr) -> Option<(String, Ty)> {
-        let (work, result) = self.background(call)?;
+        let (work, result, piece) = self.background(call)?;
+        if piece.is_some() {
+            let message = "a stream is kept: `let s = background ...`, then `await s.next()` or `await s`";
+            self.error(message, call.span);
+            return None;
+        }
         let guard = if self.ctx.guarded { "cute_guard, " } else { "" };
         Some((format!("cute::run_in_background({guard}{work})"), result))
     }
@@ -63,6 +88,25 @@ impl Lowerer<'_> {
                 self.effects += 1;
                 Val::new(format!("{dot}cancel()"), Ty::Unit)
             }
+            (Ty::Sink(piece), "send") => {
+                let params = [param("piece", (**piece).clone())];
+                let candidates = [params.to_vec()];
+                let Some((_, vals)) = self.choose(&candidates, args, "send", false, span) else {
+                    return Val::error();
+                };
+                self.effects += 1;
+                self.mark_call(Mark::Safe);
+                Val::new(format!("{dot}send({})", vals[0].code), Ty::Bool)
+            }
+            (Ty::Sink(_), "setLimit") => {
+                let candidates = [vec![param("items", Ty::Int)]];
+                let Some((_, vals)) = self.choose(&candidates, args, "setLimit", false, span) else {
+                    return Val::error();
+                };
+                self.effects += 1;
+                self.mark_call(Mark::Safe);
+                Val::new(format!("{dot}setLimit({})", vals[0].code), Ty::Unit)
+            }
             (Ty::Stream(piece, _), "next") => {
                 let pieces = Ty::List(piece.clone()).optional();
                 if !takes_none(self) {
@@ -83,7 +127,7 @@ impl Lowerer<'_> {
 
     /// Lowers the call that `background` starts. Gives the function the job
     /// runs and the type it returns.
-    fn background(&mut self, call: &Expr) -> Option<(String, Ty)> {
+    fn background(&mut self, call: &Expr) -> Option<(String, Ty, Option<Ty>)> {
         let ExprKind::Call(callee, args) = &call.kind else {
             self.expr(call, None);
             self.error(NOT_A_CALL, call.span);
@@ -106,9 +150,28 @@ impl Lowerer<'_> {
             }
         };
 
-        let candidates: Vec<Vec<ParamInfo>> = target.methods.iter().map(|m| m.params.clone()).collect();
+        // A last parameter of type `Sink` makes a stream, and the launch leaves
+        // it out.
+        let mut methods = target.methods.clone();
+        let pieces: Vec<Option<(String, Ty)>> = methods
+            .iter_mut()
+            .map(|m| match m.params.last().map(|p| &p.ty) {
+                Some(Ty::Sink(piece)) => {
+                    let piece = (**piece).clone();
+                    let name = std::rc::Rc::make_mut(m)
+                        .params
+                        .pop()
+                        .map(|p| p.name)
+                        .unwrap_or_default();
+                    Some((name, piece))
+                }
+                _ => None,
+            })
+            .collect();
+        let candidates: Vec<Vec<ParamInfo>> = methods.iter().map(|m| m.params.clone()).collect();
         let (index, vals) = self.choose(&candidates, args, &name, false, callee.span)?;
-        let method = target.methods[index].clone();
+        let method = methods[index].clone();
+        let piece = pieces[index].clone();
         if let Some(val) = &receiver {
             if !method.is_const {
                 let message = format!(
@@ -129,6 +192,13 @@ impl Lowerer<'_> {
             self.error(found.result_refusal(&name), call.span);
             return None;
         }
+        if let Some((name, piece)) = &piece {
+            if let Some(found) = blocked(self.sym, piece, Where::Crossing) {
+                let message = found.refusal(name, piece);
+                self.error(message, call.span);
+                return None;
+            }
+        }
         self.launches.push(Launch {
             at: call.span,
             target: target.key.clone(),
@@ -145,6 +215,14 @@ impl Lowerer<'_> {
             held.push(format!("{tmp} = std::move({tmp})"));
             passed.push(tmp);
         }
+        let piece = piece.map(|(_, ty)| ty);
+        let parameter = match &piece {
+            Some(piece) => {
+                passed.push("cute_out".to_string());
+                format!("(cute::Sink<{}> cute_out)", self.cpp(piece))
+            }
+            None => String::new(),
+        };
         let function = match receiver {
             None => self.function_ref(&target.key.name),
             Some(val) => {
@@ -156,8 +234,12 @@ impl Lowerer<'_> {
             }
         };
         self.uses_jobs = true;
-        let code = format!("[{}] {{ return {function}({}); }}", held.join(", "), passed.join(", "));
-        Some((code, method.ret.clone()))
+        let code = format!(
+            "[{}]{parameter} {{ return {function}({}); }}",
+            held.join(", "),
+            passed.join(", ")
+        );
+        Some((code, method.ret.clone(), piece))
     }
 
     /// The function or struct method that `callee` names, if a job can be one.

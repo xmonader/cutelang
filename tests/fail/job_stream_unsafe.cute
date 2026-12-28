@@ -1,0 +1,6 @@
+import Qt.Core
+fn walk(out: Sink<String>) { out.send(QDir.currentPath()) }
+async fn main() {
+    let s = background walk() // error: `walk` cannot run in the background: it calls `QDir.currentPath`, which is not marked safe there
+    s.cancel()
+}

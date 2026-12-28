@@ -51,7 +51,7 @@ prints() { # program directory-in-tests/run
 }
 export -f prints
 export ROOT
-for p in jobs objects handles; do
+for p in jobs objects handles streams; do
   expect "a Cute program with $p" 0 "as expected" bash -c 'prints "$1" "$2"' _ "$plain/cute_$p" "background_$p"
 done
 
@@ -61,7 +61,7 @@ expect "canary: a plain variable" 66 "WARNING: ThreadSanitizer: data race" "$tsa
 expect "canary: a shared buffer" 66 "WARNING: ThreadSanitizer: data race" "$tsan/canary" buffer
 expect "jobs under ThreadSanitizer" 0 "all job tests passed" "$tsan/jobs"
 expect "a job that does not stop, under ThreadSanitizer" 7 "did not stop" "$tsan/stuck"
-for p in jobs objects handles; do
+for p in jobs objects handles streams; do
   expect "a Cute program with $p, under ThreadSanitizer" 0 "as expected" bash -c 'prints "$1" "$2"' _ "$tsan/cute_$p" "background_$p"
 done
 for p in "$plain" "$tsan"; do

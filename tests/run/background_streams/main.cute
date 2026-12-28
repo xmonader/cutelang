@@ -1,0 +1,104 @@
+// Streams: a job sends pieces while it works, the main thread reads them.
+
+struct Match { line: Int, text: String }
+
+struct Source {
+    prefix: String
+    // A stream of a struct method, with a local closure that sends.
+    fn names(count: Int, out: Sink<String>) {
+        for i in 0..count { out.send("{prefix}{i}") }
+    }
+}
+
+// The sink is passed on to a helper.
+fn count(from: Int, to: Int, out: Sink<Int>) -> Int {
+    out.setLimit(16)
+    var sent = 0
+    for i in from..to {
+        if !forward(i, out) { break }
+        sent += 1
+    }
+    sent
+}
+
+fn forward(n: Int, out: Sink<Int>) -> Bool { out.send(n) }
+
+fn matches(lines: [String], needle: String, out: Sink<Match>) -> Result<Unit, String> {
+    if needle.isEmpty() { return Err("nothing to look for") }
+    var number = 0
+    for line in lines {
+        number += 1
+        if line.contains(needle) { out.send(Match(number, line)) }
+    }
+    Ok()
+}
+
+// Says in the result how it ended.
+fn forever(out: Sink<Int>) -> String {
+    out.setLimit(1)
+    var n = 0
+    while out.send(n) { n += 1 }
+    "stopped after being told"
+}
+
+fn quiet(out: Sink<Int>) -> Int { 7 }
+
+async fn main() {
+    let numbers = background count(0, 1000000)
+    var total = 0
+    var items = 0
+    var largest = 0
+    var ordered = true
+    while let batch = await numbers.next() {
+        for n in batch {
+            if n != items { ordered = false }
+            items += 1
+            total += n
+        }
+        largest = max(largest, batch.size())
+    }
+    print("{items} {total} {ordered} {largest <= 16}")
+    print("{(await numbers) ?? -1}")
+    print("{await numbers.next() == null}")
+
+    let found = background matches(["a cat", "a dog", "the cat"], "cat")
+    while let batch = await found.next() {
+        for m in batch { print("{m.line}: {m.text}") }
+    }
+    if let done = await found {
+        match done {
+            Ok() => print("searched")
+            Err(e) => print(e)
+        }
+    }
+    let empty = background matches([], "")
+    if let done = await empty {
+        match done {
+            Ok() => print("searched")
+            Err(e) => print(e)
+        }
+    }
+
+    let names = background Source("f").names(3)
+    var all: [String] = []
+    while let batch = await names.next() {
+        for name in batch { all.append(name) }
+    }
+    print(all.join(" "))
+    print("{await names}")
+
+    // Awaiting the result throws away what was not read, so a full queue
+    // cannot hold the job.
+    let unread = background count(0, 5000)
+    print("{(await unread) ?? -1}")
+
+    // Cancel while the job waits for room.
+    let endless = background forever()
+    let first = await endless.next()
+    print("{first?.size() ?? 0}")
+    endless.cancel()
+    print("{await endless.next() == null} {(await endless) ?? "cancelled"}")
+
+    let silent = background quiet()
+    print("{await silent.next() == null} {(await silent) ?? -1}")
+}

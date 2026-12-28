@@ -18,7 +18,7 @@ endforeach()
 # What the language lets into a job, run as the compiler wrote it.
 find_package(Cute REQUIRED)
 qt_standard_project_setup(REQUIRES 6.5)
-foreach(program jobs objects handles)
+foreach(program jobs objects handles streams)
   qt_add_executable(cute_${program})
   cute_target_sources(cute_${program} "${CMAKE_CURRENT_SOURCE_DIR}/../run/background_${program}/main.cute")
   target_link_libraries(cute_${program} PRIVATE Qt6::Core Qt6::Gui QCoro::Core)

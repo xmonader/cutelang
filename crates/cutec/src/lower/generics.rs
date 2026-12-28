@@ -171,7 +171,7 @@ impl Lowerer<'_> {
             let refused = match ty {
                 t if t.is_owner() => "a type argument cannot own objects".to_string(),
                 Ty::Unit => format!("`{}` cannot be `Unit`, which holds nothing", generic.name),
-                Ty::Task(_) | Ty::Never => format!("`{}` cannot be `{ty}`", generic.name),
+                Ty::Task(_) | Ty::Sink(_) | Ty::Never => format!("`{}` cannot be `{ty}`", generic.name),
                 t if t.holds_closure() => format!("`{}` cannot be a closure", generic.name),
                 _ => continue,
             };

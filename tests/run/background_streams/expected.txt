@@ -1,0 +1,13 @@
+1000000 499999500000 true true
+1000000
+true
+1: a cat
+3: the cat
+searched
+nothing to look for
+f0 f1 f2
+true
+5000
+1
+true cancelled
+true 7

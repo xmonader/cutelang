@@ -495,6 +495,11 @@ impl Lowerer<'_> {
             self.error(message, span);
             return None;
         }
+        if matches!(ty, Ty::Sink(_)) {
+            let message = format!("a stored closure cannot capture `{name}`: a `Sink` is only passed down");
+            self.error(message, span);
+            return None;
+        }
         if var.mutable {
             self.error(
                 format!("closure captures `{name}`, which is a `var`; copy it into a `let` first"),

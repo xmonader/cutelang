@@ -8,5 +8,6 @@ fn spin() {
 async fn main() -> Int {
     let job = background spin()
     await sleep(20)
+    job.cancel()
     3
 }

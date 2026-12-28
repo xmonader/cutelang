@@ -721,7 +721,10 @@ that stops the function like any wait when the job is cancelled. Lowering
 (`lower/jobs.rs`) checks what crosses, copies each argument into a variable of
 its own and moves those into the lambda that
 `cute::background` or
-`cute::run_in_background` runs. A generated `main` records its exit code before
+`cute::run_in_background` runs. A function with a trailing `Sink<P>` is
+started with `cute::stream<P>`. `Sink` can be written only as a parameter's type,
+is no type argument and is not captured by a stored closure; `P` must be able to
+cross. A generated `main` records its exit code before
 the application object goes, for the `std::_Exit` below. `crate::background` decides which functions may
 run there. It is deny by default: while a body is lowered, each name, member and
 call that was looked at is marked, and the walk over the body takes a node

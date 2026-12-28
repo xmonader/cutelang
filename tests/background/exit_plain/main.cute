@@ -11,6 +11,7 @@ object Starter: QObject {
         let job = background spin()
         await sleep(20)
         QCoreApplication.exit(5)
+        job.cancel()
         await sleep(10000)
     }
 }

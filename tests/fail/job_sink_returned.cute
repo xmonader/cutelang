@@ -1,0 +1,5 @@
+fn id<T>(x: T) -> T { x }
+fn walk(out: Sink<Int>) {
+    id(out).send(1) // error: `T` cannot be `Sink<Int>`
+}
+fn main() {}
