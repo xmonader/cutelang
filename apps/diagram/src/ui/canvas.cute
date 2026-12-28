@@ -52,6 +52,7 @@ object Canvas: QGraphicsView {
     private var grip: Int = 0
     private var original: QRectF = QRectF()
     private var spaceHeld: Bool = false
+    private var placed: Bool = false
     private weak var labels: LabelEditor? = null
 
     signal toolChanged()
@@ -71,7 +72,7 @@ object Canvas: QGraphicsView {
         on editor.replaced {
             drop()
             fitArea()
-            centreOnPage()
+            showPage()
         }
         on editor.stateChanged {
             fitArea()
@@ -125,9 +126,25 @@ object Canvas: QGraphicsView {
 
     fn visibleMiddle() -> QPointF { scenePoint(viewMiddle()) }
 
-    fn centreOnPage() {
-        centerOn(centre(pageRect()))
+    // The whole page in the middle: at its real size when it fits, else smaller.
+    fn showPage() {
+        resetTransform()
+        let page = pageRect()
+        if page.width() + 40.0 > Float(viewport().width()) || page.height() + 40.0 > Float(viewport().height()) {
+            fitPage()
+            return
+        }
+        centerOn(centre(page))
         zoomChanged()
+    }
+
+    override fn showEvent(event: QShowEvent) {
+        super.showEvent(event)
+        // Before this the view has no size to centre in.
+        if !placed {
+            placed = true
+            showPage()
+        }
     }
 
     fn fitPage() {
@@ -138,7 +155,8 @@ object Canvas: QGraphicsView {
             resetTransform()
             scale(wanted, wanted)
         }
-        centreOnPage()
+        centerOn(centre(pageRect()))
+        zoomChanged()
     }
 
     // ----- ending things -----
@@ -195,7 +213,10 @@ object Canvas: QGraphicsView {
         field.setObjectName("labelEditor")
         field.setPlainText(editor!.textOf(id))
         field.setTabChangesFocus(true)
-        field.setGeometry(area.x(), area.y(), max(area.width(), 140), max(area.height(), 60))
+        // Over the middle of the element, and large enough to type in.
+        let width = max(area.width(), 140)
+        let height = max(area.height(), 56)
+        field.setGeometry(area.x() + (area.width() - width) / 2, area.y() + (area.height() - height) / 2, width, height)
         field.selectAll()
         on field.finished(keep) {
             endText(keep)

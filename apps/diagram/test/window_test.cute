@@ -607,3 +607,14 @@ async test "unsaved work is written in the background" {
     assert QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name).size() == 1
     assert w.close()
 }
+
+test "a new window shows the whole page" {
+    let r = rig()
+    let w = r.windows.create()
+    w.resize(1000, 700)
+    w.show()
+    let corner = w.canvas.mapFromScene(QPointF(0.0, 0.0))
+    let far = w.canvas.mapFromScene(QPointF(1122.0, 794.0))
+    assert corner.x() >= 0 && corner.y() >= 0
+    assert far.x() <= w.canvas.viewport().width() && far.y() <= w.canvas.viewport().height()
+}

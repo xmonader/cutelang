@@ -121,7 +121,6 @@ object DiagramWindow: QMainWindow {
             canvas.finishAll()
         }
         mirror.rebuild()
-        canvas.centreOnPage()
         showTool()
         refresh()
     }
@@ -365,7 +364,6 @@ object DiagramWindow: QMainWindow {
                     editor.load(documentOf(kept.content))
                     path = kept.origin
                     editor.markUnsaved()
-                    canvas.centreOnPage()
                     statusBar().showMessage("Recovered unsaved work on {name()}.", 10000)
                     return true
                 }
@@ -433,7 +431,6 @@ object DiagramWindow: QMainWindow {
                 path = full
                 editor.load(documentOf(content))
                 services.recents.add(full)
-                canvas.centreOnPage()
                 true
             }
             Err(reason) => {

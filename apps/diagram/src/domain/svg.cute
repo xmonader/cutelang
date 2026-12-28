@@ -104,6 +104,16 @@ fn connectorLabelBox(points: [QPointF]) -> QRectF {
     QRectF(at.x() - 80.0, at.y() - 20.0, 160.0, 40.0)
 }
 
+// The patch that keeps the line of a connector from crossing out its label.
+fn labelBack(lines: [Line], style: Style, measure: Measure) -> QRectF? {
+    var box: QRectF? = null
+    for line in lines {
+        let width = measure.width(line.text, style)
+        box = joined(box, QRectF(line.x - 2.0, line.y - Float(style.fontSize), width + 4.0, lineHeight(style)))
+    }
+    box
+}
+
 fn escaped(text: String) -> String {
     var clean = text
     // Characters that XML cannot hold, even written as references.
@@ -184,7 +194,11 @@ fn toSvg(doc: Document, measure: Measure) -> String {
             for head in headsOf(c, points) {
                 parts.append("<polygon points=\"{pointList(head)}\" fill=\"{paintOf(c.style.line)}\"/>")
             }
-            parts = textSvg(labelLines(c.text, c.style, connectorLabelBox(points), measure), c.style, parts)
+            let lines = labelLines(c.text, c.style, connectorLabelBox(points), measure)
+            if let back = labelBack(lines, c.style, measure) {
+                parts.append("<rect x=\"{back.x()}\" y=\"{back.y()}\" width=\"{back.width()}\" height=\"{back.height()}\" fill=\"#ffffff\"/>")
+            }
+            parts = textSvg(lines, c.style, parts)
         }
     }
     parts.append("</svg>\n")

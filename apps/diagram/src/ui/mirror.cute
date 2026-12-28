@@ -217,7 +217,14 @@ object Mirror: QObject {
             arrow.setPen(QPen(Qt.NoPen))
             arrow.setBrush(brushOf(connector.style.line))
         }
-        label(handle, connector.text, connector.style, connectorLabelBox(points))
+        let box = connectorLabelBox(points)
+        if let back = labelBack(labelLines(connector.text, connector.style, box, measure), connector.style, measure) {
+            let patch = QGraphicsPathItem(parent: handle)
+            patch.setPath(outlineOf(ShapeKind.Rectangle, back))
+            patch.setPen(QPen(Qt.NoPen))
+            patch.setBrush(QBrush(QColor("#ffffff")))
+        }
+        label(handle, connector.text, connector.style, box)
         handle.setZValue(Float(connector.z))
         scene.addItem(handle)
         handles[connector.id] = handle
