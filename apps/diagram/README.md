@@ -1,0 +1,107 @@
+# Diagram
+
+A diagram editor written in Cute, on Qt Widgets (`QGraphicsScene` and
+`QGraphicsView`).
+
+## What it does
+
+It draws rectangles, rounded rectangles, ellipses, diamonds, text and notes,
+joined by connectors that stay attached when a shape moves. A connector is
+straight or goes in right angles, with an arrow head at either end and an
+optional label.
+
+| To | Do |
+|---|---|
+| add a shape | pick a tool (R, U, E, D, T, N), then click or drag on the page; or Insert (Ctrl+1 to Ctrl+6) |
+| connect | the Connect tool (C), drag from shape to shape; or select shapes and press Ctrl+K |
+| select | click; Ctrl or Shift click adds; drag on empty space for a rubber band; Ctrl+A |
+| move | drag, or the arrow keys (Shift: a grid step). Alt while dragging turns snapping off |
+| resize | drag one of the eight handles of the one selected shape |
+| type text | double click or F2; Return keeps, Shift+Return starts a line, Escape drops |
+| group | Ctrl+G, Ctrl+Shift+G |
+| change the order | Ctrl+] and Ctrl+[, with Shift for the very front or back |
+| align, distribute | the Arrange menu |
+| copy, paste, duplicate | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D; also between windows |
+| undo, redo | Ctrl+Z, Ctrl+Y; one drag is one step |
+| zoom | Ctrl+wheel about the pointer, Ctrl+=, Ctrl+-, Ctrl+0, Ctrl+9 (fit) |
+| pan | the wheel, the middle button, or Space and drag |
+
+The Style panel sets fill, line, width, dashes, text colour and size, bold,
+italic, the route and the arrows. File exports SVG, PNG and PDF and sets the
+page size.
+
+Files are JSON with a format name and a version number. They are written in one
+step, so a failed save leaves the old file. A damaged file, or one with numbers
+out of range, repeated ids, connectors to nothing or groups in a circle, is
+refused with the file name and the reason. The same checks apply to what is
+pasted. Unsaved work is copied every few seconds to the program's data folder
+and offered again if the program did not end normally. Saving over a file that
+another window or program has changed asks first.
+
+## What it does not do
+
+- Connectors leave a shape where the line to the other shape crosses it (or at
+  the middle of a side for right angles). There are no chosen ports, no bend
+  points and no routing around shapes, so lines can cross or overlap.
+- Shapes cannot be rotated. Only one shape at a time is resized.
+- Shapes cannot be dragged from the tool bar onto the page; a tool is picked
+  first.
+- Images cannot be placed, and SVG or other formats cannot be imported.
+- A PDF page holds the text as outlines, so it cannot be searched or copied.
+- A picture larger than 8192 pixels on a side is scaled down.
+
+## Build, run, test
+
+    make            # builds into build/apps/diagram
+    make run ARGS="plan.diagram"
+    make test
+    make clean
+
+Or with CMake alone:
+
+    cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=<repository>/cmake
+    cmake --build build --target check
+
+`--quit-after SECONDS` closes the program by itself, for trying it unattended.
+
+## Layout
+
+| Folder | Holds |
+|---|---|
+| `src/domain` | the document, edits and undo, geometry, snapping, the file format, SVG, and `Editor`, which has every change a person can make. No widgets |
+| `src/store` | files, recovery copies, recent files |
+| `src/ui` | the scene that mirrors the document, the canvas (mouse and keys), the label box, the style panel, the window |
+| `test` | `domain_test`, `storage_test`, `window_test` (real mouse and key events on the view), `large_test` |
+
+The document is the only state. An edit records what each changed element was
+and what it became, so undo is the same code for every kind of change, and a
+drag is one edit because the changes made during it are gathered until the
+button is released. `Editor` tells the scene which elements changed.
+
+## Graphics items and Cute
+
+Cute cannot derive from `QGraphicsItem`, so an element is a few plain path items
+under a `QGraphicsTextItem` that has no text. That parent is the only kind of
+item a field can refer to, and `deleteLater()` on it is how one element is
+removed from the scene.
+
+## Size of 10,000 elements
+
+`build/apps/diagram/diagram.large_test` prints these for 5,000 shapes with text
+and 5,000 connectors in a Release build (offscreen platform, window of 1200 by
+800, a shared 22 core machine):
+
+| Step | Time |
+|---|---|
+| open the file (5.5 MB) | 0.65 s |
+| first paint | 0.26 s |
+| select all | 85 ms |
+| drag all, each step | 60 to 80 ms |
+| undo or redo of that drag | 65 to 85 ms |
+| zoom | 10 to 90 ms |
+| save | 75 ms |
+| export SVG | 0.65 s |
+| delete all, and undo it | 0.11 s, 0.3 s |
+
+The process holds 44 MB before opening, 325 MB with the diagram shown and about
+370 MB at most.
