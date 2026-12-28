@@ -68,6 +68,15 @@ fn nothing(text: String) {
 fn odd(n: Int) -> Bool { if n == 0 { false } else { even(n - 1) } }
 fn even(n: Int) -> Bool { if n == 0 { true } else { odd(n - 1) } }
 
+// The wait is over an object's life: the job is cancelled when it goes.
+object Counter: QObject {
+    var found: Int = 0
+    async fn count(text: String) {
+        found = await background words(text)
+        await background nothing("counted {found}")
+    }
+}
+
 async fn main() {
     print("{await background words("a b c")}")
     print("{await background scale(2)}")
@@ -88,4 +97,6 @@ async fn main() {
     print(await background moved.shown())
     await background nothing("done")
     print("{await background even(10)}")
+    let counter = Counter()
+    await counter.count("one two")
 }

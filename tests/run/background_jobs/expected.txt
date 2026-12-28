@@ -8,3 +8,4 @@ path! 2 true 1 false
 (6, 7)
 in the job: done
 true
+in the job: counted 2

@@ -14,7 +14,7 @@ test: build
 	python3 $(ROOT)/scripts/test_lsp.py
 
 # The runtime of `background` from C++, also under ThreadSanitizer.
-background:
+background: build
 	$(ROOT)/scripts/test_background.sh
 
 lint:

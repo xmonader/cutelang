@@ -16,7 +16,7 @@ fail=0
 build() { # name flags
   local dir="$ROOT/build/background-$1"
   local flags="-Wall -Wextra -Werror $2"
-  if ! cmake -G Ninja -S "$ROOT/tests/background" -B "$dir" -DCMAKE_CXX_FLAGS="$flags" \
+  if ! cmake -G Ninja -S "$ROOT/tests/background" -B "$dir" -DCMAKE_PREFIX_PATH="$ROOT/cmake" -DCMAKE_CXX_FLAGS="$flags" \
     -DCMAKE_EXE_LINKER_FLAGS="$2" >"$LOG" 2>&1 || ! cmake --build "$dir" -j"$JOBS" >>"$LOG" 2>&1; then
     grep -E 'error|FAILED:' "$LOG" | head -40
     exit 1
@@ -43,6 +43,12 @@ build tsan "-g1 -fsanitize=thread"
 plain="$ROOT/build/background-plain"
 expect "jobs" 0 "all job tests passed" "$plain/jobs"
 expect "a job that does not stop" 7 "cute: a background job did not stop; ending the program" "$plain/stuck"
+# The whole output, not one line of it.
+same="$(cat "$ROOT/tests/run/background_jobs/expected.txt")"
+prints() { [ "$("$1" 2>&1)" = "$same" ] && echo "as expected"; }
+export -f prints
+export same
+expect "a Cute program with jobs" 0 "as expected" bash -c 'prints "$1"' _ "$plain/cute_jobs"
 
 tsan="$ROOT/build/background-tsan"
 export TSAN_OPTIONS="$TSAN"
@@ -50,4 +56,6 @@ expect "canary: a plain variable" 66 "WARNING: ThreadSanitizer: data race" "$tsa
 expect "canary: a shared buffer" 66 "WARNING: ThreadSanitizer: data race" "$tsan/canary" buffer
 expect "jobs under ThreadSanitizer" 0 "all job tests passed" "$tsan/jobs"
 expect "a job that does not stop, under ThreadSanitizer" 7 "did not stop" "$tsan/stuck"
+expect "a Cute program with jobs, under ThreadSanitizer" 0 "as expected" bash -c 'prints "$1"' _ "$tsan/cute_jobs"
+rm -rf "$tsan"
 exit $fail

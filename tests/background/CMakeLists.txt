@@ -1,5 +1,6 @@
-# The runtime of `background`, driven from C++. `scripts/test_background.sh`
-# builds this twice, once with ThreadSanitizer.
+# The runtime of `background`, driven from C++, and a Cute program that starts
+# jobs. `scripts/test_background.sh` builds this twice, once with
+# ThreadSanitizer.
 cmake_minimum_required(VERSION 3.21)
 project(background_runtime LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
@@ -13,3 +14,10 @@ foreach(program jobs stuck canary)
   target_include_directories(${program} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../runtime")
   target_link_libraries(${program} PRIVATE Qt6::Core QCoro::Core)
 endforeach()
+
+# What the language lets into a job, run as the compiler wrote it.
+find_package(Cute REQUIRED)
+qt_standard_project_setup(REQUIRES 6.5)
+qt_add_executable(cute_jobs)
+cute_target_sources(cute_jobs "${CMAKE_CURRENT_SOURCE_DIR}/../run/background_jobs/main.cute")
+target_link_libraries(cute_jobs PRIVATE Qt6::Core QCoro::Core)
