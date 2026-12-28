@@ -157,6 +157,9 @@ pub struct Method {
     pub raw_lists: bool,
     pub is_static: bool,
     pub is_const: bool,
+    /// The binding's word on jobs: `@background` or `@main`. Without either
+    /// the type's mark decides.
+    pub job: Option<bool>,
     /// Changes something other than its receiver.
     pub acts: bool,
     pub is_virtual: bool,
@@ -220,6 +223,8 @@ pub struct Init {
     pub implicit: bool,
     /// Takes `argc, argv` in C++.
     pub argv: bool,
+    /// `@main` in a binding: not for a job, although the type is.
+    pub main: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -246,6 +251,10 @@ pub struct TypeInfo {
     pub also: Vec<String>,
     /// Bindings only: cannot be created directly.
     pub is_abstract: bool,
+    /// Bindings: a job may create it and call its non-static methods.
+    pub background: bool,
+    /// Bindings: a copy may be handed to another thread.
+    pub sendable: bool,
     /// Pure virtual methods that have no Cute spelling.
     pub unmapped_pure: Vec<String>,
     /// Pure virtual methods this class overrides privately.
@@ -998,6 +1007,8 @@ impl Symbols {
                             interfaces: Vec::new(),
                             also: attr_values(&t.attrs, "also"),
                             is_abstract: attr(&t.attrs, "abstract").is_some(),
+                            background: t.is_extern && attr(&t.attrs, "background").is_some(),
+                            sendable: t.is_extern && attr(&t.attrs, "sendable").is_some(),
                             unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),
                             implements: attr_values(&t.attrs, "implements"),
                             fields: Vec::new(),
@@ -1693,6 +1704,7 @@ impl Symbols {
         for i in &t.inits {
             if let Some(ps) = self.params(&i.params, &params, t.is_extern) {
                 inits.push(Rc::new(Init {
+                    main: attr(&i.attrs, "main").is_some(),
                     params: ps,
                     implicit: attr(&i.attrs, "implicit").is_some(),
                     argv: attr(&i.attrs, "argv").is_some(),
@@ -2015,6 +2027,7 @@ impl Symbols {
             raw_lists: is_extern,
             is_static: has("static"),
             is_const: has("const"),
+            job: has("main").then_some(false).or_else(|| has("background").then_some(true)),
             acts: has("acts"),
             is_virtual: has("virtual"),
             is_pure: has("pure"),

@@ -1,0 +1,6 @@
+fn job() -> Unit {
+    let t = QTimer()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it creates a `QTimer`, which is not marked safe there
+}

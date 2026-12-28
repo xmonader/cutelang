@@ -4939,7 +4939,7 @@ extern object QBuffer: QIODevice {
     @virtual @protected fn disconnectNotify(@ref arg1: QMetaMethod)
 }
 
-@cpp(header: "QtCore/QByteArray") @eq @ordered @add @hash
+@cpp(header: "QtCore/QByteArray") @eq @ordered @add @hash @sendable @background
 extern struct QByteArray {
     init()
     init(size: Int, arg2: Qt.Initialization)
@@ -5552,7 +5552,7 @@ extern struct QCborValueRef {
     @const fn toDiagnosticNotation(@optional opt: QCborValue.DiagnosticNotationOptions) -> String
 }
 
-@cpp(header: "QtCore/QChar") @eq @ordered @hash
+@cpp(header: "QtCore/QChar") @eq @ordered @hash @sendable @background
 extern struct QChar {
     init()
     init(c: UInt8, r: UInt8)
@@ -5827,7 +5827,7 @@ extern object QCoreApplication: QObject {
     @virtual @protected fn event(arg1: QEvent) -> Bool
 }
 
-@cpp(header: "QtCore/QCryptographicHash")
+@cpp(header: "QtCore/QCryptographicHash") @background
 extern object QCryptographicHash {
     init(method: QCryptographicHash.Algorithm)
     fn reset()
@@ -5866,7 +5866,7 @@ extern object QDataStream: QIODeviceBase {
     @const fn isDeviceTransactionStarted() -> Bool
 }
 
-@cpp(header: "QtCore/QDate") @eq @ordered @hash
+@cpp(header: "QtCore/QDate") @eq @ordered @hash @sendable @background
 extern struct QDate {
     init()
     init(y: Int32, m: Int32, d: Int32)
@@ -5915,7 +5915,7 @@ extern struct QDate {
     @const fn toJulianDay() -> Int
 }
 
-@cpp(header: "QtCore/QDateTime") @eq @ordered @hash
+@cpp(header: "QtCore/QDateTime") @eq @ordered @hash @sendable @background
 extern struct QDateTime {
     init()
     init(date: QDate, time: QTime, @ref timeZone: QTimeZone, @optional resolve: QDateTime.TransitionResolution)
@@ -6013,7 +6013,7 @@ extern struct QDebug {
 extern object QDebugStateSaver {
 }
 
-@cpp(header: "QtCore/QDir") @eq
+@cpp(header: "QtCore/QDir") @eq @background
 extern struct QDir {
     @implicit init(@ref path: String = "")
     init(@ref path: String, @ref nameFilter: String, @optional sort: QDir.SortFlags, @optional filter: QDir.Filters)
@@ -6170,7 +6170,7 @@ extern struct QEasingCurve {
     @const fn valueForProgress(progress: Float) -> Float
 }
 
-@cpp(header: "QtCore/QElapsedTimer") @eq @ordered
+@cpp(header: "QtCore/QElapsedTimer") @eq @ordered @background
 extern struct QElapsedTimer {
     init()
     @static fn clockType() -> QElapsedTimer.ClockType
@@ -6236,7 +6236,7 @@ extern object QFactoryInterface {
     @const @virtual @pure fn keys() -> [String]
 }
 
-@cpp(header: "QtCore/QFile")
+@cpp(header: "QtCore/QFile") @background
 extern object QFile: QFileDevice {
     init()
     init(@ref name: String)
@@ -6274,7 +6274,7 @@ extern object QFile: QFileDevice {
     @static fn setPermissions(@ref filename: String, permissionSpec: QFileDevice.Permissions) -> Bool
 }
 
-@cpp(header: "QtCore/QFileDevice") @abstract
+@cpp(header: "QtCore/QFileDevice") @abstract @background
 extern object QFileDevice: QIODevice {
     init()
     init(@parent parent: QObject?)
@@ -6296,7 +6296,7 @@ extern object QFileDevice: QIODevice {
     fn setFileTime(@ref newDate: QDateTime, fileTime: QFileDevice.FileTime) -> Bool
 }
 
-@cpp(header: "QtCore/QFileInfo") @eq
+@cpp(header: "QtCore/QFileInfo") @eq @background
 extern struct QFileInfo {
     init()
     init(@ref file: String)
@@ -6515,7 +6515,7 @@ extern struct QHashSeed {
     @static fn resetRandomGlobalSeed()
 }
 
-@cpp(header: "QtCore/QIODevice") @also("QIODeviceBase") @abstract @unmapped_pure("readData") @unmapped_pure("writeData")
+@cpp(header: "QtCore/QIODevice") @also("QIODeviceBase") @abstract @unmapped_pure("readData") @unmapped_pure("writeData") @background
 extern object QIODevice: QObject {
     init()
     init(@parent parent: QObject?)
@@ -6678,7 +6678,7 @@ extern struct QItemSelectionRange {
     @const fn indexes() -> [QModelIndex]
 }
 
-@cpp(header: "QtCore/QJsonArray") @eq @add @hash
+@cpp(header: "QtCore/QJsonArray") @eq @add @hash @sendable @background
 extern struct QJsonArray {
     init()
     @static fn fromStringList(@ref list: [String]) -> QJsonArray
@@ -6725,7 +6725,7 @@ extern struct QJsonArray.iterator {
     init()
 }
 
-@cpp(header: "QtCore/QJsonDocument") @eq
+@cpp(header: "QtCore/QJsonDocument") @eq @sendable @background
 extern struct QJsonDocument {
     init()
     init(@ref object_: QJsonObject)
@@ -6744,7 +6744,7 @@ extern struct QJsonDocument {
     @const fn isNull() -> Bool
 }
 
-@cpp(header: "QtCore/QJsonObject") @eq @hash
+@cpp(header: "QtCore/QJsonObject") @eq @hash @sendable @background
 extern struct QJsonObject {
     init()
     @static fn fromVariantHash(@ref map: [String: QVariant]) -> QJsonObject
@@ -6793,7 +6793,7 @@ extern struct QJsonParseError {
     @const fn errorString() -> String
 }
 
-@cpp(header: "QtCore/QJsonValue") @eq @hash
+@cpp(header: "QtCore/QJsonValue") @eq @hash @sendable @background
 extern struct QJsonValue {
     @implicit init(@optional arg1: QJsonValue.Type)
     @implicit init(b: Bool)
@@ -7061,7 +7061,7 @@ extern struct QLineF {
     @const fn toLine() -> QLine
 }
 
-@cpp(header: "QtCore/QLocale") @eq @hash
+@cpp(header: "QtCore/QLocale") @eq @hash @background
 extern struct QLocale {
     init()
     init(@ref name: String)
@@ -7838,7 +7838,7 @@ extern struct QPluginMetaData.MagicHeader {
     var header: QPluginMetaData.Header
 }
 
-@cpp(header: "QtCore/QPoint") @eq @add @sub @hash
+@cpp(header: "QtCore/QPoint") @eq @add @sub @hash @sendable @background
 extern struct QPoint {
     init()
     init(xpos: Int32, ypos: Int32)
@@ -7853,7 +7853,7 @@ extern struct QPoint {
     @const fn toPointF() -> QPointF
 }
 
-@cpp(header: "QtCore/QPointF") @eq @add @sub @hash
+@cpp(header: "QtCore/QPointF") @eq @add @sub @hash @sendable @background
 extern struct QPointF {
     init()
     @implicit init(@ref p: QPoint)
@@ -8147,7 +8147,7 @@ extern object QReadWriteLock {
     fn unlock()
 }
 
-@cpp(header: "QtCore/QRect") @eq @hash
+@cpp(header: "QtCore/QRect") @eq @hash @sendable @background
 extern struct QRect {
     init()
     init(@ref topleft: QPoint, @ref bottomright: QPoint)
@@ -8219,7 +8219,7 @@ extern struct QRect {
     @const fn toRectF() -> QRectF
 }
 
-@cpp(header: "QtCore/QRectF") @eq
+@cpp(header: "QtCore/QRectF") @eq @sendable @background
 extern struct QRectF {
     init()
     init(@ref topleft: QPointF, @ref size: QSizeF)
@@ -8301,7 +8301,7 @@ extern object QRecursiveMutex {
     fn try_lock() -> Bool
 }
 
-@cpp(header: "QtCore/QRegularExpression") @eq @hash
+@cpp(header: "QtCore/QRegularExpression") @eq @hash @sendable @background
 extern struct QRegularExpression {
     init()
     init(@ref pattern: String, @optional options: QRegularExpression.PatternOptions)
@@ -8325,7 +8325,7 @@ extern struct QRegularExpression {
     @static fn fromWildcard(pattern: String, @optional cs: Qt.CaseSensitivity, @optional options: QRegularExpression.WildcardConversionOptions) -> QRegularExpression
 }
 
-@cpp(header: "QtCore/QRegularExpressionMatch")
+@cpp(header: "QtCore/QRegularExpressionMatch") @background
 extern struct QRegularExpressionMatch {
     init()
     @const fn regularExpression() -> QRegularExpression
@@ -8391,7 +8391,7 @@ extern object QRunnable {
     fn setAutoDelete(autoDelete: Bool)
 }
 
-@cpp(header: "QtCore/QSaveFile") @implements("close")
+@cpp(header: "QtCore/QSaveFile") @implements("close") @background
 extern object QSaveFile: QFileDevice {
     init(@ref name: String)
     init(@parent parent: QObject? = null)
@@ -8563,7 +8563,7 @@ extern object QSignalMapper: QObject {
     fn map(sender: QObject?)
 }
 
-@cpp(header: "QtCore/QSize") @eq @add @sub @hash
+@cpp(header: "QtCore/QSize") @eq @add @sub @hash @sendable @background
 extern struct QSize {
     init()
     init(w: Int32, h: Int32)
@@ -8587,7 +8587,7 @@ extern struct QSize {
     @const fn toSizeF() -> QSizeF
 }
 
-@cpp(header: "QtCore/QSizeF") @eq @add @sub
+@cpp(header: "QtCore/QSizeF") @eq @add @sub @sendable @background
 extern struct QSizeF {
     init()
     @implicit init(@ref sz: QSize)
@@ -8988,7 +8988,7 @@ extern struct QTextBoundaryFinder {
     @const fn boundaryReasons() -> QTextBoundaryFinder.BoundaryReasons
 }
 
-@cpp(header: "QtCore/QTextStream")
+@cpp(header: "QtCore/QTextStream") @background
 extern object QTextStream: QIODeviceBase {
     init()
     init(device: QIODevice?)
@@ -9066,7 +9066,7 @@ extern object QThread: QObject {
     fn wait(@optional deadline: QDeadlineTimer) -> Bool
     fn wait(time: UInt64) -> Bool
     @static fn sleep(arg1: UInt64)
-    @static fn msleep(arg1: UInt64)
+    @static @background fn msleep(arg1: UInt64)
     @static fn usleep(arg1: UInt64)
     @virtual @protected fn run()
     @protected fn exec() -> Int32
@@ -9105,7 +9105,7 @@ extern struct QThreadStorageData {
     var id: Int32
 }
 
-@cpp(header: "QtCore/QTime") @eq @ordered @hash
+@cpp(header: "QtCore/QTime") @eq @ordered @hash @sendable @background
 extern struct QTime {
     init()
     init(h: Int32, m: Int32, s: Int32 = 0, ms: Int32 = 0)
@@ -9332,7 +9332,7 @@ extern struct QUntypedPropertyData {
     init()
 }
 
-@cpp(header: "QtCore/QUrl") @eq @ordered @hash
+@cpp(header: "QtCore/QUrl") @eq @ordered @hash @sendable @background
 extern struct QUrl {
     init()
     @implicit init(@ref url: String, @optional mode: QUrl.ParsingMode)
@@ -9410,7 +9410,7 @@ extern struct QUrlQuery {
     @static fn defaultQueryPairDelimiter() -> UInt16
 }
 
-@cpp(header: "QtCore/QUuid") @eq @ordered @hash
+@cpp(header: "QtCore/QUuid") @eq @ordered @hash @sendable @background
 extern struct QUuid {
     init()
     init(l: UInt32, w1: UInt16, w2: UInt16, b1: UInt8, b2: UInt8, b3: UInt8, b4: UInt8, b5: UInt8, b6: UInt8, b7: UInt8, b8: UInt8)
@@ -9898,8 +9898,8 @@ extern struct String {
     @const fn toUtf8() -> QByteArray
     @const fn toLocal8Bit() -> QByteArray
     @const fn toUcs4() -> [UInt32]
-    @static fn fromLatin1(ba: QByteArray) -> String
-    @static fn fromUtf8(utf8: QByteArray) -> String
+    @static @background fn fromLatin1(ba: QByteArray) -> String
+    @static @background fn fromUtf8(utf8: QByteArray) -> String
     @static fn fromLocal8Bit(ba: QByteArray) -> String
     @const fn compare(@ref s: String, @optional cs: Qt.CaseSensitivity) -> Int32
     @const fn compare(ch: QChar, @optional cs: Qt.CaseSensitivity) -> Int32
@@ -9924,11 +9924,11 @@ extern struct String {
     fn setNum(arg1: UInt64, base: Int32 = 10)
     fn setNum(arg1: Float32)
     fn setNum(arg1: Float)
-    @static fn number(arg1: Int32, base: Int32 = 10) -> String
-    @static fn number(arg1: UInt32, base: Int32 = 10) -> String
-    @static fn number(arg1: Int, base: Int32 = 10) -> String
-    @static fn number(arg1: UInt64, base: Int32 = 10) -> String
-    @static fn number(arg1: Float) -> String
+    @static @background fn number(arg1: Int32, base: Int32 = 10) -> String
+    @static @background fn number(arg1: UInt32, base: Int32 = 10) -> String
+    @static @background fn number(arg1: Int, base: Int32 = 10) -> String
+    @static @background fn number(arg1: UInt64, base: Int32 = 10) -> String
+    @static @background fn number(arg1: Float) -> String
     fn prepend(@ref s: QByteArray)
     fn append(@ref s: QByteArray)
     fn insert(i: Int, @ref s: QByteArray)

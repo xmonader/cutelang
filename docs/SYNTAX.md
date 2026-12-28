@@ -1285,14 +1285,27 @@ chain:
 `summarize` cannot run in the background: it calls `warn`, which calls `QMessageBox.information`, which is not marked safe there
 ```
 
-Safe are: values of the types above and local closures; the functions and struct
-methods of the module, under the same rule, with their default values; `print`,
-`abs`, `min`, `max`, `Int`, `Float`, `Ok`, `Err`; the methods of lists, sets,
-maps, ranges and most methods of `String`. Everything else is refused, because
-nothing has looked at it: classes and objects (also ones that the job would make
-itself), constants, generic functions, interface methods, functions of used
-modules, functions and types of Qt, `async` and `@unchecked` functions, function
-values from outside, and starting another job.
+Safe are: values of the types above and closures written in the job; the
+functions, the classes, objects and struct types of the module, under the same
+rule, with their default values, `init`, `deinit`, handlers and overrides;
+signals between objects that the job made; `print`, `abs`, `min`, `max`, `Int`,
+`Float`, `Ok`, `Err`; the methods of lists, sets, maps, ranges and most methods
+of `String`; and what the bindings mark.
+
+The bindings mark a type `@background` when a job may create it and call its
+non-static methods, `@sendable` when a copy may also go to another thread, a
+single member `@background` (statics need this), and take one out with `@main`.
+The list is in `bindings/qt6/overrides`. It has `QByteArray`, `QDate`, `QTime`,
+`QDateTime`, `QUrl`, `QUuid`, `QRegularExpression`, the `QJson` values, points,
+sizes, rectangles, `QColor` and `QImage`, which may cross, and `QFile`,
+`QSaveFile`, `QDir`, `QFileInfo`, `QTextStream`, `QImageReader`,
+`QImageWriter`, `QPainter`, `QElapsedTimer`, `QCryptographicHash`, `QLocale`,
+`QThread.msleep` and a few static functions of `String`.
+
+Everything else is refused, because nothing has looked at it: constants,
+generic types and functions, interface methods, what used modules declare,
+object trees, unmarked parts of Qt, `async` and `@unchecked` code, and starting
+another job.
 
 A job cannot be kept in a variable yet: `background` is written after `await`.
 `background` is a word of the language only when a name follows it on the line.

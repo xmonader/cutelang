@@ -1,0 +1,7 @@
+class C { @unchecked fn go() {} }
+fn job() -> Unit {
+    C().go()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `C.go`, which is marked `@unchecked`, which nothing checks
+}

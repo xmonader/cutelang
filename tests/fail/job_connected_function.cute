@@ -1,0 +1,9 @@
+fn unsafe_() { print(QDir.currentPath()) }
+object C: QObject { signal ping() }
+fn job() -> Unit {
+    let c = C()
+    c.ping.connect(unsafe_)
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `unsafe_`, which calls `QDir.currentPath`, which is not marked safe there
+}

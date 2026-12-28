@@ -13,21 +13,31 @@ use std::mem::{discriminant, Discriminant};
 
 use crate::ast::*;
 use crate::resolve;
-use crate::symbols::{Method, Symbols};
+use crate::symbols::{Method, Ownership, Symbols, TypeInfo};
 use crate::types::Ty;
 
-/// A free function, or a method of a struct: `(struct, name)`. Overloads of a
-/// method are one.
+/// A free function, or a member of a type: `(type, name)`. Overloads of a
+/// method are one. `NEW` is all that creating and destroying a type runs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BodyKey {
     pub owner: Option<String>,
     pub name: String,
 }
 
+pub const NEW: &str = "<new>";
+
 impl BodyKey {
+    pub fn new_of(ty: &str) -> BodyKey {
+        BodyKey {
+            owner: Some(ty.to_string()),
+            name: NEW.to_string(),
+        }
+    }
+
     fn show(&self) -> String {
         let name = resolve::local(&self.name);
         match &self.owner {
+            Some(owner) if name == NEW => format!("{}()", resolve::local(owner)),
             Some(owner) => format!("{}.{name}", resolve::local(owner)),
             None => name.to_string(),
         }
@@ -139,13 +149,20 @@ pub struct Blocked {
     pub held: bool,
 }
 
-/// What of `ty` may not cross, or be had by a job. `closures` allows the local
-/// closures that a job writes itself.
-pub fn blocked(sym: &Symbols, ty: &Ty, closures: bool) -> Option<Blocked> {
-    look(sym, ty, closures, &mut HashSet::new())
+/// Where a value is: handed from one thread to another, or made and used by a
+/// job, where it may refer to what the job made itself.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Where {
+    Crossing,
+    Inside,
 }
 
-fn look(sym: &Symbols, ty: &Ty, closures: bool, seen: &mut HashSet<String>) -> Option<Blocked> {
+/// What of `ty` may not cross, or be had by a job.
+pub fn blocked(sym: &Symbols, ty: &Ty, at: Where) -> Option<Blocked> {
+    look(sym, ty, at, &mut HashSet::new())
+}
+
+fn look(sym: &Symbols, ty: &Ty, at: Where, seen: &mut HashSet<String>) -> Option<Blocked> {
     let here = |kind| {
         Some(Blocked {
             kind,
@@ -153,8 +170,17 @@ fn look(sym: &Symbols, ty: &Ty, closures: bool, seen: &mut HashSet<String>) -> O
             held: false,
         })
     };
-    let inside = |t: &Ty, seen: &mut HashSet<String>| look(sym, t, closures, seen).map(|b| Blocked { held: true, ..b });
+    let inside = |t: &Ty, seen: &mut HashSet<String>| look(sym, t, at, seen).map(|b| Blocked { held: true, ..b });
     let local = |n: &str| resolve::local(n).to_string();
+    let inside_a_job = at == Where::Inside;
+    // A type of the module or of Qt that a job may make and hold on to.
+    let of_a_job = |name: &str| {
+        inside_a_job
+            && sym.types.get(name).is_some_and(|t| match t.is_extern {
+                true => t.background || t.sendable || name == "QObject",
+                false => t.kind != TypeKind::Interface && t.type_params.is_empty(),
+            })
+    };
     match ty {
         Ty::Error
         | Ty::Never
@@ -169,7 +195,7 @@ fn look(sym: &Symbols, ty: &Ty, closures: bool, seen: &mut HashSet<String>) -> O
         | Ty::Bool
         | Ty::String
         | Ty::Range => None,
-        Ty::Optional(t) => look(sym, t, closures, seen),
+        Ty::Optional(t) => look(sym, t, at, seen),
         Ty::List(t) | Ty::Set(t) => inside(t, seen),
         Ty::Map(k, v) | Ty::Result(k, v) => inside(k, seen).or_else(|| inside(v, seen)),
         Ty::Struct(name) => {
@@ -177,7 +203,8 @@ fn look(sym: &Symbols, ty: &Ty, closures: bool, seen: &mut HashSet<String>) -> O
                 return here(Kind::Other(local(name)));
             };
             if info.is_extern {
-                return here(Kind::Qt(local(name)));
+                let had = info.sendable || inside_a_job && info.background;
+                return if had { None } else { here(Kind::Qt(local(name))) };
             }
             if !info.type_params.is_empty() {
                 return here(Kind::Other(local(name)));
@@ -186,7 +213,7 @@ fn look(sym: &Symbols, ty: &Ty, closures: bool, seen: &mut HashSet<String>) -> O
                 return None;
             }
             info.fields.iter().find_map(|f| {
-                let found = look(sym, &f.ty, closures, seen)?;
+                let found = look(sym, &f.ty, at, seen)?;
                 let place = format!("its field `{}`", f.name);
                 Some(Blocked {
                     place: Some(place),
@@ -198,15 +225,16 @@ fn look(sym: &Symbols, ty: &Ty, closures: bool, seen: &mut HashSet<String>) -> O
             let Some(info) = sym.enums.get(name) else {
                 return here(Kind::Other(local(name)));
             };
+            // A constant of Qt is a number.
             if info.is_extern {
-                return here(Kind::Qt(local(name)));
+                return None;
             }
             if !seen.insert(name.clone()) {
                 return None;
             }
             info.cases.iter().find_map(|c| {
                 c.fields.iter().find_map(|(_, t)| {
-                    let found = look(sym, t, closures, seen)?;
+                    let found = look(sym, t, at, seen)?;
                     let place = format!("its case `{}`", c.name);
                     Some(Blocked {
                         place: Some(place),
@@ -216,18 +244,24 @@ fn look(sym: &Symbols, ty: &Ty, closures: bool, seen: &mut HashSet<String>) -> O
                 })
             })
         }
-        Ty::QtEnum(name) | Ty::Flags(name) => here(Kind::Qt(local(name))),
+        Ty::QtEnum(_) | Ty::Flags(_) => None,
+        Ty::Class(name, args) if args.is_empty() && of_a_job(name) => None,
         Ty::Class(name, _) => here(Kind::Class(local(name))),
-        Ty::WeakClass(t) => look(sym, t, closures, seen).or_else(|| here(Kind::Other(ty.to_string()))),
+        Ty::WeakClass(t) if inside_a_job => look(sym, t, at, seen),
+        Ty::WeakClass(t) => look(sym, t, at, seen).or_else(|| here(Kind::Other(ty.to_string()))),
+        Ty::Object(name) | Ty::Weak(name) if of_a_job(name) => None,
         Ty::Object(name) | Ty::Weak(name) => here(Kind::Object(local(name))),
+        Ty::Owned(t) if inside_a_job => look(sym, t, at, seen),
         Ty::Owned(t) => {
             let name = t.object().map(local).unwrap_or_else(|| t.to_string());
             here(Kind::Object(name))
         }
         Ty::Interface(name) => here(Kind::Interface(local(name))),
-        Ty::LocalFn(sig) if closures => {
+        // Every function value of a job was made by it, from code that is
+        // followed: none can cross.
+        Ty::Fn(sig) | Ty::LocalFn(sig) if inside_a_job => {
             let mut parts = sig.params.iter().chain(std::iter::once(&*sig.ret));
-            parts.find_map(|t| look(sym, t, closures, seen))
+            parts.find_map(|t| look(sym, t, at, seen))
         }
         Ty::Fn(_) | Ty::LocalFn(_) => here(Kind::Function),
         Ty::Param(name) => here(Kind::Other(local(name))),
@@ -339,6 +373,8 @@ const STRING_METHODS: &[&str] = &[
     "leftJustified",
     "rightJustified",
     "section",
+    "toUtf8",
+    "toLatin1",
     "toInt",
     "toFloat",
     "chop",
@@ -375,25 +411,51 @@ pub fn callee_mark(sym: &Symbols, method: &Method, name: &str) -> Mark {
         // is written.
         let harmless = method.call.is_some()
             || method.owner != "String"
-            || STRING_METHODS.contains(&name) && blocked(sym, &method.ret, false).is_none();
-        if built_in && harmless {
+            || STRING_METHODS.contains(&name) && blocked(sym, &method.ret, Where::Crossing).is_none();
+        // The allow list of the bindings: a mark of the member, or of its type
+        // for what is not static. A result that Qt deletes later needs a loop.
+        let marked = method.job != Some(false)
+            && method.ret_ownership != Ownership::OwnedDeleteLater
+            && (method.job == Some(true) || !method.is_static && owner.background);
+        if built_in && harmless || marked {
             Mark::Safe
         } else {
             Mark::Refused(format!("calls `{shown}`, which is not marked safe there"))
         }
-    } else if owner.kind == TypeKind::Struct && sym.is_own(method.def) {
+    } else if !sym.is_own(method.def) {
+        Mark::Refused(format!(
+            "calls `{shown}`, a method of a used module, which is not analysed in a job yet"
+        ))
+    } else if owner.kind == TypeKind::Interface {
+        Mark::Refused(format!(
+            "calls `{shown}`, a method of an interface, which is not analysed in a job yet"
+        ))
+    } else if method.is_virtual && sym.ctx.module.is_some() {
+        Mark::Refused(format!("calls `{shown}`, which an importer may override"))
+    } else {
         Mark::Calls(BodyKey {
             owner: Some(method.owner.clone()),
             name: name.to_string(),
         })
-    } else {
-        let what = match owner.kind {
-            TypeKind::Struct => "a method of a used module",
-            TypeKind::Class => "a method of a class",
-            TypeKind::Object => "a method of an object",
-            TypeKind::Interface => "a method of an interface",
+    }
+}
+
+/// What creating a `name` is, to a job.
+pub fn construction_mark(sym: &Symbols, name: &str, info: &TypeInfo) -> Mark {
+    let show = resolve::local(name);
+    if info.is_extern {
+        // Which overload is taken is not known here, so one `@main` holds all.
+        return match info.background && !info.inits.iter().any(|i| i.main) {
+            true => Mark::Safe,
+            false => Mark::Refused(format!("creates a `{show}`, which is not marked safe there")),
         };
-        Mark::Refused(format!("calls `{shown}`, {what}, which is not analysed in a job yet"))
+    }
+    match info.kind {
+        TypeKind::Struct => Mark::Safe,
+        _ if !sym.is_own(info.def) => Mark::Refused(format!(
+            "creates a `{show}` of a used module, which is not analysed in a job yet"
+        )),
+        _ => Mark::Calls(BodyKey::new_of(name)),
     }
 }
 
@@ -404,14 +466,25 @@ struct Walk<'a> {
     steps: Vec<Step>,
 }
 
-/// What `body` and the default values filled into it do. `first` is what is
-/// known before: the signature, and marks on the declaration.
-pub fn summary(key: BodyKey, records: &Records, body: &Block, first: Vec<String>) -> Summary {
-    let mut walk = Walk {
-        records,
-        steps: first.into_iter().map(Step::Direct).collect(),
-    };
-    walk.block(body);
+/// A part of the source that a body consists of.
+pub enum Piece<'a> {
+    Block(&'a Block),
+    Expr(&'a Expr),
+    Handler(&'a Handler),
+}
+
+/// What the pieces of a body and the default values filled into it do. `first`
+/// is what is known before: the signature, marks on the declaration, and what
+/// else runs with it.
+pub fn summary(key: BodyKey, records: &Records, pieces: &[Piece], first: Vec<Step>) -> Summary {
+    let mut walk = Walk { records, steps: first };
+    for piece in pieces {
+        match piece {
+            Piece::Block(b) => walk.block(b),
+            Piece::Expr(e) => walk.expr(e),
+            Piece::Handler(h) => walk.handler(h),
+        }
+    }
     for default in &records.defaults {
         walk.expr(default);
     }
@@ -471,12 +544,20 @@ impl<'a> Walk<'a> {
                     self.expr(cond);
                     self.block(body);
                 }
-                StmtKind::On(_) => self.refuse("connects to a signal, which is not analysed in a job yet"),
+                StmtKind::On(handler) => self.handler(handler),
                 StmtKind::Assert { .. } | StmtKind::AssertStops { .. } => {
                     self.refuse("uses `assert`, which only test code can")
                 }
             }
         }
+    }
+
+    /// A signal of an object the job made, so what it runs is followed.
+    fn handler(&mut self, h: &Handler) {
+        for e in h.sender.iter().chain(&h.context) {
+            self.expr(e);
+        }
+        self.block(&h.body);
     }
 
     /// The left side of an assignment.
@@ -514,7 +595,8 @@ impl<'a> Walk<'a> {
                 }
             }
             ExprKind::Ident(..) => self.need(e, known),
-            ExprKind::Super => self.refuse("uses `super`, which is not analysed in a job yet"),
+            // Only ever what a method is called on, which the call was marked as.
+            ExprKind::Super => {}
             ExprKind::Member { obj, .. } => {
                 self.need(e, known);
                 if !scoped {
@@ -587,11 +669,25 @@ impl<'a> Walk<'a> {
 
 // ----- over calls -----
 
-/// For each launch whose function is not safe, where it is and why.
-pub fn analyse(summaries: &[Summary], launches: &[Launch]) -> Vec<(Span, String)> {
+/// For each launch whose function is not safe, where it is and why. A call of
+/// a method that derived types override is a call of each of the `overrides`.
+pub fn analyse(
+    summaries: &[Summary],
+    launches: &[Launch],
+    overrides: &HashMap<BodyKey, Vec<BodyKey>>,
+) -> Vec<(Span, String)> {
+    let dispatched: Vec<(&BodyKey, Step)> = overrides
+        .iter()
+        .flat_map(|(base, versions)| versions.iter().map(move |v| (base, Step::Call(v.clone()))))
+        .collect();
     let mut bodies: HashMap<&BodyKey, Vec<&Step>> = HashMap::new();
     for s in summaries {
         bodies.entry(&s.key).or_default().extend(&s.steps);
+    }
+    for (base, step) in &dispatched {
+        if let Some(steps) = bodies.get_mut(base) {
+            steps.push(step);
+        }
     }
     // Why each unsafe body is: the first step that was found to be, which
     // makes the chains free of cycles.
@@ -602,7 +698,7 @@ pub fn analyse(summaries: &[Summary], launches: &[Launch]) -> Vec<(Span, String)
             if why.contains_key(&s.key) {
                 continue;
             }
-            let found = bodies[&s.key].iter().find(|step| match step {
+            let found = bodies[&s.key].iter().copied().find(|step| match step {
                 Step::Direct(_) => true,
                 Step::Call(key) => why.contains_key(key) || !bodies.contains_key(key),
             });

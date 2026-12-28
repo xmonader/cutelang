@@ -3,7 +3,7 @@
 //! in `crate::background`.
 
 use super::*;
-use crate::background::{blocked, BodyKey, Launch};
+use crate::background::{blocked, BodyKey, Launch, Where};
 
 const NOT_A_CALL: &str = "`background` takes a call of a function or of a method of a struct";
 const OBJECT_METHOD: &str = "`background` cannot call a method of an object: `self` would be used by two threads";
@@ -55,7 +55,7 @@ impl Lowerer<'_> {
                 self.error(message, callee.span);
                 return None;
             }
-            if let Some(found) = blocked(self.sym, &val.ty, false) {
+            if let Some(found) = blocked(self.sym, &val.ty, Where::Crossing) {
                 self.error(found.refusal("self", &val.ty), callee.span);
                 return None;
             }
@@ -63,7 +63,7 @@ impl Lowerer<'_> {
         if !self.may_cross(&method, &vals, args, call.span) {
             return None;
         }
-        if let Some(found) = blocked(self.sym, &method.ret, false) {
+        if let Some(found) = blocked(self.sym, &method.ret, Where::Crossing) {
             self.error(found.result_refusal(&name), call.span);
             return None;
         }
@@ -228,7 +228,7 @@ impl Lowerer<'_> {
                 None => (param.name.clone(), span),
             };
             for ty in [&val.ty, &param.ty] {
-                if let Some(found) = blocked(self.sym, ty, false) {
+                if let Some(found) = blocked(self.sym, ty, Where::Crossing) {
                     self.error(found.refusal(&what, ty), at);
                     return false;
                 }

@@ -381,11 +381,19 @@ Until step 7, everything not yet analysed is refused, so each step is sound alon
   step 4. Program 9 therefore reports the handle too.
 - A struct method can be started only if it does not change the struct, since
   the job would change a copy.
-- Nothing of Qt is marked safe yet apart from methods of `String`, and classes
-  are not analysed, so program 4 is still refused.
 - The analysis is not a list of unsafe things: a name, member or call that
   lowering did not mark is unsafe, and so is any value of a type that may not
   cross.
+
+## What step 4 does, and where it differs
+
+- A function value that a job made may be stored and called. Every one of them
+  comes from code that is analysed, so rule 3 does not need to refuse them.
+- `QDirIterator` is not marked: Qt's documentation says nothing about its
+  reentrancy. The walk in "Progress and streams" needs it.
+- `QObject`'s own members are not marked. A job's Cute objects use their own.
+- A method marked `@owned(deleteLater)` is refused whatever its marks are.
+- Which `QThread` members are safe is one: the static `msleep`.
 
 ## Ten programs
 

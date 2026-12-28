@@ -1,0 +1,9 @@
+fn unsafe_() { print(QDir.currentPath()) }
+object Base: QObject { @virtual fn step() { unsafe_() } }
+object Derived: Base { override fn step() { super.step() } }
+fn job() -> Unit {
+    let d = Derived()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `Derived()`, which calls `Derived.step`, which calls `Base.step`, which calls `unsafe_`, which calls `QDir.currentPath`, which is not marked safe there
+}

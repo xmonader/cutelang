@@ -164,7 +164,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             has_qml,
         });
     }
-    let jobs = crate::background::analyse(&summaries, &launches);
+    let overrides = job_overrides(sym, programs);
+    let jobs = crate::background::analyse(&summaries, &launches, &overrides);
     out.errors
         .extend(jobs.into_iter().map(|(at, message)| Diagnostic::new(message, at)));
     let foreign = foreign_calls(sym, programs, &virtuals);
@@ -283,6 +284,28 @@ const APPLICATION: &str = "CUTE_APPLICATION";
 
 /// The application is the most capable one the program constructs, so that
 /// widgets and windows work whichever of the classes a construction names.
+/// For each method that types of the module override, the versions that a call
+/// of it may run.
+fn job_overrides(sym: &Symbols, programs: &[Program]) -> HashMap<crate::background::BodyKey, Vec<crate::background::BodyKey>> {
+    let mut out: HashMap<_, Vec<_>> = HashMap::new();
+    let types = programs.iter().flat_map(|p| &p.items).filter_map(|i| match i {
+        Item::Type(t) => Some(&**t),
+        _ => None,
+    });
+    for t in types {
+        for base in sym.ancestors(&t.name.text).iter().filter(|a| !a.is_extern && a.name != t.name.text) {
+            for m in t.methods.iter().filter(|m| base.methods.contains_key(&m.name.text)) {
+                let key = |owner: &str| crate::background::BodyKey {
+                    owner: Some(owner.to_string()),
+                    name: m.name.text.clone(),
+                };
+                out.entry(key(&base.name)).or_default().push(key(&t.name.text));
+            }
+        }
+    }
+    out
+}
+
 fn set_application(outputs: &mut [Output], constructed: &HashSet<String>) {
     let ranked = [("QApplication", "QtWidgets"), ("QGuiApplication", "QtGui")];
     let found = ranked.iter().find(|(class, _)| constructed.contains(*class));
@@ -1823,7 +1846,7 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.owned_by(t, &m.name.text);
-        if t.kind == TypeKind::Struct {
+        if t.kind != TypeKind::Interface {
             self.lw.job = Some(Default::default());
         }
         let of_type = self.lw.ctx.unchecked;
@@ -2288,7 +2311,7 @@ impl<'a> Emitter<'a> {
         let Some(records) = self.lw.job.take() else {
             return;
         };
-        let mut first = Vec::new();
+        let mut first: Vec<String> = Vec::new();
         if f.is_async {
             first.push("is `async`, and a job has no event loop".to_string());
         }
@@ -2298,16 +2321,71 @@ impl<'a> Emitter<'a> {
         if !info.generics.is_empty() {
             first.push("is generic, which is not analysed in a job yet".to_string());
         }
-        if attr(&f.attrs, UNCHECKED).is_some() {
+        // Of the function, or of the type whose method it is.
+        if self.lw.ctx.unchecked {
             first.push("is marked `@unchecked`, which nothing checks".to_string());
         }
         let types = info.params.iter().map(|p| &p.ty).chain(std::iter::once(&info.ret));
         for ty in types {
-            if let Some(blocked) = crate::background::blocked(self.sym, ty, true) {
+            if let Some(blocked) = crate::background::blocked(self.sym, ty, crate::background::Where::Inside) {
                 first.push(blocked.used());
             }
         }
-        let summary = crate::background::summary(key, &records, body, first);
+        let first = first.into_iter().map(crate::background::Step::Direct).collect();
+        let pieces = [crate::background::Piece::Block(body)];
+        let summary = crate::background::summary(key, &records, &pieces, first);
+        self.lw.summaries.push(summary);
+    }
+
+    /// Records what creating and destroying `t` runs, from what was lowered
+    /// since `job` was set.
+    fn job_type_summary(&mut self, t: &TypeDecl) {
+        use crate::background::{BodyKey, Piece, Step};
+        let Some(records) = self.lw.job.take() else {
+            return;
+        };
+        let Some(info) = self.sym.types.get(&t.name.text) else {
+            return;
+        };
+        let mut first = Vec::new();
+        if !t.type_params.is_empty() {
+            first.push(Step::Direct(
+                "is generic, which is not analysed in a job yet".to_string(),
+            ));
+        }
+        if attr(&t.attrs, UNCHECKED).is_some() {
+            first.push(Step::Direct("is marked `@unchecked`, which nothing checks".to_string()));
+        }
+        if t.tree.is_some() {
+            first.push(Step::Direct(
+                "builds a tree, which is not analysed in a job yet".to_string(),
+            ));
+        }
+        if attr(&t.attrs, "qml").is_some() {
+            first.push(Step::Direct("is a type of QML".to_string()));
+        }
+        if let Some(base) = info.base.as_deref().filter(|b| *b != "QObject") {
+            match self.sym.types.get(base) {
+                Some(b) if !b.is_extern && self.sym.is_own(b.def) => first.push(Step::Call(BodyKey::new_of(base))),
+                Some(b) if b.background => {}
+                _ => first.push(Step::Direct(format!(
+                    "derives from `{}`, which is not marked safe there",
+                    resolve::local(base)
+                ))),
+            }
+        }
+        // Qt calls these by itself.
+        for m in t.methods.iter().filter(|m| m.is_override) {
+            first.push(Step::Call(BodyKey {
+                owner: Some(t.name.text.clone()),
+                name: m.name.text.clone(),
+            }));
+        }
+        let mut pieces: Vec<Piece> = t.fields.iter().filter_map(|f| f.default.as_ref()).map(Piece::Expr).collect();
+        pieces.extend(t.inits.iter().filter_map(|i| i.body.as_ref()).map(Piece::Block));
+        pieces.extend(t.deinit.iter().map(Piece::Block));
+        pieces.extend(t.handlers.iter().map(Piece::Handler));
+        let summary = crate::background::summary(BodyKey::new_of(&t.name.text), &records, &pieces, first);
         self.lw.summaries.push(summary);
     }
 
@@ -2574,6 +2652,7 @@ impl<'a> Emitter<'a> {
         let fields = self.sym.types[&t.name.text].fields.clone();
         self.lw.track_fields(&fields);
         self.owned_by(t, "init");
+        self.lw.job = Some(Default::default());
         let mut lines = self.field_defaults(t);
         let (body, params) = self.init_body(t);
         lines.extend(body);
@@ -2581,6 +2660,7 @@ impl<'a> Emitter<'a> {
         let name = decl_name(&t.name.text);
         self.define(t, format!("{class}::{name}({}) {{", params.join(", ")), lines);
         self.deinit(t);
+        self.job_type_summary(t);
         self.leave();
         self.methods(t);
     }
@@ -3006,6 +3086,7 @@ impl<'a> Emitter<'a> {
 
         let fields = self.sym.types[&t.name.text].fields.clone();
         self.lw.track_fields(&fields);
+        self.lw.job = Some(Default::default());
         let mut lines = self.field_defaults(t);
         lines.extend(parts.build);
         let (init, params) = self.init_body(t);
@@ -3069,6 +3150,7 @@ impl<'a> Emitter<'a> {
             }
         }
         self.deinit(t);
+        self.job_type_summary(t);
         for p in info.fields.iter().filter(|f| f.kind == FieldKind::Prop) {
             let ty = self.property_type(&p.ty);
             let value = if matches!(p.ty, Ty::Weak(_)) {

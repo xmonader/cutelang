@@ -1,0 +1,4 @@
+fn make() -> QFile { QFile("a") } // error: returns a borrowed reference to a new object, which is deleted at the end of its scope
+async fn main() {
+    let f = await background make() // error: the result of `make` cannot leave the background: a `QFile` belongs to the thread that made it
+}

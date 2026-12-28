@@ -892,12 +892,9 @@ impl Lowerer<'_> {
 
     pub(super) fn call_value(&mut self, val: Val, args: &[Arg], callee: &Expr) -> Val {
         self.acts.direct = true;
-        match val.ty.non_null().as_ref().unwrap_or(&val.ty) {
-            Ty::LocalFn(_) => self.mark_call(Mark::Safe),
-            _ => self.mark_call(Mark::Refused(
-                "calls a stored function value, which nothing says what it touches".to_string(),
-            )),
-        }
+        // A job has only the function values that its own code made, and that
+        // code is followed.
+        self.mark_call(Mark::Safe);
         let val = self.require_non_null(val, callee);
         let (Ty::Fn(sig) | Ty::LocalFn(sig)) = val.ty.clone() else {
             if val.ty == Ty::Error {

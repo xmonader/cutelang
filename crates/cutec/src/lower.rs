@@ -999,7 +999,7 @@ impl<'a> Lowerer<'a> {
     /// A job can only have values that may belong to it.
     fn job_type(&mut self, ty: &Ty) {
         if let Some(job) = &mut self.job {
-            if let Some(blocked) = crate::background::blocked(self.sym, ty, true) {
+            if let Some(blocked) = crate::background::blocked(self.sym, ty, crate::background::Where::Inside) {
                 job.refused.push(blocked.used());
             }
         }
@@ -1011,14 +1011,13 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// A field of a struct, read or changed through the node at `at`.
+    /// A field, read or changed through the node at `at`.
     fn mark_field(&mut self, owner: &str, at: Span, is_ident: bool) {
-        let is_struct = self
-            .sym
-            .types
-            .get(owner)
-            .is_some_and(|t| t.kind == TypeKind::Struct && !t.is_extern);
-        if let (Some(job), true) = (&mut self.job, is_struct) {
+        // Reading or writing a field touches only the object, which the job made.
+        let known = self.sym.types.get(owner).is_some_and(|t| {
+            t.kind != TypeKind::Interface && (!t.is_extern || t.background)
+        });
+        if let (Some(job), true) = (&mut self.job, known) {
             if is_ident {
                 job.mark_ident(at, Mark::Safe);
             } else {
@@ -3440,6 +3439,7 @@ impl<'a> Lowerer<'a> {
                     let path = format!("{}.{}", expr_text(obj).trim_start_matches("self."), name.text);
                     self.check_unbound(&path, e.span);
                 }
+                self.mark_field(&field.owner, e.span, false);
                 self.field_target(recv.dot(), field, name.span, false)
             }
             ExprKind::Index(obj, index) => {
@@ -4722,6 +4722,9 @@ impl<'a> Lowerer<'a> {
         if let Some(info) = self.sym.constant(scope, &name.text) {
             let (enum_name, def) = (info.name.clone(), info.def);
             self.refs.push((name.span, def));
+            if let Some(job) = &mut self.job {
+                job.mark_member(span, Mark::Scoped);
+            }
             let code = self.enum_constant(&enum_name, &name.text);
             return Val::new(code, Ty::QtEnum(enum_name));
         }
@@ -5413,6 +5416,9 @@ impl<'a> Lowerer<'a> {
                 let owner = self.ctx.self_ty.clone()?;
                 let signal = self.sym.signals_of(&owner, name).first().cloned()?;
                 self.refs.push((e.span, signal.def));
+                if let Some(job) = &mut self.job {
+                    job.mark_ident(e.span, Mark::Safe);
+                }
                 Some((self.this().to_string(), signal))
             }
             ExprKind::Member {
@@ -5448,6 +5454,9 @@ impl<'a> Lowerer<'a> {
                     self.spill(&mut sender);
                 }
                 self.refs.push((name.span, signal.def));
+                if let Some(job) = &mut self.job {
+                    job.mark_member(e.span, Mark::Safe);
+                }
                 let code = if matches!(sender.ty, Ty::Owned(_)) {
                     format!("{}.get()", sender.op())
                 } else {
@@ -5988,6 +5997,13 @@ impl<'a> Lowerer<'a> {
             .unwrap_or(&signals[0])
             .clone();
         self.refs.push((at, signal.def));
+        self.mark_call(match self.sym.types.get(&signal.owner) {
+            Some(t) if t.is_extern && !t.background => Mark::Refused(format!(
+                "emits `{}`, a signal of Qt that is not marked safe there",
+                signal.name
+            )),
+            _ => Mark::Safe,
+        });
         self.effects += 1;
         self.check_private(signal.is_private, &signal.owner, &signal.name, at);
         if signal.qt_only {
@@ -6018,6 +6034,8 @@ impl<'a> Lowerer<'a> {
     }
 
     fn connect_call(&mut self, obj: &Expr, sender: &str, signal: &Rc<Signal>, args: &[Arg], span: Span) -> Val {
+        // Delivery is direct between objects of one thread.
+        self.mark_call(Mark::Safe);
         let Some(arg) = self.single_arg("connect", args, span) else {
             return Val::error();
         };
@@ -6072,6 +6090,8 @@ impl<'a> Lowerer<'a> {
             self.base_args = Some(String::new());
             return self.fail("`super.init` must be the first statement of `init`", span);
         }
+        // What the base does is part of creating the derived type.
+        self.mark_call(Mark::Safe);
         let inits = self.inits_of(base);
         let mut candidates: Vec<Vec<ParamInfo>> = inits.iter().map(|i| i.params.clone()).collect();
         let Some(is_extern) = self.sym.types.get(base).map(|t| t.is_extern) else {
@@ -6185,6 +6205,8 @@ impl<'a> Lowerer<'a> {
             return self.fail(format!("`{scope}` has no static function `{}`", name.text), name.span);
         }
         let class = self.use_type(scope);
+        // The type's name is not a value that is read.
+        self.mark_call(Mark::Scoped);
         self.invoke(
             format!("{class}::"),
             &methods,
@@ -7290,6 +7312,7 @@ impl<'a> Lowerer<'a> {
             params: parent.into_iter().collect(),
             implicit: false,
             argv: false,
+            main: false,
         })]
     }
 
@@ -7306,12 +7329,9 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         };
         self.refs.push((at, info.def));
-        if info.kind != TypeKind::Struct || info.is_extern {
-            let what = format!(
-                "creates a `{}`, which is not analysed in a job yet",
-                resolve::local(name)
-            );
-            self.mark_call(Mark::Refused(what));
+        if info.kind != TypeKind::Interface {
+            let mark = crate::background::construction_mark(self.sym, name, info);
+            self.mark_call(mark);
         }
         if info.kind != TypeKind::Struct {
             self.effects += 1;
@@ -7323,7 +7343,6 @@ impl<'a> Lowerer<'a> {
                 self.fail(message, at)
             }
             TypeKind::Struct if !info.is_extern => {
-                self.mark_call(Mark::Safe);
                 let mut params = Vec::new();
                 for f in &info.fields {
                     let default = f.default.clone();

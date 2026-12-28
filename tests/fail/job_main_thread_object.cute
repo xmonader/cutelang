@@ -1,0 +1,6 @@
+fn job() -> Unit {
+    let t = QThread.currentThread()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `QThread.currentThread`, which is not marked safe there
+}

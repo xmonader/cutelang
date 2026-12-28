@@ -81,6 +81,8 @@ extern struct Range {
 extern struct Flags {
 }
 
+// A job may connect the objects it makes; delivery is direct.
+@background
 @cpp(name: "QMetaObject::Connection")
 extern struct Connection {
     @call("cute::disconnect") @const @acts fn disconnect() -> Bool

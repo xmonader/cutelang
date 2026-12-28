@@ -1,0 +1,12 @@
+fn unsafe_() { print(QDir.currentPath()) }
+fn value() -> Int {
+    unsafe_()
+    1
+}
+class C { var n: Int = value() }
+fn job() -> Unit {
+    let c = C()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `C()`, which calls `value`, which calls `unsafe_`, which calls `QDir.currentPath`, which is not marked safe there
+}

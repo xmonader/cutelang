@@ -1,0 +1,9 @@
+interface Named { fn name() -> String }
+class U: Named { fn name() -> String { "u" } }
+fn job() -> Unit {
+    let n: Named = U()
+    print(n.name())
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `Named.name`, a method of an interface, which is not analysed in a job yet
+}

@@ -1,0 +1,7 @@
+fn job() -> Unit {
+    let f = QFile("a")
+    let t = f.thread()
+}
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `QObject.thread`, which is not marked safe there
+}

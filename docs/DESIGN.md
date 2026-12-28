@@ -722,8 +722,13 @@ its own and moves those into the lambda that
 `cute::run_in_background` runs. `crate::background` decides which functions may
 run there. It is deny by default: while a body is lowered, each name, member and
 call that was looked at is marked, and the walk over the body takes a node
-without a mark as unsafe; the type of every value and variable must be one that
-may cross, so no object, class instance or stored function can exist in a job.
+without a mark as unsafe; the type of every value and variable must be one a job
+may hold. A job holds only what it made itself: its arguments are values, and no
+unmarked static function or constant can be read, so every object, class
+instance and function value in it comes from code that is followed. Creating a
+type is a body of its own (`T()` in a chain): field defaults, `init`, `deinit`,
+handlers, overrides and the same of its bases. A call of an overridden method is
+a call of every version.
 The calls then form a graph over the files of the module, and the first unsafe
 step found on each path gives the chain in the message. A construct that lowering
 learns later is refused in jobs until it is marked.

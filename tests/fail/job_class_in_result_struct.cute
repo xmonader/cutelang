@@ -1,0 +1,6 @@
+class C { var n: Int = 0 }
+struct R { c: C }
+fn make() -> R { R(C()) }
+async fn main() {
+    let r = await background make() // error: the result of `make` cannot leave the background: `C` is a class, which would be shared by two threads
+}

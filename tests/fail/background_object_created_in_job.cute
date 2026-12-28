@@ -4,5 +4,5 @@ fn job() -> Int {
     1
 }
 async fn main() {
-    print("{await background job()}") // error: `job` cannot run in the background: it creates a `QWidget`, which is not analysed in a job yet
+    print("{await background job()}") // error: `job` cannot run in the background: it creates a `QWidget`, which is not marked safe there
 }
