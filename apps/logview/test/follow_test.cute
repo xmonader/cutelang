@@ -12,7 +12,7 @@ test async fn polled(doc: LogDocument) {
 }
 
 test async fn textOf(doc: LogDocument) -> [String] {
-    let page = await background readPage(doc.path, 0, 0, 0, 100, doc.scanned)
+    let page = await background readPage(doc.path, Marks(), 0, 100, doc.scanned)
     let lines = page else { [] }
     lines.map(|l| l.text)
 }

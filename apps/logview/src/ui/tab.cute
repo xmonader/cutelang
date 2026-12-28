@@ -512,8 +512,9 @@ object LogTab: QWidget {
     }
 
     private fn copiedLines(lines: Int, cut: Bool) {
-        let more = if cut { " (cut: a selection is limited to {copyLineLimit} lines and {sizeText(copyBytesLimit)})" } else { "" }
-        say("Copied {lines} lines{more}.")
+        let more = if cut { " (cut: at most {sizeText(headBytes)} of one line, {copyLineLimit} lines and {sizeText(copyBytesLimit)} in all)" } else { "" }
+        let word = if lines == 1 { "line" } else { "lines" }
+        say("Copied {lines} {word}{more}.")
     }
 }
 

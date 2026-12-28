@@ -25,9 +25,7 @@ class AllRows: RowSource {
 
     fn fetch(first: Int, count: Int) -> Job<Result<[PageLine], String>> {
         let d = doc!
-        let marks = d.state.marks
-        let k = marks.indexBefore(first)
-        background readPage(d.path, marks.lines[k], marks.offsets[k], first, count, d.scanned)
+        background readPage(d.path, d.state.marks, first, count, d.scanned)
     }
 
     fn copy(first: Int, count: Int) -> Job<Result<CopyText, String>> {

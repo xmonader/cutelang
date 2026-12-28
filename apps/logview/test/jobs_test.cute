@@ -137,7 +137,7 @@ async test "a result that was not read is taken by a cancel" {
 async test "a page of lines, their levels, and a long one cut" {
     let path = logFile("2024-03-01 00:00:00 ERROR a\tb\u{1}\n" + "q".repeated(100000) + "\r\nlast")
     let size = QFileInfo(path).size()
-    let page = (await background readPage(path, 0, 0, 0, 10, size))
+    let page = (await background readPage(path, Marks(), 0, 10, size))
     let lines = page else { [] }
     assert lines.size() == 3
     assert lines[0].text == "2024-03-01 00:00:00 ERROR a    b·"
@@ -151,7 +151,7 @@ async test "a page of lines, their levels, and a long one cut" {
 
 async test "a page does not cut a character of UTF-8 in half" {
     let path = logFile("a" + "é".repeated(5000) + "\n")
-    let page = await background readPage(path, 0, 0, 0, 1, QFileInfo(path).size())
+    let page = await background readPage(path, Marks(), 0, 1, QFileInfo(path).size())
     let lines = page else { [] }
     assert !lines[0].text.contains("\u{FFFD}")
 }
@@ -164,7 +164,8 @@ async test "a page from a mark, and rows by their offsets" {
     assert rows.map(|r| r.number) == [500]
     assert rows[0].text.contains("request 500 served")
     let offsets = (await scan(path, want("request 256 "))).offsets
-    let page = (await background readPage(path, 256, offsets[0], 259, 2, size)) else { [] }
+    let marks = Marks([0, 256], [0, offsets[0]])
+    let page = (await background readPage(path, marks, 259, 2, size)) else { [] }
     assert page.map(|r| r.number) == [259, 260]
 }
 
@@ -226,4 +227,15 @@ async test "going to a time" {
     let none = logFile("no times\nhere\n")
     let found = await background findTime(none, ScanState(), 14, at)
     assert (found else { 7 }) == null
+}
+
+async test "a page does not read a huge line to its end to show it" {
+    let path = logFile("h".repeated(pageSkipLimit * 2) + "\nnext\n")
+    let size = QFileInfo(path).size()
+    let early = (await background readPage(path, Marks(), 0, 5, size)) else { [] }
+    assert early.size() == 1
+    assert early[0].cut
+    let marks = Marks([0, 1], [0, size - 5])
+    let later = (await background readPage(path, marks, 0, 5, size)) else { [] }
+    assert later.map(|l| l.text.right(4)) == ["hhhh", "next"]
 }

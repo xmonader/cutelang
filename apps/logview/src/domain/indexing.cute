@@ -68,8 +68,15 @@ fn indexFile(path: String, from: IndexState, out: Sink<IndexDelta>) -> Result<Un
     while !cancelled() && reader.next() {
         let start = reader.lineStart
         let info = parseLine(reader.buf, reader.from, reader.textEnd(), year)
-        // Only a line that a break ends is finished; the last one may grow.
-        while reader.open && !cancelled() { reader.more() }
+        // Only a line that a break ends is finished; the last one may grow. A
+        // very long one is reported on while it is read.
+        while reader.open && !cancelled() {
+            reader.more()
+            if reader.offset() >= blockEnd {
+                blockEnd = reader.offset() + blockBytes * 16
+                out.send(IndexDelta(Marks([], [], marks.everyLines, marks.everyBytes), false, lines, offset, reader.offset(), size, Histogram()))
+            }
+        }
         if !reader.terminated { break }
         lines += 1
         offset = reader.offset()
