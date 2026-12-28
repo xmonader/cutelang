@@ -1,0 +1,104 @@
+// The questions the window asks. Tests answer them without a person.
+
+import Qt.Widgets
+
+enum SaveChoice {
+    Save
+    Discard
+    Cancel
+}
+
+interface Prompts {
+    // Null when the person cancels.
+    fn openFile(parent: QWidget) -> String?
+    fn saveFile(parent: QWidget, title: String, suggested: String, filter: String) -> String?
+    fn askToSave(parent: QWidget, name: String) -> SaveChoice
+    fn showError(parent: QWidget, text: String)
+    fn chooseColour(parent: QWidget, title: String, initial: String) -> String?
+    fn choosePage(parent: QWidget, page: Page) -> Page?
+}
+
+let diagramFilter: String = "Diagrams (*.diagram);;All files (*)"
+
+class DialogPrompts: Prompts {
+    fn openFile(parent: QWidget) -> String? {
+        let path = QFileDialog.getOpenFileName(parent, "Open diagram", "", diagramFilter)
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+
+    fn saveFile(parent: QWidget, title: String, suggested: String, filter: String) -> String? {
+        let path = QFileDialog.getSaveFileName(parent, title, suggested, filter)
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+
+    fn askToSave(parent: QWidget, name: String) -> SaveChoice {
+        let buttons = QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel
+        let answer = QMessageBox.question(parent, "Unsaved changes", "Save the changes to {name}?", buttons,
+            QMessageBox.Save)
+        if answer == QMessageBox.Save {
+            return SaveChoice.Save
+        }
+        if answer == QMessageBox.Discard {
+            return SaveChoice.Discard
+        }
+        SaveChoice.Cancel
+    }
+
+    fn showError(parent: QWidget, text: String) {
+        QMessageBox.warning(parent, "Diagram", text)
+    }
+
+    fn chooseColour(parent: QWidget, title: String, initial: String) -> String? {
+        let start = if initial.isEmpty() { "#ffffff" } else { initial }
+        let colour = QColorDialog.getColor(QColor(start), parent, title)
+        if !colour.isValid() {
+            return null
+        }
+        colour.name()
+    }
+
+    fn choosePage(parent: QWidget, page: Page) -> Page? {
+        let dialog = PageDialog(page, parent: parent)
+        if dialog.exec() != QDialog.Accepted {
+            return null
+        }
+        dialog.page()
+    }
+}
+
+object PageDialog: QDialog {
+    child var width: QSpinBox
+    child var height: QSpinBox
+
+    init(page: Page, @parent parent: QWidget? = null) {
+        width = QSpinBox(parent: self)
+        height = QSpinBox(parent: self)
+        setWindowTitle("Page size")
+        width.setRange(qRound(smallestPage), qRound(largestPage))
+        height.setRange(qRound(smallestPage), qRound(largestPage))
+        width.value = qRound(page.width)
+        height.value = qRound(page.height)
+        width.setSuffix(" px")
+        height.setSuffix(" px")
+        let form = QFormLayout()
+        form.addRow("Width", width)
+        form.addRow("Height", height)
+        let buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        on buttons.accepted {
+            accept()
+        }
+        on buttons.rejected {
+            reject()
+        }
+        form.addRow(buttons)
+        setLayout(form)
+    }
+
+    fn page() -> Page { Page(Float(width.value), Float(height.value)) }
+}

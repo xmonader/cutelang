@@ -1,0 +1,623 @@
+// The view of a diagram and everything the mouse and the keys do in it.
+
+import Qt.Widgets
+
+enum Tool {
+    Select
+    Connect
+    Add(kind: ShapeKind)
+}
+
+// What a pressed button is doing.
+private enum Gesture {
+    Idle
+    Move
+    Resize
+    Band
+    Create
+    Link
+    Pan
+}
+
+// The eight places a shape can be pulled at: which way each moves the sides.
+private struct Grip {
+    x: Int
+    y: Int
+}
+
+private let grips: [Grip] = [Grip(-1, -1), Grip(0, -1), Grip(1, -1), Grip(1, 0), Grip(1, 1), Grip(0, 1), Grip(-1, 1),
+    Grip(-1, 0)]
+
+let smallestZoom: Float = 0.05
+let largestZoom: Float = 8.0
+// Room around the page to pan into.
+private let margin: Float = 2000.0
+// How far the pointer goes, in pixels, before a press becomes a drag.
+private let dragStart: Float = 3.0
+
+object Canvas: QGraphicsView {
+    weak var editor: Editor? = null
+    weak var mirror: Mirror? = null
+    var tool: Tool = Tool.Select
+    var gridShown: Bool = true
+    var guides: [Guide] = []
+    private var gesture: Gesture = Gesture.Idle
+    // Where the press was, in the scene and in the view.
+    private var from: QPointF = QPointF()
+    private var fromView: QPointF = QPointF()
+    private var at: QPointF = QPointF()
+    private var started: Bool = false
+    private var pressed: Int = 0
+    private var extending: Bool = false
+    private var grip: Int = 0
+    private var original: QRectF = QRectF()
+    private var spaceHeld: Bool = false
+    private weak var labels: LabelEditor? = null
+
+    signal toolChanged()
+    signal zoomChanged()
+
+    init(editor: Editor, mirror: Mirror, @parent parent: QWidget? = null) {
+        super.init(mirror.scene, parent)
+        self.editor = editor
+        self.mirror = mirror
+        setRenderHint(QPainter.Antialiasing)
+        setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        setTransformationAnchor(QGraphicsView.NoAnchor)
+        setResizeAnchor(QGraphicsView.NoAnchor)
+        setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        setFocusPolicy(Qt.StrongFocus)
+        fitArea()
+        on editor.replaced {
+            drop()
+            fitArea()
+            centreOnPage()
+        }
+        on editor.stateChanged {
+            fitArea()
+            viewport().update()
+        }
+        on editor.selected {
+            viewport().update()
+        }
+        on editor.changed(ids) {
+            viewport().update()
+        }
+    }
+
+    // ----- the area and the zoom -----
+
+    private fn pageRect() -> QRectF { QRectF(0.0, 0.0, editor!.doc.page.width, editor!.doc.page.height) }
+
+    private fn fitArea() {
+        let area = pageRect().adjusted(-margin, -margin, margin, margin)
+        if area != sceneRect {
+            setSceneRect(area)
+        }
+    }
+
+    fn zoom() -> Float { transform().m11() }
+
+    private fn scenePoint(view: QPointF) -> QPointF { mapToScene(view.toPoint()) }
+
+    // Zooms so that the scene point under `view` stays there.
+    fn zoomAt(factor: Float, view: QPointF) {
+        finishText()
+        let wanted = max(smallestZoom, min(largestZoom, zoom() * factor))
+        let held = scenePoint(view)
+        let by = wanted / zoom()
+        scale(by, by)
+        let now = mapFromScene(held)
+        scrollBy(Float(now.x()) - view.x(), Float(now.y()) - view.y())
+        zoomChanged()
+    }
+
+    private fn scrollBy(dx: Float, dy: Float) {
+        horizontalScrollBar().value = horizontalScrollBar().value + qRound(dx)
+        verticalScrollBar().value = verticalScrollBar().value + qRound(dy)
+    }
+
+    private fn viewMiddle() -> QPointF { QPointF(Float(viewport().width()) / 2.0, Float(viewport().height()) / 2.0) }
+
+    fn zoomBy(factor: Float) { zoomAt(factor, viewMiddle()) }
+
+    fn actualSize() { zoomBy(1.0 / zoom()) }
+
+    fn visibleMiddle() -> QPointF { scenePoint(viewMiddle()) }
+
+    fn centreOnPage() {
+        centerOn(centre(pageRect()))
+        zoomChanged()
+    }
+
+    fn fitPage() {
+        finishText()
+        fitInView(pageRect().adjusted(-20.0, -20.0, 20.0, 20.0), Qt.KeepAspectRatio)
+        if zoom() < smallestZoom || zoom() > largestZoom {
+            let wanted = max(smallestZoom, min(largestZoom, zoom()))
+            resetTransform()
+            scale(wanted, wanted)
+        }
+        centreOnPage()
+    }
+
+    // ----- ending things -----
+
+    // Ends a drag as if it had not been made.
+    fn abort() {
+        if gesture == Gesture.Move || gesture == Gesture.Resize {
+            editor?.cancel()
+        }
+        drop()
+    }
+
+    private fn drop() {
+        gesture = Gesture.Idle
+        started = false
+        guides = []
+        unsetCursor()
+        viewport().update()
+    }
+
+    // Before a command from a menu or a key: no drag goes on, no text is lost.
+    fn finishAll() {
+        abort()
+        finishText()
+    }
+
+    fn setTool(next: Tool) {
+        abort()
+        tool = next
+        toolChanged()
+    }
+
+    // ----- typing in place -----
+
+    fn editing() -> Bool { labels != null }
+
+    // The box being typed in, or null.
+    fn labelBox() -> LabelEditor? { labels }
+
+    fn editText(id: Int) {
+        finishAll()
+        if !editor!.doc.has(id) {
+            return
+        }
+        var box = QRectF()
+        if let s = editor!.doc.shapes[id] {
+            box = s.rect()
+        } else {
+            box = connectorLabelBox(pointsOf(editor!.doc, editor!.doc.connectors[id]!))
+        }
+        let area = mapFromScene(box).boundingRect()
+        let field = LabelEditor(parent: viewport())
+        field.element = id
+        field.setObjectName("labelEditor")
+        field.setPlainText(editor!.textOf(id))
+        field.setTabChangesFocus(true)
+        field.setGeometry(area.x(), area.y(), max(area.width(), 140), max(area.height(), 60))
+        field.selectAll()
+        on field.finished(keep) {
+            endText(keep)
+        }
+        labels = field
+        field.show()
+        field.setFocus()
+    }
+
+    fn finishText() { endText(true) }
+
+    private fn endText(keep: Bool) {
+        if let field = labels {
+            // Cleared first: hiding the box takes its focus and calls back here.
+            labels = null
+            if keep {
+                editor?.setText(field.element, field.toPlainText())
+            }
+            field.hide()
+            field.deleteLater()
+            setFocus()
+        }
+    }
+
+    // ----- what is under the pointer -----
+
+    private fn gripPoint(r: QRectF, g: Grip) -> QPointF {
+        QPointF(r.x() + r.width() * Float(g.x + 1) / 2.0, r.y() + r.height() * Float(g.y + 1) / 2.0)
+    }
+
+    // The shape whose handles show: the one selected shape.
+    private fn handled() -> Shape? {
+        if editor!.selection.size() != 1 {
+            return null
+        }
+        for id in editor!.selection {
+            return editor!.doc.shapes[id]
+        }
+        null
+    }
+
+    private fn gripAt(view: QPointF) -> Int {
+        if let s = handled() {
+            for i in 0..grips.size() {
+                let p = mapFromScene(gripPoint(s.rect(), grips[i]))
+                if fabs(Float(p.x()) - view.x()) <= 5.0 && fabs(Float(p.y()) - view.y()) <= 5.0 {
+                    return i
+                }
+            }
+        }
+        -1
+    }
+
+    private fn gripCursor(g: Grip) -> Qt.CursorShape {
+        if g.x == 0 {
+            return Qt.SizeVerCursor
+        }
+        if g.y == 0 {
+            return Qt.SizeHorCursor
+        }
+        if g.x == g.y { Qt.SizeFDiagCursor } else { Qt.SizeBDiagCursor }
+    }
+
+    // ----- the mouse -----
+
+    override fn mousePressEvent(event: QMouseEvent) {
+        finishText()
+        if gesture != Gesture.Idle {
+            return
+        }
+        setFocus()
+        fromView = event.position()
+        from = scenePoint(fromView)
+        at = from
+        started = false
+        let button = event.button()
+        if button == Qt.MiddleButton || (button == Qt.LeftButton && spaceHeld) {
+            gesture = Gesture.Pan
+            setCursor(QCursor(Qt.ClosedHandCursor))
+            return
+        }
+        if button != Qt.LeftButton {
+            return
+        }
+        extending = (event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier)) != Qt.NoModifier
+        match tool {
+            Tool.Select => pressSelect()
+            Tool.Connect => {
+                pressed = shapeAt(editor!.doc, from)
+                if pressed != 0 {
+                    gesture = Gesture.Link
+                }
+            }
+            Tool.Add(kind) => gesture = Gesture.Create
+        }
+    }
+
+    private fn pressSelect() {
+        let held = gripAt(fromView)
+        if held >= 0 {
+            grip = held
+            original = handled()!.rect()
+            pressed = handled()!.id
+            gesture = Gesture.Resize
+            return
+        }
+        pressed = elementAt(editor!.doc, from, 4.0 / zoom())
+        if pressed == 0 {
+            if !extending {
+                editor!.clearSelection()
+            }
+            gesture = Gesture.Band
+            return
+        }
+        if extending {
+            editor!.toggle(pressed)
+            if !editor!.selection.contains(pressed) {
+                return
+            }
+        } else if !editor!.selection.contains(pressed) {
+            editor!.select([pressed])
+        }
+        gesture = Gesture.Move
+    }
+
+    override fn mouseMoveEvent(event: QMouseEvent) {
+        let view = event.position()
+        if gesture == Gesture.Idle {
+            hover(view)
+            return
+        }
+        if gesture == Gesture.Pan {
+            scrollBy(fromView.x() - view.x(), fromView.y() - view.y())
+            fromView = view
+            return
+        }
+        // Something else ended the drag, such as an undo.
+        if started && (gesture == Gesture.Move || gesture == Gesture.Resize) && !editor!.gesturing() {
+            drop()
+            return
+        }
+        at = scenePoint(view)
+        if !started && distance(view, fromView) < dragStart {
+            return
+        }
+        let free = (event.modifiers() & Qt.AltModifier) != Qt.NoModifier
+        if gesture == Gesture.Move {
+            if !started {
+                editor!.beginMove()
+            }
+            guides = editor!.dragBy(at.x() - from.x(), at.y() - from.y(), !free)
+        } else if gesture == Gesture.Resize {
+            if !started {
+                editor!.begin()
+            }
+            editor!.resizeShape(pressed, resized(!free))
+        }
+        started = true
+        viewport().update()
+    }
+
+    private fn resized(snap: Bool) -> QRectF {
+        let g = grips[grip]
+        var left = original.x()
+        var top = original.y()
+        var right = left + original.width()
+        var bottom = top + original.height()
+        let rules = editor!.rules
+        let step = if snap && rules.useGrid { rules.grid } else { 0.0 }
+        let dx = at.x() - from.x()
+        let dy = at.y() - from.y()
+        let least = 10.0
+        if g.x < 0 {
+            left = min(toGrid(left + dx, step), right - least)
+        } else if g.x > 0 {
+            right = max(toGrid(right + dx, step), left + least)
+        }
+        if g.y < 0 {
+            top = min(toGrid(top + dy, step), bottom - least)
+        } else if g.y > 0 {
+            bottom = max(toGrid(bottom + dy, step), top + least)
+        }
+        QRectF(left, top, right - left, bottom - top)
+    }
+
+    private fn hover(view: QPointF) {
+        let held = gripAt(view)
+        if tool != Tool.Select {
+            setCursor(QCursor(Qt.CrossCursor))
+        } else if held >= 0 {
+            setCursor(QCursor(gripCursor(grips[held])))
+        } else if elementAt(editor!.doc, scenePoint(view), 4.0 / zoom()) != 0 {
+            setCursor(QCursor(Qt.SizeAllCursor))
+        } else {
+            unsetCursor()
+        }
+    }
+
+    override fn mouseReleaseEvent(event: QMouseEvent) {
+        let ending = if event.button() == Qt.MiddleButton { Qt.MiddleButton } else { Qt.LeftButton }
+        if gesture == Gesture.Idle || event.button() != ending {
+            return
+        }
+        at = scenePoint(event.position())
+        let done = gesture
+        let moved = started || distance(event.position(), fromView) >= dragStart
+        if done == Gesture.Move {
+            if moved {
+                editor!.commit("Move")
+            } else if !extending {
+                editor!.select([pressed])
+            }
+        } else if done == Gesture.Resize {
+            editor!.commit("Resize")
+        } else if done == Gesture.Band {
+            if moved {
+                editor!.select(elementsIn(editor!.doc, band()), extending)
+            }
+        } else if done == Gesture.Create {
+            create(moved)
+        } else if done == Gesture.Link {
+            let target = shapeAt(editor!.doc, at)
+            if target != 0 && target != pressed {
+                editor!.connect(pressed, target)
+                if !extending {
+                    setTool(Tool.Select)
+                }
+            }
+        }
+        drop()
+    }
+
+    private fn band() -> QRectF {
+        QRectF(min(from.x(), at.x()), min(from.y(), at.y()), fabs(at.x() - from.x()), fabs(at.y() - from.y()))
+    }
+
+    // A drag gives the size; a click gives the usual one, centred on the click.
+    private fn create(dragged: Bool) {
+        match tool {
+            Tool.Add(kind) => {
+                let rules = editor!.rules
+                let step = if rules.useGrid { rules.grid } else { 0.0 }
+                var box = band()
+                if !dragged || box.width() < 10.0 || box.height() < 10.0 {
+                    let size = editor!.defaultSize(kind)
+                    box = QRectF(from.x() - size.width() / 2.0, from.y() - size.height() / 2.0, size.width(), size.height())
+                }
+                let x = toGrid(box.x(), step)
+                let y = toGrid(box.y(), step)
+                editor!.addShape(kind, QRectF(x, y, max(toGrid(box.width(), step), 10.0), max(toGrid(box.height(), step), 10.0)))
+                if !extending {
+                    setTool(Tool.Select)
+                }
+            }
+            _ => {}
+        }
+    }
+
+    override fn mouseDoubleClickEvent(event: QMouseEvent) {
+        if tool != Tool.Select || event.button() != Qt.LeftButton {
+            mousePressEvent(event)
+            return
+        }
+        let p = scenePoint(event.position())
+        let id = elementAt(editor!.doc, p, 4.0 / zoom())
+        if id != 0 {
+            editor!.select([id])
+            editText(id)
+        }
+    }
+
+    override fn wheelEvent(event: QWheelEvent) {
+        if (event.modifiers() & Qt.ControlModifier) != Qt.NoModifier {
+            let turns = Float(event.angleDelta.y()) / 120.0
+            if turns != 0.0 {
+                let factor = if turns > 0.0 { 1.0 + 0.2 * turns } else { 1.0 / (1.0 - 0.2 * turns) }
+                zoomAt(factor, event.position())
+            }
+            event.accept()
+            return
+        }
+        finishText()
+        super.wheelEvent(event)
+    }
+
+    // ----- the keys -----
+
+    override fn keyPressEvent(event: QKeyEvent) {
+        let key = event.key()
+        let step = if (event.modifiers() & Qt.ShiftModifier) != Qt.NoModifier { editor!.rules.grid } else { 1.0 }
+        if key == Qt.Key_Escape {
+            if gesture != Gesture.Idle {
+                abort()
+            } else if tool != Tool.Select {
+                setTool(Tool.Select)
+            } else {
+                editor!.clearSelection()
+            }
+        } else if key == Qt.Key_Space {
+            spaceHeld = true
+        } else if key == Qt.Key_Backspace {
+            abort()
+            editor!.deleteSelection()
+        } else if key == Qt.Key_Left {
+            arrow(-step, 0.0)
+        } else if key == Qt.Key_Right {
+            arrow(step, 0.0)
+        } else if key == Qt.Key_Up {
+            arrow(0.0, -step)
+        } else if key == Qt.Key_Down {
+            arrow(0.0, step)
+        } else {
+            super.keyPressEvent(event)
+        }
+    }
+
+    private fn arrow(dx: Float, dy: Float) {
+        abort()
+        if editor!.selection.isEmpty() {
+            scrollBy(dx * 20.0, dy * 20.0)
+        } else {
+            editor!.nudge(dx, dy)
+        }
+    }
+
+    override fn keyReleaseEvent(event: QKeyEvent) {
+        if event.key() == Qt.Key_Space && !event.isAutoRepeat() {
+            spaceHeld = false
+        }
+        super.keyReleaseEvent(event)
+    }
+
+    // ----- what is drawn around the items -----
+
+    override fn drawBackground(painter: QPainter, rect: QRectF) {
+        painter.fillRect(rect, QBrush(QColor("#d9dbdf")))
+        let page = pageRect()
+        painter.fillRect(page, QBrush(QColor("#ffffff")))
+        let grid = editor!.rules.grid
+        // Lines closer than a few pixels would only be a grey wash.
+        if gridShown && grid > 0.0 && grid * zoom() >= 4.0 {
+            var pen = QPen(QColor("#e8eaed"))
+            pen.setCosmetic(true)
+            painter.setPen(pen)
+            var x = max(toGrid(rect.x(), grid), 0.0)
+            while x <= min(rect.x() + rect.width(), page.width()) {
+                painter.drawLine(QLineF(x, max(rect.y(), 0.0), x, min(rect.y() + rect.height(), page.height())))
+                x += grid
+            }
+            var y = max(toGrid(rect.y(), grid), 0.0)
+            while y <= min(rect.y() + rect.height(), page.height()) {
+                painter.drawLine(QLineF(max(rect.x(), 0.0), y, min(rect.x() + rect.width(), page.width()), y))
+                y += grid
+            }
+        }
+    }
+
+    private fn thin(colour: String, dashed: Bool = false) -> QPen {
+        var pen = QPen(QColor(colour))
+        pen.setCosmetic(true)
+        if dashed {
+            pen.setStyle(Qt.DashLine)
+        }
+        pen
+    }
+
+    override fn drawForeground(painter: QPainter, rect: QRectF) {
+        let doc = editor!.doc
+        painter.setBrush(Qt.NoBrush)
+        // Beyond this many, outlines would cost more than they tell.
+        var box: QRectF? = null
+        let many = editor!.selection.size() > 500
+        painter.setPen(thin("#1a73e8", true))
+        for id in editor!.selection {
+            var r = QRectF()
+            if let s = doc.shapes[id] {
+                r = s.rect()
+            } else if let c = doc.connectors[id] {
+                let points = pointsOf(doc, c)
+                if many {
+                    r = boundsOfPoints(points)
+                } else {
+                    for i in 1..points.size() {
+                        painter.drawLine(QLineF(points[i - 1], points[i]))
+                    }
+                    continue
+                }
+            }
+            if many {
+                box = joined(box, r)
+            } else {
+                painter.drawRect(r)
+            }
+        }
+        if let b = box {
+            painter.drawRect(b)
+        }
+        if let s = handled() {
+            let half = 4.0 / zoom()
+            painter.setPen(thin("#1a73e8"))
+            painter.setBrush(QBrush(QColor("#ffffff")))
+            for g in grips {
+                let p = gripPoint(s.rect(), g)
+                painter.drawRect(QRectF(p.x() - half, p.y() - half, half * 2.0, half * 2.0))
+            }
+            painter.setBrush(Qt.NoBrush)
+        }
+        painter.setPen(thin("#e8385a"))
+        for g in guides {
+            if g.vertical {
+                painter.drawLine(QLineF(g.at, g.from, g.at, g.to))
+            } else {
+                painter.drawLine(QLineF(g.from, g.at, g.to, g.at))
+            }
+        }
+        if started || gesture == Gesture.Link {
+            painter.setPen(thin("#1a73e8", true))
+            if gesture == Gesture.Band || gesture == Gesture.Create {
+                painter.drawRect(band())
+            } else if gesture == Gesture.Link {
+                painter.drawLine(QLineF(from, at))
+            }
+        }
+    }
+}

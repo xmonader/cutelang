@@ -1,0 +1,588 @@
+// One window, one diagram: the menus and tool bars, the file it came from and
+// what happens to unsaved work.
+
+import Qt.Widgets
+
+// What every window of the program shares.
+class Services {
+    var storage: Storage
+    var prompts: Prompts
+    var recents: Recents
+    var clipboard: Clipboard
+    // Where unsaved work is kept.
+    var recoveryFolder: String
+    var keepAfter: Int32 = 3000
+
+    init(storage: Storage, prompts: Prompts, recents: Recents, clipboard: Clipboard, recoveryFolder: String) {
+        self.storage = storage
+        self.prompts = prompts
+        self.recents = recents
+        self.clipboard = clipboard
+        self.recoveryFolder = recoveryFolder
+    }
+}
+
+interface Clipboard {
+    fn text() -> String
+    fn setText(text: String)
+}
+
+class SystemClipboard: Clipboard {
+    fn text() -> String { QGuiApplication.clipboard().text() }
+    fn setText(text: String) { QGuiApplication.clipboard().setText(text) }
+}
+
+object DiagramWindow: QMainWindow {
+    var services: Services
+    child var editor: Editor
+    child var mirror: Mirror
+    child var canvas: Canvas
+    child var panel: StylePanel
+    child var recovery: Recovery
+    child var keeper: QTimer
+    child var recentMenu: QMenu
+    child var zoomLabel: QLabel
+    child var countLabel: QLabel
+    child var selectTool: QAction
+    child var connectTool: QAction
+    child var rectangleTool: QAction
+    child var roundedTool: QAction
+    child var ellipseTool: QAction
+    child var diamondTool: QAction
+    child var textTool: QAction
+    child var noteTool: QAction
+    child var undoAction: QAction
+    child var redoAction: QAction
+    // "" for a diagram that was never saved.
+    var path: String = ""
+    // How many pastes of the same text there were, to step each one aside.
+    private var pasted: Int = 0
+    private var lastPasted: String = ""
+    private var closing: Bool = false
+
+    signal closed()
+    signal wantsWindow(path: String)
+
+    init(services: Services, @parent parent: QWidget? = null) {
+        self.services = services
+        editor = Editor(parent: self)
+        mirror = Mirror(editor, parent: self)
+        canvas = Canvas(editor, mirror, parent: self)
+        panel = StylePanel(editor, services.prompts, parent: self)
+        recovery = Recovery(services.recoveryFolder, parent: self)
+        keeper = QTimer(parent: self)
+        recentMenu = QMenu("Open &recent", parent: self)
+        zoomLabel = QLabel(parent: self)
+        countLabel = QLabel(parent: self)
+        selectTool = QAction("Select", parent: self)
+        connectTool = QAction("Connect", parent: self)
+        rectangleTool = QAction("Rectangle", parent: self)
+        roundedTool = QAction("Rounded", parent: self)
+        ellipseTool = QAction("Ellipse", parent: self)
+        diamondTool = QAction("Diamond", parent: self)
+        textTool = QAction("Text", parent: self)
+        noteTool = QAction("Note", parent: self)
+        undoAction = QAction("&Undo", parent: self)
+        redoAction = QAction("&Redo", parent: self)
+        setCentralWidget(canvas)
+        let dock = QDockWidget("Style", self)
+        dock.setObjectName("style")
+        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        dock.setWidget(panel)
+        addDockWidget(Qt.RightDockWidgetArea, dock)
+        statusBar().addPermanentWidget(countLabel)
+        statusBar().addPermanentWidget(zoomLabel)
+        makeMenus()
+        makeToolBar()
+        keeper.setSingleShot(true)
+        resize(1200, 800)
+        on keeper.timeout {
+            keepWork()
+        }
+        on editor.changed(ids) {
+            scheduleKeeping()
+        }
+        on editor.stateChanged {
+            refresh()
+        }
+        on editor.selected {
+            showCount()
+        }
+        on editor.refused(reason) {
+            statusBar().showMessage(reason, 6000)
+        }
+        on canvas.toolChanged {
+            showTool()
+        }
+        on canvas.zoomChanged {
+            zoomLabel.text = "{qRound(canvas.zoom() * 100.0)}%"
+        }
+        on panel.acting {
+            canvas.finishAll()
+        }
+        mirror.rebuild()
+        canvas.centreOnPage()
+        showTool()
+        refresh()
+    }
+
+    // ----- menus -----
+
+    private fn command(menu: QMenu, text: String, keys: String, @stored run: fn()) -> QAction {
+        let action = QAction(text, parent: self)
+        if !keys.isEmpty() {
+            action.shortcut = QKeySequence(keys)
+        }
+        on action.triggered {
+            run()
+        }
+        menu.addAction(action)
+        action
+    }
+
+    // A command that works on the diagram: no drag goes on, no typing is lost.
+    private fn edit(menu: QMenu, text: String, keys: String, @stored run: fn()) -> QAction {
+        command(menu, text, keys, || {
+            canvas.finishAll()
+            run()
+        })
+    }
+
+    private fn makeMenus() {
+        let file = menuBar().addMenu("&File")
+        edit(file, "&New", "Ctrl+N", || newDiagram())
+        command(file, "New &window", "Ctrl+Shift+N", || wantsWindow(""))
+        edit(file, "&Open...", "Ctrl+O", || chooseAndOpen())
+        file.addMenu(recentMenu)
+        file.addSeparator()
+        edit(file, "&Save", "Ctrl+S", || { save() })
+        edit(file, "Save &as...", "Ctrl+Shift+S", || { saveAs() })
+        file.addSeparator()
+        edit(file, "Export S&VG...", "", || exportAs("svg"))
+        edit(file, "Export P&NG...", "", || exportAs("png"))
+        edit(file, "Export P&DF...", "", || exportAs("pdf"))
+        file.addSeparator()
+        edit(file, "Page si&ze...", "", || choosePage())
+        command(file, "&Close", "Ctrl+W", || { close() })
+
+        let editing = menuBar().addMenu("&Edit")
+        undoAction.shortcut = QKeySequence("Ctrl+Z")
+        redoAction.shortcut = QKeySequence("Ctrl+Y")
+        on undoAction.triggered {
+            canvas.finishAll()
+            editor.undo()
+        }
+        on redoAction.triggered {
+            canvas.finishAll()
+            editor.redo()
+        }
+        editing.addAction(undoAction)
+        editing.addAction(redoAction)
+        editing.addSeparator()
+        edit(editing, "Cu&t", "Ctrl+X", || cut())
+        edit(editing, "&Copy", "Ctrl+C", || { copy() })
+        edit(editing, "&Paste", "Ctrl+V", || paste())
+        edit(editing, "D&uplicate", "Ctrl+D", || editor.duplicate())
+        edit(editing, "&Delete", "Del", || editor.deleteSelection())
+        edit(editing, "Select &all", "Ctrl+A", || editor.selectAll())
+        command(editing, "Edit te&xt", "F2", || editSelected())
+
+        let insert = menuBar().addMenu("&Insert")
+        var number = 1
+        for kind in allKinds() {
+            let what = kind
+            edit(insert, "{kindName(kind).left(1).toUpper()}{kindName(kind).mid(1)}", "Ctrl+{number}",
+                || insertShape(what))
+            number += 1
+        }
+
+        let arrange = menuBar().addMenu("&Arrange")
+        edit(arrange, "Connect &selected", "Ctrl+K", || editor.connectSelected())
+        edit(arrange, "&Group", "Ctrl+G", || editor.group())
+        edit(arrange, "U&ngroup", "Ctrl+Shift+G", || editor.ungroup())
+        arrange.addSeparator()
+        edit(arrange, "Bring to &front", "Ctrl+Shift+]", || editor.restack(Stacking.ToFront))
+        edit(arrange, "Bring for&ward", "Ctrl+]", || editor.restack(Stacking.Forward))
+        edit(arrange, "Send back&ward", "Ctrl+[", || editor.restack(Stacking.Backward))
+        edit(arrange, "Send to &back", "Ctrl+Shift+[", || editor.restack(Stacking.ToBack))
+        arrange.addSeparator()
+        edit(arrange, "Align &left", "", || editor.align(Alignment.Left))
+        edit(arrange, "Align &centre", "", || editor.align(Alignment.Centre))
+        edit(arrange, "Align &right", "", || editor.align(Alignment.Right))
+        edit(arrange, "Align &top", "", || editor.align(Alignment.Top))
+        edit(arrange, "Align &middle", "", || editor.align(Alignment.Middle))
+        edit(arrange, "Align b&ottom", "", || editor.align(Alignment.Bottom))
+        edit(arrange, "Distribute &horizontally", "", || editor.distribute(true))
+        edit(arrange, "Distribute &vertically", "", || editor.distribute(false))
+
+        let view = menuBar().addMenu("&View")
+        command(view, "Zoom &in", "Ctrl+=", || canvas.zoomBy(1.25))
+        command(view, "Zoom &out", "Ctrl+-", || canvas.zoomBy(0.8))
+        command(view, "&Actual size", "Ctrl+0", || canvas.actualSize())
+        command(view, "&Fit page", "Ctrl+9", || canvas.fitPage())
+        view.addSeparator()
+        check(view, "Show &grid", "Ctrl+'", true, |on_| {
+            canvas.gridShown = on_
+            canvas.viewport().update()
+        })
+        check(view, "Snap to g&rid", "", true, |on_| {
+            editor.rules.useGrid = on_
+        })
+        check(view, "Snap to sha&pes", "", true, |on_| {
+            editor.rules.useShapes = on_
+        })
+        on recentMenu.aboutToShow {
+            fillRecent()
+        }
+    }
+
+    private fn check(menu: QMenu, text: String, keys: String, start: Bool, @stored run: fn(Bool)) {
+        let action = QAction(text, parent: self)
+        action.checkable = true
+        action.checked = start
+        if !keys.isEmpty() {
+            action.shortcut = QKeySequence(keys)
+        }
+        on action.toggled(on_) {
+            run(on_)
+        }
+        menu.addAction(action)
+    }
+
+    private fn toolAction(bar: QToolBar, group: QActionGroup, action: QAction, tool: Tool, keys: String, tip: String) {
+        action.checkable = true
+        action.shortcut = QKeySequence(keys)
+        action.toolTip = "{tip} ({keys})"
+        group.addAction(action)
+        bar.addAction(action)
+        on action.triggered {
+            canvas.finishText()
+            canvas.setTool(tool)
+        }
+    }
+
+    private fn makeToolBar() {
+        let bar = addToolBar("Tools")
+        bar.setObjectName("tools")
+        bar.setMovable(false)
+        let group = QActionGroup(self)
+        toolAction(bar, group, selectTool, Tool.Select, "V", "Select, move and resize")
+        toolAction(bar, group, connectTool, Tool.Connect, "C", "Drag from one shape to another")
+        bar.addSeparator()
+        toolAction(bar, group, rectangleTool, Tool.Add(ShapeKind.Rectangle), "R", "Click or drag to add a rectangle")
+        toolAction(bar, group, roundedTool, Tool.Add(ShapeKind.Rounded), "U", "Click or drag to add a rounded rectangle")
+        toolAction(bar, group, ellipseTool, Tool.Add(ShapeKind.Ellipse), "E", "Click or drag to add an ellipse")
+        toolAction(bar, group, diamondTool, Tool.Add(ShapeKind.Diamond), "D", "Click or drag to add a diamond")
+        toolAction(bar, group, textTool, Tool.Add(ShapeKind.Text), "T", "Click or drag to add text")
+        toolAction(bar, group, noteTool, Tool.Add(ShapeKind.Note), "N", "Click or drag to add a note")
+    }
+
+    private fn actionFor(tool: Tool) -> QAction {
+        match tool {
+            Tool.Select => selectTool
+            Tool.Connect => connectTool
+            Tool.Add(kind) => match kind {
+                ShapeKind.Rectangle => rectangleTool
+                ShapeKind.Rounded => roundedTool
+                ShapeKind.Ellipse => ellipseTool
+                ShapeKind.Diamond => diamondTool
+                ShapeKind.Text => textTool
+                ShapeKind.Note => noteTool
+            }
+        }
+    }
+
+    private fn showTool() { actionFor(canvas.tool).checked = true }
+
+    // ----- showing the state -----
+
+    fn name() -> String { if path.isEmpty() { "Untitled" } else { QFileInfo(path).fileName() } }
+
+    private fn refresh() {
+        setWindowTitle("{name()}[*] - Diagram")
+        setWindowModified(editor.isDirty())
+        setWindowFilePath(path)
+        undoAction.enabled = editor.history.canUndo()
+        redoAction.enabled = editor.history.canRedo()
+        undoAction.text = "&Undo {editor.history.undoText().toLower()}".trimmed()
+        redoAction.text = "&Redo {editor.history.redoText().toLower()}".trimmed()
+        showCount()
+        scheduleKeeping()
+    }
+
+    private fn showCount() {
+        let n = editor.selection.size()
+        countLabel.text = if n > 0 { "{n} selected" } else {
+            "{editor.doc.shapes.size()} shapes, {editor.doc.connectors.size()} connectors"
+        }
+    }
+
+    private fn fillRecent() {
+        recentMenu.clear()
+        for file in services.recents.list() {
+            let target = file
+            let action = recentMenu.addAction(file)
+            on action.triggered {
+                canvas.finishAll()
+                openRecent(target)
+            }
+        }
+        if recentMenu.isEmpty() {
+            recentMenu.addAction("No recent files").enabled = false
+        }
+    }
+
+    // ----- unsaved work -----
+
+    private fn scheduleKeeping() {
+        if editor.isDirty() && !closing && !keeper.isActive() {
+            keeper.start(services.keepAfter)
+        }
+    }
+
+    // Writes the recovery copy. Also called by the timer.
+    fn keepWork() {
+        // A drag in progress is not work yet; try again when it has ended.
+        if editor.gesturing() {
+            keeper.start(services.keepAfter)
+            return
+        }
+        if !editor.isDirty() {
+            recovery.discard()
+            return
+        }
+        match recovery.keep(contentOf(editor.doc), path) {
+            Ok() => {}
+            Err(reason) => statusBar().showMessage("Unsaved work is not being kept: {reason}", 10000)
+        }
+    }
+
+    // Shows work that a program which did not end left behind.
+    fn recover() -> Bool {
+        match recovery.adopt() {
+            Ok(found) => {
+                if let kept = found {
+                    editor.load(documentOf(kept.content))
+                    path = kept.origin
+                    editor.markUnsaved()
+                    canvas.centreOnPage()
+                    statusBar().showMessage("Recovered unsaved work on {name()}.", 10000)
+                    return true
+                }
+            }
+            Err(reason) => services.prompts.showError(self, reason)
+        }
+        false
+    }
+
+    // True when the diagram may be replaced or the window closed.
+    fn mayDiscard() -> Bool {
+        canvas.finishAll()
+        if !editor.isDirty() {
+            return true
+        }
+        match services.prompts.askToSave(self, name()) {
+            SaveChoice.Save => save()
+            SaveChoice.Discard => true
+            SaveChoice.Cancel => false
+        }
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        if mayDiscard() {
+            closing = true
+            keeper.stop()
+            recovery.discard()
+            event.accept()
+            closed()
+        } else {
+            event.ignore()
+        }
+    }
+
+    // ----- files -----
+
+    fn newDiagram() {
+        if mayDiscard() {
+            recovery.discard()
+            path = ""
+            editor.load(Document())
+        }
+    }
+
+    fn chooseAndOpen() {
+        if let file = services.prompts.openFile(self) {
+            openRecent(file)
+        }
+    }
+
+    private fn openRecent(file: String) {
+        // A window with nothing in it is reused.
+        if path.isEmpty() && !editor.isDirty() && editor.doc.shapes.isEmpty() {
+            open(file)
+        } else if mayDiscard() {
+            recovery.discard()
+            open(file)
+        }
+    }
+
+    fn open(file: String) -> Bool {
+        let full = QFileInfo(file).absoluteFilePath()
+        match services.storage.load(full) {
+            Ok(content) => {
+                path = full
+                editor.load(documentOf(content))
+                services.recents.add(full)
+                canvas.centreOnPage()
+                true
+            }
+            Err(reason) => {
+                if !QFileInfo.exists(full) {
+                    services.recents.remove(full)
+                }
+                services.prompts.showError(self, reason)
+                false
+            }
+        }
+    }
+
+    fn save() -> Bool {
+        canvas.finishAll()
+        if path.isEmpty() {
+            return saveAs()
+        }
+        saveTo(path)
+    }
+
+    fn saveAs() -> Bool {
+        canvas.finishAll()
+        let suggested = if path.isEmpty() { "diagram.diagram" } else { path }
+        if let file = services.prompts.saveFile(self, "Save diagram", suggested, diagramFilter) {
+            return saveTo(withSuffix(file, "diagram"))
+        }
+        false
+    }
+
+    private fn withSuffix(file: String, suffix: String) -> String {
+        if QFileInfo(file).suffix().isEmpty() { "{file}.{suffix}" } else { file }
+    }
+
+    private fn saveTo(file: String) -> Bool {
+        let full = QFileInfo(file).absoluteFilePath()
+        match services.storage.save(full, contentOf(editor.doc)) {
+            Ok() => {
+                path = full
+                services.recents.add(full)
+                recovery.discard()
+                editor.markSaved()
+                statusBar().showMessage("Saved {name()}.", 4000)
+                true
+            }
+            Err(reason) => {
+                services.prompts.showError(self, reason)
+                false
+            }
+        }
+    }
+
+    private fn exportAs(kind: String) {
+        let base = if path.isEmpty() { "diagram" } else { QFileInfo(path).completeBaseName() }
+        let filter = "{kind.toUpper()} files (*.{kind})"
+        let title = "Export {kind.toUpper()}"
+        if let chosen = services.prompts.saveFile(self, title, "{base}.{kind}", filter) {
+            exportTo(withSuffix(chosen, kind), kind)
+        }
+    }
+
+    fn exportTo(file: String, kind: String) {
+        let page = editor.doc.page
+        let result = if kind == "svg" {
+            writeFile(file, toSvg(editor.doc, mirror.measure).toUtf8())
+        } else if kind == "png" {
+            exportPng(mirror.scene, page, file)
+        } else {
+            exportPdf(mirror.scene, page, file)
+        }
+        match result {
+            Ok() => statusBar().showMessage("Exported {file}.", 4000)
+            Err(reason) => services.prompts.showError(self, reason)
+        }
+    }
+
+    private fn choosePage() {
+        if let page = services.prompts.choosePage(self, editor.doc.page) {
+            editor.setPage(page.width, page.height)
+        }
+    }
+
+    // ----- clipboard -----
+
+    fn copy() -> Bool {
+        if let content = editor.copied() {
+            services.clipboard.setText(String.fromUtf8(toJson(content)))
+            return true
+        }
+        false
+    }
+
+    fn cut() {
+        if copy() {
+            editor.deleteSelection()
+        }
+    }
+
+    // The clipboard may hold anything: it is read like a file of a stranger.
+    fn paste() {
+        let text = services.clipboard.text()
+        if text.isEmpty() {
+            return
+        }
+        if text.size() > mostBytes {
+            editor.refused("The clipboard holds too much to paste.")
+            return
+        }
+        match fromJson(text.toUtf8()) {
+            Ok(content) => {
+                pasted = if text == lastPasted { pasted + 1 } else { 1 }
+                lastPasted = text
+                editor.paste(content, editor.rules.grid * 2.0 * Float(pasted))
+            }
+            Err(reason) => editor.refused("The clipboard does not hold shapes of a diagram: {reason}.")
+        }
+    }
+
+    // ----- shapes -----
+
+    fn insertShape(kind: ShapeKind) {
+        let size = editor.defaultSize(kind)
+        let middle = canvas.visibleMiddle()
+        var x = toGrid(middle.x() - size.width() / 2.0, editor.rules.grid)
+        var y = toGrid(middle.y() - size.height() / 2.0, editor.rules.grid)
+        // Not exactly on top of the one added before.
+        var moved = true
+        var tries = 0
+        while moved && tries < 50 {
+            moved = false
+            for s in editor.doc.shapes.values() {
+                if s.x == x && s.y == y {
+                    x += editor.rules.grid * 2.0
+                    y += editor.rules.grid * 2.0
+                    moved = true
+                    tries += 1
+                    break
+                }
+            }
+        }
+        editor.addShape(kind, QRectF(x, y, size.width(), size.height()))
+    }
+
+    private fn editSelected() {
+        if editor.selection.size() == 1 {
+            for id in editor.selection {
+                canvas.editText(id)
+                return
+            }
+        }
+        statusBar().showMessage("Select one shape or connector to edit its text.", 4000)
+    }
+}

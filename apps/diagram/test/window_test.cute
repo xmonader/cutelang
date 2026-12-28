@@ -1,0 +1,609 @@
+// The main flows, driven by mouse and key events on the real widgets. Only the
+// dialogs and the clipboard are replaced.
+
+import Qt.Widgets
+
+class Answers: Prompts {
+    var path: String = ""
+    var choice: SaveChoice = SaveChoice.Discard
+    var colour: String = ""
+    var page: Page = Page()
+    var errors: [String] = []
+    var asked: Int = 0
+
+    fn openFile(parent: QWidget) -> String? {
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+    fn saveFile(parent: QWidget, title: String, suggested: String, filter: String) -> String? {
+        if path.isEmpty() {
+            return null
+        }
+        path
+    }
+    fn askToSave(parent: QWidget, name: String) -> SaveChoice {
+        asked += 1
+        choice
+    }
+    fn showError(parent: QWidget, text: String) { errors.append(text) }
+    fn chooseColour(parent: QWidget, title: String, initial: String) -> String? {
+        if colour.isEmpty() {
+            return null
+        }
+        colour
+    }
+    fn choosePage(parent: QWidget, page: Page) -> Page? { self.page }
+}
+
+class Board: Clipboard {
+    var held: String = ""
+    fn text() -> String { held }
+    fn setText(text: String) { held = text }
+}
+
+object Rig: QObject {
+    var answers: Answers = Answers()
+    var board: Board = Board()
+    var folder: String = ""
+    var services: Services
+    child var windows: Windows
+
+    init(folder: String) {
+        self.folder = folder
+        services = Services(FileStorage(), answers, SettingsRecents("{folder}/settings.ini"), board,
+            "{folder}/recovery")
+        windows = Windows(services, parent: self)
+    }
+
+    fn open() -> DiagramWindow {
+        let w = windows.create()
+        w.resize(1200, 800)
+        w.show()
+        w.activateWindow()
+        QCoreApplication.processEvents()
+        w.canvas.resetTransform()
+        w.canvas.centerOn(400.0, 300.0)
+        w.canvas.setFocus()
+        w
+    }
+}
+
+test fn rig() -> owned Rig { Rig(Test.tempDir()) }
+
+// One mouse event on the canvas, at a place in the scene.
+test fn mouse(w: DiagramWindow, type: QEvent.Type, at: QPointF, button: Qt.MouseButton, held: Qt.MouseButtons,
+    keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+        let view = w.canvas.mapFromScene(at)
+        let event = QMouseEvent(type, view.toPointF(), w.canvas.viewport().mapToGlobal(view).toPointF(), button, held, keys)
+        QCoreApplication.sendEvent(w.canvas.viewport(), event)
+    }
+
+test fn press(w: DiagramWindow, x: Float, y: Float, keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+    mouse(w, QEvent.MouseButtonPress, QPointF(x, y), Qt.LeftButton, Qt.LeftButton, keys)
+}
+test fn moveTo(w: DiagramWindow, x: Float, y: Float, keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+    mouse(w, QEvent.MouseMove, QPointF(x, y), Qt.NoButton, Qt.LeftButton, keys)
+}
+test fn release(w: DiagramWindow, x: Float, y: Float, keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+    mouse(w, QEvent.MouseButtonRelease, QPointF(x, y), Qt.LeftButton, Qt.NoButton, keys)
+}
+test fn click(w: DiagramWindow, x: Float, y: Float, keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+    press(w, x, y, keys)
+    release(w, x, y, keys)
+}
+test fn drag(w: DiagramWindow, x: Float, y: Float, tox: Float, toy: Float,
+    keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+        press(w, x, y, keys)
+        moveTo(w, (x + tox) / 2.0, (y + toy) / 2.0, keys)
+        moveTo(w, tox, toy, keys)
+        release(w, tox, toy, keys)
+    }
+test fn key(w: DiagramWindow, code: Qt.Key, keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+    Test.key(w.canvas, code, keys)
+}
+test fn ctrl(w: DiagramWindow, code: Qt.Key) { key(w, code, Qt.ControlModifier) }
+
+// Two rectangles added with the tool, at (100..220, 100..160) and
+// (400..520, 100..160).
+test fn twoBoxes(w: DiagramWindow) -> [Int] {
+    key(w, Qt.Key_R)
+    drag(w, 100.0, 100.0, 220.0, 160.0)
+    key(w, Qt.Key_R)
+    drag(w, 400.0, 100.0, 520.0, 160.0)
+    var ids: [Int] = w.editor.doc.shapes.keys().sorted()
+    assert ids.size() == 2
+    ids
+}
+
+// The items in the scene agree with the document.
+test fn inStep(w: DiagramWindow) {
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+    let doc = w.editor.doc
+    assert w.mirror.elementCount() == doc.shapes.size() + doc.connectors.size()
+    for id in doc.shapes.keys() {
+        let s = doc.shapes[id]!
+        let box = w.mirror.boundsOf(id)!
+        // The pen reaches half its width outside, and a label may be wider.
+        assert fabs(centre(box).x() - centre(s.rect()).x()) < 3.0, "item {id} is at its shape"
+        assert fabs(centre(box).y() - centre(s.rect()).y()) < 3.0, "item {id} is at its shape"
+    }
+}
+
+test "shapes are added by the tool with a click or a drag" {
+    let r = rig()
+    let w = r.open()
+    key(w, Qt.Key_E)
+    click(w, 300.0, 300.0)
+    assert w.editor.doc.shapes.size() == 1
+    let ellipse = w.editor.doc.shapes.values()[0]
+    assert ellipse.kind == ShapeKind.Ellipse && ellipse.x == 240.0 && ellipse.y == 260.0
+    assert w.canvas.tool == Tool.Select, "the tool goes back after one shape"
+    key(w, Qt.Key_D)
+    drag(w, 500.0, 300.0, 640.0, 402.0)
+    let diamond = w.editor.doc.shapes[w.editor.selectedIds()[0]]!
+    assert diamond.w == 140.0 && diamond.h == 100.0, "sizes go to the grid"
+    inStep(w)
+    ctrl(w, Qt.Key_Z)
+    ctrl(w, Qt.Key_Z)
+    assert w.editor.doc.shapes.isEmpty()
+    inStep(w)
+    ctrl(w, Qt.Key_Y)
+    assert w.editor.doc.shapes.size() == 1
+    inStep(w)
+}
+
+test "a drag moves, snaps, and is undone in one step" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    click(w, 300.0, 400.0)
+    assert w.editor.selection.isEmpty()
+    press(w, 160.0, 130.0)
+    moveTo(w, 200.0, 200.0)
+    moveTo(w, 250.0, 260.0)
+    moveTo(w, 254.0, 334.0)
+    release(w, 254.0, 334.0)
+    let moved = w.editor.doc.shapes[ids[0]]!
+    assert moved.x == 190.0 && moved.y == 300.0, "on the grid"
+    assert w.editor.history.undoText() == "Move"
+    inStep(w)
+    ctrl(w, Qt.Key_Z)
+    assert w.editor.doc.shapes[ids[0]]!.x == 100.0
+    assert w.editor.history.undoText() == "Add rectangle"
+    inStep(w)
+
+    // Near the other shape's top, it lines up with it and shows the line.
+    press(w, 160.0, 130.0)
+    moveTo(w, 200.0, 233.0)
+    moveTo(w, 200.0, 133.0)
+    assert !w.canvas.guides.isEmpty()
+    release(w, 200.0, 133.0)
+    assert w.editor.doc.shapes[ids[0]]!.y == 100.0
+    assert w.canvas.guides.isEmpty()
+    // Alt leaves it where the pointer is.
+    drag(w, 200.0, 130.0, 203.0, 137.0, Qt.AltModifier)
+    assert w.editor.doc.shapes[ids[0]]!.y == 107.0
+}
+
+test "a rubber band selects what it encloses, and control adds to it" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    click(w, 700.0, 500.0)
+    drag(w, 50.0, 50.0, 250.0, 200.0)
+    assert w.editor.selectedIds() == [ids[0]]
+    drag(w, 350.0, 50.0, 600.0, 200.0, Qt.ControlModifier)
+    assert w.editor.selection.size() == 2
+    click(w, 160.0, 130.0, Qt.ControlModifier)
+    assert w.editor.selectedIds() == [ids[1]]
+    ctrl(w, Qt.Key_A)
+    assert w.editor.selection.size() == 2
+    key(w, Qt.Key_Escape)
+    assert w.editor.selection.isEmpty()
+}
+
+test "a handle resizes one shape in one step" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    click(w, 160.0, 130.0)
+    drag(w, 220.0, 160.0, 280.0, 232.0)
+    let s = w.editor.doc.shapes[ids[0]]!
+    assert s.x == 100.0 && s.w == 180.0 && s.h == 130.0
+    inStep(w)
+    // Past the far side it stops at the smallest size.
+    drag(w, 280.0, 230.0, 0.0, 0.0)
+    assert w.editor.doc.shapes[ids[0]]!.w == 10.0
+    ctrl(w, Qt.Key_Z)
+    ctrl(w, Qt.Key_Z)
+    assert w.editor.doc.shapes[ids[0]]!.w == 120.0
+    inStep(w)
+}
+
+test "a connector dragged between shapes follows them" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    key(w, Qt.Key_C)
+    drag(w, 160.0, 130.0, 460.0, 130.0)
+    assert w.editor.doc.connectors.size() == 1
+    let c = w.editor.doc.connectors.values()[0]
+    assert c.from == ids[0] && c.to == ids[1]
+    inStep(w)
+    let before = w.mirror.boundsOf(c.id)!
+    drag(w, 460.0, 130.0, 460.0, 330.0)
+    let after = w.mirror.boundsOf(c.id)!
+    assert after.height() > before.height() + 100.0, "the line was redrawn to the new place"
+    // A drag that ends on nothing makes no connector.
+    key(w, Qt.Key_C)
+    drag(w, 160.0, 130.0, 300.0, 500.0)
+    assert w.editor.doc.connectors.size() == 1
+    key(w, Qt.Key_Escape)
+    assert w.canvas.tool == Tool.Select
+    // Deleting a shape takes the connector, and undo brings it back.
+    click(w, 160.0, 130.0)
+    key(w, Qt.Key_Delete)
+    assert w.editor.doc.connectors.isEmpty() && w.editor.doc.shapes.size() == 1
+    inStep(w)
+    ctrl(w, Qt.Key_Z)
+    assert w.editor.doc.connectors.size() == 1
+    inStep(w)
+}
+
+test "grouped shapes move together and ungroup again" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    ctrl(w, Qt.Key_A)
+    ctrl(w, Qt.Key_G)
+    click(w, 700.0, 500.0)
+    drag(w, 160.0, 130.0, 160.0, 230.0)
+    assert w.editor.doc.shapes[ids[1]]!.y == 200.0
+    key(w, Qt.Key_G, Qt.ControlModifier | Qt.ShiftModifier)
+    assert w.editor.doc.groups.isEmpty()
+    click(w, 700.0, 500.0)
+    drag(w, 160.0, 230.0, 160.0, 330.0)
+    assert w.editor.doc.shapes[ids[1]]!.y == 200.0
+    inStep(w)
+}
+
+test "arrows nudge, and the menus align and distribute" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    click(w, 160.0, 130.0)
+    key(w, Qt.Key_Down)
+    key(w, Qt.Key_Down, Qt.ShiftModifier)
+    assert w.editor.doc.shapes[ids[0]]!.y == 111.0
+    ctrl(w, Qt.Key_A)
+    w.editor.align(Alignment.Top)
+    assert w.editor.doc.shapes[ids[0]]!.y == 100.0
+    inStep(w)
+}
+
+test "copy and paste work between two windows, and duplicate steps aside" {
+    let r = rig()
+    let first = r.open()
+    twoBoxes(first)
+    ctrl(first, Qt.Key_A)
+    ctrl(first, Qt.Key_K)
+    ctrl(first, Qt.Key_A)
+    ctrl(first, Qt.Key_C)
+    let second = r.open()
+    ctrl(second, Qt.Key_V)
+    assert second.editor.doc.shapes.size() == 2 && second.editor.doc.connectors.size() == 1
+    ctrl(second, Qt.Key_V)
+    assert second.editor.doc.shapes.size() == 4
+    var places: Set<Int> = []
+    for s in second.editor.doc.shapes.values() {
+        places.insert(Int(s.x))
+    }
+    assert places.size() == 4, "the second paste does not hide the first"
+    ctrl(second, Qt.Key_D)
+    assert second.editor.doc.shapes.size() == 6
+    ctrl(second, Qt.Key_X)
+    assert second.editor.doc.shapes.size() == 4
+    inStep(second)
+    r.board.held = "hello"
+    ctrl(second, Qt.Key_V)
+    assert second.editor.doc.shapes.size() == 4
+    assert second.statusBar().currentMessage().contains("does not hold shapes")
+}
+
+test "text is typed in place, kept by Return and dropped by Escape" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    mouse(w, QEvent.MouseButtonDblClick, QPointF(160.0, 130.0), Qt.LeftButton, Qt.LeftButton)
+    assert w.canvas.editing()
+    let box = w.canvas.labelBox()
+    Test.type(box!, "Start")
+    Test.key(box!, Qt.Key_Return, Qt.ShiftModifier)
+    Test.type(box!, "here")
+    Test.key(box!, Qt.Key_Return)
+    assert !w.canvas.editing()
+    assert w.editor.doc.shapes[ids[0]]!.text == "Start\nhere"
+    assert w.editor.history.undoText() == "Edit text"
+    inStep(w)
+
+    click(w, 160.0, 130.0)
+    key(w, Qt.Key_F2)
+    let again = w.canvas.labelBox()
+    Test.type(again!, "x")
+    Test.key(again!, Qt.Key_Escape)
+    assert w.editor.doc.shapes[ids[0]]!.text == "Start\nhere"
+
+    // A click elsewhere keeps what was typed.
+    key(w, Qt.Key_F2)
+    let third = w.canvas.labelBox()
+    Test.type(third!, "Kept")
+    click(w, 700.0, 500.0)
+    assert w.editor.doc.shapes[ids[0]]!.text == "Kept"
+}
+
+test "saving while a label is being typed saves the label" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    click(w, 160.0, 130.0)
+    key(w, Qt.Key_F2)
+    let box = w.canvas.labelBox()
+    Test.type(box!, "Typed")
+    r.answers.path = r.folder + "/typed"
+    ctrl(w, Qt.Key_S)
+    assert w.path.endsWith("typed.diagram")
+    assert !w.editor.isDirty()
+    let saved = QFile(w.path)
+    assert saved.open(QIODevice.ReadOnly)
+    assert String.fromUtf8(saved.readAll()).contains("Typed")
+}
+
+test "closing with unsaved work asks, and obeys the answer" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    r.answers.choice = SaveChoice.Cancel
+    assert !w.close()
+    assert r.answers.asked == 1 && w.isVisible()
+    // Save, but the file dialog is cancelled: the window stays.
+    r.answers.choice = SaveChoice.Save
+    assert !w.close()
+    // Save into a folder that is not there: the error names it.
+    r.answers.path = r.folder + "/none/a.diagram"
+    assert !w.close()
+    assert r.answers.errors.size() == 1 && r.answers.errors[0].contains("none/a.diagram")
+    r.answers.path = r.folder + "/a.diagram"
+    assert w.close()
+    assert QFile.exists(r.folder + "/a.diagram")
+    assert r.services.recents.list() == [r.folder + "/a.diagram"]
+}
+
+test "discarding leaves no recovery file, and nothing is asked when saved" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    w.keepWork()
+    assert QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name).size() == 1
+    assert w.close()
+    assert r.answers.asked == 1
+    assert QDir(r.folder + "/recovery").entryList(["*"], QDir.Files, QDir.Name).isEmpty()
+    let clean = r.open()
+    assert clean.close()
+    assert r.answers.asked == 1
+}
+
+test "closing in the middle of a drag keeps the shapes where they were" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    r.answers.path = r.folder + "/a.diagram"
+    assert w.save()
+    press(w, 160.0, 130.0)
+    moveTo(w, 300.0, 300.0)
+    assert w.editor.gesturing()
+    assert w.close()
+    assert r.answers.asked == 0, "an unfinished drag is not unsaved work"
+    assert w.editor.doc.shapes[ids[0]]!.x == 100.0
+    // Events still arriving at the closed window change nothing.
+    moveTo(w, 320.0, 320.0)
+    release(w, 320.0, 320.0)
+    assert w.editor.doc.shapes[ids[0]]!.x == 100.0
+}
+
+test "undo, delete and new in the middle of a drag leave a whole document" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    press(w, 160.0, 130.0)
+    moveTo(w, 300.0, 300.0)
+    ctrl(w, Qt.Key_Z)
+    moveTo(w, 320.0, 320.0)
+    release(w, 320.0, 320.0)
+    assert w.editor.doc.shapes.size() == 1, "the drag was dropped and the last addition undone"
+    assert w.editor.doc.shapes[ids[0]]!.x == 100.0
+    inStep(w)
+    press(w, 160.0, 130.0)
+    moveTo(w, 300.0, 300.0)
+    key(w, Qt.Key_Delete)
+    moveTo(w, 320.0, 320.0)
+    release(w, 320.0, 320.0)
+    assert w.editor.doc.shapes.isEmpty()
+    inStep(w)
+    ctrl(w, Qt.Key_Z)
+    assert w.editor.doc.shapes[ids[0]]!.x == 100.0
+    press(w, 160.0, 130.0)
+    moveTo(w, 300.0, 300.0)
+    ctrl(w, Qt.Key_N)
+    moveTo(w, 320.0, 320.0)
+    release(w, 320.0, 320.0)
+    assert w.editor.doc.shapes.isEmpty()
+    inStep(w)
+}
+
+test "closing while a label is typed asks about it" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    r.answers.path = r.folder + "/a.diagram"
+    assert w.save()
+    click(w, 160.0, 130.0)
+    key(w, Qt.Key_F2)
+    let box = w.canvas.labelBox()
+    Test.type(box!, "Late")
+    r.answers.choice = SaveChoice.Cancel
+    assert !w.close()
+    assert r.answers.asked == 1
+    assert w.editor.doc.shapes[ids[0]]!.text == "Late"
+}
+
+test "zoom keeps the point under the pointer, and fit shows the page" {
+    let r = rig()
+    let w = r.open()
+    let spot = QPointF(150.0, 120.0)
+    let view = w.canvas.mapFromScene(spot)
+    let wheel = QWheelEvent(view.toPointF(), w.canvas.viewport().mapToGlobal(view).toPointF(), QPoint(0, 0),
+        QPoint(0, 240), Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, false)
+    QCoreApplication.sendEvent(w.canvas.viewport(), wheel)
+    assert w.canvas.zoom() > 1.3
+    let after = w.canvas.mapFromScene(spot)
+    assert abs(after.x() - view.x()) <= 1 && abs(after.y() - view.y()) <= 1
+    for i in 0..60 {
+        QCoreApplication.sendEvent(w.canvas.viewport(), QWheelEvent(view.toPointF(),
+            w.canvas.viewport().mapToGlobal(view).toPointF(), QPoint(0, 0), QPoint(0, 240), Qt.NoButton,
+            Qt.ControlModifier, Qt.NoScrollPhase, false))
+    }
+    assert w.canvas.zoom() <= largestZoom
+    ctrl(w, Qt.Key_9)
+    let corner = w.canvas.mapFromScene(QPointF(0.0, 0.0))
+    let far = w.canvas.mapFromScene(QPointF(1122.0, 794.0))
+    assert corner.x() >= 0 && corner.y() >= 0
+    assert far.x() <= w.canvas.viewport().width() && far.y() <= w.canvas.viewport().height()
+    ctrl(w, Qt.Key_0)
+    assert fabs(w.canvas.zoom() - 1.0) < 0.001
+}
+
+test "the middle button pans" {
+    let r = rig()
+    let w = r.open()
+    let before = w.canvas.mapFromScene(QPointF(0.0, 0.0))
+    let at = QPointF(400.0, 300.0)
+    mouse(w, QEvent.MouseButtonPress, at, Qt.MiddleButton, Qt.MiddleButton)
+    mouse(w, QEvent.MouseMove, QPointF(450.0, 330.0), Qt.NoButton, Qt.MiddleButton)
+    mouse(w, QEvent.MouseButtonRelease, QPointF(450.0, 330.0), Qt.MiddleButton, Qt.NoButton)
+    let after = w.canvas.mapFromScene(QPointF(0.0, 0.0))
+    assert after.x() == before.x() + 50 && after.y() == before.y() + 30
+}
+
+test "the style panel changes the selection and what is drawn next" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    click(w, 160.0, 130.0)
+    r.answers.colour = "#ff8800"
+    Test.click(w.panel.fillButton)
+    assert w.editor.doc.shapes[ids[0]]!.style.fill == "#ff8800"
+    assert w.editor.doc.shapes[ids[1]]!.style.fill == "#ffffff"
+    w.panel.lineWidth.value = 4.0
+    w.panel.bold.checked = true
+    assert w.editor.doc.shapes[ids[0]]!.style.width == 4.0
+    assert w.editor.doc.shapes[ids[0]]!.style.bold
+    // Selecting another shape shows its style and changes nothing.
+    let steps = w.editor.history.undoText()
+    click(w, 460.0, 130.0)
+    assert w.panel.lineWidth.value == 1.5 && !w.panel.bold.isChecked()
+    assert w.editor.history.undoText() == steps
+    inStep(w)
+}
+
+test "opening reports a damaged file and leaves the diagram alone" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    let path = r.folder + "/bad.diagram"
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly)
+    file.write("\{\"format\":".toUtf8())
+    file.close()
+    assert !w.open(path)
+    assert r.answers.errors.size() == 1 && r.answers.errors[0].contains("bad.diagram")
+    assert w.editor.doc.shapes.size() == 2 && w.path.isEmpty()
+    inStep(w)
+}
+
+test "work that was not saved comes back after a crash" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    w.keepWork()
+    let kept = QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name)
+    assert kept.size() == 1
+    // Another program run: the file is there and nobody holds its lock.
+    let later = rig()
+    assert QDir().mkpath(later.folder + "/recovery")
+    assert QFile.copy("{r.folder}/recovery/{kept[0]}", "{later.folder}/recovery/{kept[0]}")
+    later.windows.start([])
+    assert later.windows.open.size() == 1
+    let back = later.windows.open[0]
+    assert back.editor.doc.shapes.size() == 2 && back.editor.isDirty()
+    inStep(back)
+}
+
+test "export writes SVG, PNG and PDF, and says when it cannot" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    w.exportTo(r.folder + "/d.svg", "svg")
+    w.exportTo(r.folder + "/d.png", "png")
+    w.exportTo(r.folder + "/d.pdf", "pdf")
+    assert r.answers.errors.isEmpty()
+    let picture = QImage(r.folder + "/d.png")
+    assert picture.width() == 1122 && picture.height() == 794
+    assert picture.pixelColor(100, 130).name() == "#333333" || picture.pixelColor(100, 130).red() < 200, "an outline"
+    assert picture.pixelColor(160, 130).name() == "#ffffff"
+    let pdf = QFile(r.folder + "/d.pdf")
+    assert pdf.open(QIODevice.ReadOnly)
+    assert pdf.read(5) == "%PDF-".toUtf8()
+    for kind in ["svg", "png", "pdf"] {
+        w.exportTo(r.folder + "/none/d", kind)
+    }
+    assert r.answers.errors.size() == 3 && r.answers.errors[0].contains("none/d")
+}
+
+test "windows that are closed are deleted, in any order" {
+    let r = rig()
+    let first = r.open()
+    let second = r.open()
+    let third = r.open()
+    second.activateWindow()
+    QCoreApplication.processEvents()
+    twoBoxes(second)
+    let spy = Test.spy(r.windows.empty)
+    second.close()
+    first.close()
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+    assert r.windows.open.size() == 1
+    third.close()
+    assert spy.count == 1
+}
+
+test "a paste over the size limit says so" {
+    let r = rig()
+    let w = r.open()
+    r.board.held = "x".repeated(mostBytes + 1)
+    ctrl(w, Qt.Key_V)
+    assert w.statusBar().currentMessage().contains("too much")
+}
+
+async test "unsaved work is written in the background" {
+    let r = rig()
+    r.services.keepAfter = 20
+    let w = r.open()
+    twoBoxes(w)
+    let timer = QTimer()
+    timer.start(200)
+    await timer.timeout
+    assert QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name).size() == 1
+    assert w.close()
+}

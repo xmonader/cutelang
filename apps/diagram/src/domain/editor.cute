@@ -286,6 +286,7 @@ object Editor: QObject {
 
     // Returns the id, or 0 when the diagram is full.
     fn addShape(kind: ShapeKind, rect: QRectF) -> Int {
+        cancel()
         if !room(1, 0) {
             return 0
         }
@@ -315,6 +316,7 @@ object Editor: QObject {
     }
 
     fn connect(from: Int, to: Int) -> Int {
+        cancel()
         if from == to || !doc.shapes.contains(from) || !doc.shapes.contains(to) || !room(0, 1) {
             return 0
         }
@@ -326,6 +328,7 @@ object Editor: QObject {
 
     // Joins the selected shapes one after the other, in the order they were made.
     fn connectSelected() {
+        cancel()
         let shapes = selectedShapes()
         if shapes.size() < 2 {
             refused("Select two or more shapes to connect them.")

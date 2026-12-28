@@ -18,10 +18,19 @@ cute_target_sources(diagram
     src/store/storage.cute
     src/store/recovery.cute
     src/store/recents.cute
+    src/ui/mirror.cute
+    src/ui/export.cute
+    src/ui/label_editor.cute
+    src/ui/canvas.cute
+    src/ui/prompts.cute
+    src/ui/style_panel.cute
+    src/ui/window.cute
+    src/ui/application.cute
     src/main.cute)
 target_link_libraries(diagram PRIVATE Qt6::Widgets)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
 cute_add_test(diagram TARGET diagram FILES
     test/domain_test.cute
-    test/storage_test.cute)
+    test/storage_test.cute
+    test/window_test.cute)

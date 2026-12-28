@@ -1,0 +1,244 @@
+// The fill, line and text of the selection, or of what is drawn next.
+
+import Qt.Widgets
+
+object StylePanel: QWidget {
+    weak var editor: Editor? = null
+    var prompts: Prompts
+    child var fillButton: QPushButton
+    child var noFill: QPushButton
+    child var lineButton: QPushButton
+    child var noLine: QPushButton
+    child var inkButton: QPushButton
+    child var lineWidth: QDoubleSpinBox
+    child var dashed: QCheckBox
+    child var fontSize: QSpinBox
+    child var bold: QCheckBox
+    child var italic: QCheckBox
+    child var route: QComboBox
+    child var startArrow: QCheckBox
+    child var endArrow: QCheckBox
+    // Set while the controls are being filled in, so that they change nothing.
+    private var showing: Bool = false
+
+    // Something is about to change the diagram.
+    signal acting()
+
+    init(editor: Editor, prompts: Prompts, @parent parent: QWidget? = null) {
+        self.editor = editor
+        self.prompts = prompts
+        fillButton = QPushButton("Choose", parent: self)
+        noFill = QPushButton("None", parent: self)
+        lineButton = QPushButton("Choose", parent: self)
+        noLine = QPushButton("None", parent: self)
+        inkButton = QPushButton("Choose", parent: self)
+        lineWidth = QDoubleSpinBox(parent: self)
+        dashed = QCheckBox("Dashed", parent: self)
+        fontSize = QSpinBox(parent: self)
+        bold = QCheckBox("Bold", parent: self)
+        italic = QCheckBox("Italic", parent: self)
+        route = QComboBox(parent: self)
+        startArrow = QCheckBox("Arrow at start", parent: self)
+        endArrow = QCheckBox("Arrow at end", parent: self)
+        lay()
+        lineWidth.setRange(0.5, 20.0)
+        lineWidth.setSingleStep(0.5)
+        fontSize.setRange(4, 200)
+        fontSize.setSuffix(" px")
+        route.addItem("Straight")
+        route.addItem("Right angles")
+        // Buttons take no focus from the canvas, so that keys keep working.
+        fillButton.setFocusPolicy(Qt.NoFocus)
+        lineButton.setFocusPolicy(Qt.NoFocus)
+        inkButton.setFocusPolicy(Qt.NoFocus)
+        noFill.setFocusPolicy(Qt.NoFocus)
+        noLine.setFocusPolicy(Qt.NoFocus)
+        connectAll()
+        on editor.selected {
+            refresh()
+        }
+        on editor.stateChanged {
+            refresh()
+        }
+        refresh()
+    }
+
+    private fn pair(first: QWidget, second: QWidget) -> owned QHBoxLayout {
+        let row = QHBoxLayout()
+        row.addWidget(first)
+        row.addWidget(second)
+        row
+    }
+
+    private fn lay() {
+        let form = QFormLayout()
+        form.addRow("Fill", pair(fillButton, noFill))
+        form.addRow("Line", pair(lineButton, noLine))
+        form.addRow("Line width", lineWidth)
+        form.addRow("", dashed)
+        form.addRow("Text", inkButton)
+        form.addRow("Text size", fontSize)
+        form.addRow("", bold)
+        form.addRow("", italic)
+        form.addRow("Connector", route)
+        form.addRow("", startArrow)
+        form.addRow("", endArrow)
+        setLayout(form)
+    }
+
+    private fn connectAll() {
+        on fillButton.clicked {
+            pickColour("Fill colour", shown().fill, |s, c| {
+                var next = s
+                next.fill = c
+                next
+            })
+        }
+        on noFill.clicked {
+            apply("Fill", |s| {
+                var next = s
+                next.fill = ""
+                next
+            })
+        }
+        on lineButton.clicked {
+            pickColour("Line colour", shown().line, |s, c| {
+                var next = s
+                next.line = c
+                next
+            })
+        }
+        on noLine.clicked {
+            apply("Line", |s| {
+                var next = s
+                next.line = ""
+                next
+            })
+        }
+        on inkButton.clicked {
+            pickColour("Text colour", shown().ink, |s, c| {
+                var next = s
+                next.ink = c
+                next
+            })
+        }
+        on lineWidth.valueChanged(value) {
+            apply("Line width", |s| {
+                var next = s
+                next.width = value
+                next
+            })
+        }
+        on dashed.toggled(on_) {
+            apply("Dashed line", |s| {
+                var next = s
+                next.dashed = on_
+                next
+            })
+        }
+        on fontSize.valueChanged(value) {
+            apply("Text size", |s| {
+                var next = s
+                next.fontSize = value
+                next
+            })
+        }
+        on bold.toggled(on_) {
+            apply("Bold", |s| {
+                var next = s
+                next.bold = on_
+                next
+            })
+        }
+        on italic.toggled(on_) {
+            apply("Italic", |s| {
+                var next = s
+                next.italic = on_
+                next
+            })
+        }
+        on route.currentIndexChanged(index) {
+            if !showing {
+                acting()
+                editor?.setRoute(if index == 1 { Route.Elbow } else { Route.Straight })
+            }
+        }
+        on startArrow.toggled(on_) {
+            if !showing {
+                acting()
+                editor?.setArrows(on_, endArrow.isChecked())
+            }
+        }
+        on endArrow.toggled(on_) {
+            if !showing {
+                acting()
+                editor?.setArrows(startArrow.isChecked(), on_)
+            }
+        }
+    }
+
+    // The style shown: that of the first selected element, else of new shapes.
+    private fn shown() -> Style {
+        let e = editor!
+        for id in e.selectedIds() {
+            if let s = e.doc.shapes[id] {
+                return s.style
+            }
+        }
+        for id in e.selectedIds() {
+            if let c = e.doc.connectors[id] {
+                return c.style
+            }
+        }
+        e.shapeStyle
+    }
+
+    private fn pickColour(title: String, initial: String, @stored put: fn(Style, String) -> Style) {
+        acting()
+        if let colour = prompts.chooseColour(self, title, initial) {
+            editor?.restyle(title, |s| put(s, colour))
+        }
+    }
+
+    private fn apply(label: String, @stored change: fn(Style) -> Style) {
+        if !showing {
+            acting()
+            editor?.restyle(label, change)
+        }
+    }
+
+    private fn swatch(button: QPushButton, colour: String) {
+        var picture = QPixmap(16, 16)
+        picture.fill(QColor(if colour.isEmpty() { "#ffffff" } else { colour }))
+        button.icon = QIcon(picture)
+        button.text = if colour.isEmpty() { "None" } else { colour }
+    }
+
+    private fn refresh() {
+        if let e = editor {
+            showing = true
+            let style = shown()
+            swatch(fillButton, style.fill)
+            swatch(lineButton, style.line)
+            swatch(inkButton, style.ink)
+            lineWidth.value = style.width
+            dashed.checked = style.dashed
+            fontSize.value = style.fontSize
+            bold.checked = style.bold
+            italic.checked = style.italic
+            var line: Connector? = null
+            for id in e.selectedIds() {
+                if let c = e.doc.connectors[id] {
+                    line = c
+                    break
+                }
+            }
+            route.setCurrentIndex(if (line?.route ?? e.route) == Route.Elbow { 1 } else { 0 })
+            startArrow.checked = line?.startArrow ?? false
+            endArrow.checked = line?.endArrow ?? true
+            startArrow.enabled = line != null
+            endArrow.enabled = line != null
+            showing = false
+        }
+    }
+}

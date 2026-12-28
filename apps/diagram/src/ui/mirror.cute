@@ -1,0 +1,237 @@
+// Shows the document in a graphics scene. The scene holds nothing of its own:
+// each element is made from the document and remade when it changes.
+//
+// Cute cannot derive from QGraphicsItem, so an element is a group of plain path
+// items under one QGraphicsTextItem with no text. That parent is the only kind
+// of item a field can refer to (it is a QObject), and deleteLater() is the only
+// way to delete one item from a scene: after removeItem() alone the item would
+// be nobody's and would leak.
+
+import Qt.Widgets
+
+fn fontOf(style: Style) -> QFont {
+    var font = QFont("sans-serif")
+    font.setPixelSize(style.fontSize)
+    font.setBold(style.bold)
+    font.setItalic(style.italic)
+    font
+}
+
+class FontMeasure: Measure {
+    fn width(text: String, style: Style) -> Float {
+        QFontMetricsF(fontOf(style)).horizontalAdvance(text)
+    }
+}
+
+private fn brushOf(colour: String) -> QBrush {
+    if colour.isEmpty() {
+        return QBrush(Qt.NoBrush)
+    }
+    QBrush(QColor(colour))
+}
+
+fn penOf(style: Style) -> QPen {
+    if style.line.isEmpty() || style.width <= 0.0 {
+        return QPen(Qt.NoPen)
+    }
+    var pen = QPen(QBrush(QColor(style.line)), style.width)
+    if style.dashed {
+        pen.setDashPattern([4.0, 3.0])
+    }
+    pen
+}
+
+private fn polygonPath(points: [QPointF]) -> QPainterPath {
+    var path = QPainterPath()
+    path.addPolygon(QPolygonF(points))
+    path.closeSubpath()
+    path
+}
+
+fn outlineOf(kind: ShapeKind, r: QRectF) -> QPainterPath {
+    var path = QPainterPath()
+    match kind {
+        ShapeKind.Ellipse => path.addEllipse(r)
+        ShapeKind.Diamond => return polygonPath(diamondPoints(r))
+        ShapeKind.Note => return polygonPath(notePoints(r))
+        ShapeKind.Rounded => path.addRoundedRect(r, cornerRadius(r), cornerRadius(r))
+        _ => path.addRect(r)
+    }
+    path
+}
+
+private fn linePath(points: [QPointF]) -> QPainterPath {
+    var path = QPainterPath()
+    if !points.isEmpty() {
+        path.moveTo(points[0])
+        for i in 1..points.size() {
+            path.lineTo(points[i])
+        }
+    }
+    path
+}
+
+private fn textPath(lines: [Line], style: Style) -> QPainterPath {
+    var path = QPainterPath()
+    let font = fontOf(style)
+    for line in lines {
+        path.addText(QPointF(line.x, line.y), font, line.text)
+    }
+    path
+}
+
+// How an element was drawn, to tell whether it has to be made again.
+private struct Drawn {
+    shape: Shape? = null
+    connector: Connector? = null
+    points: [QPointF] = []
+}
+
+object Mirror: QObject {
+    child var scene: QGraphicsScene
+    weak var editor: Editor? = null
+    private var handles: [Int: weak QGraphicsTextItem?] = [:]
+    private var drawn: [Int: Drawn] = [:]
+    var measure: FontMeasure = FontMeasure()
+    // How many items have been built; a moved element is not built again.
+    var built: Int = 0
+
+    init(editor: Editor, @parent parent: QObject? = null) {
+        self.editor = editor
+        scene = QGraphicsScene(parent: self)
+        on editor.changed(ids) {
+            for id in ids {
+                update(id)
+            }
+        }
+        on editor.replaced {
+            rebuild()
+        }
+    }
+
+    fn rebuild() {
+        scene.clear()
+        handles = [:]
+        drawn = [:]
+        for id in editor!.doc.stacked() {
+            update(id)
+        }
+    }
+
+    fn elementCount() -> Int { drawn.size() }
+
+    // Where the item of an element is in the scene, or null when there is none.
+    fn boundsOf(id: Int) -> QRectF? {
+        if let handle = handles[id] {
+            var box: QRectF? = null
+            for child in handle.childItems() {
+                box = joined(box, child.sceneBoundingRect())
+            }
+            return box
+        }
+        null
+    }
+
+    private fn discard(id: Int) {
+        if let handle = handles[id] {
+            scene.removeItem(handle)
+            handle.deleteLater()
+        }
+        handles.remove(id)
+        drawn.remove(id)
+    }
+
+    private fn update(id: Int) {
+        let doc = editor!.doc
+        if let shape = doc.shapes[id] {
+            updateShape(shape)
+        } else if let connector = doc.connectors[id] {
+            updateConnector(doc, connector)
+        } else {
+            discard(id)
+        }
+    }
+
+    // Moves the item instead of making it again when only the place changed.
+    private fn updateShape(shape: Shape) {
+        if let old = drawn[shape.id] {
+            if let was = old.shape {
+                var same = was
+                same.x = shape.x
+                same.y = shape.y
+                if same == shape {
+                    if let handle = handles[shape.id] {
+                        handle.setPos(shape.x, shape.y)
+                        drawn[shape.id]!.shape = was
+                        return
+                    }
+                }
+            }
+        }
+        discard(shape.id)
+        let handle = QGraphicsTextItem()
+        let local = QRectF(0.0, 0.0, shape.w, shape.h)
+        let body = QGraphicsPathItem(parent: handle)
+        body.setPath(outlineOf(shape.kind, local))
+        body.setPen(penOf(shape.style))
+        body.setBrush(brushOf(shape.style.fill))
+        label(handle, shape.text, shape.style, local)
+        handle.setPos(shape.x, shape.y)
+        handle.setZValue(Float(shape.z))
+        scene.addItem(handle)
+        handles[shape.id] = handle
+        drawn[shape.id] = Drawn(shape: shape)
+        built += 1
+    }
+
+    private fn updateConnector(doc: Document, connector: Connector) {
+        let points = pointsOf(doc, connector)
+        if let old = drawn[connector.id] {
+            if old.connector == connector && old.points.size() == points.size() && !points.isEmpty() {
+                if let handle = handles[connector.id] {
+                    let dx = points[0].x() - old.points[0].x()
+                    let dy = points[0].y() - old.points[0].y()
+                    var shifted = true
+                    for i in 1..points.size() {
+                        if fabs(points[i].x() - old.points[i].x() - dx) > 0.0001
+                            || fabs(points[i].y() - old.points[i].y() - dy) > 0.0001 {
+                            shifted = false
+                            break
+                        }
+                    }
+                    if shifted {
+                        handle.setPos(dx, dy)
+                        return
+                    }
+                }
+            }
+        }
+        discard(connector.id)
+        let handle = QGraphicsTextItem()
+        let line = QGraphicsPathItem(parent: handle)
+        line.setPath(linePath(points))
+        line.setPen(penOf(connector.style))
+        for head in headsOf(connector, points) {
+            let arrow = QGraphicsPathItem(parent: handle)
+            arrow.setPath(polygonPath(head))
+            arrow.setPen(QPen(Qt.NoPen))
+            arrow.setBrush(brushOf(connector.style.line))
+        }
+        label(handle, connector.text, connector.style, connectorLabelBox(points))
+        handle.setZValue(Float(connector.z))
+        scene.addItem(handle)
+        handles[connector.id] = handle
+        drawn[connector.id] = Drawn(connector: connector, points: points)
+        built += 1
+    }
+
+    private fn label(handle: QGraphicsTextItem, text: String, style: Style, box: QRectF) {
+        if text.isEmpty() || style.ink.isEmpty() {
+            return
+        }
+        let item = QGraphicsPathItem(parent: handle)
+        item.setPath(textPath(labelLines(text, style, box, measure), style))
+        item.setPen(QPen(Qt.NoPen))
+        item.setBrush(brushOf(style.ink))
+    }
+}

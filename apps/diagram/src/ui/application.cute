@@ -1,0 +1,76 @@
+// The windows of the program. The list owns them; a window that closed is
+// deleted once its own event is over.
+
+import Qt.Widgets
+
+object Windows: QObject {
+    var services: Services
+    var open: [owned DiagramWindow] = []
+
+    signal empty()
+
+    init(services: Services, @parent parent: QObject? = null) {
+        self.services = services
+    }
+
+    fn create() -> DiagramWindow {
+        let window = DiagramWindow(services)
+        open.append(window)
+        let added = open.last()!
+        on added.closed {
+            forget(added)
+        }
+        on added.wantsWindow(path) {
+            create().show()
+        }
+        added
+    }
+
+    private fn forget(window: DiagramWindow) {
+        for i in 0..open.size() {
+            if open[i] == window {
+                open.removeLater(i)
+                break
+            }
+        }
+        if open.isEmpty() {
+            empty()
+        }
+    }
+
+    // A window for each file, or for each piece of work left behind, or one
+    // empty one.
+    fn start(files: [String]) {
+        var recovered = 0
+        while recovered < 16 {
+            let window = create()
+            if !window.recover() {
+                if recovered > 0 {
+                    window.close()
+                } else if files.isEmpty() {
+                    window.show()
+                } else {
+                    window.close()
+                }
+                break
+            }
+            window.show()
+            recovered += 1
+        }
+        for file in files {
+            let window = create()
+            window.open(file)
+            window.show()
+        }
+    }
+
+    // Asks every window to close; stops at the first that stays.
+    fn closeAll() -> Bool {
+        for window in open {
+            if !window.close() {
+                return false
+            }
+        }
+        true
+    }
+}

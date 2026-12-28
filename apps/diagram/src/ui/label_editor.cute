@@ -1,0 +1,30 @@
+// The box a label is typed in, on top of the element. Return or clicking
+// elsewhere keeps the text, Shift+Return starts a new line, Escape drops it.
+
+import Qt.Widgets
+
+object LabelEditor: QPlainTextEdit {
+    var element: Int = 0
+    signal finished(keep: Bool)
+
+    override fn keyPressEvent(event: QKeyEvent) {
+        if event.key() == Qt.Key_Escape {
+            finished(false)
+            return
+        }
+        let enter = event.key() == Qt.Key_Return || event.key() == Qt.Key_Enter
+        if enter && (event.modifiers() & Qt.ShiftModifier) == Qt.NoModifier {
+            finished(true)
+            return
+        }
+        super.keyPressEvent(event)
+    }
+
+    override fn focusOutEvent(event: QFocusEvent) {
+        super.focusOutEvent(event)
+        // The box's own context menu takes the focus without ending the edit.
+        if event.reason() != Qt.PopupFocusReason {
+            finished(true)
+        }
+    }
+}

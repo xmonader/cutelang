@@ -1,0 +1,58 @@
+// The diagram as a picture or a page. Only what is in the scene is drawn, so
+// the grid, the selection and the guides are never exported.
+
+import Qt.Widgets
+
+// A larger picture is scaled down to fit.
+let largestImageSide: Float = 8192.0
+
+fn renderImage(scene: QGraphicsScene, page: Page) -> QImage {
+    let biggest = max(page.width, page.height)
+    let scale = if biggest > largestImageSide { largestImageSide / biggest } else { 1.0 }
+    var image = QImage(qRound(page.width * scale), qRound(page.height * scale), QImage.Format_ARGB32_Premultiplied)
+    if image.isNull() {
+        return image
+    }
+    image.fill(QColor("#ffffff"))
+    let painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    scene.render(painter, QRectF(0.0, 0.0, Float(image.width()), Float(image.height())),
+        QRectF(0.0, 0.0, page.width, page.height))
+    painter.end()
+    image
+}
+
+fn exportPng(scene: QGraphicsScene, page: Page, path: String) -> Result<Unit, String> {
+    let image = renderImage(scene, page)
+    if image.isNull() {
+        return Err("Cannot write {path}: there is not enough memory for the picture.")
+    }
+    let buffer = QBuffer()
+    if !buffer.open(QIODevice.WriteOnly) || !image.save(buffer, "PNG") {
+        return Err("Cannot write {path}: the picture could not be encoded.")
+    }
+    writeFile(path, buffer.data())
+}
+
+fn exportPdf(scene: QGraphicsScene, page: Page, path: String) -> Result<Unit, String> {
+    let file = QSaveFile(path)
+    if !file.open(QIODevice.WriteOnly) {
+        return Err("Cannot write {path}: {file.errorString()}.")
+    }
+    let writer = QPdfWriter(file)
+    // A page unit is a pixel at 96 to the inch.
+    writer.setResolution(96)
+    writer.setPageSize(QPageSize(QSizeF(page.width * 72.0 / 96.0, page.height * 72.0 / 96.0), QPageSize.Point,
+        "", QPageSize.ExactMatch))
+    writer.setPageMargins(QMarginsF(0.0, 0.0, 0.0, 0.0))
+    let painter = QPainter()
+    if !painter.begin(writer) {
+        return Err("Cannot write {path}: the PDF could not be started.")
+    }
+    scene.render(painter, QRectF(0.0, 0.0, page.width, page.height), QRectF(0.0, 0.0, page.width, page.height))
+    painter.end()
+    if !file.commit() {
+        return Err("Cannot write {path}: {file.errorString()}.")
+    }
+    Ok()
+}
