@@ -91,12 +91,19 @@ object Workspace: QObject {
 
     /// Asks about unsaved changes. False when the user stays with the project.
     async fn settle() -> Bool {
-        if !hasProject() || !session.isDirty() { return true }
-        match prompts.askSave(session.project.name) {
-            SaveChoice.Save => await save()
-            SaveChoice.Discard => true
-            SaveChoice.Cancel => false
+        while hasProject() {
+            replacing()
+            if !session.isDirty() { break }
+            match prompts.askSave(session.project.name) {
+                // The window stays usable while this saves, so look again.
+                SaveChoice.Save => {
+                    if !(await save()) { return false }
+                }
+                SaveChoice.Discard => { return true }
+                SaveChoice.Cancel => { return false }
+            }
         }
+        true
     }
 
     async fn open(id: String) -> Bool {
@@ -191,8 +198,9 @@ object Workspace: QObject {
     }
 
     private async fn write() -> Bool {
-        let id = session.project.id
+        var id = session.project.id
         var expected = version
+        var tried: [String] = []
         while true {
             let project = session.project
             let number = session.stateNumber()
@@ -222,8 +230,10 @@ object Workspace: QObject {
                         // A project that was never stored cannot have been
                         // changed by others: somebody has one with the same id.
                         if expected == 0 && theirs > 0 {
-                            session.rekey(projectIdFor(project.name, takenIds() + [id]))
-                            return await write()
+                            tried.append(id)
+                            id = projectIdFor(project.name, takenIds() + tried)
+                            session.rekey(id)
+                            continue
                         }
                         match prompts.askConflict(project.name, describeError(problem)) {
                             ConflictChoice.KeepMine => {
@@ -276,7 +286,13 @@ object Workspace: QObject {
                 }
             }
         }
-        close()
+        // Another project may have been opened while the store was deleting.
+        if session.project.id == id {
+            version = 0
+            lastAttempt = Attempt()
+            session.close()
+            opened()
+        }
         status("Deleted {name}")
         await refresh()
         true

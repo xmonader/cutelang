@@ -201,7 +201,9 @@ object MainWindow: QMainWindow {
         on newTitle.returnPressed { addTask() }
         on table.selectionModel()!.selectionChanged(a, b) { showSelected() }
         on board.selectionChanged() { showSelected() }
-        on board.moveRequested(ids, state) { workspace.session.setState(ids, allStates[state]) }
+        on board.moveRequested(ids, state) {
+            if formApplied() { workspace.session.setState(ids, allStates[state]) }
+        }
         on tabs.currentChanged(index) { showSelected() }
     }
 
@@ -252,7 +254,15 @@ object MainWindow: QMainWindow {
         await workspace.save()
     }
 
+    /// Takes in what is typed in the form, before another project is opened.
+    private fn formApplied() -> Bool {
+        if editor.commit() { return true }
+        workspace.prompts.report("Task not applied", editor.error.text)
+        false
+    }
+
     fn askNewProject() {
+        if !formApplied() { return }
         if let name = workspace.prompts.askText("New project", "Name", "") {
             workspace.create(name)
         }
@@ -269,6 +279,7 @@ object MainWindow: QMainWindow {
     }
 
     fn askImport() {
+        if !formApplied() { return }
         if let path = workspace.prompts.openFile("Import a project", "Project files (*.json)") {
             workspace.importFrom(path)
         }

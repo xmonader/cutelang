@@ -99,11 +99,15 @@ class SlowStore: ProjectStore {
         files.load(id)
     }
 
-    fn save(project: Project, expected: Int, token: String) -> Result<Int, StoreError> {
+    var saveDelayMs: Int = 0
+
+    async fn save(project: Project, expected: Int, token: String) -> Result<Int, StoreError> {
+        await sleep(saveDelayMs)
         files.save(project, expected, token)
     }
 
-    fn remove(id: String, expected: Int) -> Result<Unit, StoreError> {
+    async fn remove(id: String, expected: Int) -> Result<Unit, StoreError> {
+        await sleep(delayMs)
         files.remove(id, expected)
     }
 }

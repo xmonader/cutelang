@@ -454,3 +454,86 @@ test "two new projects with one name do not overwrite each other" {
     assert prompts.asked.isEmpty()
     assert storedProject(folder, "garden").tasks.map(|t| t.title) == ["First"]
 }
+
+async test "a task added while the asked-for save runs is asked about again" {
+    let folder = Test.tempDir()
+    stockTwo(folder)
+    let prompts = FakePrompts()
+    prompts.saveAnswer = SaveChoice.Save
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.saveDelayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "First")
+    window.openItem("house")
+    await sleep(50)
+    enterTask(window, "Second")
+    await sleep(800)
+    assert window.workspace.session.project.id == "house"
+    assert prompts.asked == ["save Garden", "save Garden"]
+    assert storedProject(folder, "garden").tasks.size() == 5
+}
+
+async test "a project opened while another is deleted stays open" {
+    let folder = Test.tempDir()
+    stockTwo(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    window.workspace.store = slow
+    slow.delayMs = 150
+    window.workspace.deleteProject()
+    slow.delayMs = 20
+    window.openItem("house")
+    await sleep(60)
+    enterTask(window, "Kept")
+    await sleep(400)
+    assert window.workspace.session.project.id == "house"
+    assert window.workspace.session.project.tasks.size() == 4
+    assert window.isWindowModified()
+}
+
+test "a new project finds a free id when the list is out of date" {
+    let folder = Test.tempDir()
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    for id in ["garden", "garden-2"] {
+        var p = sampleProject()
+        p.id = id
+        assert FileStore(folder).save(p, 0, newToken()) == Ok(1)
+    }
+    window.workspace.create("Garden")
+    assert window.workspace.session.project.id == "garden-3"
+    assert storedProject(folder, "garden").tasks.size() == 3
+}
+
+async test "a new project takes in the typed text before it asks" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.text = "Next"
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    window.select([3])
+    window.editor.notes.setPlainText("Typed notes")
+    window.askNewProject()
+    assert prompts.asked == ["save Garden"]
+    assert window.workspace.session.project.task(3)!.notes == "Typed notes"
+}
+
+async test "moving a card keeps the text in the form" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    await window.workspace.open("garden")
+    window.tabs.setCurrentIndex(1)
+    window.select([3])
+    window.editor.notes.setPlainText("Typed notes")
+    window.board.moveRequested([3], 1)
+    assert window.workspace.session.project.task(3)!.notes == "Typed notes"
+    assert window.editor.notes.toPlainText() == "Typed notes"
+}
