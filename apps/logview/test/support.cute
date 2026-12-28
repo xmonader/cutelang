@@ -33,3 +33,12 @@ test fn stamp(text: String) -> Int {
     assert t != null, "bad time in the test: {text}"
     t!
 }
+
+/// Runs the event loop until `done` gives true, for at most five seconds.
+test async fn until(@stored done: fn() -> Bool) {
+    for i in 0..500 {
+        if done() { return }
+        await sleep(10)
+    }
+    assert false, "it did not happen within five seconds"
+}
