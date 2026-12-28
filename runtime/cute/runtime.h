@@ -120,6 +120,8 @@ inline void print(const QString &text) {
 // ----- conversions -----
 
 inline QString str(const QString &v) { return v; }
+/// A text the program put together is empty, not null, when its parts are.
+inline QString written(const QString &v) { return v.isNull() ? QStringLiteral("") : v; }
 inline QString str(bool v) { return v ? QStringLiteral("true") : QStringLiteral("false"); }
 /// Shortest text that reads back as the same number.
 inline QString str(double v) {
@@ -1407,7 +1409,7 @@ template <class T, class F> QList<T> sorted(QList<T> list, F less) {
     std::stable_sort(list.begin(), list.end(), less);
     return list;
 }
-inline QString join(const QList<QString> &list, const QString &separator) { return list.join(separator); }
+inline QString join(const QList<QString> &list, const QString &separator) { return written(list.join(separator)); }
 
 /// The objects of a weak list that are still there.
 template <class T> QList<Checked<T>> live(const QList<Weak<T>> &list) {

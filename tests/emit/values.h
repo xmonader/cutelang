@@ -25,7 +25,7 @@ struct Shape {
 };
 
 struct Named {
-    QString name{};
+    QString name{QStringLiteral("")};
     Shape shape{};
     friend size_t qHash(const Named &v, size_t seed = 0) { return qHashMulti(seed, v.name, v.shape); }
     friend bool operator==(const Named &a, const Named &b) { return cute::same(a.name, b.name) && cute::same(a.shape, b.shape); }

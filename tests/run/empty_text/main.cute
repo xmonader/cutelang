@@ -1,0 +1,67 @@
+// An empty text that a program writes is empty, never Qt's null string, which
+// Qt SQL stores as NULL and JSON and settings tell apart.
+
+let EMPTY: String = ""
+
+struct Row {
+    name: String
+    note: String = ""
+}
+
+enum Cell {
+    Text(String),
+    Gap,
+}
+
+object Item {
+    var name: String
+    var note: String = ""
+    var from: String = EMPTY
+    prop title: String
+    prop hint: String = ""
+}
+
+class Holder {
+    var name: String
+    var note: String = ""
+}
+
+fn given(a: String, b: String = "") -> String { "{a}{b}" }
+
+fn kind(c: Cell) -> String {
+    match c {
+        Text(t) => "{t.isNull()}",
+        Gap => "gap",
+    }
+}
+
+fn main() {
+    let s = ""
+    print("literal {s.isNull()} {"".isNull()} {String().isNull()} {EMPTY.isNull()}")
+    let row = Row("")
+    print("struct {row.name.isNull()} {row.note.isNull()}")
+    let item = Item()
+    print("object {item.name.isNull()} {item.note.isNull()} {item.from.isNull()}")
+    print("prop {item.title.isNull()} {item.hint.isNull()}")
+    let holder = Holder()
+    print("class {holder.name.isNull()} {holder.note.isNull()}")
+    print("parameter {given("").isNull()} {given("", "").isNull()}")
+    print("interpolation {"a{""}".isNull()} {"{""}".isNull()} {"{s}{s}".isNull()}")
+    let none = QJsonObject().value("absent").toString()
+    print("of a null one {"{none}".isNull()} {"{none}{none}".isNull()}")
+    print("payload {kind(Cell.Text(""))}")
+    let map = ["": 1]
+    for key in map.keys() {
+        print("key {key.isNull()} {map[key] ?? 0}")
+    }
+    let parts: [String] = []
+    print("joined {parts.join().isNull()} {parts.join(",").isNull()} {[""].join().isNull()}")
+    var counts: [String: String] = [:]
+    counts["a"] += ""
+    print("added {(counts["a"] ?? "-").isNull()}")
+    var grown = ""
+    grown += ""
+    print("grown {grown.isNull()} {(s + s).isNull()} {s.toUtf8().isNull()}")
+    var absent: String? = ""
+    print("optional {(absent ?? "-").isNull()} {absent == null}")
+}

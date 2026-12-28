@@ -8,7 +8,7 @@ use crate::ast::*;
 use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
-use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, CONSTANTS, FUNCTIONS, LINE_MARK};
+use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT, FUNCTIONS, LINE_MARK};
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
 use crate::resolve;
@@ -1497,6 +1497,8 @@ impl<'a> Emitter<'a> {
         self.decls.extend_from_slice(head);
         for (field, ty) in fields {
             let cpp = self.lw.cpp(ty);
+            let empty = !zero.is_empty() && *ty == Ty::String;
+            let zero = if empty { format!("{{{EMPTY_TEXT}}}") } else { zero.to_string() };
             self.decls.push(format!("{cpp} {field}{zero};"));
         }
         self.decls.extend_from_slice(methods);
@@ -2618,6 +2620,7 @@ impl<'a> Emitter<'a> {
             f.getter.clone()
         };
         let init = match &f.default {
+            None if ty == Ty::String => EMPTY_TEXT.to_string(),
             Some(e) if is_constant(e) => {
                 let errors = self.lw.errors.len();
                 let (_, val) = self.lw.capture(|lw| lw.expr_as(e, &ty));

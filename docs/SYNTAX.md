@@ -34,6 +34,11 @@ rules they follow so the parser and checker have one place to look.
       {"name": "a", "tags": []}
       """
   ```
+- An empty text that a program writes is empty and never Qt's null string, which
+  Qt SQL stores as `NULL`: `""`, `String()`, a `String` field or `prop` without a
+  default, an interpolation whose parts are all empty and `join` of nothing.
+  `"".toUtf8()` is an empty byte array that is not null either. A text that Qt
+  returns can still be null, and `isNull()` tells.
 - Reserved words: `fn let var if else for in while break continue return match
   struct enum class object import extern async await true false null self
   super`. The words that introduce members (`prop signal on tree init deinit

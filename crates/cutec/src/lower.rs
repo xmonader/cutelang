@@ -537,12 +537,12 @@ fn is_place(e: &Expr) -> bool {
     }
 }
 
+/// An empty text that a program writes. `QString()` is Qt's null string, which
+/// is another value to Qt SQL, JSON and settings.
+pub const EMPTY_TEXT: &str = "QStringLiteral(\"\")";
+
 fn qstring(s: &str) -> String {
-    if s.is_empty() {
-        "QString()".into()
-    } else {
-        format!("QStringLiteral({})", quote(s))
-    }
+    format!("QStringLiteral({})", quote(s))
 }
 
 impl<'a> Lowerer<'a> {
@@ -4071,7 +4071,7 @@ impl<'a> Lowerer<'a> {
             || is_word(&val.code) && val.code.starts_with("cute_t")
             || matches!(
                 val.code.as_str(),
-                "true" | "false" | "nullptr" | "this" | SELF | "cute_self.get()" | "QString()" | "{}"
+                "true" | "false" | "nullptr" | "this" | SELF | "cute_self.get()" | "{}"
             )
             || self.scopes.iter().flat_map(|s| &s.vars).any(immutable)
     }
@@ -4237,7 +4237,7 @@ impl<'a> Lowerer<'a> {
 
     fn string(&mut self, parts: &[StringPart], span: Span) -> Val {
         match parts {
-            [] => return Val::new("QString()", Ty::String),
+            [] => return Val::new(EMPTY_TEXT, Ty::String),
             [StringPart::Lit(s)] => return Val::new(qstring(s), Ty::String),
             _ => {}
         }
@@ -4262,14 +4262,22 @@ impl<'a> Lowerer<'a> {
                 }
             }
         });
-        if let [only] = vals.as_slice() {
-            return Val {
+        // Texts that may all be Qt's null string would make one.
+        let written = parts.iter().any(|p| matches!(p, StringPart::Lit(t) if !t.is_empty()));
+        let val = match vals.as_slice() {
+            [only] => Val {
                 lvalue: false,
                 ..only.clone()
-            };
+            },
+            _ => {
+                let codes: Vec<String> = vals.iter().map(Val::op).collect();
+                Val::compound(codes.join(" + "), Ty::String)
+            }
+        };
+        if written || val.ty == Ty::Error {
+            return val;
         }
-        let codes: Vec<String> = vals.iter().map(Val::op).collect();
-        Val::compound(codes.join(" + "), Ty::String)
+        Val::new(format!("cute::written({})", val.code), Ty::String)
     }
 
     fn self_value(&mut self, span: Span) -> Val {
@@ -6743,7 +6751,7 @@ impl<'a> Lowerer<'a> {
                     ));
                 }
                 let sep = match args {
-                    [] => Val::new("QString()", Ty::String),
+                    [] => Val::new(EMPTY_TEXT, Ty::String),
                     _ => {
                         let arg = self.single_arg("join", args, span)?;
                         self.expr_as(arg, &Ty::String)
@@ -7552,6 +7560,9 @@ impl<'a> Lowerer<'a> {
                     return Val::error();
                 };
                 self.pass_raw(&mut vals, &candidates[index]);
+                if name == "String" && vals.is_empty() {
+                    return Val::new(EMPTY_TEXT, Ty::String);
+                }
                 let cpp = self.use_type(name);
                 // `String` is built in, although Qt's binding declares its constructors.
                 let ty = match name {
