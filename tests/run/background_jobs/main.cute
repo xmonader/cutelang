@@ -1,0 +1,91 @@
+// What may cross to a job and what a job may do: values, and calls of
+// functions and struct methods that work on values only.
+
+struct Point { x: Int, y: Int
+    fn moved(by: Int = 1) -> Point { Point(x + by, y + by) }
+    fn shown() -> String { "({x}, {y})" }
+}
+
+struct Path { points: [Point], name: String = "path", closed: Bool }
+
+enum Shape {
+    Dot(Point)
+    Line(Point, Point)
+    Nothing
+}
+
+enum Failure { Empty }
+
+class Tally {
+    var total: Int = 0
+    fn add(n: Int) { total += n }
+}
+
+fn words(text: String) -> Int { text.split(" ").size() }
+
+fn scale(value: Int, factor: Int = 3) -> Int { value * factor }
+
+fn longest(shapes: [Shape]) -> Result<Int, Failure> {
+    if shapes.isEmpty() { return Err(Failure.Empty) }
+    var best = 0
+    for s in shapes {
+        let length = match s {
+            Shape.Dot(p) => 0
+            Shape.Line(a, b) => abs(b.x - a.x)
+            Shape.Nothing => -1
+        }
+        best = max(best, length)
+    }
+    Ok(best)
+}
+
+fn twice(n: Int, f: fn(Int) -> Int) -> Int { f(f(n)) }
+
+fn double(n: Int) -> Int { n * 2 }
+
+fn sum(values: [Int]) -> Int {
+    var added: [String: Int] = [:]
+    for v in values { added["all"] = (added["all"] ?? 0) + v }
+    let limit = 10
+    let small = values.map(double).filter(|v| v < limit)
+    (added["all"] ?? 0) + small.size()
+}
+
+fn closures(n: Int) -> Int { twice(twice(n, double), |v| v + 1) }
+
+fn walk(path: Path) -> Path {
+    var out = path
+    out.points.append(path.points[0].moved())
+    out.closed = true
+    out.name += "!"
+    out
+}
+
+fn nothing(text: String) {
+    print("in the job: {text}")
+}
+
+fn odd(n: Int) -> Bool { if n == 0 { false } else { even(n - 1) } }
+fn even(n: Int) -> Bool { if n == 0 { true } else { odd(n - 1) } }
+
+async fn main() {
+    print("{await background words("a b c")}")
+    print("{await background scale(2)}")
+    print("{await background scale(factor: 5, value: 2)}")
+    let shapes = [Shape.Dot(Point(1, 2)), Shape.Line(Point(0, 0), Point(7, 0)), Shape.Nothing]
+    match await background longest(shapes) {
+        Ok(n) => print("longest {n}")
+        Err(e) => print("empty")
+    }
+    let numbers = [1, 2, 3, 4, 5, 6]
+    print("{await background sum(numbers)}")
+    print("{await background closures(1)}")
+    let path = Path([Point(1, 1)], closed: false)
+    let walked = await background walk(path)
+    print("{walked.name} {walked.points.size()} {walked.closed} {path.points.size()} {path.closed}")
+    let p = Point(2, 3)
+    let moved = await background p.moved(by: 4)
+    print(await background moved.shown())
+    await background nothing("done")
+    print("{await background even(10)}")
+}

@@ -1,0 +1,7 @@
+import Qt.Widgets
+fn warn(text: String) { QMessageBox.information(null, "log", text) }
+fn summarize(text: String) -> Int {
+    if text.isEmpty() { warn("empty") }
+    text.size()
+}
+async fn main() { print("{await background summarize("")}") } // error: `summarize` cannot run in the background: it calls `warn`, which calls `QMessageBox.information`, which is not marked safe there

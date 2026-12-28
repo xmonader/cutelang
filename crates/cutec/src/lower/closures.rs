@@ -4,6 +4,7 @@
 
 use super::generics::{substitute, type_arguments};
 use super::*;
+use crate::background::Mark;
 use crate::deletes::{self, Framed, SELF};
 
 /// What a closure's frame needs when it may be kept.
@@ -635,6 +636,13 @@ impl Lowerer<'_> {
         let (index, expected) = self.pick_function(&candidates, &name, want, e.span)?;
         let Some(index) = index else { return Some(Val::error()) };
         let (method, params, _) = &candidates[index];
+        if let Some(job) = &mut self.job {
+            let mark = crate::background::callee_mark(self.sym, method, &name);
+            match e.kind {
+                ExprKind::Ident(..) => job.mark_ident(e.span, mark),
+                _ => job.mark_member(e.span, mark),
+            }
+        }
         if self.sym.starts_thread(method) {
             self.refuse_thread(e.span);
         }
@@ -884,6 +892,12 @@ impl Lowerer<'_> {
 
     pub(super) fn call_value(&mut self, val: Val, args: &[Arg], callee: &Expr) -> Val {
         self.acts.direct = true;
+        match val.ty.non_null().as_ref().unwrap_or(&val.ty) {
+            Ty::LocalFn(_) => self.mark_call(Mark::Safe),
+            _ => self.mark_call(Mark::Refused(
+                "calls a stored function value, which nothing says what it touches".to_string(),
+            )),
+        }
         let val = self.require_non_null(val, callee);
         let (Ty::Fn(sig) | Ty::LocalFn(sig)) = val.ty.clone() else {
             if val.ty == Ty::Error {

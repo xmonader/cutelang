@@ -4,6 +4,7 @@
 //! to the current buffer first, so `return` and `co_await` never end up inside
 //! a helper lambda.
 
+use crate::background::Mark;
 use crate::generics::{Body, Kind};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -18,6 +19,7 @@ use crate::types::{FnSig, Ty, SIZED_INTS};
 
 mod closures;
 mod generics;
+mod jobs;
 mod owned;
 mod testing;
 
@@ -369,6 +371,15 @@ pub struct Lowerer<'a> {
     weak_handler: bool,
     /// What the body that is being lowered does that may delete.
     pub acts: Acts,
+    /// What the body being lowered does, for jobs; `None` outside the bodies
+    /// that can run in one.
+    pub job: Option<crate::background::Records>,
+    pub summaries: Vec<crate::background::Summary>,
+    pub launches: Vec<crate::background::Launch>,
+    /// The call that is being lowered.
+    call_at: Span,
+    /// Generated code uses `cute/background.h`.
+    pub uses_jobs: bool,
     /// That of each body by name, and those that may have to check `self`.
     pub bodies: Vec<(String, Acts)>,
     pub frames: Vec<Framed>,
@@ -496,6 +507,7 @@ fn may_have_effects(e: &Expr) -> bool {
                     | ExprKind::If { .. }
                     | ExprKind::Match(..)
                     | ExprKind::Await(_)
+                    | ExprKind::Background(_)
             );
         }
     });
@@ -567,6 +579,15 @@ impl<'a> Lowerer<'a> {
             kept: Vec::new(),
             closure_effects: Vec::new(),
             weak_handler: false,
+            job: None,
+            summaries: Vec::new(),
+            launches: Vec::new(),
+            call_at: Span {
+                file: 0,
+                start: 0,
+                end: 0,
+            },
+            uses_jobs: false,
             acts: Acts::default(),
             bodies: Vec::new(),
             frames: Vec::new(),
@@ -975,8 +996,40 @@ impl<'a> Lowerer<'a> {
         candidate
     }
 
+    /// A job can only have values that may belong to it.
+    fn job_type(&mut self, ty: &Ty) {
+        if let Some(job) = &mut self.job {
+            if let Some(blocked) = crate::background::blocked(self.sym, ty, true) {
+                job.refused.push(blocked.used());
+            }
+        }
+    }
+
+    fn mark_call(&mut self, mark: Mark) {
+        if let Some(job) = &mut self.job {
+            job.mark_call(self.call_at, mark);
+        }
+    }
+
+    /// A field of a struct, read or changed through the node at `at`.
+    fn mark_field(&mut self, owner: &str, at: Span, is_ident: bool) {
+        let is_struct = self
+            .sym
+            .types
+            .get(owner)
+            .is_some_and(|t| t.kind == TypeKind::Struct && !t.is_extern);
+        if let (Some(job), true) = (&mut self.job, is_struct) {
+            if is_ident {
+                job.mark_ident(at, Mark::Safe);
+            } else {
+                job.mark_member(at, Mark::Safe);
+            }
+        }
+    }
+
     pub fn declare(&mut self, name: &Name, ty: Ty, mutable: bool) -> String {
         let cname = self.local_name(&name.text, name.span.file);
+        self.job_type(&ty);
         let repeated = self
             .scopes
             .last()
@@ -1554,6 +1607,9 @@ impl<'a> Lowerer<'a> {
             let i = self.scopes[d].vars.iter().rposition(|v| v.name == name)?;
             Some((d, i))
         })?;
+        if let Some(job) = &mut self.job {
+            job.mark_ident(span, Mark::Safe);
+        }
         let var = &mut self.scopes[depth].vars[index];
         var.used = true;
         let var = var.clone();
@@ -3316,7 +3372,8 @@ impl<'a> Lowerer<'a> {
                     });
                 }
                 let owner = self.ctx.self_ty.clone();
-                if let Some(field) = owner.and_then(|t| self.sym.field_of(&t, name)) {
+                if let Some(field) = owner.as_ref().and_then(|t| self.sym.field_of(t, name)) {
+                    self.mark_field(owner.as_deref().unwrap_or_default(), e.span, true);
                     let this = self.this();
                     return self.field_target(format!("{this}->"), field, e.span, true);
                 }
@@ -3330,7 +3387,8 @@ impl<'a> Lowerer<'a> {
             } => {
                 if let ExprKind::SelfExpr = obj.kind {
                     let owner = self.ctx.self_ty.clone();
-                    if let Some(field) = owner.and_then(|t| self.sym.field_of(&t, &name.text)) {
+                    if let Some(field) = owner.as_ref().and_then(|t| self.sym.field_of(t, &name.text)) {
+                        self.mark_field(owner.as_deref().unwrap_or_default(), e.span, false);
                         let this = self.this();
                         return self.field_target(format!("{this}->"), field, name.span, true);
                     }
@@ -3338,6 +3396,7 @@ impl<'a> Lowerer<'a> {
                 let ty = self.probe(obj);
                 if let Ty::Struct(n) = &ty {
                     let field = self.sym.field_of(n, &name.text);
+                    self.mark_field(n, e.span, false);
                     let Some(field) = field else {
                         self.error(format!("`{n}` has no field `{}`", name.text), name.span);
                         return None;
@@ -4011,6 +4070,7 @@ impl<'a> Lowerer<'a> {
     pub fn expr(&mut self, e: &Expr, expected: Option<&Ty>) -> Val {
         let mut outer = std::mem::take(&mut self.borrow);
         let mut val = self.expr_value(e, expected);
+        self.job_type(&val.ty);
         let depends = std::mem::take(&mut self.borrow);
         if matches!(
             val.ty,
@@ -4119,6 +4179,11 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ExprKind::Await(inner) => self.await_expr(inner, expected, e.span),
+            ExprKind::Background(call) => {
+                // What it starts is checked all the same.
+                self.background(call);
+                self.fail("a job handle cannot be kept yet: write `await background ...`", e.span)
+            }
             ExprKind::Else(inner, fallback) => self.else_expr(inner, fallback),
         }
     }
@@ -4206,6 +4271,7 @@ impl<'a> Lowerer<'a> {
         }
         if let Some(owner) = self.ctx.self_ty.clone() {
             if let Some(field) = self.sym.field_of(&owner, name) {
+                self.mark_field(&owner, span, true);
                 let this = self.this();
                 return self.read_field(
                     format!("{this}->"),
@@ -4236,6 +4302,15 @@ impl<'a> Lowerer<'a> {
     }
 
     fn read_constant(&mut self, constant: &ConstInfo, span: Span) -> Val {
+        if let Some(job) = &mut self.job {
+            let name = resolve::local(&constant.name);
+            job.mark_ident(
+                span,
+                Mark::Refused(format!(
+                    "reads the constant `{name}`, which is not analysed in a job yet"
+                )),
+            );
+        }
         self.refs.push((span, constant.def));
         // One of a module that is used is declared by its header.
         if self.sym.is_own(constant.def) {
@@ -4537,6 +4612,7 @@ impl<'a> Lowerer<'a> {
         let (class, map) = self.member_owner(&recv.ty);
         if let Some(class) = &class {
             if let Some(field) = self.sym.field_of(class, &name.text) {
+                self.mark_field(class, span, false);
                 let ty = map(&field.ty);
                 // The field goes with an object that only this expression
                 // keeps, and a later statement may still read it.
@@ -4629,6 +4705,9 @@ impl<'a> Lowerer<'a> {
                 return self.fail(format!("`{scope}` has no case `{}`", name.text), name.span);
             };
             self.refs.push((name.span, case.def));
+            if let Some(job) = &mut self.job {
+                job.mark_member(span, Mark::Scoped);
+            }
             if !case.fields.is_empty() {
                 return self.fail(format!("`{}` needs its values: `{}(...)`", name.text, name.text), span);
             }
@@ -5216,6 +5295,11 @@ impl<'a> Lowerer<'a> {
             };
             raw = self.raw_signal(&signal);
             (self.wait_for(&sender, &signal, &ty), ty)
+        } else if let ExprKind::Background(call) = &inner.kind {
+            match self.background(call) {
+                Some(job) => job,
+                None => return Val::error(),
+            }
         } else {
             // The awaited call gives what is expected here, so a generic one
             // can infer from it.
@@ -5576,6 +5660,13 @@ impl<'a> Lowerer<'a> {
     // ----- calls -----
 
     fn call(&mut self, callee: &Expr, args: &[Arg], expected: Option<&Ty>, span: Span) -> Val {
+        let outer = std::mem::replace(&mut self.call_at, span);
+        let val = self.dispatch_call(callee, args, expected, span);
+        self.call_at = outer;
+        val
+    }
+
+    fn dispatch_call(&mut self, callee: &Expr, args: &[Arg], expected: Option<&Ty>, span: Span) -> Val {
         match &callee.kind {
             ExprKind::Ident(name, type_args) => self.call_name(name, type_args, args, expected, callee.span, span),
             ExprKind::Member { obj, name, optional } => {
@@ -5697,6 +5788,7 @@ impl<'a> Lowerer<'a> {
                 self.error(format!("`{name}` is a test helper; {why}"), at);
             }
             self.refs.push((at, f.def));
+            self.mark_call(crate::background::callee_mark(self.sym, &f, name));
             if !f.generics.is_empty() {
                 return self.generic_call(name, &f, type_args, args, expected, at);
             }
@@ -5737,6 +5829,9 @@ impl<'a> Lowerer<'a> {
     }
 
     fn builtin(&mut self, name: &str, args: &[Arg], expected: Option<&Ty>, at: Span, span: Span) -> Val {
+        if matches!(name, "print" | "abs" | "min" | "max" | "Int" | "Float" | "Ok" | "Err") {
+            self.mark_call(Mark::Safe);
+        }
         match name {
             "print" => {
                 let Some(arg) = self.single_arg(name, args, span) else {
@@ -6036,6 +6131,7 @@ impl<'a> Lowerer<'a> {
                 return self.fail(format!("`{scope}` has no case `{}`", name.text), name.span);
             };
             self.refs.push((name.span, case.def));
+            self.mark_call(Mark::Scoped);
             let params: Vec<ParamInfo> = case
                 .fields
                 .iter()
@@ -6286,6 +6382,7 @@ impl<'a> Lowerer<'a> {
         let collection = self.collection_call(&recv, name, args, span);
         self.elements = None;
         if let Some(val) = collection {
+            self.mark_call(Mark::Safe);
             return val;
         }
         let (class, map) = self.member_owner(&recv.ty);
@@ -6370,6 +6467,7 @@ impl<'a> Lowerer<'a> {
         }
         if let Some(func) = methods[0].call.clone() {
             let m = methods[0].clone();
+            self.mark_call(crate::background::callee_mark(self.sym, &m, &name.text));
             self.effects += usize::from(!m.is_const || m.acts);
             // Removing from a list can drop what it held. A function that is
             // passed by name or in a variable is code from elsewhere.
@@ -6550,6 +6648,7 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         };
         let method = methods[index].clone();
+        self.mark_call(crate::background::callee_mark(self.sym, &method, name));
         if self.sym.starts_thread(&method) {
             self.refuse_thread(at);
         }
@@ -7145,6 +7244,10 @@ impl<'a> Lowerer<'a> {
 
     /// Defaults belong to the declaration, so they see no local names.
     pub fn default_value(&mut self, e: &Expr, ty: &Ty) -> Val {
+        // It is part of the body that leaves the argument out.
+        if let Some(job) = &mut self.job {
+            job.defaults.push(e.clone());
+        }
         let scopes = std::mem::take(&mut self.scopes);
         let ctx = std::mem::take(&mut self.ctx);
         let deps = self.deps.take();
@@ -7203,6 +7306,13 @@ impl<'a> Lowerer<'a> {
             return Val::error();
         };
         self.refs.push((at, info.def));
+        if info.kind != TypeKind::Struct || info.is_extern {
+            let what = format!(
+                "creates a `{}`, which is not analysed in a job yet",
+                resolve::local(name)
+            );
+            self.mark_call(Mark::Refused(what));
+        }
         if info.kind != TypeKind::Struct {
             self.effects += 1;
             self.acts.direct = true;
@@ -7213,6 +7323,7 @@ impl<'a> Lowerer<'a> {
                 self.fail(message, at)
             }
             TypeKind::Struct if !info.is_extern => {
+                self.mark_call(Mark::Safe);
                 let mut params = Vec::new();
                 for f in &info.fields {
                     let default = f.default.clone();

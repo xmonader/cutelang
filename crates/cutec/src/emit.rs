@@ -99,6 +99,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     let mut needs = Vec::new();
     let mut uses = Vec::new();
     let mut applications = HashSet::new();
+    let mut summaries = Vec::new();
+    let mut launches = Vec::new();
     let mut bodies = Vec::new();
     let mut app_bodies = Vec::new();
     let mut units = Vec::new();
@@ -147,6 +149,11 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         instances.append(&mut em.lw.instances);
         needs.append(&mut em.lw.needs);
         uses.append(&mut em.lw.uses);
+        summaries.append(&mut em.lw.summaries);
+        launches.append(&mut em.lw.launches);
+        if em.lw.uses_jobs {
+            decl_headers.insert("cute/background.h".into());
+        }
         if !is_test {
             app_bodies.extend(em.lw.bodies.iter().cloned());
         }
@@ -157,6 +164,9 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             has_qml,
         });
     }
+    let jobs = crate::background::analyse(&summaries, &launches);
+    out.errors
+        .extend(jobs.into_iter().map(|(at, message)| Diagnostic::new(message, at)));
     let foreign = foreign_calls(sym, programs, &virtuals);
     let deleting = deletes::can_delete(&bodies, foreign.clone());
     let known: HashSet<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
@@ -1813,6 +1823,9 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.owned_by(t, &m.name.text);
+        if t.kind == TypeKind::Struct {
+            self.lw.job = Some(Default::default());
+        }
         let of_type = self.lw.ctx.unchecked;
         self.lw.ctx.unchecked |= attr(&m.attrs, UNCHECKED).is_some();
         let mut params = info.params.clone();
@@ -1866,6 +1879,13 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.raw_ret = info.raw_lists && !info.is_async;
         self.body_name = m.name.text.clone();
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
+        if let Some(written) = &m.body {
+            let key = crate::background::BodyKey {
+                owner: Some(t.name.text.clone()),
+                name: m.name.text.clone(),
+            };
+            self.job_summary(key, m, &info, written);
+        }
         self.lw.ctx.raw_ret = false;
         self.lw.ctx.releases_ret = false;
         self.lw.ctx.checked_ret = false;
@@ -2231,7 +2251,13 @@ impl<'a> Emitter<'a> {
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.in_test = f.is_test;
         self.lw.ctx.may_assert = f.is_test;
+        self.lw.job = Some(Default::default());
         let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
+        let key = crate::background::BodyKey {
+            owner: None,
+            name: f.name.text.clone(),
+        };
+        self.job_summary(key, f, &info, body);
         self.lw.ctx.checked_ret = false;
         self.lw.ctx.in_test = false;
         self.lw.ctx.may_assert = false;
@@ -2255,6 +2281,34 @@ impl<'a> Emitter<'a> {
         out.push("}".into());
         out.push(String::new());
         self.leave();
+    }
+
+    /// Records what the body just lowered does, for the jobs that may run it.
+    fn job_summary(&mut self, key: crate::background::BodyKey, f: &FnDecl, info: &Method, body: &Block) {
+        let Some(records) = self.lw.job.take() else {
+            return;
+        };
+        let mut first = Vec::new();
+        if f.is_async {
+            first.push("is `async`, and a job has no event loop".to_string());
+        }
+        if f.is_test {
+            first.push("is a test helper, which is not analysed in a job yet".to_string());
+        }
+        if !info.generics.is_empty() {
+            first.push("is generic, which is not analysed in a job yet".to_string());
+        }
+        if attr(&f.attrs, UNCHECKED).is_some() {
+            first.push("is marked `@unchecked`, which nothing checks".to_string());
+        }
+        let types = info.params.iter().map(|p| &p.ty).chain(std::iter::once(&info.ret));
+        for ty in types {
+            if let Some(blocked) = crate::background::blocked(self.sym, ty, true) {
+                first.push(blocked.used());
+            }
+        }
+        let summary = crate::background::summary(key, &records, body, first);
+        self.lw.summaries.push(summary);
     }
 
     fn main_function(&mut self, f: &FnDecl) {

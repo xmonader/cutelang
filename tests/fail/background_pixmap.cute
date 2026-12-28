@@ -1,0 +1,6 @@
+import Qt.Gui
+fn thumbnail(path: String) -> QPixmap { QPixmap(path) }
+async fn main() {
+    let p = await background thumbnail("a.png") // error: a `QPixmap` cannot leave the background: it belongs to the main thread; return a `QImage`
+    print("{p.width()}")
+}

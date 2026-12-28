@@ -1229,10 +1229,23 @@ impl<'a> Parser<'a> {
         Ok(lhs)
     }
 
+    /// `background` starts a job when what follows on the line is what a call
+    /// starts with. Anywhere else it is an ordinary name.
+    fn at_background(&self) -> bool {
+        if !self.at_word("background") || !matches!(self.peek(1), Tok::Ident(_)) {
+            return false;
+        }
+        let next = &self.tokens[self.pos + 1].span;
+        !self.src[self.span().end..next.start].contains('\n')
+    }
+
     fn unary(&mut self) -> PResult<Expr> {
         let start = self.span();
         let wrap: fn(Box<Expr>) -> ExprKind = if self.eat_word("await") {
             ExprKind::Await
+        } else if self.at_background() {
+            self.bump();
+            ExprKind::Background
         } else if self.eat("-") {
             ExprKind::Neg
         } else if self.eat("!") {
