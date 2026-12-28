@@ -1,0 +1,42 @@
+// The questions the window asks. They are modal, so tests answer them with a
+// fake instead.
+
+import Qt.Widgets
+
+interface Prompts {
+    fn openFiles() -> [String]
+    /// Empty when the user gave up.
+    fn saveFile(suggested: String) -> String
+    fn text(title: String, label: String) -> String?
+    fn confirm(title: String, question: String) -> Bool
+    fn error(title: String, message: String)
+}
+
+class DialogPrompts: Prompts {
+    weak var window: QWidget?
+
+    init(window: QWidget) { self.window = window }
+
+    fn openFiles() -> [String] {
+        QFileDialog.getOpenFileNames(window, "Open logs", "", "Logs (*.log *.txt *.json *.out);;All files (*)")
+    }
+
+    fn saveFile(suggested: String) -> String {
+        QFileDialog.getSaveFileName(window, "Export the filtered lines", suggested, "Logs (*.log);;All files (*)")
+    }
+
+    fn text(title: String, label: String) -> String? {
+        var ok = false
+        let answer = QInputDialog.getText(window, title, label, QLineEdit.Normal, "", ok)
+        if !ok { return null }
+        answer
+    }
+
+    fn confirm(title: String, question: String) -> Bool {
+        QMessageBox.question(window, title, question) == QMessageBox.Yes
+    }
+
+    fn error(title: String, message: String) {
+        QMessageBox.warning(window, title, message)
+    }
+}

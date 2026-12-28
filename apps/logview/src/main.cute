@@ -1,1 +1,20 @@
-fn main() {}
+// The log viewer. `logview FILE...` opens the files.
+
+import Qt.Widgets
+
+fn settingsPath() -> String {
+    let chosen = qEnvironmentVariable("LOGVIEW_SETTINGS")
+    if !chosen.isEmpty() { return chosen }
+    QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation) + "/settings.json"
+}
+
+fn main() {
+    let app = QApplication([])
+    QCoreApplication.setApplicationName("logview")
+    let window = LogWindow(JsonStore(settingsPath()))
+    window.prompts = DialogPrompts(window)
+    window.start()
+    window.show()
+    for argument in QCoreApplication.arguments().mid(1) { window.openFile(argument) }
+    app.exec()
+}

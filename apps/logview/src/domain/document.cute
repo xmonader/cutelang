@@ -20,10 +20,11 @@ object LogDocument: QObject {
 
     /// More of the file is known, or `loading` or `problem` changed.
     signal changed()
-    /// The file was cut short or replaced: line numbers mean nothing any more.
-    signal restarted()
+    /// The file is read from the start again. When `replaced`, it was cut short
+    /// or is another file: line numbers mean other lines now.
+    signal restarted(replaced: Bool)
 
-    init(path: String, parent: QObject? = null) {
+    init(path: String, @parent parent: QObject? = null) {
         super.init(parent)
         self.path = path
         timer = QTimer(parent: self)
@@ -44,7 +45,7 @@ object LogDocument: QObject {
     fn percent() -> Int { if size <= 0 { 100 } else { min(100, scanned * 100 / size) } }
 
     /// Forgets all and reads the file again.
-    fn reload() {
+    fn reload(replaced: Bool = false) {
         indexing?.cancel()
         loading = false
         state = IndexState()
@@ -54,7 +55,7 @@ object LogDocument: QObject {
         print = null
         gone = false
         problem = ""
-        restarted()
+        restarted(replaced)
         changed()
         load()
     }
@@ -115,7 +116,7 @@ object LogDocument: QObject {
                 size = found.size
                 load()
             }
-            Change.Replaced => reload()
+            Change.Replaced => reload(true)
             Change.Gone => {
                 if !gone {
                     gone = true

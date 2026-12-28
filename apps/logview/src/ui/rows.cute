@@ -1,0 +1,81 @@
+// What a view shows: all lines of a log, or those a filter found.
+
+import Qt.Widgets
+
+interface RowSource {
+    fn rows() -> Int
+    /// The line of the file that row `row` shows.
+    fn lineOf(row: Int) -> Int
+    /// The first row whose line is `line` or later.
+    fn rowOf(line: Int) -> Int
+    /// Reads `count` rows from `first` on, in a job.
+    fn fetch(first: Int, count: Int) -> Job<Result<[PageLine], String>>
+    /// The same rows as text for the clipboard.
+    fn copy(first: Int, count: Int) -> Job<Result<CopyText, String>>
+}
+
+class AllRows: RowSource {
+    weak var doc: LogDocument?
+
+    init(doc: LogDocument) { self.doc = doc }
+
+    fn rows() -> Int { doc?.total() ?? 0 }
+    fn lineOf(row: Int) -> Int { row }
+    fn rowOf(line: Int) -> Int { max(0, min(line, rows() - 1)) }
+
+    fn fetch(first: Int, count: Int) -> Job<Result<[PageLine], String>> {
+        let d = doc!
+        let marks = d.state.marks
+        let k = marks.indexBefore(first)
+        background readPage(d.path, marks.lines[k], marks.offsets[k], first, count, d.scanned)
+    }
+
+    fn copy(first: Int, count: Int) -> Job<Result<CopyText, String>> {
+        let d = doc!
+        let marks = d.state.marks
+        let k = marks.indexBefore(first)
+        background copyPage(d.path, marks.lines[k], marks.offsets[k], first, count, d.scanned)
+    }
+}
+
+class FoundRows: RowSource {
+    weak var scan: Scan?
+
+    init(scan: Scan) { self.scan = scan }
+
+    fn rows() -> Int { scan?.size() ?? 0 }
+
+    fn lineOf(row: Int) -> Int {
+        if let s = scan {
+            if row >= 0 && row < s.lines.size() { return s.lines[row] }
+        }
+        0
+    }
+
+    fn rowOf(line: Int) -> Int {
+        if let s = scan { return max(0, min(firstAtLeast(s.lines, line), s.lines.size() - 1)) }
+        0
+    }
+
+    fn fetch(first: Int, count: Int) -> Job<Result<[PageLine], String>> {
+        let s = scan!
+        let from = min(first, s.lines.size())
+        background readRows(s.path, s.lines.mid(from, count), s.offsets.mid(from, count), s.scanned)
+    }
+
+    fn copy(first: Int, count: Int) -> Job<Result<CopyText, String>> {
+        let s = scan!
+        background copyRows(s.path, s.offsets.mid(min(first, s.offsets.size()), count), s.scanned)
+    }
+}
+
+/// The index of the first element of a sorted list that is `value` or more.
+fn firstAtLeast(sorted: [Int], value: Int) -> Int {
+    var low = 0
+    var high = sorted.size()
+    while low < high {
+        let middle = (low + high) / 2
+        if sorted[middle] < value { low = middle + 1 } else { high = middle }
+    }
+    low
+}

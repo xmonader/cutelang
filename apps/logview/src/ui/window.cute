@@ -1,0 +1,266 @@
+// The window: tabs, menus, the files opened last, and what is kept between runs.
+
+import Qt.Widgets
+
+object LogWindow: QMainWindow {
+    var store: SettingsStore
+    var prompts: Prompts? = null
+    var settings: Settings = Settings()
+    child var tabs: QTabWidget
+    child var welcome: QLabel
+    child var stack: QStackedWidget
+    child var recentMenu: QMenu
+    var tabList: [weak LogTab?] = []
+
+    init(store: SettingsStore, parent: QWidget? = null) {
+        super.init(parent)
+        self.store = store
+        setWindowTitle("Log viewer")
+        resize(1100, 720)
+        stack = QStackedWidget(parent: self)
+        welcome = QLabel("No log is open.\n\nOpen one with Ctrl+O.", parent: self)
+        welcome.alignment = Qt.AlignCenter
+        tabs = QTabWidget(parent: self)
+        tabs.tabsClosable = true
+        tabs.movable = true
+        tabs.documentMode = true
+        stack.addWidget(welcome)
+        stack.addWidget(tabs)
+        setCentralWidget(stack)
+        recentMenu = QMenu("Recent files", parent: self)
+        buildMenus()
+    }
+
+    on tabs.tabCloseRequested(index) { closeTab(index) }
+    on tabs.currentChanged(index) { tabUpdated() }
+
+    /// Reads the settings. Call once, after `prompts` is set.
+    fn start() {
+        match store.load() {
+            Ok(loaded) => settings = loaded
+            Err(why) => prompts?.error("Settings", why)
+        }
+        fillRecent()
+    }
+
+    private fn action(menu: QMenu, text: String, keys: String, @stored run: fn()) {
+        let a = QAction(text, parent: self)
+        if !keys.isEmpty() { a.setShortcut(QKeySequence(keys)) }
+        a.triggered.connect(run)
+        menu.addAction(a)
+    }
+
+    private fn buildMenus() {
+        let file = menuBar().addMenu("&File")
+        action(file, "&Open...", "Ctrl+O", openDialog)
+        file.addMenu(recentMenu)
+        action(file, "&Reload", "F5", reload)
+        action(file, "&Export filtered lines...", "Ctrl+E", || exportDialog())
+        action(file, "Cancel export", "", cancelExport)
+        file.addSeparator()
+        action(file, "&Close tab", "Ctrl+W", closeCurrent)
+        action(file, "&Quit", "Ctrl+Q", quit)
+
+        let edit = menuBar().addMenu("&Edit")
+        action(edit, "&Copy lines", "Ctrl+C", copy)
+        action(edit, "&Find", "Ctrl+F", focusSearch)
+        action(edit, "Find &next", "F3", findNext)
+        action(edit, "Find &previous", "Shift+F3", findPrevious)
+        action(edit, "&Stop search", "Esc", stopSearch)
+
+        let go = menuBar().addMenu("&Go")
+        action(go, "Go to &line...", "Ctrl+L", lineDialog)
+        action(go, "Go to &time...", "Ctrl+T", timeDialog)
+        go.addSeparator()
+        action(go, "Toggle &bookmark", "Ctrl+B", toggleBookmark)
+        action(go, "Next bookmark", "F2", nextBookmark)
+        action(go, "Previous bookmark", "Shift+F2", previousBookmark)
+
+        let view = menuBar().addMenu("&View")
+        action(view, "&Follow the end", "Ctrl+Shift+F", toggleFollow)
+        action(view, "&Wrap long lines", "Ctrl+Shift+W", toggleWrap)
+    }
+
+    private fn fillRecent() {
+        recentMenu.clear()
+        for path in settings.recent {
+            let a = QAction(path, parent: recentMenu)
+            a.triggered.connect(|| openFile(path))
+            recentMenu.addAction(a)
+        }
+        recentMenu.setEnabled(!settings.recent.isEmpty())
+    }
+
+    // ----- tabs -----
+
+    fn currentTab() -> LogTab? { tabs.currentWidget() as? LogTab }
+
+    fn tabCount() -> Int { tabs.count }
+
+    /// Shows the log at `path` in its tab, opening one if there is none.
+    fn openFile(path: String) -> LogTab? {
+        let full = QFileInfo(path).absoluteFilePath()
+        for i in 0..tabs.count {
+            if let tab = tabs.widget(i) as? LogTab {
+                if tab.path == full {
+                    tabs.setCurrentIndex(i)
+                    return tab
+                }
+            }
+        }
+        if let why = refusal(full) {
+            prompts?.error("Cannot open", "{full}: {why}")
+            return null
+        }
+        let probe = QFile(full)
+        if !probe.open(QIODevice.ReadOnly) {
+            prompts?.error("Cannot open", "{full}: {probe.errorString()}")
+            return null
+        }
+        let tab = LogTab(full, parent: tabs)
+        tab.updated.connect(|| tabUpdated())
+        tab.bookmarksChanged.connect(|| keepBookmarks(full))
+        tab.setBookmarks(settings.bookmarks[full] ?? [])
+        let i = tabs.addTab(tab, QFileInfo(full).fileName())
+        tabs.setTabToolTip(i, full)
+        tabs.setCurrentIndex(i)
+        stack.setCurrentWidget(tabs)
+        settings.remember(full)
+        fillRecent()
+        save()
+        tab.view.setFocus()
+        tabUpdated()
+        tab
+    }
+
+    private fn save() {
+        if let why = errorOf(store.save(settings)) { statusBar().showMessage("Settings were not saved: {why}", 8000) }
+    }
+
+    private fn keepBookmarks(path: String) {
+        for i in 0..tabs.count {
+            if let tab = tabs.widget(i) as? LogTab {
+                if tab.path == path {
+                    settings.setBookmarks(path, tab.bookmarkList())
+                    save()
+                }
+            }
+        }
+    }
+
+    private fn tabUpdated() {
+        let title = if let tab = currentTab() { "{QFileInfo(tab.path).fileName()} - Log viewer" } else { "Log viewer" }
+        setWindowTitle(title)
+    }
+
+    /// Closes the tab at `index`, after asking when it is writing a file.
+    fn closeTab(index: Int32) {
+        if let tab = tabs.widget(index) as? LogTab {
+            if tab.exporting != null && !(prompts?.confirm("Export running", "An export of {tab.path} is being written. Cancel it and close the tab?") ?? true) {
+                return
+            }
+            tab.cancelExport()
+            tabs.removeTab(index)
+            tab.deleteLater()
+        }
+        if tabs.count == 0 { stack.setCurrentWidget(welcome) }
+        tabUpdated()
+    }
+
+    fn closeCurrent() {
+        if tabs.count > 0 { closeTab(tabs.currentIndex) }
+    }
+
+    fn quit() { close() }
+
+    private fn exportRunning() -> Bool {
+        for i in 0..tabs.count {
+            if let tab = tabs.widget(i) as? LogTab {
+                if tab.exporting != null { return true }
+            }
+        }
+        false
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        if exportRunning() && !(prompts?.confirm("Export running", "An export is being written. Cancel it and quit?") ?? true) {
+            event.ignore()
+            return
+        }
+        for i in 0..tabs.count {
+            if let tab = tabs.widget(i) as? LogTab { tab.cancelExport() }
+        }
+        event.accept()
+    }
+
+    // ----- commands -----
+
+    fn openDialog() {
+        if let p = prompts {
+            for path in p.openFiles() { openFile(path) }
+        }
+    }
+
+    fn reload() { currentTab()?.document?.reload() }
+
+    async fn exportDialog() {
+        if let tab = currentTab() {
+            if !tab.filter.active {
+                tab.say("Apply a filter first: an export writes what the filter finds.")
+                return
+            }
+            let target = prompts?.saveFile(tab.path + ".filtered.log") ?? ""
+            if !target.isEmpty() { await tab.exportTo(target) }
+        }
+    }
+
+    fn cancelExport() { currentTab()?.cancelExport() }
+
+    fn copy() {
+        if let tab = currentTab() {
+            // A text field that has the keyboard copies its own selection.
+            if let field = QApplication.focusWidget() as? QLineEdit {
+                field.copy()
+                return
+            }
+            tab.focusedView().copySelection()
+        }
+    }
+
+    fn focusSearch() {
+        if let tab = currentTab() {
+            tab.searchField.setFocus()
+            tab.searchField.selectAll()
+        }
+    }
+
+    fn findNext() { currentTab()?.nextMatch() }
+    fn findPrevious() { currentTab()?.previousMatch() }
+    fn stopSearch() { currentTab()?.stopSearch() }
+
+    fn lineDialog() {
+        if let tab = currentTab() {
+            if let text = prompts?.text("Go to line", "Line number:") {
+                if let number = text.trimmed().toInt() { tab.goToLine(number) } else { tab.say("\"{text}\" is not a line number.") }
+            }
+        }
+    }
+
+    fn timeDialog() {
+        if let tab = currentTab() {
+            if let text = prompts?.text("Go to time", "Time (12:30 or 2024-03-01 12:30):") { tab.goToTime(text) }
+        }
+    }
+
+    fn toggleBookmark() { currentTab()?.toggleBookmark() }
+    fn nextBookmark() { currentTab()?.nextBookmark() }
+    fn previousBookmark() { currentTab()?.nextBookmark(true) }
+
+    fn toggleFollow() {
+        if let tab = currentTab() { tab.setFollowing(!tab.view.following) }
+    }
+
+    fn toggleWrap() {
+        if let tab = currentTab() { tab.setWrap(!tab.view.wrap) }
+    }
+}

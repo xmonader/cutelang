@@ -23,12 +23,22 @@ object Scan: QObject {
 
     signal changed()
 
-    init(path: String, parent: QObject? = null) {
+    init(path: String, @parent parent: QObject? = null) {
         super.init(parent)
         self.path = path
     }
 
     fn size() -> Int { lines.size() }
+
+    /// Drops the results and keeps the query, for a file that is another one
+    /// now: `extend` looks through it again.
+    fn forget() {
+        let wanted = query
+        let was = active
+        clear()
+        query = wanted
+        active = was
+    }
 
     fn percent() -> Int { if end <= 0 { 100 } else { min(100, scanned * 100 / end) } }
 
@@ -77,7 +87,7 @@ object Scan: QObject {
 
     /// The file has grown to `to` bytes: looks at the new part.
     async fn extend(to: Int) {
-        if !active || running || full || !problem.isEmpty() || to <= scanned { return }
+        if !active || running || full || !problem.isEmpty() || to <= end { return }
         // The last line may have been half a line: it is looked at again.
         while !lines.isEmpty() && lines[lines.size() - 1] >= resume.line {
             lines.removeAt(lines.size() - 1)

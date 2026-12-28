@@ -20,6 +20,13 @@ cute_target_sources(logview
     src/domain/follow.cute
     src/domain/document.cute
     src/domain/scan.cute
+    src/ui/rows.cute
+    src/ui/line_view.cute
+    src/storage/settings.cute
+    src/ui/prompts.cute
+    src/ui/histogram_view.cute
+    src/ui/tab.cute
+    src/ui/window.cute
     src/main.cute)
 target_link_libraries(logview PRIVATE Qt6::Widgets QCoro::Core)
 
@@ -28,4 +35,5 @@ cute_add_test(logview TARGET logview HELPERS test/support.cute FILES
     test/index_test.cute
     test/jobs_test.cute
     test/follow_test.cute
+    test/window_test.cute
     test/format_test.cute)
