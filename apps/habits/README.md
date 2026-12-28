@@ -33,6 +33,9 @@ For `weekdays` the value is a bit mask: bit 0 is Monday, bit 6 is Sunday. For `p
 
 ## Build, run and test
 
+`make run` in this folder builds the compiler and the program when needed and starts it;
+`make run ARGS="--file habits.json"` passes arguments, `make test` runs the tests. The same by hand:
+
 The compiler is built once in the repository root with `cargo build --release --offline`. Then, from the repository root:
 
 ```

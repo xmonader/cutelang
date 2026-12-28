@@ -38,6 +38,9 @@ attached files, written in Cute with Qt Widgets and Qt Network.
 
 ## Build, run, test
 
+`make run` in this folder builds the compiler and the program when needed and starts it;
+`make run ARGS="--data /some/dir"` passes arguments, `make test` runs the tests. The same by hand:
+
 From the repository root, with the compiler built (`cargo build --release`):
 
 ```sh

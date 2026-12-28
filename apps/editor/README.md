@@ -35,6 +35,9 @@ most common one.
 
 ## Build, run, test
 
+`make run` in this folder builds the compiler and the program when needed and starts it;
+`make run ARGS="notes.txt"` passes arguments, `make test` runs the tests. The same by hand:
+
 From the repository root, after `cargo build --release`:
 
 ```sh

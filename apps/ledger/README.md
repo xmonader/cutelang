@@ -42,6 +42,9 @@ may treat it as a formula.
 
 ## Build, run, test
 
+`make run` in this folder builds the compiler and the program when needed and starts it;
+`make run ARGS="home.json"` passes arguments, `make test` runs the tests. The same by hand:
+
 From the root of the Cute repository:
 
 ```sh
