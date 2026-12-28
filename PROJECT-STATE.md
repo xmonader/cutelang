@@ -1,11 +1,16 @@
-## Current State (2026-12-27)
+## Current State (2026-12-28)
 Milestones M0 to M7 of docs/PLAN.md are implemented on `master`. `make verify` is the
 full check: unit, golden and diagnostics tests, LSP session, bindings comparison, all
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
 
 Four review rounds ran, the last one with QML; fixes have tests in tests/run, tests/qml, tests/fail.
 References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
-Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. Phases A (checked collections), B (function values) and C (test framework) are merged; D (generic functions and interfaces) and E (owned collections) are merged; F (modules) is in progress, then five real apps as proof (phase G).
+Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. All phases A to F are merged (checked and owned
+collections, function values, test framework, generic functions, interfaces, modules). Phase G, proof by real apps: `apps/editor`,
+`feeds`, `habits` and `ledger` are done (`make run` and `make test` in each); next is `apps/tracker`, the one in modules.
+After it: log viewer, Git client, SQLite browser, diagram editor, HTTP client.
+An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
+Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
 The crash dumps with credentials were purged from history on 2026-12-27 (commit ids changed). Run programs with `ulimit -c 0`; dumps hold the environment.
 
