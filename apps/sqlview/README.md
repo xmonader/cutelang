@@ -101,14 +101,14 @@ run, g++ Release build:
 
 | Step | Time |
 |------|------|
-| open and show the first page (counts the rows) | 104 ms |
+| open and show the first page (counts the rows) | 81 ms |
 | jump to the end | under 1 ms |
-| sort by an indexed column: first page, last page, middle | 2 ms, 1 ms, 103 ms |
-| sort by an unindexed column: first page, last page, middle | 0.4 s, 0.5 s, 3.4 s |
-| filter by part of a text (scans the table) | 0.7 s |
+| sort by an indexed column: first page, last page, middle | 1 ms, 1 ms, 60 ms |
+| sort by an unindexed column: first page, last page, middle | 0.3 s, 0.3 s, 2.5 s |
+| filter by part of a text (scans the table) | 0.3 s |
 | filter by a number in an indexed column | under 1 ms |
-| export all rows as CSV (Stop works while it runs) | 11.6 s |
-| peak memory of the process | 54 MB |
+| export all rows as CSV (Stop works while it runs) | 9.4 s |
+| peak memory of the process | 53 MB |
 
 A page near the end is read backwards from the end, so it costs what the first page
 does. A page in the middle costs a walk over half of the rows.
