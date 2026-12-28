@@ -58,6 +58,9 @@ cmake --build build
 cmake --build build --target check
 ```
 
+`logview --quit-after=3000 app.log` closes itself after three seconds, for a
+script that runs the whole program.
+
 Recent files and bookmarks are kept in `settings.json` in Qt's configuration
 folder, or in the file that `LOGVIEW_SETTINGS` names.
 

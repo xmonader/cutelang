@@ -1,4 +1,5 @@
-// The log viewer. `logview FILE...` opens the files.
+// The log viewer. `logview FILE...` opens the files. With `--quit-after=MS` it
+// closes itself after that time, so that a script can run the whole program.
 
 import Qt.Widgets
 
@@ -15,6 +16,21 @@ fn main() {
     window.prompts = DialogPrompts(window)
     window.start()
     window.show()
-    for argument in QCoreApplication.arguments().mid(1) { window.openFile(argument) }
+    let arguments = QCoreApplication.arguments().mid(1)
+    // First, so that the time runs while the files are opened.
+    for argument in arguments.filter(|a| a.startsWith("--quit-after=")) {
+        let after = argument.mid(13).toInt() ?? 0
+        QTimer.singleShot(after, window, || {
+            QApplication.activeModalWidget()?.close()
+            window.close()
+        })
+    }
+    // In the event loop, so that closing the window also ends the program when a
+    // message about a file is still open.
+    QTimer.singleShot(0, window, || {
+        for argument in arguments {
+            if !argument.startsWith("--quit-after=") { window.openFile(argument) }
+        }
+    })
     app.exec()
 }
