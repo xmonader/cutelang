@@ -212,3 +212,15 @@ test "a project made again after a delete is not taken for the old one" {
     assert store.save(sampleProject(), 1, newToken()) == Err(StoreError.Conflict(version))
     assert store.remove("garden", 1) == Err(StoreError.Conflict(version))
 }
+
+test "nothing is deleted while another program is writing" {
+    let store = FileStore(Test.tempDir())
+    store.lockWaitMs = 50
+    saved(store, sampleProject(), 0)
+    let lock = QLockFile(store.pathOf("garden") + ".lock")
+    assert lock.tryLock(0)
+    assert store.remove("garden", 1) != Ok()
+    assert QFile.exists(store.pathOf("garden"))
+    lock.unlock()
+    assert store.remove("garden", 1) == Ok()
+}
