@@ -555,3 +555,60 @@ async test "the window closes while only the list is read after a save" {
     assert !window.workspace.isSaving()
     assert window.close()
 }
+
+fn renamed(project: Project, name: String) -> Project {
+    var result = project
+    result.name = name
+    result
+}
+
+fn recreate(store: FileStore, project: Project) {
+    match store.save(project, 0, newToken()) {
+        Ok(_) => {}
+        Err(problem) => print(describeError(problem))
+    }
+}
+
+async test "no question about saving while a save is running" {
+    let folder = Test.tempDir()
+    stockTwo(folder)
+    let prompts = FakePrompts()
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.saveDelayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "On its way")
+    window.save()
+    window.openItem("house")
+    assert prompts.asked.isEmpty()
+    assert window.workspace.session.project.id == "garden"
+    await sleep(400)
+    assert !window.isWindowModified()
+    window.openItem("house")
+    await sleep(200)
+    assert window.workspace.session.project.id == "house", "no flag stays set"
+}
+
+async test "text typed while theirs is fetched can still be saved" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.conflictAnswer = ConflictChoice.TakeTheirs
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    let slow = SlowStore(folder)
+    slow.delayMs = 150
+    window.workspace.store = slow
+    enterTask(window, "Mine")
+    assert FileStore(folder).save(renamed(sampleProject(), "Theirs"), 1, newToken()) == Ok(2)
+    window.save()
+    await sleep(50)
+    prompts.saveAnswer = SaveChoice.Save
+    enterTask(window, "Typed meanwhile")
+    await sleep(500)
+    let asked = prompts.asked.join("; ")
+    assert asked.count("conflict") == 2, asked
+}

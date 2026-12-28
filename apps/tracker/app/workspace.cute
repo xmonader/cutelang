@@ -94,6 +94,11 @@ object Workspace: QObject {
         while hasProject() {
             replacing()
             if !session.isDirty() { break }
+            // "Discard" would be a false offer for what is already on its way.
+            if saving {
+                status("Still saving; try again in a moment")
+                return false
+            }
             match prompts.askSave(session.project.name) {
                 // The window stays usable while this saves, so look again.
                 SaveChoice.Save => {
@@ -241,6 +246,9 @@ object Workspace: QObject {
                                 expected = theirs
                             }
                             ConflictChoice.TakeTheirs => {
+                                // Nothing is being written any more, and
+                                // opening theirs may have to save first.
+                                saving = false
                                 return await takeTheirs(id, theirs)
                             }
                             ConflictChoice.Cancel => {
