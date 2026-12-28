@@ -45,6 +45,9 @@ object StylePanel: QWidget {
         lineWidth.setSingleStep(0.5)
         fontSize.setRange(4, 200)
         fontSize.setSuffix(" px")
+        // A typed number counts once, when it is complete.
+        lineWidth.setKeyboardTracking(false)
+        fontSize.setKeyboardTracking(false)
         route.addItem("Straight")
         route.addItem("Right angles")
         // Buttons take no focus from the canvas, so that keys keep working.

@@ -45,6 +45,9 @@ object Recovery: QObject {
         writeFile(file, QJsonDocument(root).toJson())
     }
 
+    // Whether there is a copy on disk.
+    fn holding() -> Bool { lock != null }
+
     // The work is saved or thrown away: nothing is left to recover.
     fn discard() {
         if lock != null {

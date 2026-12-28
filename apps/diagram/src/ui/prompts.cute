@@ -14,6 +14,7 @@ interface Prompts {
     fn saveFile(parent: QWidget, title: String, suggested: String, filter: String) -> String?
     fn askToSave(parent: QWidget, name: String) -> SaveChoice
     fn showError(parent: QWidget, text: String)
+    fn confirm(parent: QWidget, text: String) -> Bool
     fn chooseColour(parent: QWidget, title: String, initial: String) -> String?
     fn choosePage(parent: QWidget, page: Page) -> Page?
 }
@@ -52,6 +53,11 @@ class DialogPrompts: Prompts {
 
     fn showError(parent: QWidget, text: String) {
         QMessageBox.warning(parent, "Diagram", text)
+    }
+
+    fn confirm(parent: QWidget, text: String) -> Bool {
+        let buttons = QMessageBox.Yes | QMessageBox.Cancel
+        QMessageBox.question(parent, "Diagram", text, buttons, QMessageBox.Cancel) == QMessageBox.Yes
     }
 
     fn chooseColour(parent: QWidget, title: String, initial: String) -> String? {

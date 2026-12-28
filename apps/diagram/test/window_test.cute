@@ -10,6 +10,8 @@ class Answers: Prompts {
     var page: Page = Page()
     var errors: [String] = []
     var asked: Int = 0
+    var replace: Bool = false
+    var questions: [String] = []
 
     fn openFile(parent: QWidget) -> String? {
         if path.isEmpty() {
@@ -28,6 +30,10 @@ class Answers: Prompts {
         choice
     }
     fn showError(parent: QWidget, text: String) { errors.append(text) }
+    fn confirm(parent: QWidget, text: String) -> Bool {
+        questions.append(text)
+        replace
+    }
     fn chooseColour(parent: QWidget, title: String, initial: String) -> String? {
         if colour.isEmpty() {
             return null
@@ -617,4 +623,58 @@ test "a new window shows the whole page" {
     let far = w.canvas.mapFromScene(QPointF(1122.0, 794.0))
     assert corner.x() >= 0 && corner.y() >= 0
     assert far.x() <= w.canvas.viewport().width() && far.y() <= w.canvas.viewport().height()
+}
+
+test "saving over a file that changed on disk asks first" {
+    let r = rig()
+    let first = r.open()
+    twoBoxes(first)
+    r.answers.path = r.folder + "/a.diagram"
+    assert first.save()
+    let second = r.open()
+    assert second.open(r.folder + "/a.diagram")
+    second.editor.addShape(ShapeKind.Note, QRectF(0.0, 0.0, 50.0, 50.0))
+    assert second.save()
+    assert r.answers.questions.isEmpty()
+    first.editor.addShape(ShapeKind.Ellipse, QRectF(0.0, 200.0, 50.0, 50.0))
+    assert !first.save()
+    assert r.answers.questions.size() == 1 && first.editor.isDirty()
+    r.answers.replace = true
+    assert first.save()
+}
+
+test "undoing back to the saved state removes the recovery copy" {
+    let r = rig()
+    r.services.keepAfter = 0
+    let w = r.open()
+    twoBoxes(w)
+    w.keepWork()
+    ctrl(w, Qt.Key_Z)
+    ctrl(w, Qt.Key_Z)
+    w.keepWork()
+    assert QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name).isEmpty()
+}
+
+test "a file that fails to open costs no recovery copy" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    w.keepWork()
+    r.answers.path = r.folder + "/none.diagram"
+    ctrl(w, Qt.Key_O)
+    assert r.answers.errors.size() == 1
+    assert w.editor.doc.shapes.size() == 2
+    assert QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name).size() == 1
+}
+
+test "a drag whose release is lost is dropped at the next move" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    press(w, 160.0, 130.0)
+    moveTo(w, 300.0, 300.0)
+    mouse(w, QEvent.MouseMove, QPointF(320.0, 320.0), Qt.NoButton, Qt.NoButton)
+    assert !w.editor.gesturing()
+    assert w.editor.doc.shapes[ids[0]]!.x == 100.0
+    inStep(w)
 }

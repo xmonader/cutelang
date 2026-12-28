@@ -348,6 +348,11 @@ object Canvas: QGraphicsView {
             hover(view)
             return
         }
+        // The release went elsewhere, to a dialog for one.
+        if event.buttons() == Qt.NoButton {
+            abort()
+            return
+        }
         if gesture == Gesture.Pan {
             scrollBy(fromView.x() - view.x(), fromView.y() - view.y())
             fromView = view

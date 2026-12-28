@@ -58,6 +58,8 @@ object DiagramWindow: QMainWindow {
     // How many pastes of the same text there were, to step each one aside.
     private var pasted: Int = 0
     private var lastPasted: String = ""
+    // The file as it was when last read or written here.
+    private var seen: String = ""
     private var closing: Bool = false
 
     signal closed()
@@ -334,7 +336,8 @@ object DiagramWindow: QMainWindow {
     // ----- unsaved work -----
 
     private fn scheduleKeeping() {
-        if editor.isDirty() && !closing && !keeper.isActive() {
+        // Also when it became clean again, to remove the copy.
+        if (editor.isDirty() || recovery.holding()) && !closing && !keeper.isActive() {
             keeper.start(services.keepAfter)
         }
     }
@@ -363,6 +366,7 @@ object DiagramWindow: QMainWindow {
                 if let kept = found {
                     editor.load(documentOf(kept.content))
                     path = kept.origin
+                    seen = if path.isEmpty() { "" } else { stampOf(path) }
                     editor.markUnsaved()
                     statusBar().showMessage("Recovered unsaved work on {name()}.", 10000)
                     return true
@@ -400,10 +404,17 @@ object DiagramWindow: QMainWindow {
 
     // ----- files -----
 
+    // Tells one version of a file on disk from another.
+    private fn stampOf(file: String) -> String {
+        let info = QFileInfo(file)
+        "{info.lastModified().toMSecsSinceEpoch()} {info.size()}"
+    }
+
     fn newDiagram() {
         if mayDiscard() {
             recovery.discard()
             path = ""
+            seen = ""
             editor.load(Document())
         }
     }
@@ -419,7 +430,6 @@ object DiagramWindow: QMainWindow {
         if path.isEmpty() && !editor.isDirty() && editor.doc.shapes.isEmpty() {
             open(file)
         } else if mayDiscard() {
-            recovery.discard()
             open(file)
         }
     }
@@ -428,7 +438,9 @@ object DiagramWindow: QMainWindow {
         let full = QFileInfo(file).absoluteFilePath()
         match services.storage.load(full) {
             Ok(content) => {
+                recovery.discard()
                 path = full
+                seen = stampOf(full)
                 editor.load(documentOf(content))
                 services.recents.add(full)
                 true
@@ -466,9 +478,15 @@ object DiagramWindow: QMainWindow {
 
     private fn saveTo(file: String) -> Bool {
         let full = QFileInfo(file).absoluteFilePath()
+        // Another window or program wrote the file since it was read here.
+        if full == path && QFileInfo.exists(full) && stampOf(full) != seen
+            && !services.prompts.confirm(self, "{full} was changed by another window or program. Replace it?") {
+            return false
+        }
         match services.storage.save(full, contentOf(editor.doc)) {
             Ok() => {
                 path = full
+                seen = stampOf(full)
                 services.recents.add(full)
                 recovery.discard()
                 editor.markSaved()
