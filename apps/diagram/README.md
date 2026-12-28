@@ -91,7 +91,7 @@ removed from the scene.
 
 `build/apps/diagram/diagram.large_test` prints these for 5,000 shapes with text
 and 5,000 connectors in a Release build (offscreen platform, window of 1200 by
-800, a shared 22 core machine):
+800, a shared 22 core machine; with other work running, the drag and SVG times have been up to twice these):
 
 | Step | Time |
 |---|---|
