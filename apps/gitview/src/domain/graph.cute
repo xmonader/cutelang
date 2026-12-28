@@ -1,0 +1,75 @@
+// Puts the history into columns. Commits come newest first, every child before
+// its parents. A column waits for the commit it leads to.
+
+struct GraphRow {
+    column: Int = 0
+    // How many columns this row touches.
+    width: Int = 1
+    // Columns that pass by.
+    through: [Int] = []
+    // Columns that come from above and end in this commit.
+    into: [Int] = []
+    // Columns this commit leads to, below it: one for each parent.
+    out: [Int] = []
+}
+
+class GraphLayout {
+    private var lanes: [String] = []
+
+    fn add(sha: String, parents: [String]) -> GraphRow {
+        var row = GraphRow()
+        var mine = -1
+        for i in 0..lanes.size() {
+            if lanes[i] == sha {
+                row.into.append(i)
+                if mine < 0 {
+                    mine = i
+                }
+            } else if !lanes[i].isEmpty() {
+                row.through.append(i)
+            }
+        }
+        if mine < 0 {
+            mine = freeLane()
+        }
+        row.column = mine
+        for i in row.into {
+            lanes[i] = ""
+        }
+        var first = true
+        for parent in parents {
+            var target = lanes.indexOf(parent)
+            if target < 0 {
+                // The first parent goes on straight down.
+                target = if first { mine } else { freeLane() }
+                lanes[target] = parent
+            }
+            first = false
+            row.out.append(target)
+        }
+        var width = mine + 1
+        for i in row.through {
+            width = max(width, i + 1)
+        }
+        for i in row.into {
+            width = max(width, i + 1)
+        }
+        for i in row.out {
+            width = max(width, i + 1)
+        }
+        row.width = width
+        while !lanes.isEmpty() && lanes[lanes.size() - 1].isEmpty() {
+            lanes.removeAt(lanes.size() - 1)
+        }
+        row
+    }
+
+    private fn freeLane() -> Int {
+        let at = lanes.indexOf("")
+        if at >= 0 {
+            return at
+        }
+        lanes.append("")
+        lanes.size() - 1
+    }
+}

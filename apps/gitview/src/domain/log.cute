@@ -1,0 +1,105 @@
+// Reads the history and the references.
+
+// The fields of one commit, each ended by NUL: a commit message cannot hold one.
+let logFormat: String = "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%D%x00%s"
+private let logFields: Int = 7
+
+// Takes the output of `git log -z` in pieces of any size.
+class LogParser {
+    private var pending: QByteArray = QByteArray()
+
+    // The commits that are complete with this piece.
+    fn feed(chunk: QByteArray) -> [Commit] {
+        pending.append(chunk)
+        var commits: [Commit] = []
+        let nul = nulByte()
+        var start = 0
+        var fields: [String] = []
+        var cursor = 0
+        while true {
+            let end = pending.indexOf(nul, cursor)
+            if end < 0 {
+                break
+            }
+            fields.append(utf8(pending.sliced(cursor, end - cursor)))
+            cursor = end + 1
+            if fields.size() == logFields {
+                commits.append(commitFrom(fields))
+                fields.clear()
+                start = cursor
+            }
+        }
+        if start > 0 {
+            pending = pending.sliced(start)
+        }
+        commits
+    }
+
+    // Whether the output stopped in the middle of a commit.
+    fn isHalf() -> Bool { !pending.isEmpty() }
+}
+
+private fn commitFrom(fields: [String]) -> Commit {
+    var commit = Commit(sha: fields[0])
+    commit.parents = fields[1].split(" ", Qt.SkipEmptyParts)
+    commit.author = fields[2]
+    commit.email = fields[3]
+    commit.time = fields[4].toInt() ?? 0
+    // A ref name holds no space, so ", " only ever separates two of them.
+    commit.refs = fields[5].split(", ", Qt.SkipEmptyParts)
+    commit.subject = fields[6]
+    commit
+}
+
+// A decoration of `--decorate=full`, short: "HEAD -> main", "tag: v1", "origin/x".
+fn shortRef(decoration: String) -> String {
+    var text = decoration
+    text.replace("refs/heads/", "")
+    text.replace("refs/remotes/", "")
+    text.replace("refs/tags/", "")
+    text
+}
+
+let refFormat: String = "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)%00"
+private let refFields: Int = 5
+
+fn parseRefs(data: QByteArray) -> [Ref] {
+    let parts = splitBytes(data, nulByte())
+    var refs: [Ref] = []
+    var i = 0
+    while i + refFields <= parts.size() {
+        // for-each-ref puts a line break after each record.
+        let full = utf8(parts[i]).trimmed()
+        var ref = Ref(kind: RefKind.Branch, name: "")
+        ref.sha = utf8(parts[i + 1])
+        ref.upstream = utf8(parts[i + 2])
+        ref.track = utf8(parts[i + 3])
+        ref.current = utf8(parts[i + 4]) == "*"
+        i += refFields
+        if full.startsWith("refs/heads/") {
+            ref.name = full.mid(11)
+        } else if full.startsWith("refs/tags/") {
+            ref.kind = RefKind.Tag
+            ref.name = full.mid(10)
+        } else if full.startsWith("refs/remotes/") && !full.endsWith("/HEAD") {
+            ref.kind = RefKind.Remote
+            ref.name = full.mid(13)
+        } else {
+            continue
+        }
+        refs.append(ref)
+    }
+    refs
+}
+
+// `git stash list -z --format=%gd%x00%H%x00%s`
+fn parseStashes(data: QByteArray) -> [Stash] {
+    let parts = splitBytes(data, nulByte())
+    var stashes: [Stash] = []
+    var i = 0
+    while i + 3 <= parts.size() {
+        stashes.append(Stash(name: utf8(parts[i]), sha: utf8(parts[i + 1]), subject: utf8(parts[i + 2])))
+        i += 3
+    }
+    stashes
+}

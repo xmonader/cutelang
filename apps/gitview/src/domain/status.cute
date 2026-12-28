@@ -1,0 +1,66 @@
+// Reads `git status --porcelain=v2 -z --branch`.
+
+fn parseStatus(data: QByteArray) -> RepoStatus {
+    var status = RepoStatus()
+    let records = splitBytes(data, nulByte())
+    var i = 0
+    while i < records.size() {
+        let record = records[i]
+        i += 1
+        if record.size() < 2 {
+            continue
+        }
+        let kind = utf8(record.first(2))
+        if kind == "# " {
+            let parts = utf8(record.sliced(2)).split(" ")
+            let key = parts.value(0) ?? ""
+            let value = parts.value(1) ?? ""
+            if key == "branch.oid" && value != "(initial)" {
+                status.head = value
+            } else if key == "branch.head" && value != "(detached)" {
+                status.branch = value
+            } else if key == "branch.upstream" {
+                status.upstream = value
+            } else if key == "branch.ab" {
+                status.ahead = abs(value.toInt() ?? 0)
+                status.behind = abs((parts.value(2) ?? "").toInt() ?? 0)
+            }
+        } else if kind == "? " {
+            status.entries.append(FileEntry(path: record.sliced(2), untracked: true))
+        } else if kind == "1 " || kind == "2 " || kind == "u " {
+            var entry = changedEntry(record, kind)
+            // A rename or copy is followed by the name it had.
+            if kind == "2 " && i < records.size() {
+                entry.original = records[i]
+                i += 1
+            }
+            if !entry.path.isEmpty() {
+                status.entries.append(entry)
+            }
+        }
+    }
+    status
+}
+
+private fn changedEntry(record: QByteArray, kind: String) -> FileEntry {
+    // 1 XY sub mH mI mW hH hI path
+    // 2 XY sub mH mI mW hH hI Xscore path
+    // u XY sub m1 m2 m3 mW h1 h2 h3 path
+    let count = if kind == "1 " { 8 } else if kind == "2 " { 9 } else { 10 }
+    let fields = utf8(record).split(" ")
+    var entry = FileEntry(path: afterFields(record, count))
+    if fields.size() <= count {
+        entry.path = QByteArray()
+        return entry
+    }
+    let xy = fields[1]
+    entry.submodule = fields[2].startsWith("S")
+    if kind == "u " {
+        entry.conflicted = true
+    } else {
+        entry.index = xy.left(1)
+        entry.work = xy.mid(1, 1)
+        entry.indexHash = fields[7]
+    }
+    entry
+}

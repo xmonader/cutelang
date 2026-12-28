@@ -1,0 +1,91 @@
+// What a repository holds, as the window shows it.
+
+struct Commit {
+    sha: String
+    parents: [String] = []
+    author: String = ""
+    email: String = ""
+    time: Int = 0
+    refs: [String] = []
+    subject: String = ""
+
+    fn shortSha() -> String { sha.left(8) }
+}
+
+enum RefKind {
+    Branch
+    Remote
+    Tag
+}
+
+struct Ref {
+    kind: RefKind
+    // Without refs/heads/, refs/remotes/ or refs/tags/.
+    name: String
+    sha: String = ""
+    upstream: String = ""
+    // As git says it: "[ahead 1, behind 2]", "[gone]" or nothing.
+    track: String = ""
+    current: Bool = false
+}
+
+struct Stash {
+    name: String
+    sha: String
+    subject: String
+}
+
+// One file of the working tree. `index` and `work` are git's letters for the
+// change between HEAD and the index, and between the index and the folder:
+// "." for none.
+struct FileEntry {
+    path: QByteArray
+    original: QByteArray = QByteArray()
+    index: String = "."
+    work: String = "."
+    untracked: Bool = false
+    conflicted: Bool = false
+    submodule: Bool = false
+    // The blob the index holds, as git names it.
+    indexHash: String = ""
+
+    fn isStaged() -> Bool { !untracked && !conflicted && index != "." }
+    fn isUnstaged() -> Bool { untracked || conflicted || work != "." }
+    // A repository inside this one that is not registered: git lists the folder.
+    fn isFolder() -> Bool { path.endsWith("/".toUtf8()) }
+    fn name() -> String {
+        if original.isEmpty() {
+            shownPath(path)
+        } else {
+            "{shownPath(original)} -> {shownPath(path)}"
+        }
+    }
+}
+
+struct RepoStatus {
+    // The commit HEAD points at, empty in a repository without commits.
+    head: String = ""
+    // Empty when HEAD is detached.
+    branch: String = ""
+    upstream: String = ""
+    ahead: Int = 0
+    behind: Int = 0
+    entries: [FileEntry] = []
+
+    fn isUnborn() -> Bool { head.isEmpty() }
+    fn isDetached() -> Bool { branch.isEmpty() }
+    fn staged() -> [FileEntry] { entries.filter(|e| e.isStaged()) }
+    fn unstaged() -> [FileEntry] { entries.filter(|e| e.isUnstaged()) }
+    fn conflicts() -> [FileEntry] { entries.filter(|e| e.conflicted) }
+
+    // What is in the index, to notice that it changed under the person.
+    fn stagedSignature() -> String {
+        var text = head
+        for e in entries {
+            if e.isStaged() || e.conflicted {
+                text += "\n{e.index} {e.indexHash} {utf8(e.path.toHex())}"
+            }
+        }
+        text
+    }
+}

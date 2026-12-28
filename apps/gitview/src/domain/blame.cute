@@ -1,0 +1,64 @@
+// Reads `git blame --porcelain`. What is known about a commit is written only
+// the first time it appears.
+
+struct BlameLine {
+    sha: String
+    number: Int
+    author: String = ""
+    time: Int = 0
+    summary: String = ""
+    text: String = ""
+
+    // A line that is not committed yet has a commit of zeros.
+    fn isUncommitted() -> Bool { sha == "0".repeated(sha.size()) }
+}
+
+private struct BlameCommit {
+    author: String = ""
+    time: Int = 0
+    summary: String = ""
+}
+
+fn parseBlame(data: QByteArray) -> [BlameLine] {
+    var lines: [BlameLine] = []
+    var commits: [String: BlameCommit] = [:]
+    var sha = ""
+    var number = 0
+    let newline = "\n".toUtf8()
+    let tab = "\t".toUtf8()
+    let size = data.size()
+    var at = 0
+    while at < size {
+        var end = data.indexOf(newline, at)
+        if end < 0 {
+            end = size
+        }
+        let line = data.sliced(at, end - at)
+        at = end + 1
+        if line.startsWith(tab) {
+            let known = commits[sha] ?? BlameCommit()
+            lines.append(BlameLine(sha: sha, number: number, author: known.author, time: known.time, summary: known.summary, text: utf8(line.sliced(1))))
+            continue
+        }
+        let text = utf8(line)
+        let space = text.indexOf(" ")
+        let key = if space < 0 { text } else { text.left(space) }
+        let value = if space < 0 { "" } else { text.mid(space + 1) }
+        if key.size() >= 40 {
+            sha = key
+            number = (value.split(" ").value(1) ?? "").toInt() ?? 0
+            if !commits.contains(sha) {
+                commits[sha] = BlameCommit()
+            }
+        } else if commits.contains(sha) {
+            if key == "author" {
+                commits[sha]!.author = value
+            } else if key == "author-time" {
+                commits[sha]!.time = value.toInt() ?? 0
+            } else if key == "summary" {
+                commits[sha]!.summary = value
+            }
+        }
+    }
+    lines
+}

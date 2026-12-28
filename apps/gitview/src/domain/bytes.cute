@@ -1,0 +1,83 @@
+// Git answers in bytes. File names need not be UTF-8, so they stay bytes until
+// they are shown.
+
+private let nulText: String = "\u{0}"
+
+fn nulByte() -> QByteArray { nulText.toUtf8() }
+
+fn utf8(data: QByteArray) -> String { String.fromUtf8(data) }
+
+// The parts between the separators. A separator at the end adds no empty part.
+fn splitBytes(data: QByteArray, separator: QByteArray) -> [QByteArray] {
+    var parts: [QByteArray] = []
+    var start = 0
+    let size = data.size()
+    while start < size {
+        let end = data.indexOf(separator, start)
+        if end < 0 {
+            parts.append(data.sliced(start))
+            break
+        }
+        parts.append(data.sliced(start, end - start))
+        start = end + separator.size()
+    }
+    parts
+}
+
+// What follows the first `count` space-separated fields.
+fn afterFields(record: QByteArray, count: Int) -> QByteArray {
+    let space = " ".toUtf8()
+    var start = 0
+    for _ in 0..count {
+        let end = record.indexOf(space, start)
+        if end < 0 {
+            return QByteArray()
+        }
+        start = end + 1
+    }
+    record.sliced(start)
+}
+
+// A file name on one line, for lists and titles.
+fn shownPath(path: QByteArray) -> String {
+    var text = utf8(path)
+    text.replace("\\", "\\\\")
+    text.replace("\n", "\\n")
+    text.replace("\r", "\\r")
+    text.replace("\t", "\\t")
+    text
+}
+
+// The pathspec that selects this file. A name that is not UTF-8 cannot be a
+// process argument (Qt passes arguments as text), so it becomes a pattern with
+// `?` for each such byte; the caller picks the exact file from the answer.
+fn pathspec(path: QByteArray) -> String {
+    if path.isValidUtf8() {
+        return ":(literal)" + utf8(path)
+    }
+    var pattern = ""
+    for i in 0..path.size() {
+        let one = path.sliced(i, 1)
+        let text = utf8(one)
+        if !one.isValidUtf8() {
+            pattern += "?"
+        } else if text == "*" || text == "?" || text == "[" || text == "]" || text == "\\" {
+            pattern += "\\" + text
+        } else {
+            pattern += text
+        }
+    }
+    ":(glob)" + pattern
+}
+
+// The names as `--pathspec-from-file=- --pathspec-file-nul` reads them. Used
+// with `--literal-pathspecs`, so the bytes are taken as they are.
+fn pathList(paths: [QByteArray]) -> QByteArray {
+    var out = QByteArray()
+    let nul = nulByte()
+    for path in paths {
+        out.append(path)
+        out.append(nul)
+    }
+    out
+}

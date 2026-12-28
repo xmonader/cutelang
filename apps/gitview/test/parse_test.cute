@@ -1,0 +1,248 @@
+// The parsers on output recorded from git 2.53. `~` stands for NUL.
+
+test fn z(text: String) -> QByteArray {
+    var out = text.toUtf8()
+    out.replace("~".toUtf8(), nulByte())
+    out
+}
+
+test "status: branch, upstream and distance" {
+    let s = parseStatus(z("# branch.oid f7f9ceae~# branch.head main~# branch.upstream origin/main~# branch.ab +2 -3~"))
+    assert s.head == "f7f9ceae"
+    assert s.branch == "main"
+    assert s.upstream == "origin/main"
+    assert s.ahead == 2
+    assert s.behind == 3
+    assert s.entries.isEmpty()
+}
+
+test "status: a repository without commits and a detached head" {
+    let empty = parseStatus(z("# branch.oid (initial)~# branch.head main~"))
+    assert empty.isUnborn()
+    assert !empty.isDetached()
+    let loose = parseStatus(z("# branch.oid abc~# branch.head (detached)~"))
+    assert loose.isDetached()
+    assert !loose.isUnborn()
+}
+
+test "status: every kind of entry, names with spaces and line breaks" {
+    let s = parseStatus(z("1 M. N... 100644 100644 100644 1111 2222 a b~1 .M N... 100644 100644 100644 1111 1111 nl\nq\"~2 R. N... 100644 100644 100644 3333 3333 R100 new name~old name~u UU N... 100644 100644 100644 100644 1 2 3 both~? -dash~? inner/~1 .M S.M. 160000 160000 160000 4 4 sub~"))
+    assert s.entries.size() == 7
+    let a = s.entries[0]
+    assert utf8(a.path) == "a b"
+    assert a.isStaged()
+    assert !a.isUnstaged()
+    assert a.indexHash == "2222"
+    assert utf8(s.entries[1].path) == "nl\nq\""
+    assert s.entries[1].name() == "nl\\nq\""
+    let renamed = s.entries[2]
+    assert utf8(renamed.path) == "new name"
+    assert utf8(renamed.original) == "old name"
+    assert renamed.name() == "old name -> new name"
+    assert s.entries[3].conflicted
+    assert s.entries[3].isUnstaged()
+    assert !s.entries[3].isStaged()
+    assert s.entries[4].untracked
+    assert utf8(s.entries[4].path) == "-dash"
+    assert s.entries[5].isFolder()
+    assert s.entries[6].submodule
+    assert s.staged().size() == 2
+    assert s.conflicts().size() == 1
+}
+
+test "status: a name that is not UTF-8 keeps its bytes" {
+    var data = "? caf".toUtf8()
+    data.append(QByteArray.fromHex("e9".toUtf8()))
+    data.append(nulByte())
+    let s = parseStatus(data)
+    assert s.entries.size() == 1
+    assert s.entries[0].path.toHex() == "636166e9".toUtf8()
+}
+
+test "status: the signature changes with the index and not with the folder" {
+    let one = parseStatus(z("# branch.oid a~1 M. N... 1 1 1 h1 h2 f~"))
+    let same = parseStatus(z("# branch.oid a~1 MM N... 1 1 1 h1 h2 f~? other~"))
+    let changed = parseStatus(z("# branch.oid a~1 M. N... 1 1 1 h1 h3 f~"))
+    let committed = parseStatus(z("# branch.oid b~1 M. N... 1 1 1 h1 h2 f~"))
+    assert one.stagedSignature() == same.stagedSignature()
+    assert one.stagedSignature() != changed.stagedSignature()
+    assert one.stagedSignature() != committed.stagedSignature()
+}
+
+test "status: garbage and half records add nothing" {
+    assert parseStatus(QByteArray()).entries.isEmpty()
+    assert parseStatus(z("1 M.~2 R~x~~u~")).entries.isEmpty()
+}
+
+test "log: records arrive in any pieces" {
+    let data = z("a1~b1 c1~Ann~ann@x~100~HEAD -> refs/heads/main, tag: refs/tags/v1~first, with: odd|text~b1~~Bob~bob@x~50~~~")
+    for step in [1, 3, 7, 1000] {
+        let parser = LogParser()
+        var commits: [Commit] = []
+        var at = 0
+        while at < data.size() {
+            commits.append(parser.feed(data.mid(at, step)))
+            at += step
+        }
+        assert commits.size() == 2, "pieces of {step}"
+        assert !parser.isHalf()
+        assert commits[0].parents == ["b1", "c1"]
+        assert commits[0].time == 100
+        assert commits[0].refs.map(|r| shortRef(r)) == ["HEAD -> main", "tag: v1"]
+        assert commits[0].subject == "first, with: odd|text"
+        assert commits[1].parents.isEmpty()
+        assert commits[1].subject == ""
+    }
+}
+
+test "log: half a commit is noticed" {
+    let parser = LogParser()
+    assert parser.feed(z("a1~~Ann~")).isEmpty()
+    assert parser.isHalf()
+}
+
+test "refs: branches, remotes, tags; the remote HEAD is left out" {
+    let refs = parseRefs(z("refs/heads/main~aaa~origin/main~[ahead 1]~*~\nrefs/heads/topic/x~bbb~~~ ~\nrefs/remotes/origin/HEAD~aaa~~~ ~\nrefs/remotes/origin/main~aaa~~~ ~\nrefs/stash~ccc~~~ ~\nrefs/tags/v1~aaa~~~ ~\n"))
+    assert refs.map(|r| r.name) == ["main", "topic/x", "origin/main", "v1"]
+    assert refs[0].current
+    assert refs[0].upstream == "origin/main"
+    assert refs[0].track == "[ahead 1]"
+    assert !refs[1].current
+}
+
+test "stashes" {
+    let list = parseStashes(z("stash@\{0\}~abc~On main: work, more~stash@\{1\}~def~WIP~"))
+    assert list.size() == 2
+    assert list[0].name == "stash@\{0\}"
+    assert list[1].sha == "def"
+    assert parseStashes(QByteArray()).isEmpty()
+}
+
+test "graph: a straight line stays in one column" {
+    let graph = GraphLayout()
+    let a = graph.add("a", ["b"])
+    let b = graph.add("b", ["c"])
+    let c = graph.add("c", [])
+    assert [a.column, b.column, c.column] == [0, 0, 0]
+    assert a.into.isEmpty()
+    assert b.into == [0]
+    assert c.out.isEmpty()
+    assert c.width == 1
+}
+
+test "graph: a branch and its merge" {
+    // m has the parents a (main) and s (side); both have the parent r.
+    let graph = GraphLayout()
+    let m = graph.add("m", ["a", "s"])
+    assert m.out == [0, 1]
+    let s = graph.add("s", ["r"])
+    assert s.column == 1
+    assert s.through == [0]
+    let a = graph.add("a", ["r"])
+    assert a.column == 0
+    assert a.out == [1], "r is already awaited in the second column"
+    let r = graph.add("r", [])
+    assert r.column == 1
+    assert r.into == [1]
+    assert r.through.isEmpty()
+}
+
+test "graph: free columns are used again and an octopus gets one each" {
+    let graph = GraphLayout()
+    let top = graph.add("o", ["p", "q", "r"])
+    assert top.out == [0, 1, 2]
+    assert top.width == 3
+    graph.add("p", [])
+    let other = graph.add("new tip", ["q"])
+    assert other.column == 0, "the first column became free"
+    assert other.out == [1]
+}
+
+test "diff: names come from the list, hunks keep their bytes" {
+    let patch = "diff --git a/a b/a\nindex 1..2 100644\n--- a/a\n+++ b/a\n@@ -1,2 +1,3 @@ fn x\n one\n-two\n+2\n+three\n\\ No newline at end of file\n@@ -10 +11 @@\n-x\n+y\n"
+    var data = z(":100644 100644 1 2 M~a~~")
+    data.append(patch.toUtf8())
+    let out = parseDiff(data)
+    assert out.files.size() == 1
+    let file = out.files[0]
+    assert utf8(file.change.path) == "a"
+    assert file.hunks.size() == 2
+    assert file.hunksApply()
+    assert file.additions() == 3
+    assert file.removals() == 2
+    let lines = file.hunks[0].lines
+    assert lines.map(|l| l.kind) == [" ", "-", "+", "+", "\\"]
+    assert lines.map(|l| l.oldNumber) == [1, 2, 0, 0, 0]
+    assert lines.map(|l| l.newNumber) == [1, 0, 2, 3, 0]
+    assert utf8(file.patchFor(1)) == "diff --git a/a b/a\nindex 1..2 100644\n--- a/a\n+++ b/a\n@@ -10 +11 @@\n-x\n+y\n"
+}
+
+test "diff: a change of mode is not part of one hunk" {
+    var data = z(":100644 100755 1 2 M~a~~")
+    data.append("diff --git a/a b/a\nold mode 100644\nnew mode 100755\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+2\n".toUtf8())
+    let patch = utf8(parseDiff(data).files[0].patchFor(0))
+    assert !patch.contains("mode 100")
+    assert patch.contains("@@ -1 +1 @@")
+}
+
+test "diff: several files, a rename, a binary file, a type change" {
+    var data = z(":100644 100644 1 2 R090~old~new~:100644 100644 1 2 M~pic~:100644 120000 1 2 T~link~:100644 100644 1 2 M~last~~")
+    data.append("diff --git a/old b/new\nrename from old\nrename to new\n@@ -1 +1 @@\n-1\n+2\ndiff --git a/pic b/pic\nBinary files a/pic and b/pic differ\ndiff --git a/link b/link\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-t\ndiff --git a/link b/link\nnew file mode 120000\n@@ -0,0 +1 @@\n+f\ndiff --git a/last b/last\n@@ -1 +1 @@\n-a\n+b\n".toUtf8())
+    let out = parseDiff(data)
+    assert out.files.size() == 4
+    let renamed = out.files[0]
+    assert utf8(renamed.change.original) == "old"
+    assert utf8(renamed.change.path) == "new"
+    assert renamed.change.name() == "old -> new"
+    assert !renamed.hunksApply()
+    assert out.files[1].binary
+    assert out.files[1].hunks.isEmpty()
+    assert out.files[2].hunks.size() == 2
+    assert !out.files[2].hunksApply()
+    assert utf8(out.files[3].change.path) == "last"
+    assert out.files[3].hunks.size() == 1
+    assert out.find("pic".toUtf8())!.binary
+    assert out.find("absent".toUtf8()) == null
+}
+
+test "diff: cut off output marks only the file that was being read" {
+    var data = z(":100644 100644 1 2 M~a~:100644 100644 1 2 M~b~:100644 100644 1 2 M~c~~")
+    data.append("diff --git a/a b/a\n@@ -1 +1 @@\n-1\n+2\ndiff --git a/b b/b\n@@ -1,9 +1,9 @@\n-1\n".toUtf8())
+    let out = parseDiff(data, true)
+    assert !out.files[0].truncated
+    assert out.files[1].truncated
+    assert out.files[2].truncated
+    assert !out.files[1].hunksApply()
+}
+
+test "diff: nothing, and an unmerged path" {
+    assert parseDiff(QByteArray()).files.isEmpty()
+    var data = z(":100644 000000 1 0 U~f~~")
+    data.append("* Unmerged path f\n".toUtf8())
+    let out = parseDiff(data)
+    assert out.files.size() == 1
+    assert out.files[0].hunks.isEmpty()
+}
+
+test "blame: a commit is described once" {
+    let a = "a".repeated(40)
+    let zero = "0".repeated(40)
+    let text = "{a} 1 1 2\nauthor Ann\nauthor-time 100\nsummary first\nfilename f\n\tone\n{a} 2 2\n\ttwo\n{zero} 3 3 1\nauthor Not Committed Yet\nsummary\nfilename f\n\t\tindented\n"
+    let lines = parseBlame(text.toUtf8())
+    assert lines.size() == 3
+    assert lines.map(|l| l.number) == [1, 2, 3]
+    assert lines[1].author == "Ann"
+    assert lines[1].summary == "first"
+    assert lines[1].time == 100
+    assert lines[2].isUncommitted()
+    assert !lines[0].isUncommitted()
+    assert lines[2].text == "\tindented"
+    assert parseBlame(QByteArray()).isEmpty()
+}
+
+test "a pathspec is literal, or a pattern when the name is not UTF-8" {
+    assert pathspec("-x *.c".toUtf8()) == ":(literal)-x *.c"
+    var name = "d/a*".toUtf8()
+    name.append(QByteArray.fromHex("ff".toUtf8()))
+    assert pathspec(name) == ":(glob)d/a\\*?"
+}
