@@ -1,0 +1,120 @@
+// 5,000 shapes and 5,000 connectors through the real window. It checks that the
+// result is right and prints how long each step takes and how much memory the
+// process holds: run build/apps/diagram/diagram.large_test to read them.
+
+import Qt.Widgets
+
+test fn rss() -> String {
+    let f = QFile("/proc/self/status")
+    assert f.open(QIODevice.ReadOnly)
+    var found = ""
+    for line in String.fromUtf8(f.readAll()).split("\n") {
+        if line.startsWith("VmRSS") || line.startsWith("VmHWM") {
+            found += line.simplified() + " "
+        }
+    }
+    found
+}
+
+test fn ev(w: DiagramWindow, type: QEvent.Type, at: QPointF, button: Qt.MouseButton, held: Qt.MouseButtons) {
+    let view = w.canvas.mapFromScene(at)
+    QCoreApplication.sendEvent(w.canvas.viewport(), QMouseEvent(type, view.toPointF(),
+        w.canvas.viewport().mapToGlobal(view).toPointF(), button, held, Qt.NoModifier))
+}
+
+test fn painted(w: DiagramWindow) {
+    w.canvas.viewport().repaint()
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+    QCoreApplication.processEvents()
+}
+
+test "large" {
+    let dir = Test.tempDir()
+    var content = Content(page: Page(12000.0, 8000.0))
+    for i in 0..5000 {
+        var s = Shape(i + 1)
+        s.x = Float(i % 100) * 120.0
+        s.y = Float(i / 100) * 160.0
+        s.w = 80.0
+        s.h = 40.0
+        s.text = "Step {i}"
+        s.z = i + 1
+        content.shapes.append(s)
+    }
+    for i in 0..5000 {
+        var c = Connector(5001 + i, i + 1, (i + 1) % 5000 + 1)
+        c.z = 5001 + i
+        content.connectors.append(c)
+    }
+    let path = dir + "/big.diagram"
+    assert FileStorage().save(path, content) == Ok()
+    print("file {QFileInfo(path).size()} bytes; before: {rss()}")
+    let services = Services(FileStorage(), DialogPrompts(), SettingsRecents(dir + "/s.ini"), SystemClipboard(), dir + "/r")
+    let windows = Windows(services)
+    let w = windows.create()
+    w.resize(1200, 800)
+    w.show()
+    QCoreApplication.processEvents()
+    var t = QElapsedTimer()
+    t.start()
+    assert w.open(path)
+    print("open {t.restart()} ms")
+    painted(w)
+    print("first paint {t.restart()} ms; {rss()}")
+    w.editor.selectAll()
+    painted(w)
+    print("select all + paint {t.restart()} ms")
+    w.canvas.resetTransform()
+    w.canvas.centerOn(600.0, 400.0)
+    painted(w)
+    t.restart()
+    ev(w, QEvent.MouseButtonPress, QPointF(40.0, 20.0), Qt.LeftButton, Qt.LeftButton)
+    var steps: [Int] = []
+    for i in 1..=10 {
+        t.restart()
+        ev(w, QEvent.MouseMove, QPointF(40.0 + Float(i) * 13.0, 20.0 + Float(i) * 7.0), Qt.NoButton, Qt.LeftButton)
+        painted(w)
+        steps.append(t.restart())
+    }
+    var line = "drag all steps ms:"
+    for s in steps {
+        line += " {s}"
+    }
+    print(line)
+    ev(w, QEvent.MouseButtonRelease, QPointF(170.0, 90.0), Qt.LeftButton, Qt.NoButton)
+    painted(w)
+    print("release {t.restart()} ms")
+    let moved = w.editor.doc.shapes.values()[0]
+    assert w.editor.history.undoText() == "Move"
+    w.editor.undo()
+    painted(w)
+    print("undo {t.restart()} ms")
+    assert w.editor.doc.shapes[moved.id]!.x != moved.x, "the move was undone"
+    w.editor.redo()
+    painted(w)
+    print("redo {t.restart()} ms")
+    w.canvas.zoomBy(0.5)
+    painted(w)
+    print("zoom out {t.restart()} ms")
+    w.canvas.fitPage()
+    painted(w)
+    print("fit {t.restart()} ms")
+    w.canvas.actualSize()
+    painted(w)
+    print("actual size {t.restart()} ms; {rss()}")
+    w.keepWork()
+    print("recovery copy {t.restart()} ms")
+    assert w.save()
+    print("save {t.restart()} ms")
+    w.exportTo(dir + "/big.svg", "svg")
+    print("svg {t.restart()} ms")
+    w.editor.deleteSelection()
+    painted(w)
+    print("delete all {t.restart()} ms")
+    assert w.editor.doc.shapes.isEmpty() && w.mirror.elementCount() == 0
+    w.editor.undo()
+    painted(w)
+    print("undo delete {t.restart()} ms; {rss()}")
+    assert w.editor.doc.shapes.size() == 5000 && w.editor.doc.connectors.size() == 5000
+    assert w.mirror.elementCount() == 10000
+}

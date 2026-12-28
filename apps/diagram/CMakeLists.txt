@@ -33,4 +33,5 @@ target_link_libraries(diagram PRIVATE Qt6::Widgets)
 cute_add_test(diagram TARGET diagram FILES
     test/domain_test.cute
     test/storage_test.cute
-    test/window_test.cute)
+    test/window_test.cute
+    test/large_test.cute)

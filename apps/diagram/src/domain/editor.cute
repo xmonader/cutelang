@@ -113,8 +113,10 @@ object Editor: QObject {
         var ids: Set<Int> = []
         for id in edit.shapes.keys() {
             ids.insert(id)
-            for c in doc.connectorsOf(id) {
-                ids.insert(c)
+            if let lines = doc.links[id] {
+                for c in lines {
+                    ids.insert(c)
+                }
             }
         }
         for id in edit.connectors.keys() {

@@ -595,15 +595,14 @@ object Canvas: QGraphicsView {
             if let s = doc.shapes[id] {
                 r = s.rect()
             } else if let c = doc.connectors[id] {
-                let points = pointsOf(doc, c)
-                if many {
-                    r = boundsOfPoints(points)
-                } else {
+                // In a large selection the box around the shapes says enough.
+                if !many {
+                    let points = pointsOf(doc, c)
                     for i in 1..points.size() {
                         painter.drawLine(QLineF(points[i - 1], points[i]))
                     }
-                    continue
                 }
+                continue
             }
             if many {
                 box = joined(box, r)
