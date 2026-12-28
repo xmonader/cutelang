@@ -19,6 +19,7 @@ cute_target_sources(gitview
     src/git/runner.cute
     src/git/commands.cute
     src/git/repository.cute
+    src/app/session.cute
     src/main.cute)
 target_link_libraries(gitview PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets QCoro::Core)
 
@@ -26,4 +27,5 @@ target_link_libraries(gitview PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets QCoro::Cor
 cute_add_test(gitview TARGET gitview FILES
     test/parse_test.cute)
 cute_add_test(gitview TARGET gitview HELPERS test/repos.cute FILES
-    test/git_test.cute)
+    test/git_test.cute
+    test/session_test.cute)

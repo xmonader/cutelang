@@ -85,6 +85,16 @@ object Repository: QObject {
         await change(all, job, input: pathList(paths))
     }
 
+    // Where git keeps this repository's own files.
+    async fn gitDir(job: Job) -> Result<String, String> {
+        let data = (await output(["rev-parse", "--absolute-git-dir"], job))?
+        var dir = utf8(data)
+        if dir.endsWith("\n") {
+            dir.chop(1)
+        }
+        Ok(dir)
+    }
+
     async fn status(job: Job) -> Result<RepoStatus, String> {
         let data = (await output(statusArgs(), job))?
         Ok(parseStatus(data))
