@@ -7,9 +7,10 @@ Four review rounds ran, the last one with QML; fixes have tests in tests/run, te
 References to all objects are checked at run time; remaining holes are listed in docs/DESIGN.md.
 Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. All phases A to F are merged (checked and owned
 collections, function values, test framework, generic functions, interfaces, modules). Phase G, proof by real apps: `apps/editor`,
-`feeds`, `habits`, `ledger`, `tracker` (in modules) and `gitview` are done, `make run` and `make test` in each. The defects the
+`feeds`, `habits`, `ledger`, `tracker` (in modules), `gitview` and `diagram` are done, `make run` and `make test` in each. The defects the
 tracker found are fixed. Now: `background` jobs
-(docs/design/background.md), then the log viewer that needs them, SQLite browser, diagram editor, HTTP client.
+(docs/design/background.md), then the log viewer that needs them, SQLite browser, HTTP client.
+Open gap: Qt classes that are not QObjects (graphics items) cannot be subclassed or kept, and `removeItem` leaks.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
