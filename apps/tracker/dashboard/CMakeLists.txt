@@ -1,5 +1,6 @@
-# The statistics view in QML.
-add_library(tracker_dashboard ${TRACKER_LIBRARY_TYPE})
+# The statistics view in QML. Always static: as a shared library its QML plugin
+# is a MODULE library, and cute_add_test then tries to link it, which CMake refuses.
+add_library(tracker_dashboard STATIC)
 cute_target_sources(tracker_dashboard MODULE Dashboard dashboard.cute USES tracker_models)
 qt_add_qml_module(tracker_dashboard
     URI Dashboard
