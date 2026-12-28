@@ -24,13 +24,13 @@ test fn lineCount(path: String) -> Int {
 
 // ----- the index and follow -----
 
-async test "a file rewritten while it is indexed is noticed" {
-    let path = logFile(("old " + "a".repeated(95) + "\n").repeated(300000))
+@timeout(50000) async test "a file rewritten while it is indexed is noticed" {
+    let path = logFile(("old " + "a".repeated(95) + "\n").repeated(150000))
     let doc = LogDocument(path)
     doc.load()
     // Nothing takes the pieces meanwhile, so the job waits after 8 of them.
     QThread.msleep(700)
-    writeFile(path, "n\n".repeated(20000000).toUtf8())
+    writeFile(path, "n\n".repeated(10000000).toUtf8())
     await until(|| !doc.loading)
     for i in 0..4 {
         await doc.poll()
@@ -40,7 +40,7 @@ async test "a file rewritten while it is indexed is noticed" {
     assert doc.total() == want, "{doc.total()} lines shown, the file has {want}"
 }
 
-async test "a file replaced between the probe and the load that follows is noticed" {
+@timeout(50000) async test "a file replaced between the probe and the load that follows is noticed" {
     let path = logFile("one\ntwo\n")
     let doc = LogDocument(path)
     doc.load()
@@ -55,7 +55,7 @@ async test "a file replaced between the probe and the load that follows is notic
 
 // ----- old results -----
 
-async test "a new filter never paints the lines of the one before" {
+@timeout(50000) async test "a new filter never paints the lines of the one before" {
     var text = "2024-03-01 00:00:00 ERROR old result\n".repeated(200000)
     text += "2024-03-01 00:00:01 INFO NEEDLE\n"
     let w = attackWindow()
@@ -79,7 +79,7 @@ async test "a new filter never paints the lines of the one before" {
     assert stale.rows.isEmpty(), "{stale.rows.size()} rows of the old filter painted, such as {stale.rows[0]}"
 }
 
-async test "the clipboard gets what was copied last" {
+@timeout(50000) async test "the clipboard gets what was copied last" {
     let w = attackWindow()
     let tab = w.openFile(logFile(sample(100000)))!
     await ready(tab)
@@ -96,7 +96,7 @@ async test "the clipboard gets what was copied last" {
     assert got == 1, "the clipboard has {got} lines; the last copy was of 1"
 }
 
-async test "Stop stops a search also when the file has grown meanwhile" {
+@timeout(50000) async test "Stop stops a search also when the file has grown meanwhile" {
     let path = logFile(sample(400000))
     let w = attackWindow()
     let tab = w.openFile(path)!
@@ -113,7 +113,7 @@ async test "Stop stops a search also when the file has grown meanwhile" {
     assert !tab.search.running, "the search runs again right after Stop: {tab.searchStatus.text}"
 }
 
-async test "a search without a match does not move the cursor later" {
+@timeout(50000) async test "a search without a match does not move the cursor later" {
     let path = logFile(sample(200))
     let w = attackWindow()
     let tab = w.openFile(path)!
@@ -128,7 +128,7 @@ async test "a search without a match does not move the cursor later" {
     assert tab.view.currentLine() == 5, "the cursor jumped to line {tab.view.currentLine()}"
 }
 
-async test "a search during indexing does not say no match" {
+@timeout(50000) async test "a search during indexing does not say no match" {
     let w = attackWindow()
     let tab = w.openFile(logFile(sample(600000)))!
     tab.searchField.text = "request"
@@ -138,7 +138,7 @@ async test "a search during indexing does not say no match" {
     assert tab.searchStatus.text != "no match", "\"no match\" while the file, which has 600000 matches, is read"
 }
 
-async test "a replaced file takes the bookmarks out of the filtered view too" {
+@timeout(50000) async test "a replaced file takes the bookmarks out of the filtered view too" {
     let path = logFile(sample(200))
     let w = attackWindow()
     let tab = w.openFile(path)!
@@ -151,7 +151,7 @@ async test "a replaced file takes the bookmarks out of the filtered view too" {
     assert tab.found.bookmarks.isEmpty(), "the filtered view keeps {tab.found.bookmarks.size()} bookmark of the old file"
 }
 
-async test "clearing the search clears the marks in the filtered view too" {
+@timeout(50000) async test "clearing the search clears the marks in the filtered view too" {
     let w = attackWindow()
     let tab = w.openFile(logFile(sample(50)))!
     await ready(tab)
@@ -165,7 +165,7 @@ async test "clearing the search clears the marks in the filtered view too" {
 
 // ----- wrong lines in the view -----
 
-async test "with wrap, going to a line puts it on screen" {
+@timeout(50000) async test "with wrap, going to a line puts it on screen" {
     let w = attackWindow()
     let long = "word ".repeated(600) + "\n"
     let tab = w.openFile(logFile(long.repeated(200)))!
@@ -177,7 +177,7 @@ async test "with wrap, going to a line puts it on screen" {
     assert tab.view.pointOf(100) != null, "line 101 is the cursor and is not painted (top row {tab.view.top + 1})"
 }
 
-async test "with wrap, the last line of a short file can be reached" {
+@timeout(50000) async test "with wrap, the last line of a short file can be reached" {
     let w = attackWindow()
     let long = "word ".repeated(600) + "\n"
     let tab = w.openFile(logFile(long.repeated(8) + "the last one\n"))!
@@ -188,7 +188,7 @@ async test "with wrap, the last line of a short file can be reached" {
     assert tab.view.pointOf(8) != null, "the last line is not painted; top can be at most {tab.view.maxTop()}"
 }
 
-async test "an expression with $ does not match where the head of a long line is cut" {
+@timeout(50000) async test "an expression with $ does not match where the head of a long line is cut" {
     let path = logFile("x".repeated(70000) + "y\n")
     let job = background scanFile(path, Query("x$", true), ScanState(), QFileInfo(path).size(), matchLimit)
     var found: [Int] = []

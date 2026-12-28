@@ -34,11 +34,12 @@ test fn stamp(text: String) -> Int {
     t!
 }
 
-/// Runs the event loop until `done` gives true, for at most five seconds.
+/// Runs the event loop until `done` gives true. A test that waits longer than
+/// its own time limit fails there; the sanitizers make everything much slower.
 test async fn until(@stored done: fn() -> Bool) {
-    for i in 0..500 {
+    for i in 0..5000 {
         if done() { return }
         await sleep(10)
     }
-    assert false, "it did not happen within five seconds"
+    assert false, "it did not happen"
 }

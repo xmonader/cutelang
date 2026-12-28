@@ -15,7 +15,7 @@ test fn contents(path: String) -> String {
     String.fromUtf8(file.readAll())
 }
 
-async test "a window with nothing open says so" {
+@timeout(50000) async test "a window with nothing open says so" {
     let w = window(FakeStore(), FakePrompts())
     assert w.welcome.isVisible()
     assert w.welcome.text.contains("No log is open")
@@ -25,7 +25,7 @@ async test "a window with nothing open says so" {
     w.reload()
 }
 
-async test "opening a file shows its lines and remembers it" {
+@timeout(50000) async test "opening a file shows its lines and remembers it" {
     let path = logFile(sample(200))
     let store = FakeStore()
     let prompts = FakePrompts()
@@ -43,7 +43,7 @@ async test "opening a file shows its lines and remembers it" {
     assert w.tabCount() == 1
 }
 
-async test "what cannot be opened is reported with its path" {
+@timeout(50000) async test "what cannot be opened is reported with its path" {
     let prompts = FakePrompts()
     let w = window(FakeStore(), prompts)
     assert w.openFile("/no/such/file.log") == null
@@ -53,7 +53,7 @@ async test "what cannot be opened is reported with its path" {
     assert w.tabCount() == 0
 }
 
-async test "damaged settings are reported" {
+@timeout(50000) async test "damaged settings are reported" {
     let store = FakeStore()
     store.broken = true
     let prompts = FakePrompts()
@@ -61,7 +61,7 @@ async test "damaged settings are reported" {
     assert prompts.errors[0].contains("damaged")
 }
 
-async test "searching from the field, next and previous" {
+@timeout(50000) async test "searching from the field, next and previous" {
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(logFile(sample(500)))!
     await ready(tab)
@@ -81,7 +81,7 @@ async test "searching from the field, next and previous" {
     await until(|| tab.view.visibleText().join("\n").contains("request 25 served"))
 }
 
-async test "a search that finds nothing, a bad expression, and stop" {
+@timeout(50000) async test "a search that finds nothing, a bad expression, and stop" {
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(logFile(sample(100)))!
     await ready(tab)
@@ -98,7 +98,7 @@ async test "a search that finds nothing, a bad expression, and stop" {
     assert tab.searchStatus.text == ""
 }
 
-async test "a filter shows its lines in the second view, and a click goes there" {
+@timeout(50000) async test "a filter shows its lines in the second view, and a click goes there" {
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(logFile(sample(300)))!
     await ready(tab)
@@ -118,7 +118,7 @@ async test "a filter shows its lines in the second view, and a click goes there"
     assert !errorBox.checked
 }
 
-async test "a filter by time and text, and what it says about a bad time" {
+@timeout(50000) async test "a filter by time and text, and what it says about a bad time" {
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(logFile(sample(600)))!
     await ready(tab)
@@ -133,7 +133,7 @@ async test "a filter by time and text, and what it says about a bad time" {
     assert tab.filterStatus.text.contains("yesterday")
 }
 
-async test "export writes the filtered lines, and needs a filter" {
+@timeout(50000) async test "export writes the filtered lines, and needs a filter" {
     let prompts = FakePrompts()
     let w = window(FakeStore(), prompts)
     let tab = w.openFile(logFile(sample(300)))!
@@ -151,7 +151,7 @@ async test "export writes the filtered lines, and needs a filter" {
     assert tab.status.text.contains("Wrote 43 lines")
 }
 
-async test "closing a tab or the window while exporting asks first" {
+@timeout(50000) async test "closing a tab or the window while exporting asks first" {
     let prompts = FakePrompts()
     let w = window(FakeStore(), prompts)
     let tab = w.openFile(logFile(sample(80000)))!
@@ -174,7 +174,7 @@ async test "closing a tab or the window while exporting asks first" {
     assert !QFile.exists(out)
 }
 
-async test "going to a line and to a time" {
+@timeout(50000) async test "going to a line and to a time" {
     let prompts = FakePrompts()
     let w = window(FakeStore(), prompts)
     let tab = w.openFile(logFile(sample(5000)))!
@@ -197,7 +197,7 @@ async test "going to a line and to a time" {
     assert tab.view.currentLine() == 4999
 }
 
-async test "bookmarks are set, visited and kept" {
+@timeout(50000) async test "bookmarks are set, visited and kept" {
     let path = logFile(sample(200))
     let store = FakeStore()
     let w = window(store, FakePrompts())
@@ -225,7 +225,7 @@ async test "bookmarks are set, visited and kept" {
     assert again.bookmarkList() == [50]
 }
 
-async test "selecting and copying lines with the keyboard and the mouse" {
+@timeout(50000) async test "selecting and copying lines with the keyboard and the mouse" {
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(logFile(sample(100)))!
     await ready(tab)
@@ -244,7 +244,7 @@ async test "selecting and copying lines with the keyboard and the mouse" {
     assert tab.view.currentLine() == 0
 }
 
-async test "a growing file is followed to its end" {
+@timeout(50000) async test "a growing file is followed to its end" {
     let path = logFile(sample(100))
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(path)!
@@ -259,7 +259,7 @@ async test "a growing file is followed to its end" {
     assert !tab.follow.checked
 }
 
-async test "a replaced file is read again, and its bookmarks and matches go" {
+@timeout(50000) async test "a replaced file is read again, and its bookmarks and matches go" {
     let path = logFile(sample(200))
     let store = FakeStore()
     let w = window(store, FakePrompts())
@@ -278,7 +278,7 @@ async test "a replaced file is read again, and its bookmarks and matches go" {
     await until(|| painted(tab) && tab.view.visibleText() == ["request 1 of a new file", "other"])
 }
 
-async test "closing a tab at once cancels its jobs" {
+@timeout(50000) async test "closing a tab at once cancels its jobs" {
     let path = logFile(sample(60000))
     let w = window(FakeStore(), FakePrompts())
     for delay in [0, 1, 5, 20] {
@@ -292,7 +292,7 @@ async test "closing a tab at once cancels its jobs" {
     await sleep(100)
 }
 
-async test "an empty file" {
+@timeout(50000) async test "an empty file" {
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(logFile(""))!
     await until(|| !tab.document.loading)
@@ -305,7 +305,7 @@ async test "an empty file" {
     w.toggleWrap()
 }
 
-async test "wrapped lines, and the end of a wrapped file" {
+@timeout(50000) async test "wrapped lines, and the end of a wrapped file" {
     let path = logFile(("a long line " + "word ".repeated(200) + "\n").repeated(30) + "the last one\n")
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(path)!
@@ -316,7 +316,7 @@ async test "wrapped lines, and the end of a wrapped file" {
     await until(|| painted(tab) && tab.view.visibleText().join("").contains("the last one"))
 }
 
-async test "the histogram goes to the clicked minute" {
+@timeout(50000) async test "the histogram goes to the clicked minute" {
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(logFile(sample(600)))!
     await ready(tab)
@@ -325,7 +325,7 @@ async test "the histogram goes to the clicked minute" {
     assert tab.view.currentLine() == 300
 }
 
-async test "settings survive a round trip through the file" {
+@timeout(50000) async test "settings survive a round trip through the file" {
     let dir = Test.tempDir()
     let store = JsonStore(dir + "/sub/settings.json")
     var settings = Settings()
@@ -337,7 +337,7 @@ async test "settings survive a round trip through the file" {
     assert store.load() == Ok(settings)
 }
 
-async test "a damaged settings file is kept aside and reported" {
+@timeout(50000) async test "a damaged settings file is kept aside and reported" {
     let path = logFile("\{\"recent\": [\"/a\"")
     match JsonStore(path).load() {
         Ok(_) => assert false
@@ -356,7 +356,7 @@ async test "a damaged settings file is kept aside and reported" {
     assert JsonStore("/no/such/dir/s.json").load() == Ok(Settings())
 }
 
-async test "a file that is gone keeps its lines and is not read over and over" {
+@timeout(50000) async test "a file that is gone keeps its lines and is not read over and over" {
     let path = logFile(sample(500))
     let w = window(FakeStore(), FakePrompts())
     let tab = w.openFile(path)!

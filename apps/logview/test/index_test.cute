@@ -147,7 +147,7 @@ test "a histogram grows its buckets instead of itself" {
     assert h.keys()[0] == 0
 }
 
-async test "the index counts lines and marks their starts" {
+@timeout(50000) async test "the index counts lines and marks their starts" {
     let path = logFile(sample(5000))
     let found = await index(path)
     assert found.total == 5000
@@ -164,14 +164,14 @@ async test "the index counts lines and marks their starts" {
     assert found.histogram.firstLines[found.histogram.keys()[1]] == 60
 }
 
-async test "a last line without a line break is shown but not yet counted as finished" {
+@timeout(50000) async test "a last line without a line break is shown but not yet counted as finished" {
     let found = await index(logFile("one\ntwo"))
     assert found.total == 2
     assert found.state.lines == 1
     assert found.state.offset == 4
 }
 
-async test "an index goes on where it stopped" {
+@timeout(50000) async test "an index goes on where it stopped" {
     let path = logFile("2024-03-01 00:00:00 a\n2024-03-01 00:00:01 half")
     let first = await index(path)
     assert first.total == 2
@@ -183,7 +183,7 @@ async test "an index goes on where it stopped" {
     assert counted.counts[counted.keys()[0]] == 3
 }
 
-async test "hostile files" {
+@timeout(50000) async test "hostile files" {
     assert (await index(logFile(""))).total == 0
     assert (await index(logFile("x".repeated(5000000)))).total == 1
     assert (await index(logFile("\n".repeated(3000000)))).total == 3000000
@@ -194,7 +194,7 @@ async test "hostile files" {
     assert (await index(path)).total == 4097
 }
 
-async test "what cannot be read says why" {
+@timeout(50000) async test "what cannot be read says why" {
     let folder = Test.tempDir()
     for path in [folder, folder + "/missing"] {
         let job = background indexFile(path, IndexState(), null)
@@ -214,7 +214,7 @@ async test "what cannot be read says why" {
     }
 }
 
-async test "an index cancelled at every point gives nothing afterwards" {
+@timeout(50000) async test "an index cancelled at every point gives nothing afterwards" {
     let path = logFile(sample(60000))
     for pieces in [0, 1, 2, 3] {
         let job = background indexFile(path, IndexState(), null)
