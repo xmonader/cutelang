@@ -2,8 +2,8 @@ models other OTHER 40 40
 2 7/40 41 41
 base of models C:\new\table
 true true
-2 models 2
-2 models 2 +1
+2 models 3
+2 models 3 +1
 a,b
 one models
   two

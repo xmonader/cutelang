@@ -271,6 +271,8 @@ pub struct Symbols {
     pub functions: HashMap<String, Rc<Method>>,
     /// The constants of the module, `let name: T = value`.
     pub consts: HashMap<String, Rc<ConstInfo>>,
+    /// The names of the `const` methods of Qt that are overridden.
+    pub const_overrides: HashSet<String>,
     /// Methods of interfaces that have a body, as `(interface, method)`.
     pub defaults: HashSet<(String, String)>,
     /// Names that mean something else inside some class: nested Qt types and
@@ -601,6 +603,7 @@ impl Symbols {
         sym.find_qobject_bases();
         sym.find_qt_made();
         sym.check_moc_types();
+        sym.find_const_overrides();
         sym.find_replaced(&all);
         sym.check_public(programs);
         Ok(sym)
@@ -675,6 +678,23 @@ impl Symbols {
             Some((module, rest)) => format!("::{module}::{CONSTANTS}::{}", cpp_name(rest)),
             None => format!("{CONSTANTS}::{}", cpp_name(name)),
         }
+    }
+
+    /// The `const` methods of Qt that a Cute type overrides. A call of one may
+    /// run Cute code, which unlike Qt's own can change or delete things.
+    fn find_const_overrides(&mut self) {
+        let found = self.types.values().filter(|t| !t.is_extern).flat_map(|t| {
+            let qt = self.ancestors(&t.name).into_iter().filter(|a| a.is_extern);
+            let qt: Vec<&TypeInfo> = qt.collect();
+            t.methods
+                .keys()
+                .filter(move |m| {
+                    qt.iter()
+                        .any(|a| a.methods.get(*m).is_some_and(|all| all.iter().any(|m| m.is_const)))
+                })
+                .cloned()
+        });
+        self.const_overrides = found.collect();
     }
 
     /// The declarations of the modules used, as their own checks left them.

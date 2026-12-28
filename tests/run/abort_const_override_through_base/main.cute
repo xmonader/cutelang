@@ -1,0 +1,34 @@
+// `data()` called through the Qt base type, from a method of the object it deletes.
+import Qt.Core
+
+class Holder {
+    owned var model: Table? = null
+
+    fn drop() { model = null }
+}
+
+object Table: QAbstractListModel {
+    weak var holder: Holder? = null
+    var reads: Int = 0
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 { 1 }
+
+    override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        holder?.drop()
+        QVariant()
+    }
+
+    fn show() {
+        let base: QAbstractItemModel = self
+        print(base.data(base.index(0, 0)).toString())
+        reads += 1
+    }
+}
+
+fn main() {
+    let h = Holder()
+    h.model = Table()
+    h.model!.holder = h
+    print("start")
+    h.model!.show()
+}

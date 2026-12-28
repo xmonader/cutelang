@@ -170,6 +170,13 @@ other choice. It would have refused a `data` that fills a cache or emits a
 signal, and it would have had to follow handlers, closures, interface methods
 and generic classes to give an answer.
 
+Qt's `const` no longer says that such a call changes nothing. Where a Cute type
+of the module, or of one it uses, overrides a `const` method of Qt, a call of
+that name is treated like a call of a Cute method, also through the Qt base
+type: operands keep their order, and the caller checks that it still exists.
+Not covered: an override written by an unknown importer of a library, and one
+that Qt calls from inside another of its own methods (`index` calls `rowCount`).
+
 ## Ownership model
 
 GObject-style reference counting does not apply here: QObject is not

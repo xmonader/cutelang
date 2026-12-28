@@ -6483,7 +6483,9 @@ impl<'a> Lowerer<'a> {
         for (val, param) in vals.iter_mut().zip(&method.params).filter(|(_, p)| p.releases) {
             self.release(&mut val.code, &param.ty);
         }
-        if !method.is_extern {
+        // Cute code, also when the method is Qt's and overridden.
+        let cute = !method.is_extern || method.is_const && self.sym.const_overrides.contains(name);
+        if cute {
             self.after_call(name, at);
             self.acts.calls.insert(name.to_string());
         } else {
@@ -6498,14 +6500,14 @@ impl<'a> Lowerer<'a> {
             self.acts.direct |= calls_back || !method.is_const && !value;
         }
         let takes = matches!(method.loan, Loan::Releases | Loan::ReleasesSelf | Loan::ReleasesAll);
-        if !method.is_extern || takes || method.ret_ownership != Ownership::Borrowed {
+        if cute || takes || method.ret_ownership != Ownership::Borrowed {
             self.may_take(&self.borrow.clone());
         }
         let mut released = method.params.iter().zip(args).filter(|(p, _)| p.releases);
         if released.any(|(_, a)| !self.is_new_object(&a.value)) {
             self.may_receive(&self.borrow.clone());
         }
-        if !(method.is_extern && method.is_const) {
+        if cute || !method.is_const {
             self.effects += 1;
         }
         self.refs.push((at, method.def));
