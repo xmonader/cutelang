@@ -1,6 +1,7 @@
 mod ast;
 mod borrow;
 mod callbacks;
+mod deletes;
 mod diag;
 mod emit;
 mod fmt;

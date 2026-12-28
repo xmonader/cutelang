@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
+use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, FUNCTIONS, LINE_MARK};
@@ -14,6 +15,7 @@ use crate::symbols::*;
 use crate::types::Ty;
 
 mod interfaces;
+pub(crate) use interfaces::async_name;
 mod testing;
 
 pub struct Output {
@@ -40,6 +42,8 @@ const LINE_RESET: &str = "\u{2}";
 
 struct Emitter<'a> {
     lw: Lowerer<'a>,
+    /// The function or method whose body is lowered next.
+    body_name: String,
     sym: &'a Symbols,
     qml: &'a Interface,
     /// User methods that some `override fn` replaces: `(owner, name)`.
@@ -90,6 +94,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     let mut needs = Vec::new();
     let mut uses = Vec::new();
     let mut applications = HashSet::new();
+    let mut bodies = Vec::new();
     let mut units = Vec::new();
     let testing = sym.files[sym.ctx.own.clone()].iter().any(|f| f.is_test);
     for (i, program) in programs.iter().enumerate() {
@@ -107,6 +112,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             interfaces: Vec::new(),
             templates: Vec::new(),
             defs: Vec::new(),
+            body_name: String::new(),
         };
         let (mut decl_headers, has_qml) = em.program(program);
         let is_test = sym.files[base + i].is_test;
@@ -129,11 +135,24 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         instances.append(&mut em.lw.instances);
         needs.append(&mut em.lw.needs);
         uses.append(&mut em.lw.uses);
+        bodies.append(&mut em.lw.bodies);
         units.push(Unit {
             em,
             decl_headers,
             has_qml,
         });
+    }
+    let foreign = foreign_calls(sym, programs);
+    let deleting = deletes::can_delete(&bodies, foreign);
+    let known: HashSet<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
+    for unit in &mut units {
+        let frames = std::mem::take(&mut unit.em.lw.frames);
+        let checks: Vec<bool> = frames
+            .iter()
+            .map(|f| deletes::may_delete(&f.acts, &deleting, &known))
+            .collect();
+        deletes::resolve(&mut unit.em.defs, &frames, &checks);
+        deletes::resolve(&mut unit.em.templates, &frames, &checks);
     }
     // Every source of a module can instantiate the templates of any of its
     // files, so what one of them uses all of them include.
@@ -556,6 +575,28 @@ struct Unit<'a> {
     has_qml: bool,
 }
 
+/// The methods whose call may run code that this module does not see, by name:
+/// those of the modules it uses, and in a named module those of an interface and
+/// the `@virtual` ones, which an importer can write.
+fn foreign_calls(sym: &Symbols, programs: &[Program]) -> HashSet<String> {
+    let own = &sym.ctx.own;
+    let theirs = sym
+        .types
+        .values()
+        .filter(|t| !t.is_extern && !own.contains(&t.def.file));
+    let mut out: HashSet<String> = theirs.flat_map(|t| t.methods.keys().cloned()).collect();
+    if sym.ctx.open() {
+        for item in programs.iter().flat_map(|p| &p.items) {
+            let Item::Type(t) = item else { continue };
+            let open = |m: &&FnDecl| {
+                t.kind == TypeKind::Interface || m.is_override || m.attrs.iter().any(|a| a.name == "virtual")
+            };
+            out.extend(t.methods.iter().filter(open).map(|m| m.name.text.clone()));
+        }
+    }
+    out
+}
+
 /// What the module as a whole says about one of its files.
 struct Parts<'a> {
     index: usize,
@@ -885,6 +926,40 @@ fn owning_fields(fields: &[std::rc::Rc<Field>]) -> Vec<String> {
         .filter(|f| f.ty.owns_elements())
         .map(|f| f.getter.clone())
         .collect()
+}
+
+/// The fields of one class that go before it does.
+#[derive(Default)]
+struct Dropped {
+    lists: Vec<String>,
+    owned: Vec<String>,
+    others: Vec<String>,
+}
+
+impl Dropped {
+    fn is_empty(&self) -> bool {
+        self.lists.is_empty() && self.owned.is_empty() && self.others.is_empty()
+    }
+}
+
+/// Whether destroying a value of this type can run a `deinit`. A reference to
+/// an object does not own it.
+fn runs_code(sym: &Symbols, ty: &Ty, seen: &mut HashSet<String>) -> bool {
+    match ty {
+        Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::Param(_) | Ty::Owned(_) => true,
+        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => runs_code(sym, t, seen),
+        Ty::Map(k, v) | Ty::Result(k, v) => runs_code(sym, k, seen) || runs_code(sym, v, seen),
+        Ty::Struct(name) => {
+            let fields = sym.types.get(name).filter(|t| !t.is_extern).map(|t| t.fields.clone());
+            seen.insert(name.clone()) && fields.into_iter().flatten().any(|f| runs_code(sym, &f.ty, seen))
+        }
+        Ty::Enum(name) => {
+            let cases = sym.enums.get(name).filter(|e| !e.is_extern).map(|e| e.cases.clone());
+            let mut fields = cases.into_iter().flatten().flat_map(|c| c.fields);
+            seen.insert(name.clone()) && fields.any(|(_, t)| runs_code(sym, &t, seen))
+        }
+        _ => false,
+    }
 }
 
 /// Declares the structs and enums of the module without defining them.
@@ -1298,6 +1373,8 @@ impl<'a> Emitter<'a> {
 
     fn signature(&mut self, info: &Method) -> Signature {
         let ret = self.method_return(info, &info.ret);
+        // Also for a requirement of an interface, which has no body to say so.
+        self.lw.uses_async |= info.is_async;
         Signature {
             ret: if info.is_async {
                 format!("QCoro::Task<{ret}>")
@@ -1340,7 +1417,10 @@ impl<'a> Emitter<'a> {
         };
         if m.is_override {
             if let Some((base, params)) = self.override_target(t, m, &info) {
-                let ret = self.method_return(&info, &base.ret);
+                let mut ret = self.method_return(&info, &base.ret);
+                if info.is_async {
+                    ret = format!("QCoro::Task<{ret}>");
+                }
                 let suffix = if base.is_const { " const" } else { "" };
                 return format!("{invokable}{ret} {name}({}){suffix} override;", params.join(", "));
             }
@@ -1603,6 +1683,7 @@ impl<'a> Emitter<'a> {
             !releases && qml && matches!(ret, Ty::Object(_) | Ty::Optional(_) | Ty::List(_) | Ty::Map(..));
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.raw_ret = info.raw_lists && !info.is_async;
+        self.body_name = m.name.text.clone();
         let (mut body, mut plist) = self.function_body(&m.params, &params, &body_ret, info.is_async, body, m.name.span);
         self.lw.ctx.raw_ret = false;
         self.lw.ctx.releases_ret = false;
@@ -1737,7 +1818,26 @@ impl<'a> Emitter<'a> {
         } else {
             Vec::new()
         };
+        // `init` and `deinit` cannot delete what they are building or ending.
+        let kind = self.lw.ctx.self_ty.as_ref().map(|t| self.sym.types[t].kind);
+        let in_method = matches!(kind, Some(TypeKind::Object | TypeKind::Class | TypeKind::Interface))
+            && !self.lw.ctx.in_init
+            && !self.lw.ctx.in_deinit;
+        self.lw.ctx.running = in_method;
+        let around = std::mem::take(&mut self.lw.acts);
         let mut lines = self.lw.body(body, end);
+        self.lw.ctx.running = false;
+        let acts = std::mem::replace(&mut self.lw.acts, around);
+        self.lw.bodies.push((std::mem::take(&mut self.body_name), acts.clone()));
+        if in_method {
+            let this = if kind == Some(TypeKind::Interface) {
+                "cute_this"
+            } else {
+                "this"
+            };
+            deletes::wrap(&mut lines, self.lw.frames.len());
+            self.lw.frames.push(Framed { acts, this });
+        }
         self.lw.ctx.guarded = false;
         lines.splice(0..0, guards);
         let mut params = self.lw.finish_params();
@@ -1771,7 +1871,12 @@ impl<'a> Emitter<'a> {
                 lines.push("[[maybe_unused]] const auto cute_self = cute::self(this);".into());
             }
             Some(TypeKind::Object) => watched.push("this".to_string()),
-            Some(TypeKind::Interface) | None => {}
+            // A default method, whose `Self` is a `class` or an `object`.
+            Some(TypeKind::Interface) => {
+                lines.push("[[maybe_unused]] const auto cute_self = cute::keep_self(cute_this);".into());
+                watched.push("cute::watched_self(cute_this)".to_string());
+            }
+            None => {}
         }
         for (p, info) in params.iter().zip(infos) {
             let is_owned = info.ty.is_owner();
@@ -1895,6 +2000,7 @@ impl<'a> Emitter<'a> {
         };
         self.enter_function(f, &info);
         self.check_generic_defaults(f, &info);
+        self.body_name = f.name.text.clone();
         self.lw.ctx.checked_ret = !info.raw_return;
         self.lw.ctx.in_test = f.is_test;
         self.lw.ctx.may_assert = f.is_test;
@@ -2148,6 +2254,8 @@ impl<'a> Emitter<'a> {
         }
         let forwards = self.forward_decls(t);
         self.decls.extend(forwards);
+        // Says to running methods that the instance is gone.
+        self.decls.push("cute::Selves cute_selves;".into());
         self.decls.push("};".into());
         self.decls.push(String::new());
         self.leave();
@@ -2193,42 +2301,99 @@ impl<'a> Emitter<'a> {
         self.methods(t);
     }
 
-    /// The destructor: `deinit`, then the lists and maps that own objects, last
-    /// declared first. They are emptied while every field is still there, for
-    /// the `deinit` of an element that reaches back.
+    /// What goes with an object when it does, and may run a `deinit`: its
+    /// lists and maps that own objects, its `owned` fields, and the fields
+    /// that hold anything else with code in it. All by C++ name.
+    fn dropped(&self, class: &str) -> Dropped {
+        let mut out = Dropped::default();
+        let Some(info) = self.sym.types.get(class) else {
+            return out;
+        };
+        for f in &info.fields {
+            let name = if f.kind == FieldKind::Prop {
+                format!("m_{}", f.name)
+            } else {
+                f.getter.clone()
+            };
+            match f.ref_kind {
+                _ if f.ty.owns_elements() => out.lists.push(name),
+                RefKind::Owned => out.owned.push(name),
+                RefKind::Plain if runs_code(self.sym, &f.ty, &mut HashSet::new()) => out.others.push(name),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// An object that drops something, itself or in a base class, does so in
+    /// `cute_end`: a member of a derived class is destroyed before the base
+    /// destructor runs, and a `deinit` may reach it through a `weak` reference.
+    fn ends_early(&self, class: &str) -> bool {
+        let chain = self.sym.ancestors(class);
+        let mut objects = chain.iter().filter(|a| !a.is_extern && a.kind == TypeKind::Object);
+        objects.any(|a| !self.dropped(&a.name).is_empty())
+    }
+
+    /// The destructor: `deinit`, then what the fields own, last declared first.
+    /// It goes while every field is still there, for a `deinit` that reaches
+    /// back: first the lists and `owned` fields, until all are empty.
     fn deinit(&mut self, t: &TypeDecl) {
-        let owning = self
-            .sym
-            .types
-            .get(&t.name.text)
-            .map(|info| owning_fields(&info.fields))
-            .unwrap_or_default();
+        let object = t.kind == TypeKind::Object;
+        // A `class` has no base and cannot be reached while it goes, so only
+        // its lists need the fields to be there.
+        let drops = if object {
+            self.dropped(&t.name.text)
+        } else {
+            Dropped {
+                lists: self.dropped(&t.name.text).lists,
+                ..Dropped::default()
+            }
+        };
+        let ends_early = object && self.ends_early(&t.name.text);
         let mut lines = Vec::new();
         if let Some(block) = &t.deinit {
             self.owned_by(t, "deinit");
             self.lw.ctx.in_deinit = true;
             (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
-        } else if owning.is_empty() {
+        } else if drops.is_empty() && !ends_early {
             return;
         }
-        if !owning.is_empty() {
+        let base = self.sym.types.get(&t.name.text).and_then(|i| i.base.clone());
+        let base = base.filter(|b| ends_early && self.ends_early(b));
+        if !drops.is_empty() || ends_early {
             if !lines.is_empty() {
                 // A `return` in `deinit` must not skip what follows.
                 lines.insert(0, "[&] {".into());
                 lines.push(LINE_RESET.into());
                 lines.push("}();".into());
             }
-            if t.kind == TypeKind::Object {
+            if object {
                 lines.push("this->cute_links.clear();".into());
             }
-            let empty: Vec<String> = owning.iter().map(|name| format!("this->{name}.isEmpty()")).collect();
-            lines.push("do {".into());
-            lines.extend(owning.iter().rev().map(|name| format!("this->{name}.clear();")));
-            lines.push(format!("}} while (!({}));", empty.join(" && ")));
+            let mut empty: Vec<String> = drops.lists.iter().map(|n| format!("this->{n}.isEmpty()")).collect();
+            empty.extend(drops.owned.iter().map(|n| format!("!this->{n}")));
+            if !empty.is_empty() {
+                lines.push("do {".into());
+                lines.extend(drops.lists.iter().rev().map(|n| format!("this->{n}.clear();")));
+                lines.extend(drops.owned.iter().rev().map(|n| format!("this->{n} = nullptr;")));
+                lines.push(format!("}} while (!({}));", empty.join(" && ")));
+            }
+            // Moved out, so that what is read meanwhile is empty, not destroyed.
+            let gone = |n: &String| format!("{{ [[maybe_unused]] const auto cute_gone = std::move(this->{n}); }}");
+            lines.extend(drops.others.iter().rev().map(gone));
+            if let Some(base) = &base {
+                lines.push(format!("this->{}::cute_end();", self.lw.use_type(base)));
+            }
         }
         let name = decl_name(&t.name.text);
-        self.define(t, format!("{}::~{name}() {{", qualified(t)), lines);
+        let class = qualified(t);
+        if ends_early {
+            lines.insert(0, "this->cute_ended = true;".into());
+            self.define(t, format!("void {class}::cute_end() {{"), lines);
+            lines = vec!["if (!this->cute_ended) this->cute_end();".into()];
+        }
+        self.define(t, format!("{class}::~{name}() {{"), lines);
     }
 
     fn object_decl(&mut self, t: &TypeDecl) {
@@ -2290,7 +2455,16 @@ impl<'a> Emitter<'a> {
         if matches!(creation, Creation::WithDefaults(_)) {
             lines.push(format!("{name}();"));
         }
-        if t.deinit.is_some() || !owning_fields(&info.fields).is_empty() {
+        let ends_early = self.ends_early(&t.name.text);
+        if ends_early {
+            // What a destructor would do, run while the fields of the derived
+            // classes are still there.
+            lines.push("protected:".into());
+            lines.push("bool cute_ended = false;".into());
+            lines.push("void cute_end();".into());
+            lines.push("public:".into());
+        }
+        if t.deinit.is_some() || ends_early {
             lines.push(format!("~{name}() override;"));
         }
         let mut private = Vec::new();
@@ -2386,6 +2560,7 @@ impl<'a> Emitter<'a> {
         }
         // Last, so it goes first.
         lines.push("public:".into());
+        lines.push("cute::Selves cute_selves;".into());
         lines.push("cute::Links cute_links;".into());
         lines.push("};".into());
         lines.push(String::new());

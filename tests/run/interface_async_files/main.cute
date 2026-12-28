@@ -1,0 +1,8 @@
+object Fixed: QObject, Loader {
+    fn load() -> String { "loaded" }
+}
+
+async fn main() {
+    let loader: Loader = Fixed()
+    print(await loader.load())
+}

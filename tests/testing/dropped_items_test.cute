@@ -1,0 +1,113 @@
+// Items that a call deletes while their owner lives: rows, columns, cells that
+// are written over, and layout items. The items that stay are not affected.
+import Qt.Widgets
+
+// A table and a model with items that Qt made, which nothing else records.
+fn table() -> owned QTableWidget {
+    let table = QTableWidget()
+    table.setRowCount(2)
+    table.setColumnCount(2)
+    table.setHorizontalHeaderLabels(["one", "two"])
+    table.setItem(0, 0, QTableWidgetItem("first"))
+    table.setItem(1, 0, QTableWidgetItem("second"))
+    table
+}
+
+fn model() -> owned QStandardItemModel {
+    let model = QStandardItemModel(2, 2)
+    model.setHorizontalHeaderLabels(["one", "two"])
+    model.setData(model.index(0, 0), "first")
+    model.setData(model.index(1, 0), "second")
+    model
+}
+
+test "a column takes its header along" {
+    assert stops("already deleted") {
+        let table = table()
+        let header = table.horizontalHeaderItem(0)!
+        table.removeColumn(0)
+        print(header.text())
+    }
+}
+
+test "what stays in a table can still be used" {
+    let table = table()
+    let header = table.horizontalHeaderItem(1)!
+    let kept = table.item(1, 0)!
+    table.removeColumn(1 - 1 + 1)
+    table.removeRow(0)
+    assert kept.text() == "second"
+    table.setRowCount(5)
+    table.setColumnCount(5)
+    assert kept.text() == "second"
+}
+
+test "a row of a model" {
+    assert stops("already deleted") {
+        let model = model()
+        let item = model.item(0, 0)!
+        model.removeRow(0)
+        print(item.text())
+    }
+}
+
+test "an item of a model that another is written over" {
+    assert stops("already deleted") {
+        let model = model()
+        let item = model.item(0, 0)!
+        model.setItem(0, 0, QStandardItem("new"))
+        print(item.text())
+    }
+}
+
+test "fewer columns in a model" {
+    assert stops("already deleted") {
+        let model = model()
+        let header = model.horizontalHeaderItem(1)!
+        model.setColumnCount(1)
+        print(header.text())
+    }
+}
+
+test "rows under an item" {
+    assert stops("already deleted") {
+        let model = model()
+        let top = model.item(0, 0)!
+        top.appendRow(QStandardItem("under"))
+        let under = top.child(0)!
+        model.removeRow(0)
+        print(under.text())
+    }
+}
+
+test "what stays in a model can still be used" {
+    let model = model()
+    let kept = model.item(1, 0)!
+    let header = model.horizontalHeaderItem(0)!
+    model.removeRow(0)
+    model.setColumnCount(1)
+    assert kept.text() == "second"
+    assert header.text() == "one"
+}
+
+test "a widget leaves a layout" {
+    assert stops("already deleted") {
+        let window = QWidget()
+        let layout = QVBoxLayout(window)
+        let label = QLabel("text")
+        layout.addWidget(label)
+        let item = layout.itemAt(0)!
+        layout.removeWidget(label)
+        print("{item.isEmpty()}")
+    }
+}
+
+test "a row of a form" {
+    assert stops("already deleted") {
+        let form = QFormLayout()
+        form.addRow("name", QLineEdit())
+        let item = form.itemAt(0)!
+        form.removeRow(0)
+        print("{item.isEmpty()}")
+    }
+}

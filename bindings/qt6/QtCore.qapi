@@ -4647,14 +4647,14 @@ extern object QAbstractItemModel: QObject {
     @const @virtual fn supportedDragActions() -> Qt.DropActions
     @virtual fn insertRows(row: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
     @virtual fn insertColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
-    @virtual fn removeRows(row: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
-    @virtual fn removeColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
+    @virtual @drops fn removeRows(row: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
+    @virtual @drops fn removeColumns(column: Int32, count: Int32, @optional @ref parent: QModelIndex) -> Bool
     @virtual fn moveRows(@ref sourceParent: QModelIndex, sourceRow: Int32, count: Int32, @ref destinationParent: QModelIndex, destinationChild: Int32) -> Bool
     @virtual fn moveColumns(@ref sourceParent: QModelIndex, sourceColumn: Int32, count: Int32, @ref destinationParent: QModelIndex, destinationChild: Int32) -> Bool
     fn insertRow(row: Int32, @optional @ref parent: QModelIndex) -> Bool
     fn insertColumn(column: Int32, @optional @ref parent: QModelIndex) -> Bool
-    fn removeRow(row: Int32, @optional @ref parent: QModelIndex) -> Bool
-    fn removeColumn(column: Int32, @optional @ref parent: QModelIndex) -> Bool
+    @drops fn removeRow(row: Int32, @optional @ref parent: QModelIndex) -> Bool
+    @drops fn removeColumn(column: Int32, @optional @ref parent: QModelIndex) -> Bool
     fn moveRow(@ref sourceParent: QModelIndex, sourceRow: Int32, @ref destinationParent: QModelIndex, destinationChild: Int32) -> Bool
     fn moveColumn(@ref sourceParent: QModelIndex, sourceColumn: Int32, @ref destinationParent: QModelIndex, destinationChild: Int32) -> Bool
     @virtual fn fetchMore(@ref parent: QModelIndex)

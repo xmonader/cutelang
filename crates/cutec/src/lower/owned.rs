@@ -350,6 +350,7 @@ impl Lowerer<'_> {
             );
         }
         self.effects += 1;
+        self.acts.direct = true;
         self.use_type(&class);
         let key = match ty {
             Ty::Map(k, _) => (**k).clone(),

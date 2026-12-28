@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::borrow::{join, Borrow, Flow, Owner, State, TEMPORARY};
+use crate::deletes::{Acts, Framed, SELF};
 use crate::diag::Diagnostic;
 use crate::resolve;
 use crate::symbols::*;
@@ -233,6 +234,12 @@ pub struct Ctx {
     pub in_deinit: bool,
     /// The coroutine has a `cute_guard` to check after every wait.
     pub guarded: bool,
+    /// The body of a method or handler that can check whether `self` is still
+    /// there, which `self` as `SELF` stands for until `frame_self` decides.
+    pub running: bool,
+    /// A handler that Qt does not disconnect when `self` goes: it holds `self`
+    /// as a checked reference, `cute_self`.
+    pub self_checked: bool,
     /// The body of a `test`, `setup`, `cleanup` or `test fn`.
     pub in_test: bool,
     /// ... and not of a handler inside one, so an `assert` may throw.
@@ -350,6 +357,13 @@ pub struct Lowerer<'a> {
     kept: Vec<(Span, Vec<String>)>,
     /// Fields that closures of this function may replace.
     closure_effects: Vec<String>,
+    /// The handler that is lowered next outlives `self`.
+    weak_handler: bool,
+    /// What the body that is being lowered does that may delete.
+    pub acts: Acts,
+    /// That of each body by name, and those that may have to check `self`.
+    pub bodies: Vec<(String, Acts)>,
+    pub frames: Vec<Framed>,
     /// Spill the arguments too when one of them has effects.
     hold_args: bool,
     /// What keeps the elements alive that the next closure is given.
@@ -419,9 +433,20 @@ pub fn plain_literal(code: &str) -> &str {
 }
 
 /// `T?` in a generic class: null or `std::optional`, depending on `T`.
+/// Whether giving up a value of this type can run a `deinit` or delete an
+/// object.
+fn runs_on_drop(ty: &Ty) -> bool {
+    match ty {
+        Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool | Ty::String | Ty::Range => false,
+        Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => runs_on_drop(t),
+        Ty::Map(k, v) => runs_on_drop(k) || runs_on_drop(v),
+        _ => true,
+    }
+}
+
 /// The receiver of a member of `self`.
 fn is_self(recv: &str) -> bool {
-    recv == "this->" || recv == "cute_self.get()->"
+    matches!(recv.strip_suffix("->"), Some("this" | "cute_self.get()" | SELF))
 }
 
 /// The type an element of a weak list, `weak T?`, has when it is read.
@@ -525,6 +550,10 @@ impl<'a> Lowerer<'a> {
             keeper: None,
             kept: Vec::new(),
             closure_effects: Vec::new(),
+            weak_handler: false,
+            acts: Acts::default(),
+            bodies: Vec::new(),
+            frames: Vec::new(),
             hold_args: false,
             elements: None,
             member_of_self: false,
@@ -1694,7 +1723,12 @@ impl<'a> Lowerer<'a> {
         // A default method is a function that is given the object.
         let interface = self.default_of().is_some();
         let Some(at) = stored else {
-            return if interface { "cute_this" } else { "this" };
+            return match () {
+                _ if self.ctx.self_checked => "cute_self.get()",
+                _ if self.ctx.running => SELF,
+                _ if interface => "cute_this",
+                _ => "this",
+            };
         };
         let kind = self
             .ctx
@@ -1994,6 +2028,8 @@ impl<'a> Lowerer<'a> {
             }
             self.invalidate(&format!("field:{}", field.name), &field.name, Some(&val.base));
         }
+        // Whoever gets it may delete it, also while a method runs on it.
+        self.acts.direct = true;
         Val::new(format!("std::move({})", val.code), ty)
     }
 
@@ -3526,6 +3562,15 @@ impl<'a> Lowerer<'a> {
             self.error(message, value.span);
         }
         let mut val = self.coerce(val, &ty, value.span);
+        // What is replaced may run a `deinit`, and a property tells handlers.
+        let plain = !runs_on_drop(&ty);
+        if matches!(place, Target::Prop { .. }) || !plain {
+            self.acts.direct = true;
+        }
+        // The receiver of a setter is read before its argument is.
+        if runs_code && self.ctx.running {
+            self.spill(&mut val);
+        }
         let is_part = |v: &Var, code: &str| v.part_of.as_deref() == Some(code);
         if let Some(key) = self.storage_key(target) {
             let has_parts = self.scopes.iter().flat_map(|s| &s.vars).any(|v| is_part(v, &key));
@@ -3739,7 +3784,9 @@ impl<'a> Lowerer<'a> {
         // An object is checked, and an owner read, once all operands had their
         // effect.
         let refers = |ty: &Ty| self.is_guarded(ty) || ty.is_owner();
-        if pending && (hold || out.iter().any(|v| refers(&v.ty))) {
+        // In a method, the receiver may be `self`, which is checked after the
+        // arguments had their effect.
+        if pending && (hold || self.ctx.running || out.iter().any(|v| refers(&v.ty))) {
             for val in &mut out {
                 self.spill(val);
             }
@@ -3822,7 +3869,7 @@ impl<'a> Lowerer<'a> {
             || is_word(&val.code) && val.code.starts_with("cute_t")
             || matches!(
                 val.code.as_str(),
-                "true" | "false" | "nullptr" | "this" | "cute_self.get()" | "QString()" | "{}"
+                "true" | "false" | "nullptr" | "this" | SELF | "cute_self.get()" | "QString()" | "{}"
             )
             || self.scopes.iter().flat_map(|s| &s.vars).any(immutable)
     }
@@ -4127,7 +4174,7 @@ impl<'a> Lowerer<'a> {
         if field.ref_kind == RefKind::Child {
             let read = if ty.non_null().is_some() { "data" } else { "get" };
             let mut val = Val::new(format!("{recv}{}.{read}()", field.getter), ty.clone());
-            val.child_of_self = recv == "this->";
+            val.child_of_self = recv.strip_suffix("->").is_some_and(|r| r == "this" || r == SELF);
             return val;
         }
         let ty = match field.ref_kind {
@@ -4955,6 +5002,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn await_expr(&mut self, inner: &Expr, expected: Option<&Ty>, span: Span) -> Val {
+        self.acts.direct = true;
         if self.ctx.in_stops {
             return self.fail("`assert stops` cannot `await`", span);
         }
@@ -4966,18 +5014,12 @@ impl<'a> Lowerer<'a> {
         // What an awaited signal of Qt or QML carries holds plain pointers.
         let mut raw = false;
         let (code, ty) = if let Some((sender, signal)) = self.signal_operand(inner) {
-            if self.sym.is_interface(&signal.owner) {
-                let message = "`await` of a signal of an interface is not supported; connect to it";
-                return self.fail(message, span);
-            }
-            let class = self.use_type(&signal.owner);
-            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
             let ty = match signal.params.as_slice() {
                 [only] => only.ty.clone(),
                 _ => Ty::Unit,
             };
             raw = self.raw_signal(&signal);
-            (format!("cute::wait({sender}, {reference})"), ty)
+            (self.wait_for(&sender, &signal, &ty), ty)
         } else {
             // The awaited call gives what is expected here, so a generic one
             // can infer from it.
@@ -4990,6 +5032,11 @@ impl<'a> Lowerer<'a> {
                 }
                 Ty::Task(t) => (val.code, *t),
                 Ty::Error => return val,
+                // `await a?.f()`: waits only when there is something to call.
+                Ty::Optional(t) if matches!(*t, Ty::Task(_)) && !val.lvalue => {
+                    let Ty::Task(t) = *t else { return Val::error() };
+                    return self.await_optional(&val.code, *t);
+                }
                 t => {
                     return self.fail(
                         format!("`await` needs an async call or a signal, found `{t}`"),
@@ -5020,6 +5067,54 @@ impl<'a> Lowerer<'a> {
         } else {
             Val::new(tmp, ty)
         }
+    }
+
+    /// What `co_await` is given for one emission of a signal of `sender`.
+    fn wait_for(&mut self, sender: &str, signal: &Signal, ty: &Ty) -> String {
+        if !self.sym.is_interface(&signal.owner) {
+            let class = self.use_type(&signal.owner);
+            let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            return format!("cute::wait({sender}, {reference})");
+        }
+        // Through an interface the object connects the slot itself. The copy
+        // keeps an object that the value took over until it has emitted.
+        let cpp = match ty {
+            Ty::Unit => "void".to_string(),
+            ty => self.cpp(ty),
+        };
+        let name = &signal.name;
+        format!(
+            "cute::emission<{cpp}>([cute_s = {sender}](auto cute_slot) \
+             {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }})"
+        )
+    }
+
+    /// The result of the task in `task`, or null when there is none.
+    fn await_optional(&mut self, task: &str, ty: Ty) -> Val {
+        let ty = match ty {
+            Ty::Unit => Ty::Unit,
+            ty if ty.non_null().is_some() => ty,
+            ty => ty.optional(),
+        };
+        let mut out = String::new();
+        if ty != Ty::Unit {
+            out = self.fresh();
+            let cpp = self.cpp(&ty);
+            self.emit(format!("{cpp} {out}{{}};"));
+        }
+        let to = match out.is_empty() {
+            true => String::new(),
+            false => format!("{out} = "),
+        };
+        self.emit(format!("if ({task}) {{"));
+        self.emit(format!("{to}co_await std::move(*{task});"));
+        self.check_guard();
+        self.emit("}");
+        self.after_await();
+        if ty.is_owner() || matches!(ty, Ty::Result(..)) {
+            out = format!("std::move({out})");
+        }
+        Val::new(out, ty)
     }
 
     fn check_guard(&mut self) {
@@ -5217,7 +5312,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let mut links = None;
-        let own_destroyed = signal.name == "destroyed" && (sender == "this" || sender == "cute_self.get()");
+        let own_destroyed = signal.name == "destroyed" && matches!(sender, "this" | SELF | "cute_self.get()");
         if own_destroyed && self.is_object_method() {
             self.error("`destroyed` is emitted after the fields are gone; use `deinit`", span);
         }
@@ -5251,6 +5346,9 @@ impl<'a> Lowerer<'a> {
         };
         let types: Vec<Ty> = signal.params.iter().map(|p| p.ty.clone()).collect();
         self.raw_handler = self.raw_signal(signal);
+        let other = |e: &Expr| !matches!(e.kind, ExprKind::SelfExpr);
+        let sends = self.is_object_method() && sender != "this" && sender != SELF;
+        self.weak_handler = sends && context.is_some_and(other);
         let lambda = self.closure(params, body, Some(&types), Some(allowed), None);
         let connect = if self.sym.is_interface(&signal.owner) {
             // Qt lets a handler take fewer arguments; `std::function` does not.
@@ -5301,7 +5399,7 @@ impl<'a> Lowerer<'a> {
                     if recv.ty == Ty::Error {
                         return recv;
                     }
-                    return self.optional_chain(recv, obj, |s, inner| s.method_call(inner, obj, name, args, span));
+                    return self.optional_method(recv, obj, name, args, span);
                 }
                 self.value_call(obj, name, args, span)
             }
@@ -5397,6 +5495,7 @@ impl<'a> Lowerer<'a> {
                 return self.generic_call(name, &f, type_args, args, expected, at);
             }
             self.effects += 1;
+            self.acts.calls.insert(name.to_string());
             let Some(vals) = self.arguments(&f.params, args, name, false, at) else {
                 return Val::error();
             };
@@ -5552,6 +5651,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn emit_signal(&mut self, recv: String, signals: &[Rc<Signal>], args: &[Arg], at: Span) -> Val {
+        self.acts.direct = true;
         if let Some(signal) = signals.first().filter(|s| self.sym.is_interface(&s.owner)) {
             let message = format!(
                 "only the object that implements `{}` emits `{}`",
@@ -5789,7 +5889,11 @@ impl<'a> Lowerer<'a> {
                     _ => true,
                 };
                 let recv = Val::place(code, ty);
+                // The arguments run before the value is reached, which they
+                // may delete along with its owner.
+                self.hold_args = args.iter().any(|a| may_have_effects(&a.value));
                 let result = self.method_call(recv, obj, name, args, span);
+                self.hold_args = false;
                 if is_own && !is_place(obj) && result.ty == Ty::Unit {
                     return self.fail("this changes a temporary copy; keep it in a `var` first", obj.span);
                 }
@@ -5854,6 +5958,46 @@ impl<'a> Lowerer<'a> {
         val
     }
 
+    /// `a?.b(args)`. The arguments run after `a` was found not to be null, and
+    /// may delete what it refers to or clear the field that holds it.
+    fn optional_method(&mut self, mut recv: Val, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
+        let inner = recv.ty.non_null();
+        let acts = inner.is_some() && args.iter().any(|a| may_have_effects(&a.value));
+        // A copy refers to the same object, or keeps the same instance alive.
+        let refers = inner.is_some_and(|t| matches!(t, Ty::Object(_) | Ty::Class(..) | Ty::Interface(_)))
+            || matches!(&recv.ty, Ty::Owned(_));
+        if acts && refers {
+            if let Ty::Owned(t) = recv.ty.clone() {
+                recv = self.coerce(recv, &t, obj.span);
+            }
+            match recv.ty.non_null() {
+                // Checked at the call: a nullable object would be read as a
+                // pointer before the arguments run.
+                Some(object @ Ty::Object(_)) if self.is_guarded(&recv.ty) => {
+                    let (tmp, cpp) = (self.fresh(), self.cpp_local(&object));
+                    self.emit(format!("{cpp} {tmp} = {};", recv.code));
+                    recv.code = tmp;
+                }
+                _ => self.spill(&mut recv),
+            }
+        }
+        // A value may be changed by the method, so it is reached again after
+        // the arguments, and checked.
+        let again = (acts && !refers && recv.lvalue).then(|| {
+            let what = self.null_message(obj, obj.span);
+            format!("cute::unwrap({}, {what})", recv.code)
+        });
+        let out = self.optional_chain(recv, obj, |s, mut inner| {
+            if let Some(again) = again {
+                inner.code = again;
+            }
+            s.hold_args = acts;
+            s.method_call(inner, obj, name, args, span)
+        });
+        self.hold_args = false;
+        out
+    }
+
     /// Whether the method itself is what may replace fields.
     fn replaces_of(&self, ty: &Ty, method: &str) -> bool {
         let class = self.member_owner(ty).0.unwrap_or_default();
@@ -5901,6 +6045,10 @@ impl<'a> Lowerer<'a> {
             }
             _ => self.held_by(obj),
         };
+        if matches!(name.text.as_str(), "map" | "filter" | "sorted") {
+            let variable = |a: &Arg| matches!(a.value.kind, ExprKind::Ident(..) | ExprKind::Member { .. });
+            self.acts.direct |= args.iter().any(variable);
+        }
         let collection = self.collection_call(&recv, name, args, span);
         self.elements = None;
         if let Some(val) = collection {
@@ -5986,6 +6134,11 @@ impl<'a> Lowerer<'a> {
         if let Some(func) = methods[0].call.clone() {
             let m = methods[0].clone();
             self.effects += usize::from(!m.is_const || m.acts);
+            // Removing from a list can drop what it held. A function that is
+            // passed by name or in a variable is code from elsewhere.
+            self.acts.direct |= !m.is_const && runs_on_drop(&recv.ty)
+                || args.iter().any(|a| !matches!(a.value.kind, ExprKind::Closure(..)))
+                    && m.params.iter().any(|p| p.ty.signature().is_some());
             let params: Vec<ParamInfo> = m.params.iter().map(|p| map_param(p, &*map)).collect();
             let Some(vals) = self.arguments(&params, args, &name.text, true, name.span) else {
                 return Val::error();
@@ -6169,6 +6322,17 @@ impl<'a> Lowerer<'a> {
         }
         if !method.is_extern {
             self.after_call(name, at);
+            self.acts.calls.insert(name.to_string());
+        } else {
+            // A `const` method only reads, and a method of a value of Qt
+            // reaches no object unless it is given a function.
+            let value = self
+                .sym
+                .types
+                .get(&method.owner)
+                .is_some_and(|t| t.kind == TypeKind::Struct);
+            let calls_back = method.params.iter().any(|p| p.ty.signature().is_some());
+            self.acts.direct |= calls_back || !method.is_const && !value;
         }
         let takes = matches!(method.loan, Loan::Releases | Loan::ReleasesSelf | Loan::ReleasesAll);
         if !method.is_extern || takes || method.ret_ownership != Ownership::Borrowed {
@@ -6191,7 +6355,9 @@ impl<'a> Lowerer<'a> {
             }
         }
         let key = (method.owner.clone(), name.to_string());
-        let cpp = if self.qml.is_some_and(|q| q.methods.contains_key(&key)) {
+        let cpp = if method.is_async && self.sym.is_interface(&method.owner) {
+            crate::emit::async_name(name)
+        } else if self.qml.is_some_and(|q| q.methods.contains_key(&key)) {
             crate::qml::method_name(name)
         } else {
             member_name(name, method.is_extern)
@@ -6250,6 +6416,7 @@ impl<'a> Lowerer<'a> {
                 &ret,
                 recv.trim_end_matches("->")
                     .trim_start_matches("this")
+                    .trim_start_matches(SELF)
                     .trim_start_matches("cute_self.get()"),
             );
         }
@@ -6273,6 +6440,22 @@ impl<'a> Lowerer<'a> {
         };
         let class = ty.object()?;
         (!self.sym.is_qobject(class)).then(|| class.to_string())
+    }
+
+    /// Records that a Qt call takes over the object or objects in `code`. An
+    /// owner that is passed as it is releases; only a list can still hold some.
+    fn take_over(&mut self, code: &mut String, ty: &Ty, borrowed: bool) {
+        let (ty, list) = match ty.non_null().as_ref().unwrap_or(ty) {
+            Ty::List(element) => ((**element).clone(), true),
+            t => (t.clone(), false),
+        };
+        let Some(class) = ty.non_null().as_ref().unwrap_or(&ty).object().map(str::to_string) else {
+            return;
+        };
+        if borrowed || list {
+            let class = self.use_type(&class);
+            *code = format!("cute::taken<{class}>({code})");
+        }
     }
 
     /// Records that the item or items in `code` leave their owner.
@@ -6306,6 +6489,9 @@ impl<'a> Lowerer<'a> {
             }
             Loan::ReleasesAll => around(format!(
                 "cute::Registry::instance().unbind_all(cute::pointer(cute_r)); return cute_r->{name}({args});"
+            )),
+            Loan::Drops => around(format!(
+                "const cute::Dropping cute_dropping(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
             Loan::Clears => around(format!(
                 "const cute::Clearing cute_clearing(cute::pointer(cute_r)); cute_r->{name}({args});"
@@ -6604,6 +6790,7 @@ impl<'a> Lowerer<'a> {
                     self.kept_by_receiver(name, receiver.depth());
                 }
             }
+            let borrowed = !matches!(val.ty, Ty::Owned(_));
             let val = if param.transfer && matches!(val.ty, Ty::Owned(_)) {
                 let ty = match &val.ty {
                     Ty::Owned(t) => (**t).clone(),
@@ -6618,6 +6805,12 @@ impl<'a> Lowerer<'a> {
             } else {
                 self.coerce(val, &param.ty, arg.value.span)
             };
+            let mut val = val;
+            // What is borrowed here may have an owner elsewhere, which has to
+            // learn that Qt deletes the object from now on.
+            if is_extern && param.transfer && !matches!(arg.value.kind, ExprKind::Null) && val.ty != Ty::Error {
+                self.take_over(&mut val.code, &param.ty, borrowed);
+            }
             failed |= val.ty == Ty::Error;
             out[*slot] = Some(val);
         }
@@ -6722,6 +6915,7 @@ impl<'a> Lowerer<'a> {
         self.refs.push((at, info.def));
         if info.kind != TypeKind::Struct {
             self.effects += 1;
+            self.acts.direct = true;
         }
         match info.kind {
             TypeKind::Interface => {

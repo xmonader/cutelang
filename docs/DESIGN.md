@@ -258,6 +258,13 @@ through C++ keep the check, and all references to one item share the record:
   `invisibleRootItem` of a tree stay (`@lends_kept`), and so does, as far as the
   check knows, an item reached through one of them.
 - `QFormLayout.takeRow` returns a struct, so it drops all ties of that layout.
+- A call that deletes some of the items (`@drops`: `removeRow`, `removeColumn`,
+  `setRowCount`, `setColumnCount`, `setItem` over an item, `clearContents`, the
+  header setters, `removeWidget`) is wrapped in a `cute::Dropping`. It lists the
+  items the receiver holds before the call and after it, and marks those that
+  are no longer there as deleted. The other items are not affected. This reads
+  every cell, so it costs time in proportion to the size of the table, model or
+  layout, and only in a program that has an item recorded.
 
 Lists, sets, maps and generic classes are checked the same way. The element
 type of `[T]` is `cute::Checked<T>`, that of `[T?]` and `[weak T?]` is
@@ -277,11 +284,11 @@ Qt, QML and overrides of Qt methods fix their signatures with plain pointers
 
 Known holes, where a deleted object can be used without a message:
 
-- An item that Qt created is deleted while its owner lives by a call other than
-  `clear()`: `removeRow`, `setRowCount`, `clearContents`, `setItem` over another
-  item, `removeWidget` of a layout, or `delete` in C++. Which items those delete
-  depends on rows and positions that the runtime does not follow. So is one
-  deleted by `clear()` when the call is made through a connection or closure.
+- An item that Qt created is deleted while its owner lives by something other
+  than a `clear()` or `@drops` call written in Cute: the layout item of a widget
+  that is destroyed, a row removed through the model of a `QTableWidget` or by
+  Qt itself, `delete` in C++. So is one deleted by such a call when it is made
+  through a connection or closure.
 - Such a deleted item leaves its record behind. If Qt puts a new item at that
   address and it reaches Cute other than from a lending method (a signal, say),
   it shares the record, and deleting or clearing the old owner while that
@@ -315,15 +322,71 @@ Known holes, where a deleted object can be used without a message:
   `let me = self`, is not detected and leaks.
 - A closure, `async fn`, slot, invokable method or override of a Qt method that
   returns an object which a `deinit` deletes as it returns.
-- An object that a signal handler deletes while one of its own methods runs.
-- An element of an owned list that removes itself from one of its own methods
-  with `removeOne` or `removeAt` and then uses `self`. `removeLater` is safe.
-- A class empties its own owned lists. Those of a base class go after the
-  fields of the derived class, as `owned` fields of a base class do, so a
-  `deinit` that reaches a derived field through a `weak` reference reads a
-  destroyed one.
-- A borrowed element that a function passes to a Qt call which takes it over,
-  while the caller's list still owns it, is deleted twice.
+- A method of a `struct` that deletes what holds the struct (a field of an
+  object, an element of a list) and then uses its own fields. So can an `init`
+  that deletes what it is building.
+- What an object owns goes while its fields are there. A field of a `class`
+  instance, interface or function type that is not nullable reads as nothing
+  during that time, after it went, and using it then crashes without a message.
+  Only a `deinit` that the object set off itself, reaching back through a
+  `weak` reference, can see that.
+- An object that a Qt call was given to take over, and that Qt then refused
+  (an item that is already in a widget, `setItem` outside the table), has no
+  owner left and leaks. So does a widget added to a layout that no widget ever
+  gets, and an item that `removeItem` hands back after a helper had passed it
+  on.
+
+### A method that deletes the object it runs on
+
+A method can delete `self` through an owner it reaches, a signal, a stored
+closure or a list that owns it. Every `class` and `object` has a
+`cute::Selves`, the list of the methods that are running on it, whose
+destructor tells them that the object is gone, whoever deleted it. A method
+that has to check links a `cute::Running` into that list and reads `self`
+through it: each use stops the program when the object is gone. Deleting and
+then not touching `self` is fine, and `removeLater` is still the way to remove
+an element that goes on working.
+
+Only a method that can delete something checks (`crates/cutec/src/deletes.rs`,
+`can_delete`): one that assigns or removes anything but plain data, emits a
+signal, calls a function value, calls a non-`const` method of a Qt object,
+creates an object, waits, or calls a function or method of the module that does,
+by name. The others are the same C++ as before, so their calls cost nothing.
+A method that checks pays two or three stores on entry, as many on return, and
+one test at each use of `self`. Counted with callgrind over a million calls of
+a method with a function value call and four other uses of `self`, at -O2: 19
+more instructions per call with g++ 15, 22 with clang++ 21. A loop over a
+method that cannot delete runs the same number of instructions as before.
+
+A handler connected in a method is such a body of its own. One that Qt does not
+disconnect when `self` dies, because neither its sender nor its context is
+`self`, holds `self` as a checked reference.
+
+### Arguments that delete what the call works on
+
+C++ evaluates what is left of the `->` before the arguments, so in
+`a.b?.f(x.drop())` a plain translation reaches `a` and `b` first and calls on
+whatever `drop` left there. When an argument can have an effect, the arguments
+of a call through `?.` or of a method that changes a value in a field are
+stored first. A nullable object is held as a checked reference meanwhile, a
+class instance as a second reference that keeps it alive, and a nullable value
+that the method changes is read again, stopping the program when it is now
+null. `f(n, n)` with two `owned` parameters moves `n` once and passes null for
+the other, which stops at its first use.
+
+### Objects that a Qt call takes over
+
+A function can pass an object it only borrows to a parameter marked
+`@transfer`, while the caller still has the `owned` variable, field or list for
+it. The compiler wraps every such argument in `cute::taken<T>`, which records
+the address of the object with a running number (`cute::Takeovers`). A
+`cute::Owned` remembers the number it saw when it got its object, and one whose
+object was taken later deletes nothing. An `Owned` made afterwards, from what
+`takeItem` returns, owns the object again.
+
+The other choice was to make such a parameter `owned T`. That refuses ordinary
+programs: a helper that adds a borrowed item taken from another widget, and a
+caller that goes on using the variable it passed to the helper.
 
 ### Collections that own their objects
 
@@ -339,6 +402,16 @@ after a delete, so a `deinit` can change the list, clear it or delete whoever
 holds it. A class with such fields gets a destructor that runs `deinit`,
 disconnects its connections and then empties the lists, last declared first,
 until all are empty. The fields are all still there while elements go.
+
+An `object` does the same with its `owned` fields, after the lists, and then
+moves out whatever else holds code (class instances, interface and function
+values, structs that hold them), so that none of it is destroyed by C++ after
+a field that its `deinit` reads. With a base class this has to happen before
+the fields of the derived class go, so such an object does it in `cute_end`:
+`deinit`, its own fields, then `cute_end` of the base, all called from the
+destructor of the most derived class. A `deinit` of such a base class therefore
+runs while the object still is of the derived class, and a method it calls on
+`self` is the override.
 
 `[child T]` is a `QList<cute::Checked<T>>`: Qt owns the objects, and the list
 only says which ones the field means.
@@ -495,9 +568,22 @@ Where Qt declares a `const` virtual of the required name (`sizeHint`), the
 object gets a non-const forwarder that calls it and a `using` declaration so the
 Qt one is not hidden.
 
+An `async` requirement `load` is the virtual `cute_async_load`, which gives a
+`QCoro::Task`. It has another name than the method because a plain `fn load`
+may meet the requirement, and C++ cannot have both. Each conforming type gets a
+`cute_async_load` that calls its `load`, and returns a finished task when that
+is a plain `fn`. A call through the interface or through `T: Iface` goes to
+`cute_async_load`, a call on the type itself to `load`. The body of an `async`
+default method holds a `shared_ptr` to the instance of a `class`, or guards the
+object, like any other `async` method.
+
 A signal requirement is `cute_on_<signal>(context, std::function)`, which the
 object answers with `QObject::connect`, and the interface then also has
-`cute_object()`. A connection holds a `borrowed()` copy of its own sender or
+`cute_object()`. `Test.spy` through an interface asks for the `QMetaMethod`
+(`cute_signal_<signal>`). QCoro needs the signal as a C++ member pointer, which
+the caller does not have there, so `await` uses `cute::Emission`, which
+connects through `cute_on_<signal>` and disconnects at the first emission. A
+connection holds a `borrowed()` copy of its own sender or
 context, one that does not keep a taken-over object alive.
 
 `<T: Store>` uses no virtual call: the body reaches the object through

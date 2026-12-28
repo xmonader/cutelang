@@ -159,6 +159,7 @@ impl Lowerer<'_> {
         expected: Option<&Ty>,
         at: Span,
     ) -> Val {
+        self.acts.calls.insert(name.to_string());
         let known = if type_args.is_empty() {
             self.infer(name, f, args, expected, at)
         } else {

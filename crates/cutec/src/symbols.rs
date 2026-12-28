@@ -78,6 +78,8 @@ pub enum Loan {
     ReleasesAll,
     /// `@clears`: deletes what `@lends` returned.
     Clears,
+    /// `@drops`: deletes some of the items the receiver holds, such as a row.
+    Drops,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1751,6 +1753,7 @@ impl Symbols {
             ("releases_self", Loan::ReleasesSelf),
             ("releases_all", Loan::ReleasesAll),
             ("clears", Loan::Clears),
+            ("drops", Loan::Drops),
         ];
         let loan = loans
             .into_iter()
