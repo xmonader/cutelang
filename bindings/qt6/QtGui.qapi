@@ -6059,7 +6059,7 @@ extern object QSyntaxHighlighter: QObject {
     @const @protected fn previousBlockState() -> Int32
     @const @protected fn currentBlockState() -> Int32
     @protected fn setCurrentBlockState(newState: Int32)
-    @protected fn setCurrentBlockUserData(data: QTextBlockUserData?)
+    @protected fn setCurrentBlockUserData(@transfer data: QTextBlockUserData?)
     @const @protected fn currentBlockUserData() -> QTextBlockUserData?
     @const @protected fn currentBlock() -> QTextBlock
 }

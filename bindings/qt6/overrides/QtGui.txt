@@ -23,6 +23,7 @@ QDrag.setMimeData.data @transfer
 QStandardItemModel.setItemPrototype.item @transfer
 QTextDocument.setDocumentLayout.layout @transfer
 QTextBlock.setUserData.data @transfer
+QSyntaxHighlighter.setCurrentBlockUserData.data @transfer
 QStandardItem.appendRow.items @transfer
 QStandardItem.appendRows.items @transfer
 QStandardItem.appendColumn.items @transfer
