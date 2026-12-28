@@ -1,0 +1,4 @@
+fn job() -> Unit { QCoreApplication.setApplicationName("x") }
+async fn main() {
+    await background job() // error: `job` cannot run in the background: it calls `QCoreApplication.setApplicationName`, which is not marked safe there
+}

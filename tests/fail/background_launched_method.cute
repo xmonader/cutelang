@@ -1,0 +1,6 @@
+struct User { id: Int
+    fn name() -> String { QDir.currentPath() } }
+async fn main() {
+    let u = User(1)
+    print(await background u.name()) // error: `User.name` cannot run in the background: it calls `QDir.currentPath`, which is not marked safe there
+}

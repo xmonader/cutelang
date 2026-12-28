@@ -1,0 +1,6 @@
+struct Point {
+    x: Int
+    fn doubled() -> Int { x * 2 }
+}
+
+fn width(p: Point) -> Int { p.x }

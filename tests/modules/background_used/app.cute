@@ -1,0 +1,8 @@
+import Models
+
+// Functions of a used module are not analysed yet: their bodies may do anything.
+fn job(p: Point) -> Int { width(p) }
+
+async fn main() {
+    print("{await background job(Point(1))}") // error: `job` cannot run in the background: it calls `width`, a function of a used module, which is not analysed in a job yet
+}

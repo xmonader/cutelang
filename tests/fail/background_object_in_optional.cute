@@ -1,0 +1,4 @@
+import Qt.Widgets
+fn read(label: QLabel?) -> Int { 0 }
+async fn show(label: QLabel) { print("{await background read(label)}") } // error: `label` cannot go to the background: a `QLabel` belongs to the thread that made it; pass the values you need
+fn main() {}

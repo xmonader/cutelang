@@ -1,0 +1,5 @@
+let limits: [Int] = [1, 2]
+fn job() -> Int { limits.size() }
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it reads the constant `limits`, which is not analysed in a job yet
+}

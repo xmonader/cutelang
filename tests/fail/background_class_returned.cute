@@ -1,0 +1,5 @@
+class Cache { var hits: Int = 0 }
+fn make() -> Cache { Cache() }
+async fn main() {
+    let c = await background make() // error: the result of `make` cannot leave the background: `Cache` is a class, which would be shared by two threads
+}

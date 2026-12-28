@@ -268,14 +268,19 @@ impl Blocked {
             };
             return format!("`{outer}` cannot go to the background: {place} {verb} {inner}");
         }
-        let held = if self.held { "it holds " } else { "" };
         let why = match &self.kind {
-            Kind::Object(c) => format!("{held}a `{c}` belongs to the thread that made it; pass the values you need"),
+            Kind::Object(c) if self.held => {
+                format!("it holds a `{c}`, which belongs to the thread that made it; pass the values you need")
+            }
+            Kind::Object(c) => format!("a `{c}` belongs to the thread that made it; pass the values you need"),
             Kind::Class(c) if self.held => format!("it holds a `{c}`, a class, {shared}"),
             Kind::Class(c) => format!("`{c}` is a class, {shared}"),
-            Kind::Interface(i) => format!("{held}a `{i}` is an interface value, {shared}"),
-            Kind::Qt(t) => format!("{held}a `{t}` is a Qt value that is not marked safe there"),
-            Kind::Other(t) => format!("{held}a `{t}` is not analysed in a job yet"),
+            Kind::Interface(i) if self.held => format!("it holds a `{i}`, an interface value, {shared}"),
+            Kind::Interface(i) => format!("`{i}` is an interface, whose value would be shared by two threads"),
+            Kind::Qt(t) if self.held => format!("it holds a `{t}`, a Qt value that is not marked safe there"),
+            Kind::Qt(t) => format!("a `{t}` is a Qt value that is not marked safe there"),
+            Kind::Other(t) if self.held => format!("it holds a `{t}`, which is not analysed in a job yet"),
+            Kind::Other(t) => format!("a `{t}` is not analysed in a job yet"),
             Kind::Function => unreachable!(),
         };
         format!("`{what}` cannot go to the background: {why}")

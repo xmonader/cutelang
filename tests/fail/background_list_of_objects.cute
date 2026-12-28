@@ -1,0 +1,4 @@
+import Qt.Widgets
+fn count(labels: [QLabel?]) -> Int { labels.size() }
+async fn show(label: QLabel) { print("{await background count([label])}") } // error: `this value` cannot go to the background: it holds a `QLabel`, which belongs to the thread that made it; pass the values you need
+fn main() {}

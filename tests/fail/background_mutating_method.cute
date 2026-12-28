@@ -1,0 +1,6 @@
+struct Count { n: Int
+    fn add() { n += 1 } }
+async fn main() {
+    var c = Count(0)
+    await background c.add() // error: `background` cannot call `add`: it changes the struct, and the job would change a copy
+}

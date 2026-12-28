@@ -1,0 +1,6 @@
+struct Step { f: fn(Int) -> Int }
+fn run(s: Step) -> Int { 0 }
+async fn main() {
+    let s = Step(|x| x)
+    print("{await background run(s)}") // error: a function value cannot go to the background: nothing says what it touches
+}

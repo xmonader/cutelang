@@ -1,0 +1,6 @@
+struct User { id: Int
+    fn name() -> String { QDir.currentPath() } }
+fn job(u: User) -> String { u.name() }
+async fn main() {
+    print(await background job(User(1))) // error: `job` cannot run in the background: it calls `User.name`, which calls `QDir.currentPath`, which is not marked safe there
+}

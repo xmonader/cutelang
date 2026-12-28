@@ -1,0 +1,6 @@
+class Cache { var hits: Int = 0 }
+enum Job { Run(Cache), Idle }
+fn run(j: Job) -> Int { 0 }
+async fn main() {
+    print("{await background run(Job.Run(Cache()))}") // error: `Job` cannot go to the background: its case `Run` holds a `Cache`, a class, which would be shared by two threads
+}

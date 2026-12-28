@@ -1,0 +1,9 @@
+class Log { var n: Int = 0
+    deinit { print(QDir.currentPath()) } }
+fn job() -> Int {
+    let log = Log()
+    log.n
+}
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it creates a `Log`, which is not analysed in a job yet
+}

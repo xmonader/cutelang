@@ -1,0 +1,7 @@
+class Cache { var hits: Int = 0 }
+enum E { Bad }
+fn run(r: Result<Cache, E>) -> Int { 0 }
+async fn main() {
+    let r: Result<Cache, E> = Err(E.Bad)
+    print("{await background run(r)}") // error: `r` cannot go to the background: it holds a `Cache`, a class, which would be shared by two threads
+}

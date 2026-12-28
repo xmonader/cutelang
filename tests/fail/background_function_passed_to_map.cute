@@ -1,0 +1,5 @@
+fn tag(n: Int) -> String { QDir.currentPath() }
+fn job() -> Int { [1].map(tag).size() }
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `tag`, which calls `QDir.currentPath`, which is not marked safe there
+}

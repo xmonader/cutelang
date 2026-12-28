@@ -1,0 +1,8 @@
+fn odd(n: Int) -> Int { if n == 0 { 0 } else { even(n - 1) } }
+fn even(n: Int) -> Int {
+    if n > 100 { print(QDir.currentPath()) }
+    odd(n - 1)
+}
+async fn main() {
+    print("{await background odd(3)}") // error: `odd` cannot run in the background: it calls `even`, which calls `QDir.currentPath`, which is not marked safe there
+}
