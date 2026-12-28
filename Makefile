@@ -5,7 +5,7 @@ CUTEC := $(ROOT)/target/release/cutec
 
 build: $(CUTEC)
 
-$(CUTEC): $(ROOT)/Cargo.toml $(wildcard $(ROOT)/crates/*/src/*.rs)
+$(CUTEC): $(ROOT)/Cargo.toml $(shell find $(ROOT)/crates -name "*.rs" -o -name Cargo.toml)
 	cd $(ROOT) && cargo build --release
 
 test: build
