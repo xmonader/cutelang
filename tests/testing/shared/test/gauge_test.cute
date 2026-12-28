@@ -1,0 +1,10 @@
+import Dials
+import Qt.Quick
+
+test "an application loads what a shared library it uses has for QML" {
+    let ui = Test.qml()
+    ui.load("Dials", "Knob")
+    ui.click(ui.find("press"))
+    ui.click(ui.find("press"))
+    assert ui.find("shown").property("text").toString() == "2"
+}

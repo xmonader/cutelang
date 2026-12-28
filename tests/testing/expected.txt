@@ -213,8 +213,10 @@ board.board_test.the_application_s_QML_uses_the_library_s Passed
 board.board_test.the_helper_builds_its_objects Passed
 board.deletion_test.a_method_that_an_override_deletes_stops_at_its_next_use_of_self Passed
 board.deletion_test.so_does_one_that_an_implementation_of_an_interface_deletes Passed
+dials.dial_test.the_QML_of_a_shared_library_uses_its_types Passed
+gauge.gauge_test.an_application_loads_what_a_shared_library_it_uses_has_for_QML Passed
 
-66% tests passed, 28 tests failed out of 83
+67% tests passed, 28 tests failed out of 85
 
 
 The following tests FAILED:

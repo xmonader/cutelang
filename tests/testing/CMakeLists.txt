@@ -15,3 +15,4 @@ cute_add_test(shop TARGET shop FILES basics_test.cute setup_test.cute repr_test.
 cute_add_test(shop_stock TARGET shop HELPERS stock.cute FILES price_test.cute scale_test.cute)
 add_subdirectory(qml)
 add_subdirectory(lib)
+add_subdirectory(shared)

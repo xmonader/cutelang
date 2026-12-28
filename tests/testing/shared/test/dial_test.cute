@@ -1,0 +1,9 @@
+import Dials
+import Qt.Quick
+
+test "the QML of a shared library uses its types" {
+    let ui = Test.qml()
+    ui.load("Dials", "Knob")
+    ui.click(ui.find("press"))
+    assert ui.find("shown").property("text").toString() == "1"
+}

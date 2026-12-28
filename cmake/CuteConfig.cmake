@@ -66,6 +66,30 @@ function(_cute_precompile target sources)
   endif()
 endfunction()
 
+# The QML plugin that whoever links `lib` has to link too: only a static one,
+# which registers the types of a static library. The plugin of a shared library
+# is a MODULE library that QML loads by itself and CMake refuses to link.
+function(_cute_static_plugin out lib)
+  set(${out} "" PARENT_SCOPE)
+  if(TARGET ${lib}plugin)
+    get_target_property(_type ${lib}plugin TYPE)
+    if(_type STREQUAL "STATIC_LIBRARY")
+      set(${out} ${lib}plugin PARENT_SCOPE)
+    endif()
+  endif()
+endfunction()
+
+# A shared library registers its QML types and files when it is loaded, and the
+# linker leaves out a library that no symbol is taken from, as when only QML
+# uses it. This keeps it for `target`.
+function(_cute_keep_qml target scope lib)
+  get_target_property(_type ${lib} TYPE)
+  get_target_property(_uri ${lib} QT_QML_MODULE_URI)
+  if(_type STREQUAL "SHARED_LIBRARY" AND _uri)
+    target_link_options(${target} ${scope} "$<$<PLATFORM_ID:Linux>:LINKER:--no-as-needed>")
+  endif()
+endfunction()
+
 # What a manifest says about the modules `ARGN`, and what reading them needs.
 function(_cute_uses caller target out_lines out_depends)
   set(_lines "")
@@ -197,13 +221,14 @@ function(cute_target_sources target)
   # The properties and not `target_link_libraries`, which the caller may use
   # without PUBLIC or PRIVATE.
   foreach(_lib IN LISTS _arg_USES)
-    set(_links ${_lib})
-    if(TARGET ${_lib}plugin)
-      list(APPEND _links ${_lib}plugin)
-    endif()
+    _cute_static_plugin(_plugin ${_lib})
+    set(_links ${_lib} ${_plugin})
     set_property(TARGET ${target} APPEND PROPERTY LINK_LIBRARIES ${_links})
     if(NOT _type STREQUAL "EXECUTABLE")
       set_property(TARGET ${target} APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${_links})
+      _cute_keep_qml(${target} PUBLIC ${_lib})
+    else()
+      _cute_keep_qml(${target} PRIVATE ${_lib})
     endif()
   endforeach()
   get_target_property(_all ${target} CUTE_SOURCES)

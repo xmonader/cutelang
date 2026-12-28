@@ -238,12 +238,18 @@ function(cute_add_test name)
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fwrapv>)
       target_link_libraries(${_exe} PRIVATE ${_arg_TARGET}
         $<TARGET_PROPERTY:${_arg_TARGET},LINK_LIBRARIES> Qt6::Test)
-      if(TARGET ${_arg_TARGET}plugin)
-        # Registers the QML types of a static library.
-        target_link_libraries(${_exe} PRIVATE ${_arg_TARGET}plugin)
-      endif()
+      # Registers the QML types of a static library.
+      _cute_static_plugin(_plugin ${_arg_TARGET})
+      target_link_libraries(${_exe} PRIVATE ${_plugin})
+      _cute_keep_qml(${_exe} PRIVATE ${_arg_TARGET})
     else()
       target_include_directories(${_exe} PRIVATE "${_gen_dir}" "${_lib_gen}")
+      get_target_property(_uses ${_arg_TARGET} CUTE_USES)
+      if(_uses)
+        foreach(_used IN LISTS _uses)
+          _cute_keep_qml(${_exe} PRIVATE ${_used})
+        endforeach()
+      endif()
     endif()
     # `async test` needs QCoro even when the app does not.
     foreach(_source IN LISTS _helpers _abs)
