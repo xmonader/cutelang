@@ -7,7 +7,7 @@ struct Indexed {
 
 /// Runs the index job over `path` from `from` and adds up what it sends.
 test async fn index(path: String, from: IndexState = IndexState()) -> Indexed {
-    let job = background indexFile(path, from)
+    let job = background indexFile(path, from, null)
     var state = from
     var histogram = Histogram()
     var pieces = 0
@@ -197,14 +197,14 @@ async test "hostile files" {
 async test "what cannot be read says why" {
     let folder = Test.tempDir()
     for path in [folder, folder + "/missing"] {
-        let job = background indexFile(path, IndexState())
+        let job = background indexFile(path, IndexState(), null)
         while let batch = await job.next() { assert batch.isEmpty() }
         let end = await job
         assert end != Ok(), "{path}"
     }
     let secret = logFile("x\n")
     QFile.setPermissions(secret, QFileDevice.WriteOwner)
-    let job = background indexFile(secret, IndexState())
+    let job = background indexFile(secret, IndexState(), null)
     while let batch = await job.next() { assert batch.isEmpty() }
     // The root user may read any file, so only assert for others.
     let end = (await job)!
@@ -217,7 +217,7 @@ async test "what cannot be read says why" {
 async test "an index cancelled at every point gives nothing afterwards" {
     let path = logFile(sample(60000))
     for pieces in [0, 1, 2, 3] {
-        let job = background indexFile(path, IndexState())
+        let job = background indexFile(path, IndexState(), null)
         var seen = 0
         if pieces == 0 { job.cancel() }
         while let batch = await job.next() {

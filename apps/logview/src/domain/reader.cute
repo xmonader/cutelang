@@ -31,6 +31,11 @@ class LineReader {
     /// Whether part of the line is still to be read.
     var open: Bool = false
 
+    /// The first and last bytes of all that has been read in order, so that
+    /// what was read can be recognised later.
+    var head: QByteArray = QByteArray()
+    var tail: QByteArray = QByteArray()
+
     init(path: String) {
         file = QFile(path)
     }
@@ -70,7 +75,18 @@ class LineReader {
         pos = 0
         let wanted = min(blockBytes, end - blockStart)
         block = if wanted > 0 { file.read(wanted) } else { QByteArray() }
+        remember()
         !block.isEmpty()
+    }
+
+    private fn remember() {
+        if head.size() < printBytes { head.append(block.left(printBytes - head.size())) }
+        if block.size() >= printBytes {
+            tail = block.mid(block.size() - printBytes)
+        } else {
+            tail.append(block)
+            if tail.size() > printBytes { tail = tail.mid(tail.size() - printBytes) }
+        }
     }
 
     /// Goes to the next line. False when there is none.

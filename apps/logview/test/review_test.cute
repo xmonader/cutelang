@@ -1,0 +1,199 @@
+// Cases that a review of the code proved wrong, each with the behaviour that is
+// expected.
+
+import Qt.Widgets
+
+class Seen {
+    var rows: [String] = []
+}
+
+test fn attackWindow() -> owned LogWindow {
+    let w = LogWindow(FakeStore())
+    w.prompts = FakePrompts()
+    w.start()
+    w.resize(900, 600)
+    w.show()
+    w
+}
+
+test fn lineCount(path: String) -> Int {
+    let file = QFile(path)
+    assert file.open(QIODevice.ReadOnly)
+    file.readAll().count("\n".toUtf8())
+}
+
+// ----- the index and follow -----
+
+async test "a file rewritten while it is indexed is noticed" {
+    let path = logFile(("old " + "a".repeated(95) + "\n").repeated(300000))
+    let doc = LogDocument(path)
+    doc.load()
+    // Nothing takes the pieces meanwhile, so the job waits after 8 of them.
+    QThread.msleep(700)
+    writeFile(path, "n\n".repeated(20000000).toUtf8())
+    await until(|| !doc.loading)
+    for i in 0..4 {
+        await doc.poll()
+        await until(|| !doc.loading && !doc.probing)
+    }
+    let want = lineCount(path)
+    assert doc.total() == want, "{doc.total()} lines shown, the file has {want}"
+}
+
+async test "a file replaced between the probe and the load that follows is noticed" {
+    let path = logFile("one\ntwo\n")
+    let doc = LogDocument(path)
+    doc.load()
+    await until(|| !doc.loading)
+    // The probe said Grown; the rotation happens before the job opens the file.
+    writeFile(path, "A\nB\nC\nD\nE\nF\n".toUtf8())
+    await doc.load()
+    await doc.poll()
+    await until(|| !doc.loading && !doc.probing)
+    assert doc.total() == 6, "{doc.total()} lines shown, the file has 6"
+}
+
+// ----- old results -----
+
+async test "a new filter never paints the lines of the one before" {
+    var text = "2024-03-01 00:00:00 ERROR old result\n".repeated(200000)
+    text += "2024-03-01 00:00:01 INFO NEEDLE\n"
+    let w = attackWindow()
+    let tab = w.openFile(logFile(text))!
+    await ready(tab)
+    tab.filterField.text = "old result"
+    tab.applyFilter()
+    await until(|| !tab.filter.running && tab.found.reading == null)
+    tab.filterField.text = "NEEDLE"
+    let stale = Seen()
+    tab.filter.changed.connect(|| {
+        if tab.filter.size() > 0 {
+            let picture = tab.found.grab()
+            for line in tab.found.visibleText() {
+                if !line.contains("NEEDLE") { stale.rows.append(line) }
+            }
+        }
+    })
+    tab.applyFilter()
+    await until(|| !tab.filter.running && tab.found.reading == null)
+    assert stale.rows.isEmpty(), "{stale.rows.size()} rows of the old filter painted, such as {stale.rows[0]}"
+}
+
+async test "the clipboard gets what was copied last" {
+    let w = attackWindow()
+    let tab = w.openFile(logFile(sample(100000)))!
+    await ready(tab)
+    let copies = Test.spy(tab.view.copied)
+    tab.view.moveTo(0)
+    tab.view.moveTo(99999, true)
+    tab.view.copySelection()
+    tab.view.moveTo(5)
+    tab.view.copySelection()
+    await until(|| copies.count == 1)
+    // The first copy was cancelled; it would have ended by now.
+    await sleep(500)
+    let got = QGuiApplication.clipboard().text().split("\n").size()
+    assert got == 1, "the clipboard has {got} lines; the last copy was of 1"
+}
+
+async test "Stop stops a search also when the file has grown meanwhile" {
+    let path = logFile(sample(400000))
+    let w = attackWindow()
+    let tab = w.openFile(path)!
+    await until(|| !tab.document.loading)
+    tab.searchRegex.checked = true
+    tab.searchField.text = r"request \d+7 serv"
+    let before = tab.document.scanned
+    tab.startSearch()
+    appendFile(path, "2024-03-02 00:00:00 INFO more\n")
+    tab.document.poll()
+    await until(|| tab.document.scanned > before && !tab.document.loading)
+    assert tab.search.running, "the test needs a search that still runs"
+    tab.stopSearch()
+    assert !tab.search.running, "the search runs again right after Stop: {tab.searchStatus.text}"
+}
+
+async test "a search without a match does not move the cursor later" {
+    let path = logFile(sample(200))
+    let w = attackWindow()
+    let tab = w.openFile(path)!
+    await ready(tab)
+    tab.searchField.text = "elephant"
+    tab.startSearch()
+    await until(|| !tab.search.running)
+    assert tab.searchStatus.text == "no match"
+    tab.view.moveTo(5)
+    appendFile(path, "2024-03-01 01:00:00 INFO an elephant\n")
+    await until(|| tab.search.size() == 1)
+    assert tab.view.currentLine() == 5, "the cursor jumped to line {tab.view.currentLine()}"
+}
+
+async test "a search during indexing does not say no match" {
+    let w = attackWindow()
+    let tab = w.openFile(logFile(sample(600000)))!
+    tab.searchField.text = "request"
+    tab.startSearch()
+    await until(|| !tab.search.running)
+    assert tab.document.loading, "the test needs a file that is still read"
+    assert tab.searchStatus.text != "no match", "\"no match\" while the file, which has 600000 matches, is read"
+}
+
+async test "a replaced file takes the bookmarks out of the filtered view too" {
+    let path = logFile(sample(200))
+    let w = attackWindow()
+    let tab = w.openFile(path)!
+    await ready(tab)
+    tab.view.goToLine(1)
+    w.toggleBookmark()
+    writeFile(path, "a\nb\n".toUtf8())
+    await until(|| tab.document.total() == 2 && !tab.document.loading)
+    assert tab.view.bookmarks.isEmpty()
+    assert tab.found.bookmarks.isEmpty(), "the filtered view keeps {tab.found.bookmarks.size()} bookmark of the old file"
+}
+
+async test "clearing the search clears the marks in the filtered view too" {
+    let w = attackWindow()
+    let tab = w.openFile(logFile(sample(50)))!
+    await ready(tab)
+    tab.searchField.text = "served"
+    tab.startSearch()
+    await until(|| !tab.search.running)
+    tab.searchField.text = ""
+    tab.startSearch()
+    assert tab.found.marked.text == "", "the filtered view still marks \"{tab.found.marked.text}\""
+}
+
+// ----- wrong lines in the view -----
+
+async test "with wrap, going to a line puts it on screen" {
+    let w = attackWindow()
+    let long = "word ".repeated(600) + "\n"
+    let tab = w.openFile(logFile(long.repeated(200)))!
+    await ready(tab)
+    w.toggleWrap()
+    await until(|| tab.view.reading == null && painted(tab))
+    tab.view.goToLine(100)
+    await until(|| tab.view.reading == null && painted(tab))
+    assert tab.view.pointOf(100) != null, "line 101 is the cursor and is not painted (top row {tab.view.top + 1})"
+}
+
+async test "with wrap, the last line of a short file can be reached" {
+    let w = attackWindow()
+    let long = "word ".repeated(600) + "\n"
+    let tab = w.openFile(logFile(long.repeated(8) + "the last one\n"))!
+    await ready(tab)
+    w.toggleWrap()
+    Test.key(tab.view, Qt.Key_End)
+    await until(|| tab.view.reading == null && painted(tab))
+    assert tab.view.pointOf(8) != null, "the last line is not painted; top can be at most {tab.view.maxTop()}"
+}
+
+async test "an expression with $ does not match where the head of a long line is cut" {
+    let path = logFile("x".repeated(70000) + "y\n")
+    let job = background scanFile(path, Query("x$", true), ScanState(), QFileInfo(path).size(), matchLimit)
+    var found: [Int] = []
+    while let batch = await job.next() {
+        for piece in batch { found.append(piece.lines) }
+    }
+    assert found == [], "the line ends in y, but x$ matched it"
+}

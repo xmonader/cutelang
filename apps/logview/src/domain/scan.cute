@@ -13,6 +13,8 @@ object Scan: QObject {
     var scanned: Int = 0
     var end: Int = 0
     var running: Bool = false
+    /// The user stopped it: it does not go on when the file grows.
+    var stopped: Bool = false
     /// The limit of lines was reached.
     var full: Bool = false
     var gaveUp: Int = 0
@@ -35,9 +37,11 @@ object Scan: QObject {
     fn forget() {
         let wanted = query
         let was = active
+        let halted = stopped
         clear()
         query = wanted
         active = was
+        stopped = halted
     }
 
     fn percent() -> Int { if end <= 0 { 100 } else { min(100, scanned * 100 / end) } }
@@ -49,6 +53,7 @@ object Scan: QObject {
         job = null
         active = false
         running = false
+        stopped = false
         query = Query()
         lines = []
         offsets = []
@@ -68,6 +73,7 @@ object Scan: QObject {
         job?.cancel()
         job = null
         running = false
+        stopped = true
         changed()
     }
 
@@ -87,7 +93,7 @@ object Scan: QObject {
 
     /// The file has grown to `to` bytes: looks at the new part.
     async fn extend(to: Int) {
-        if !active || running || full || !problem.isEmpty() || to <= end { return }
+        if !active || running || stopped || full || !problem.isEmpty() || to <= end { return }
         // The last line may have been half a line: it is looked at again.
         while !lines.isEmpty() && lines[lines.size() - 1] >= resume.line {
             lines.removeAt(lines.size() - 1)

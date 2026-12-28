@@ -36,4 +36,5 @@ cute_add_test(logview TARGET logview HELPERS test/support.cute test/fakes.cute F
     test/jobs_test.cute
     test/follow_test.cute
     test/window_test.cute
-    test/format_test.cute)
+    test/format_test.cute
+    test/review_test.cute)

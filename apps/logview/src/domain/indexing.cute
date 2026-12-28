@@ -24,6 +24,8 @@ struct IndexDelta {
     histogram: Histogram
     /// With the last piece: what the read part of the file looks like.
     print: Fingerprint? = null
+    /// The file is no longer the one that was read before; nothing else holds.
+    replaced: Bool = false
 }
 
 /// The year that a syslog line, which has none, is taken to be of.
@@ -43,13 +45,23 @@ fn refusal(path: String) -> String? {
     null
 }
 
-fn indexFile(path: String, from: IndexState, out: Sink<IndexDelta>) -> Result<Unit, String> {
+/// Reads on from `from`. `before` is the print of what was read until then; the
+/// file is looked at again here, on the handle that is read.
+fn indexFile(path: String, from: IndexState, before: Fingerprint?, out: Sink<IndexDelta>) -> Result<Unit, String> {
     out.setLimit(8)
     if let why = refusal(path) { return Err(why) }
     let size = QFileInfo(path).size()
     let year = yearOf(path)
     let reader = LineReader(path)
     if let why = reader.start(from.offset, size) { return Err(why) }
+    if let old = before {
+        if !startsAs(reader.file, old) {
+            out.send(IndexDelta(Marks(), false, 0, 0, 0, 0, Histogram(), null, true))
+            return Ok()
+        }
+    }
+    resumePrint(reader, from.offset)
+    if !reader.file.seek(from.offset) { return Err(reader.file.errorString()) }
 
     var marks = from.marks
     var lines = from.lines
@@ -113,10 +125,8 @@ fn indexFile(path: String, from: IndexState, out: Sink<IndexDelta>) -> Result<Un
     }
     if count > 0 { histogram.add(minute, count, bad, first) }
     let sent = if thinned { marks } else { newMarks(marks, sentMarks) }
-    // Taken from the handle that was read, so it describes what was read even
-    // when the file has been replaced meanwhile.
     let read = reader.offset()
-    let print = fingerprint(reader.file, read)
+    let print = printOf(reader, read)
     out.send(IndexDelta(sent, thinned, lines, offset, read, size, histogram, print))
     Ok()
 }

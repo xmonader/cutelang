@@ -115,7 +115,13 @@ class Matcher {
         let text = String.fromUtf8(reader.buf.mid(reader.from, reader.textEnd() - reader.from))
         let found = pattern.match(text)
         if !found.isValid() { gaveUp += 1 }
-        found.hasMatch()
+        if !found.hasMatch() || !reader.open { return found.hasMatch() }
+        if !reader.more() || reader.to == reader.from { return true }
+        // The line goes on past what was looked at, so a match that needs the
+        // text to end there, as with `$`, does not count.
+        let longer = pattern.match(text + "\u{E000}")
+        if !longer.isValid() { gaveUp += 1 }
+        longer.hasMatch()
     }
 
     private fn textMatches(reader: LineReader) -> Bool {

@@ -173,10 +173,11 @@ object LogTab: QWidget {
     private fn documentChanged() {
         histogram.show(document.histogram)
         view.invalidate()
-        if !document.loading {
-            search.extend(document.scanned)
-            filter.extend(document.scanned)
-        }
+        search.extend(document.scanned)
+        filter.extend(document.scanned)
+        settleJump()
+        describeSearch()
+        filterStatus.text = filterSummary()
         describe()
     }
 
@@ -188,6 +189,7 @@ object LogTab: QWidget {
         found.reset()
         if replaced {
             view.bookmarks = []
+            found.bookmarks = []
             bookmarksChanged()
             message_ = "The file was replaced or cut short; it was read again."
         }
@@ -221,7 +223,9 @@ object LogTab: QWidget {
         if query.text.isEmpty() {
             search.clear()
             view.marked = Query()
+            found.marked = Query()
             view.update()
+            found.update()
             return
         }
         jumpPending = true
@@ -242,8 +246,14 @@ object LogTab: QWidget {
             let k = firstAtLeast(search.lines, view.currentLine())
             view.goToLine(search.lines[if k < search.size() { k } else { 0 }])
         }
-        if search.active && !search.running && !document.loading { search.extend(document.scanned) }
+        search.extend(document.scanned)
+        settleJump()
         describeSearch()
+    }
+
+    /// A search that ended without a match moves the cursor no more.
+    private fn settleJump() {
+        if search.active && !search.running && !document.loading { jumpPending = false }
     }
 
     private fn describeSearch() {
@@ -259,6 +269,8 @@ object LogTab: QWidget {
         let count = search.size()
         let skipped = if search.gaveUp > 0 { ", {search.gaveUp} lines skipped: the expression took too long" } else { "" }
         if search.running { return "searching {search.percent()}%, {count} so far{skipped}" }
+        if search.stopped { return "stopped, {count} matches so far{skipped}" }
+        if document.loading && !search.full { return "searching as the file is read, {count} so far{skipped}" }
         if search.full { return "stopped at {count} matches{skipped}" }
         if count == 0 { return "no match{skipped}" }
         let k = firstAtLeast(search.lines, view.currentLine())
@@ -323,9 +335,10 @@ object LogTab: QWidget {
                     clearFilter()
                     return
                 }
+                // The old results go first, so that the view does not read them.
+                filter.start(query, document.scanned)
                 found.reset()
                 found.show()
-                filter.start(query, document.scanned)
             }
             Err(why) => filterStatus.text = why
         }
@@ -343,7 +356,7 @@ object LogTab: QWidget {
 
     private fn filterChanged() {
         found.invalidate()
-        if filter.active && !filter.running && !document.loading { filter.extend(document.scanned) }
+        filter.extend(document.scanned)
         exportButton.enabled = filter.active
         filterStatus.text = filterSummary()
     }
@@ -353,6 +366,7 @@ object LogTab: QWidget {
         if !filter.active { return "" }
         let count = filter.size()
         if filter.running { return "filtering {filter.percent()}%, {count} lines" }
+        if document.loading && !filter.full { return "filtering as the file is read, {count} lines" }
         if filter.full { return "first {count} lines shown; an export has all of them" }
         "{count} lines"
     }

@@ -39,6 +39,7 @@ object LineView: QWidget {
     var reading: Job<Result<[PageLine], String>>? = null
     var stale: Bool = false
     var problem: String = ""
+    var copying: Job<Result<CopyText, String>>? = null
     /// The last read that was asked for. It is not asked for again until the
     /// view moves or the lines change: a file that cannot be read, or that has
     /// become shorter, would otherwise be read over and over.
@@ -95,7 +96,9 @@ object LineView: QWidget {
     fn textWidth() -> Int { max(1, width - vertical.sizeHint().width()) }
     fn textHeight() -> Int { max(1, height - horizontal.sizeHint().height()) }
     fn visibleRows() -> Int { max(1, textHeight() / lineHeight) }
-    fn maxTop() -> Int { max(0, source.rows() - visibleRows()) }
+    /// The last row that can be at the top. Wrapped rows have any height, so
+    /// there it is the last row, and the screen is filled from below.
+    fn maxTop() -> Int { max(0, source.rows() - (if wrap { 1 } else { visibleRows() })) }
 
     private fn gutterWidth() -> Int {
         let digits = max(4, "{source.lineOf(max(0, source.rows() - 1)) + 1}".size())
@@ -141,6 +144,8 @@ object LineView: QWidget {
     fn reset() {
         reading?.cancel()
         reading = null
+        copying?.cancel()
+        copying = null
         cache = []
         cacheFirst = 0
         top = 0
@@ -198,7 +203,17 @@ object LineView: QWidget {
 
     /// Scrolls so that `row` is in the middle, when it is not on screen.
     fn showRow(row: Int) {
-        if row < top || row >= top + visibleRows() { top = max(0, row - visibleRows() / 2) }
+        if !wrap {
+            if row < top || row >= top + visibleRows() { top = max(0, row - visibleRows() / 2) }
+            return
+        }
+        layOut()
+        for p in painted {
+            if p.row == row && p.top >= 0 && p.top + p.height <= textHeight() { return }
+        }
+        // Heights of rows that are not read yet are not known: at the top it is
+        // on screen whatever they are.
+        top = max(0, min(row, source.rows() - 1))
     }
 
     /// Puts the cursor on `row`; with `extend` the selection grows to it.
@@ -225,7 +240,10 @@ object LineView: QWidget {
 
     async fn copySelection() {
         if current < 0 { return }
+        copying?.cancel()
         let job = source.copy(selectionStart(), min(selectionSize(), copyLineLimit))
+        copying = job
+        // Null when a later copy took over.
         if let done = await job {
             match done {
                 Ok(text) => {
@@ -266,24 +284,14 @@ object LineView: QWidget {
         max(1, (cache[i].text.size() + textColumns() - 1) / textColumns())
     }
 
-    /// Which row is painted where. At the end of a wrapped view the last row
-    /// ends at the bottom, so that all of it can be read.
+    /// Which row is painted where. When a wrapped view runs out of rows before
+    /// the screen is full, the last row ends at the bottom instead, so that all
+    /// of it can be read.
     private fn layOut() {
         painted = []
         let rows = source.rows()
         if rows == 0 { return }
         let bottom = textHeight()
-        if wrap && top > 0 && top >= maxTop() {
-            var y = bottom
-            var row = rows - 1
-            while row >= 0 && y > 0 {
-                let h = rowsOf(row) * lineHeight
-                y -= h
-                painted.prepend(Painted(row, y, h))
-                row -= 1
-            }
-            return
-        }
         var y = 0
         var row = top
         while row < rows && y < bottom {
@@ -291,6 +299,16 @@ object LineView: QWidget {
             painted.append(Painted(row, y, h))
             y += h
             row += 1
+        }
+        if !wrap || row < rows || top == 0 || (y >= bottom && top < maxTop()) { return }
+        painted = []
+        y = bottom
+        row = rows - 1
+        while row >= 0 && y > 0 {
+            let h = rowsOf(row) * lineHeight
+            y -= h
+            painted.prepend(Painted(row, y, h))
+            row -= 1
         }
     }
 

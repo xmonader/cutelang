@@ -65,18 +65,21 @@ object LogDocument: QObject {
         if loading { return }
         loading = true
         problem = ""
-        let job = background indexFile(path, state)
+        let job = background indexFile(path, state, print)
         indexing = job
         changed()
+        var replaced = false
         while let batch = await job.next() {
-            for delta in batch { take(delta) }
-            changed()
+            for delta in batch {
+                if delta.replaced { replaced = true } else { take(delta) }
+            }
+            if !replaced { changed() }
         }
         // Null when it was cancelled: then another load has taken over.
         if let done = await job {
             if let why = errorOf(done) { problem = "{path}: {why}" }
             loading = false
-            changed()
+            if replaced { reload(true) } else { changed() }
         }
     }
 
