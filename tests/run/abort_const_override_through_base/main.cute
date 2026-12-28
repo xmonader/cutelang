@@ -15,7 +15,7 @@ object Table: QAbstractListModel {
 
     override fn data(index: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
         holder?.drop()
-        QVariant()
+        QVariant("row")
     }
 
     fn show() {
