@@ -37,6 +37,11 @@ object ResultModel: QAbstractTableModel {
         if role == Qt.DisplayRole {
             return QVariant(cellText(value))
         }
+        if role == Qt.TextAlignmentRole {
+            let number = kindOf(value) == ValueKind.IntegerKind || kindOf(value) == ValueKind.RealKind
+            let side = if number { Qt.AlignRight | Qt.AlignVCenter } else { Qt.AlignLeft | Qt.AlignVCenter }
+            return QVariant(side)
+        }
         if role == Qt.ForegroundRole {
             let color = colorOf(value)
             return if color.isValid() { QVariant(color) } else { QVariant() }

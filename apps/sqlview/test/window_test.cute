@@ -290,6 +290,7 @@ test "filters, sorting and pages" {
 test "a query shows its rows, its errors with their place, and is remembered" {
     let r = rig()
     let w = r.window!
+    w.tabs.setCurrentIndex(2)
     w.query.editor.setPlainText("select name, price from goods order by price;")
     Test.click(w.query.runButton)
     assert w.query.results.rowCount() == 3
@@ -309,6 +310,7 @@ test "only the selection is run, and writing shows in the table" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    w.tabs.setCurrentIndex(2)
     w.query.editor.setPlainText("delete from goods;\nupdate goods set stock = 5 where id = 2;")
     var cursor = w.query.editor.textCursor()
     cursor.setPosition(19)
@@ -323,6 +325,7 @@ test "only the selection is run, and writing shows in the table" {
 test "a running query can be stopped" {
     let r = rig()
     let w = r.window!
+    w.tabs.setCurrentIndex(2)
     w.query.editor.setPlainText("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(x) FROM (SELECT x FROM c LIMIT 100) ;\nWITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c")
     QTimer.singleShot(0, w, || Test.click(w.query.stopButton))
     Test.click(w.query.runButton)

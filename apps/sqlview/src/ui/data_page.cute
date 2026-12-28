@@ -95,6 +95,12 @@ object DataPage: QWidget {
         updateBar()
     }
 
+    /// A line above the empty table that says what to do next.
+    fn hint(text: String) {
+        note.setText(text)
+        note.setVisible(!text.isEmpty())
+    }
+
     /// Shows a table from its start. The edits of the table before are dropped,
     /// so the window asks about them first.
     fn showTable(name: String) -> Bool {

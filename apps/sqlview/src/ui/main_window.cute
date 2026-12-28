@@ -73,6 +73,7 @@ object MainWindow: QMainWindow {
         if !history.problem.isEmpty() {
             statusBar().showMessage(history.problem)
         }
+        data.hint("No database is open. Open one with Ctrl+O, or make a new one with Ctrl+N.")
         showState()
     }
 
@@ -316,6 +317,11 @@ object MainWindow: QMainWindow {
             header.setExpanded(true)
         }
         rebuilding = false
+        if store.path().isEmpty() {
+            data.hint("No database is open. Open one with Ctrl+O, or make a new one with Ctrl+N.")
+        } else if first == null {
+            data.hint("This database has no tables yet. Make one with Ctrl+T, or import a CSV file with Ctrl+I.")
+        }
         if let item = select {
             tree.setCurrentItem(item)
         } else if let item = first {

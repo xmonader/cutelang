@@ -25,7 +25,7 @@ object FilterRow: QWidget {
         edits.clear()
         for i in 0..names.size() {
             let edit = QLineEdit(parent: self)
-            edit.setPlaceholderText("filter")
+            edit.setPlaceholderText("filter (Enter)")
             edit.setToolTip("Filter {names[i]}: part of the value, or =x, !=x, <x, <=x, >x, >=x, NULL, !NULL. Press Enter.")
             edit.setClearButtonEnabled(true)
             let column = i
