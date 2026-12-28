@@ -1,0 +1,12 @@
+@unchecked object Worker: QThread {
+    var n: Int = 0
+    override fn run() { n += 1 }
+}
+
+@unchecked fn started() -> Int {
+    let t = QThread()
+    t.start()
+    t.quit()
+    t.wait()
+    1
+}

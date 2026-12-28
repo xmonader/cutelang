@@ -1,0 +1,5 @@
+object Worker: QThread { // error: nothing checks what a Qt thread touches: use `background`, or mark `Worker` with `@unchecked`
+    var n: Int = 0
+    override fn run() { n += 1 }
+}
+fn main() { Worker().start() }

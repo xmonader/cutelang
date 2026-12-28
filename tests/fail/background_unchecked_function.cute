@@ -1,0 +1,6 @@
+@unchecked
+fn inner() -> Int { 1 }
+fn job() -> Int { inner() }
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `inner`, which is marked `@unchecked`, which nothing checks
+}

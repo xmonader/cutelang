@@ -1,0 +1,5 @@
+import Models
+
+object Faster: Worker {} // error: nothing checks what a Qt thread touches: use `background`, or mark `Faster` with `@unchecked`
+
+fn main() {}

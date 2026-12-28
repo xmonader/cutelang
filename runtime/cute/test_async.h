@@ -14,6 +14,9 @@ namespace cute::test {
 inline QCoro::Task<void> drive(QCoro::Task<void> (*start)(), bool *done, QEventLoop *loop) {
     try {
         co_await start();
+    } catch (const Stopped &) {
+        // The test waits for what will not come, and runs out of time.
+        co_return;
     } catch (const Abort &) {
     } catch (const std::exception &error) {
         QTest::qFail(error.what(), __FILE__, __LINE__);

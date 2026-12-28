@@ -652,6 +652,7 @@ impl Symbols {
         sym.find_const_overrides();
         sym.find_replaced(&all);
         sym.check_public(programs);
+        sym.check_marks(programs);
         Ok(sym)
     }
 
@@ -767,6 +768,49 @@ impl Symbols {
                 self.consts.insert(name.clone(), c.clone());
             }
         }
+    }
+
+    /// `@unchecked` marks what may use Qt threads: an `object`, a method or a
+    /// function. Elsewhere it would promise nothing.
+    fn check_marks(&mut self, programs: &[Program]) {
+        let mut wrong = Vec::new();
+        let mut refuse = |attrs: &[Attr], span: Span| {
+            if attr(attrs, "unchecked").is_some() {
+                wrong.push(span);
+            }
+        };
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Type(t) => {
+                    if t.kind != TypeKind::Object {
+                        refuse(&t.attrs, t.name.span);
+                    }
+                    for f in &t.fields {
+                        refuse(&f.attrs, f.name.span);
+                    }
+                    for s in &t.signals {
+                        refuse(&s.attrs, s.name.span);
+                    }
+                    for i in &t.inits {
+                        refuse(&i.attrs, i.span);
+                    }
+                    for p in t.methods.iter().flat_map(|m| &m.params) {
+                        refuse(&p.attrs, p.name.span);
+                    }
+                }
+                Item::Enum(e) => refuse(&e.attrs, e.name.span),
+                Item::Test(t) => refuse(&t.attrs, t.span),
+                Item::Fn(f) => {
+                    for p in &f.params {
+                        refuse(&p.attrs, p.name.span);
+                    }
+                }
+                Item::Const(_) => {}
+            }
+        }
+        let message = "`@unchecked` goes on an `object`, a method or a function";
+        self.errors
+            .extend(wrong.into_iter().map(|at| Diagnostic::new(message, at)));
     }
 
     /// A public declaration of a named module cannot show a private type: an
@@ -2917,6 +2961,22 @@ impl Symbols {
             at += 1;
         }
         out
+    }
+
+    /// `QThread` or a class that derives from it.
+    pub fn is_qt_thread(&self, name: &str) -> bool {
+        self.ancestors(name).iter().any(|t| t.name == "QThread" && t.is_extern)
+    }
+
+    /// The Qt methods that run code on another thread.
+    pub fn starts_thread(&self, m: &Method) -> bool {
+        m.is_extern
+            && matches!(
+                (m.owner.as_str(), m.name.as_str()),
+                ("QObject", "moveToThread")
+                    | ("QThreadPool", "start" | "tryStart" | "startOnReservedThread")
+                    | ("QQuickWindow", "scheduleRenderJob")
+            )
     }
 
     pub fn is_qobject(&self, name: &str) -> bool {

@@ -613,7 +613,12 @@ impl Resolver<'_> {
                 self.expr(callee);
                 args.iter_mut().for_each(|a| self.expr(&mut a.value));
             }
-            ExprKind::Neg(e) | ExprKind::Not(e) | ExprKind::Try(e) | ExprKind::Force(e) | ExprKind::Await(e) => {
+            ExprKind::Neg(e)
+            | ExprKind::Not(e)
+            | ExprKind::Try(e)
+            | ExprKind::Force(e)
+            | ExprKind::Await(e)
+            | ExprKind::Background(e) => {
                 self.expr(e);
             }
             ExprKind::Closure(params, body) => {

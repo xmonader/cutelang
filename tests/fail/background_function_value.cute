@@ -1,0 +1,5 @@
+fn apply(n: Int, f: fn(Int) -> Int) -> Int { f(n) }
+async fn run(@stored f: fn(Int) -> Int) {
+    print("{await background apply(1, f)}") // error: a function value cannot go to the background: nothing says what it touches
+}
+fn main() {}

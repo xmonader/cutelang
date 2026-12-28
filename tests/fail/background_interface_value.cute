@@ -1,0 +1,7 @@
+interface Named { fn name() -> String }
+class User: Named { var id: Int = 0
+    fn name() -> String { "u" } }
+fn job(n: Named) -> String { n.name() }
+async fn main() {
+    print(await background job(User())) // error: `User()` cannot go to the background: `Named` is an interface, whose value would be shared by two threads
+}

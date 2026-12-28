@@ -1,0 +1,5 @@
+fn name() -> String { QDir.currentPath() }
+fn job() -> String { "app {name()}" }
+async fn main() {
+    print(await background job()) // error: `job` cannot run in the background: it calls `name`, which calls `QDir.currentPath`, which is not marked safe there
+}

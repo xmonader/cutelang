@@ -566,6 +566,16 @@ methods. Supporting it means:
 
 The third point changes the ownership rules, so it is not a small change.
 
+### Qt threads
+
+A `QThread` or a `QRunnable` given to a pool runs code on another thread, and
+nothing checks what it touches. Deriving from `QThread`, constructing one (or a
+Qt class derived from it) and naming `moveToThread`, `QThreadPool.start`,
+`tryStart`, `startOnReservedThread` or `QQuickWindow.scheduleRenderJob` is an
+error outside a declaration marked `@unchecked`. The check is where `lower.rs`
+resolves a member (`starts_thread` in `symbols.rs`), so a method taken as a
+function value is refused too. C++ bound with `@cpp` is not looked at.
+
 ## Generics
 
 A generic function lowers to a C++ template in the generated header, after the
@@ -578,6 +588,14 @@ therefore checked references without further code in the body, and a result of
 type `T` is read back as a plain pointer and checked at the call. An `async`
 function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
 bare `T` parameter into its `cute::Guard` through `cute::watched`.
+
+A coroutine whose object was deleted while it waited is ended by an exception,
+`cute::Stopped`, thrown by the check after the `await`. QCoro hands it to each
+caller that awaits, so the whole chain unwinds and its frames are freed. Until
+this existed the frames stayed suspended and were never freed (measured: 1,000
+stopped pairs kept 2,000 locals and 8.8 MB). No code of the program catches it;
+destructors run, and with them `deinit`. A coroutine that waits for a signal of
+a deleted object is still never resumed, and keeps its frame.
 
 `async fn main` runs on the application that `cute::run_async` creates, and a
 construction of an application class lowers to `cute::application<T>()`, which
@@ -695,6 +713,34 @@ Lowering: `cute::Result<T, E>` (a small header-only type in `runtime/`, since
 handler (`on ... { }`) or slot cannot return a `Result`: errors must be handled
 before control returns to the event loop, and the checker enforces that.
 An unused `Result` is a compile error.
+
+## Background jobs
+
+`await background f(x)` is the one form the language has so far. Lowering
+(`lower/jobs.rs`) checks what crosses, copies each argument into a variable of
+its own and moves those into the lambda that
+`cute::run_in_background` runs. `crate::background` decides which functions may
+run there. It is deny by default: while a body is lowered, each name, member and
+call that was looked at is marked, and the walk over the body takes a node
+without a mark as unsafe; the type of every value and variable must be one that
+may cross, so no object, class instance or stored function can exist in a job.
+The calls then form a graph over the files of the module, and the first unsafe
+step found on each path gives the chain in the message. A construct that lowering
+learns later is refused in jobs until it is marked.
+
+`runtime/cute/background.h` runs jobs on a `QThreadPool` of its own
+(`max(2, idealThreadCount)` threads, 8 MB stacks). A job's state (flag, result,
+queue of a stream, waiting coroutines) is shared by the job and its handles. The
+job's thread never resumes a coroutine: it puts the state on a list and posts an
+event without content to an object on the main thread, which resumes those that
+wait. Every handoff goes through `std::mutex`, which ThreadSanitizer sees; Qt's
+own locks and queues it does not. Cancelling is a flag the job looks at
+(`cancelled()`, `send`). The last handle dropped cancels, and so does the
+deletion of an object the awaiting function works on. Before the application
+object is destroyed, every job is cancelled and given two seconds; then the
+process ends with `std::_Exit`. `tests/background` drives this from C++ and
+`scripts/test_background.sh` also runs it under ThreadSanitizer, with two races
+made on purpose that have to be reported.
 
 ## Constants
 

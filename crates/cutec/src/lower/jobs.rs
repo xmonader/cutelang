@@ -1,0 +1,243 @@
+//! `background f(x)`: what may be started as a job, and the C++ that does it.
+//! Whether the function is safe to run there is found over the whole module,
+//! in `crate::background`.
+
+use super::*;
+use crate::background::{blocked, BodyKey, Launch};
+
+const NOT_A_CALL: &str = "`background` takes a call of a function or of a method of a struct";
+const OBJECT_METHOD: &str = "`background` cannot call a method of an object: `self` would be used by two threads";
+
+/// What a job runs.
+struct Target {
+    key: BodyKey,
+    /// The overloads of the name.
+    methods: Vec<Rc<Method>>,
+    /// The struct it is a method of, as written; `None` for `self` of the
+    /// implicit call.
+    receiver: Option<Option<Expr>>,
+}
+
+impl Lowerer<'_> {
+    /// Lowers the call that `background` starts. Gives what `co_await` is given
+    /// and the type it gives.
+    pub(super) fn background(&mut self, call: &Expr) -> Option<(String, Ty)> {
+        let ExprKind::Call(callee, args) = &call.kind else {
+            self.expr(call, None);
+            self.error(NOT_A_CALL, call.span);
+            return None;
+        };
+        let target = self.job_target(callee, args)?;
+        let name = resolve::local(&target.key.name).to_string();
+
+        let receiver = match &target.receiver {
+            None => None,
+            Some(written) => {
+                let val = match written {
+                    Some(e) => self.expr(e, None),
+                    None => self.self_value(callee.span),
+                };
+                if val.ty == Ty::Error {
+                    return None;
+                }
+                Some(val)
+            }
+        };
+
+        let candidates: Vec<Vec<ParamInfo>> = target.methods.iter().map(|m| m.params.clone()).collect();
+        let (index, vals) = self.choose(&candidates, args, &name, false, callee.span)?;
+        let method = target.methods[index].clone();
+        if let Some(val) = &receiver {
+            if !method.is_const {
+                let message = format!(
+                    "`background` cannot call `{name}`: it changes the struct, and the job would change a copy"
+                );
+                self.error(message, callee.span);
+                return None;
+            }
+            if let Some(found) = blocked(self.sym, &val.ty, false) {
+                self.error(found.refusal("self", &val.ty), callee.span);
+                return None;
+            }
+        }
+        if !self.may_cross(&method, &vals, args, call.span) {
+            return None;
+        }
+        if let Some(found) = blocked(self.sym, &method.ret, false) {
+            self.error(found.result_refusal(&name), call.span);
+            return None;
+        }
+        self.launches.push(Launch {
+            at: call.span,
+            target: target.key.clone(),
+        });
+
+        // Every value is copied into a variable before the job starts, so that
+        // the job shares nothing with this function.
+        let mut held = Vec::new();
+        let mut passed = Vec::new();
+        for (val, param) in vals.iter().zip(&method.params) {
+            let tmp = self.fresh();
+            let ty = self.cpp(&param.ty);
+            self.emit(format!("{ty} {tmp} = {};", val.code));
+            held.push(format!("{tmp} = std::move({tmp})"));
+            passed.push(tmp);
+        }
+        let function = match receiver {
+            None => self.function_ref(&target.key.name),
+            Some(val) => {
+                let tmp = self.fresh();
+                let ty = self.cpp(&val.ty);
+                self.emit(format!("{ty} {tmp} = {};", val.code));
+                held.push(format!("{tmp} = std::move({tmp})"));
+                format!("{tmp}.{}", member_name(&name, false))
+            }
+        };
+        self.uses_jobs = true;
+        let guard = if self.ctx.guarded { "cute_guard, " } else { "" };
+        let code = format!(
+            "cute::run_in_background({guard}[{}] {{ return {function}({}); }})",
+            held.join(", "),
+            passed.join(", ")
+        );
+        Some((code, method.ret.clone()))
+    }
+
+    /// The function or struct method that `callee` names, if a job can be one.
+    fn job_target(&mut self, callee: &Expr, args: &[Arg]) -> Option<Target> {
+        let refuse = |s: &mut Self, message: String| {
+            for a in args {
+                s.expr(&a.value, None);
+            }
+            s.error(message, callee.span);
+            None
+        };
+        let of_struct = |s: &Self, owner: &str, name: &str| {
+            let methods = s.sym.methods_of(owner, name);
+            let is_struct = s
+                .sym
+                .types
+                .get(owner)
+                .is_some_and(|t| t.kind == TypeKind::Struct && !t.is_extern);
+            (is_struct, methods)
+        };
+        let (owner, name, receiver) = match &callee.kind {
+            ExprKind::Ident(name, _) if self.is_local(name) => {
+                let message = "a function value cannot go to the background: nothing says what it touches";
+                return refuse(self, message.into());
+            }
+            ExprKind::Ident(name, _) => {
+                let own = self
+                    .ctx
+                    .self_ty
+                    .clone()
+                    .filter(|t| !self.sym.methods_of(t, name).is_empty());
+                match own {
+                    Some(owner) => (Some(owner), name.clone(), Some(None)),
+                    None => (None, name.clone(), None),
+                }
+            }
+            ExprKind::Member {
+                obj,
+                name,
+                optional: false,
+            } if self.scope_path(obj).is_none() => {
+                let ty = match obj.kind {
+                    ExprKind::SelfExpr => self.ctx.self_ty.clone().map(|t| match self.sym.types.get(&t) {
+                        Some(info) if info.kind == TypeKind::Struct => Ty::Struct(t),
+                        _ => Ty::Object(t),
+                    })?,
+                    _ => self.probe(obj),
+                };
+                match &ty {
+                    Ty::Struct(n) => (Some(n.clone()), name.text.clone(), Some(Some((**obj).clone()))),
+                    Ty::Error => {
+                        self.expr(obj, None);
+                        return None;
+                    }
+                    Ty::Object(_) | Ty::Owned(_) | Ty::Class(..) | Ty::Interface(_) => {
+                        return refuse(self, object_method(&name.text));
+                    }
+                    _ => return refuse(self, NOT_A_CALL.into()),
+                }
+            }
+            _ => return refuse(self, NOT_A_CALL.into()),
+        };
+        match owner {
+            Some(owner) => {
+                let (is_struct, methods) = of_struct(self, &owner, &name);
+                if !is_struct {
+                    return refuse(self, object_method(&name));
+                }
+                if methods.is_empty() {
+                    return refuse(self, NOT_A_CALL.into());
+                }
+                if methods.iter().any(|m| m.is_extern || !self.sym.is_own(m.def)) {
+                    let message = format!("`{name}` cannot run in the background: it is not analysed in a job yet");
+                    return refuse(self, message);
+                }
+                Some(Target {
+                    key: BodyKey {
+                        owner: Some(owner),
+                        name,
+                    },
+                    methods,
+                    receiver,
+                })
+            }
+            None => {
+                let Some(f) = self.sym.functions.get(&name).cloned() else {
+                    return refuse(self, NOT_A_CALL.into());
+                };
+                self.refs.push((callee.span, f.def));
+                let why = if f.is_extern {
+                    Some("it is not marked safe there")
+                } else if !self.sym.is_own(f.def) {
+                    Some("a function of a used module is not analysed in a job yet")
+                } else if f.is_async {
+                    Some("it is `async`, and a job has no event loop")
+                } else if f.is_test {
+                    Some("a test helper is not analysed in a job yet")
+                } else if !f.generics.is_empty() {
+                    Some("a generic function is not analysed in a job yet")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    let message = format!("`{}` cannot run in the background: {why}", resolve::local(&name));
+                    return refuse(self, message);
+                }
+                Some(Target {
+                    key: BodyKey { owner: None, name },
+                    methods: vec![f],
+                    receiver: None,
+                })
+            }
+        }
+    }
+
+    /// Reports the first argument that may not be had by another thread.
+    fn may_cross(&mut self, method: &Method, vals: &[Val], args: &[Arg], span: Span) -> bool {
+        for (i, (val, param)) in vals.iter().zip(&method.params).enumerate() {
+            let written = args
+                .iter()
+                .enumerate()
+                .find(|(at, a)| a.name.as_ref().map_or(*at == i, |n| n.text == param.name));
+            let (what, at) = match written {
+                Some((_, a)) => (expr_text(&a.value), a.value.span),
+                None => (param.name.clone(), span),
+            };
+            for ty in [&val.ty, &param.ty] {
+                if let Some(found) = blocked(self.sym, ty, false) {
+                    self.error(found.refusal(&what, ty), at);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn object_method(name: &str) -> String {
+    format!("{OBJECT_METHOD}; make `{name}` a function and pass it the values")
+}

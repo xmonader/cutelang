@@ -1,0 +1,7 @@
+fn name() -> String { QDir.currentPath() }
+struct User { id: Int
+    fn tag(who: String = name()) -> String { who } }
+fn job() -> String { User(1).tag() }
+async fn main() {
+    print(await background job()) // error: `job` cannot run in the background: it calls `name`, which calls `QDir.currentPath`, which is not marked safe there
+}

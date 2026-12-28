@@ -1,0 +1,6 @@
+object Model: QObject {
+    var rows: [String] = []
+    fn load() { rows.append("x") }
+    async fn refresh() { await background load() } // error: `background` cannot call a method of an object: `self` would be used by two threads; make `load` a function and pass it the values
+}
+fn main() {}

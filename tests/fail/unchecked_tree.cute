@@ -1,0 +1,8 @@
+import Qt.Widgets
+
+object Main: QWidget {
+    tree {
+        QThread as io {} // error: mark `Main` with `@unchecked`
+    }
+}
+fn main() {}

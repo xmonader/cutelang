@@ -1,0 +1,6 @@
+class Cache { var hits: Int = 0 }
+fn run(m: [String: Cache]) -> Int { 0 }
+async fn main() {
+    let m: [String: Cache] = [:]
+    print("{await background run(m)}") // error: `m` cannot go to the background: it holds a `Cache`, a class, which would be shared by two threads
+}

@@ -1,0 +1,5 @@
+import Qt.Widgets
+struct View { weak label: QLabel? }
+fn job(v: View) -> Int { 0 }
+async fn run(v: View) { print("{await background job(v)}") } // error: `View` cannot go to the background: its field `label` is a `QLabel`, which belongs to the thread that made it
+fn main() {}

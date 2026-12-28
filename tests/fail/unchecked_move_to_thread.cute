@@ -1,0 +1,17 @@
+object Model: QObject {
+    fn send(t: QThread) {
+        moveToThread(t) // error: mark `Model` with `@unchecked`
+    }
+}
+@unchecked object Marked: QObject {}
+fn hand(m: Marked, t: QThread) {
+    m.moveToThread(t) // error: mark `hand` with `@unchecked`
+}
+fn later(pool: QThreadPool) {
+    let f: fn(QRunnable?) -> Bool = pool.tryStart // error: mark `later` with `@unchecked`
+    f(null)
+}
+fn maybe(m: Marked?, t: QThread) {
+    m?.moveToThread(t) // error: mark `maybe` with `@unchecked`
+}
+fn main() {}

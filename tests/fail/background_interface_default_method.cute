@@ -1,0 +1,6 @@
+interface Named { fn name() -> String { QDir.currentPath() } }
+struct User: Named { id: Int }
+fn job(u: User) -> String { u.name() }
+async fn main() {
+    print(await background job(User(1))) // error: `job` cannot run in the background: it calls `User.name`, which is not analysed in a job yet
+}

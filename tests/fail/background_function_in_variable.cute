@@ -1,0 +1,9 @@
+fn tag(n: Int) -> Int { print(QDir.currentPath())
+    n }
+fn job() -> Int {
+    let f = tag
+    f(1)
+}
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `tag`, which calls `QDir.currentPath`, which is not marked safe there
+}

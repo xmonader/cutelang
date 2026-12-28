@@ -349,6 +349,8 @@ pub enum ExprKind {
     /// `obj as? Class`: the object when it is of that class, else `null`.
     Cast(Box<Expr>, TypeRef),
     Await(Box<Expr>),
+    /// `background f(x)`: a call that runs as a job on another thread.
+    Background(Box<Expr>),
     Else(Box<Expr>, Block),
 }
 
@@ -477,7 +479,8 @@ pub fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
         | ExprKind::Try(e)
         | ExprKind::Force(e)
         | ExprKind::Cast(e, _)
-        | ExprKind::Await(e) => {
+        | ExprKind::Await(e)
+        | ExprKind::Background(e) => {
             walk_expr(e, f);
         }
         ExprKind::Closure(_, body) => walk_expr(body, f),

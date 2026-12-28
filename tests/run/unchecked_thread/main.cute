@@ -1,0 +1,27 @@
+// A Qt thread is allowed where it is marked. Code that makes a marked object
+// or calls a marked function needs no mark.
+@unchecked object Worker: QThread {
+    var n: Int = 0
+    override fn run() { n += 1 }
+}
+
+object Model: QObject {
+    @unchecked fn hand(t: QThread) -> Bool { moveToThread(t) }
+}
+
+@unchecked fn run(worker: Worker) {
+    worker.start()
+    worker.wait()
+}
+
+fn main() {
+    let w = Worker()
+    run(w)
+    print("{w.n}")
+    let again = Worker()
+    again.start()
+    again.wait()
+    print("{again.n} {QThread.idealThreadCount() > 0}")
+    let m = Model()
+    print("{m.hand(w)}")
+}

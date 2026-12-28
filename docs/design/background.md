@@ -229,8 +229,8 @@ The lambda holds copies. It never holds a `Checked`, a `Weak` or `this`.
 
 - a job state holding the flag, queue, result, mutex and condition variable;
 - `Job<R>`, `Stream<P, R>` (handles that share that state) and `Sink<P>`;
-- submission with `QThreadPool::start` from Qt Core, so no new CMake component is needed;
-- completion through a mutex-guarded ready list, followed by a queued call with no captures to an object on the main thread that is never destroyed.
+- submission through a `std::mutex`-guarded list of jobs and `QThreadPool::start` of one runnable that is reused, so no new CMake component is needed;
+- completion through a mutex-guarded ready list, followed by an event without content, posted to an object on the main thread that is never destroyed.
 
 A coroutine always resumes on the main thread. No Cute frame moves between threads.
 
@@ -251,8 +251,11 @@ A program may still use them, and has to say that nothing checks it (decided by 
 ```
 
 `@unchecked` goes on an `object`, a method or a free function. Only marked code may derive
-from `QThread`, construct one, or call `moveToThread`, `QThreadPool.start`, `tryStart` and
-`startOnReservedThread`. A marked object covers all its methods. The mark does not spread:
+from `QThread`, construct one, or call `moveToThread`, `QThreadPool.start`, `tryStart`,
+`startOnReservedThread` and `QQuickWindow.scheduleRenderJob` (added in step 1: it runs a
+`QRunnable` on the render thread). Taking one of these as a function value counts as a call.
+A Qt method cannot meet a requirement of an interface, so no call through an interface
+reaches them. A marked object covers all its methods. The mark does not spread:
 code that calls a marked function or makes a marked object needs none, and `start` of a
 marked object is an ordinary call. Nothing else is switched off by it: ownership, types and
 the run-time checks stay as they are. In a job, unchecked code is not safe and is refused.
@@ -266,7 +269,12 @@ uses any of these today.
 - `tests/run`: result, stream with a full queue, cancel before start, during `send` and during a wait, object deleted while waiting, quit with a job running, quit with a job that ignores cancel, a failed check in a job (`abort_` directory).
 - A variant of the run tests built with `-fsanitize=thread`.
 
-Qt is not instrumented, so the sanitizer does not see `QMutex` or Qt's event queue. Every handoff of Cute data therefore goes through `std::mutex`, which it does see, including the list of jobs to start and the list of jobs that are ready. The queued calls carry nothing. Run with `TSAN_OPTIONS=ignore_noninstrumented_modules=1:halt_on_error=1`. A suppression is added only for one named function with a written reason, never for a whole Qt library.
+Qt is not instrumented, so the sanitizer does not see `QMutex` or Qt's event queue. Every handoff of Cute data therefore goes through `std::mutex`, which it does see, including the list of jobs to start and the list of jobs that are ready. Step 2 showed that giving
+`QThreadPool::start` a function, or `invokeMethod` one, is already a reported race: each makes an
+object in instrumented code on one thread and reads it on another through Qt's lock. Hence the
+reused runnable and the empty event. The same blindness works the other way too: an access that
+happens inside a Qt library, such as `QByteArray::count`, is not seen at all, so a clean run says
+nothing about races inside Qt. Run with `TSAN_OPTIONS=ignore_noninstrumented_modules=1:halt_on_error=1`. A suppression is added only for one named function with a written reason, never for a whole Qt library.
 
 Two canary programs with deliberate races, one on a plain variable and one on the buffer of a shared container, must be reported. If they are not, the other results mean nothing and the suite fails.
 
@@ -366,6 +374,18 @@ About 3100 lines. The counts are estimates.
 | 7 | Dispatch, generics, constants, modules, `@background` (600) | 3 | `tests/modules` cases; program 5 and a generic `largest` in a job. |
 
 Until step 7, everything not yet analysed is refused, so each step is sound alone.
+
+## What step 3 does, and where it differs
+
+- A job can be awaited but not kept: `let job = background f(x)` is refused until
+  step 4. Program 9 therefore reports the handle too.
+- A struct method can be started only if it does not change the struct, since
+  the job would change a copy.
+- Nothing of Qt is marked safe yet apart from methods of `String`, and classes
+  are not analysed, so program 4 is still refused.
+- The analysis is not a list of unsafe things: a name, member or call that
+  lowering did not mark is unsafe, and so is any value of a type that may not
+  cross.
 
 ## Ten programs
 

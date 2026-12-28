@@ -1,0 +1,4 @@
+fn job() -> Int { [1].map(|n| QDir.currentPath()).size() }
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `QDir.currentPath`, which is not marked safe there
+}

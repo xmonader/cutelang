@@ -1,0 +1,7 @@
+fn inner() -> Int { 1 }
+fn outer() -> Int {
+    let job = background inner() // error: a job handle cannot be kept yet
+    job.cancel()
+    0
+}
+async fn main() { print("{await background outer()}") } // error: `outer` cannot run in the background: it starts a job of its own

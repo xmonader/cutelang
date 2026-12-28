@@ -90,10 +90,12 @@ inline QList<QString> args() {
     return out;
 }
 
+/// The line and its newline go out in one write, which other threads cannot
+/// split.
 inline void print(const QString &text) {
-    const QByteArray bytes = text.toUtf8();
+    QByteArray bytes = text.toUtf8();
+    bytes.append('\n');
     std::fwrite(bytes.constData(), 1, static_cast<std::size_t>(bytes.size()), stdout);
-    std::fputc('\n', stdout);
     std::fflush(stdout);
 }
 
