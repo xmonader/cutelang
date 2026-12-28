@@ -268,6 +268,23 @@ pub struct TypeInfo {
     pub def: Span,
 }
 
+impl TypeInfo {
+    /// What a second declaration of a type of the bindings says of it: the
+    /// prelude adds methods to a generated type and leaves the rest to it.
+    fn extend(&mut self, t: &TypeDecl) {
+        self.header = self.header.take().or_else(|| attr_value(&t.attrs, "cpp", "header"));
+        self.background |= attr(&t.attrs, "background").is_some();
+        self.sendable |= attr(&t.attrs, "sendable").is_some();
+        self.is_abstract |= attr(&t.attrs, "abstract").is_some();
+        self.ops.eq |= attr(&t.attrs, "eq").is_some();
+        self.ops.hash |= attr(&t.attrs, "hash").is_some();
+        self.ops.ordered |= attr(&t.attrs, "ordered").is_some();
+        self.ops.add |= attr(&t.attrs, "add").is_some();
+        self.ops.sub |= attr(&t.attrs, "sub").is_some();
+        self.also.extend(attr_values(&t.attrs, "also"));
+    }
+}
+
 #[derive(Debug)]
 pub struct ConstInfo {
     pub name: String,
@@ -977,6 +994,8 @@ impl Symbols {
                             self.built_in(&t.name.text, old.def);
                         } else if !t.is_extern {
                             self.duplicate(&t.name);
+                        } else if let Some(old) = self.types.get_mut(&t.name.text) {
+                            old.extend(t);
                         }
                         continue;
                     }

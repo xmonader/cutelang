@@ -4801,6 +4801,7 @@ impl<'a> Lowerer<'a> {
             types = match view.as_ref().unwrap_or(&recv.ty) {
                 Ty::List(t) => Some((Ty::Int, (**t).clone())),
                 Ty::String => Some((Ty::Int, Ty::String)),
+                Ty::Struct(n) if n == "QByteArray" => Some((Ty::Int, Ty::Int)),
                 Ty::Map(k, v) => Some(((**k).clone(), v.clone().optional())),
                 Ty::Error => None,
                 t => {
@@ -4822,6 +4823,16 @@ impl<'a> Lowerer<'a> {
         };
         let val = Val::new(self.element(code, &ty), ty);
         self.read(val)
+    }
+
+    /// `flags.testFlag(Enum.value)`.
+    fn test_flag(&mut self, recv: Val, flag: Ty, args: &[Arg], span: Span) -> Val {
+        let [only] = args else {
+            return self.fail("`testFlag` takes one flag", span);
+        };
+        let value = self.expr_as(&only.value, &flag);
+        self.mark_call(Mark::Safe);
+        Val::new(format!("{}testFlag({})", recv.dot(), value.code), Ty::Bool)
     }
 
     fn binary(&mut self, op: &'static str, l: &Expr, r: &Expr, span: Span) -> Val {
@@ -6435,6 +6446,12 @@ impl<'a> Lowerer<'a> {
         let recv = self.through_constraint(recv, &name.text);
         if recv.ty == Ty::Error {
             return recv;
+        }
+        if let Ty::Flags(flags) = &recv.ty {
+            if name.text == "testFlag" {
+                let flag = Ty::QtEnum(flags.clone());
+                return self.test_flag(recv, flag, args, span);
+            }
         }
         if matches!(recv.ty, Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_)) {
             return self.job_method(recv, name, args, span);

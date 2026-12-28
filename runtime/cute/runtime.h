@@ -1283,6 +1283,25 @@ inline QString at(const QString &text, qint64 i) {
     return QString(text.at(i));
 }
 
+/// The byte at `i`, as a number from 0 to 255.
+inline qint64 at(const QByteArray &bytes, qint64 i) {
+    check_index(i, bytes.size());
+    return static_cast<quint8>(bytes.at(i));
+}
+
+/// The pieces between the separators, as `split` of a `String` gives them.
+inline QList<QByteArray> split_bytes(const QByteArray &bytes, const QByteArray &separator) {
+    if (separator.isEmpty()) fail("`split` needs a separator that is not empty");
+    QList<QByteArray> out;
+    qsizetype from = 0;
+    for (qsizetype at = bytes.indexOf(separator); at >= 0; at = bytes.indexOf(separator, from)) {
+        out.append(bytes.sliced(from, at - from));
+        from = at + separator.size();
+    }
+    out.append(bytes.sliced(from));
+    return out;
+}
+
 /// What `T?` is in C++: the pointer itself, or `std::optional`.
 template <class T> struct Nullable {
     using type = std::optional<T>;

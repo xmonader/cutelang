@@ -1222,6 +1222,11 @@ let doc = QJsonDocument.fromJson(bytes, error)
 if doc.isNull() { print(error.errorString()) }
 ```
 
+**Bytes and flags.** `data[i]` and `data.at(i)` give the byte of a `QByteArray`
+as a number from 0 to 255, and end the program outside it, as with a list.
+`data.split(separator)` gives the pieces between a separator of one byte or
+more. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag.
+
 **Nested types** are written with a dot: `QTextEdit.ExtraSelection()`.
 
 **Free functions** of Qt whose names start with `q` are called as in C++:
