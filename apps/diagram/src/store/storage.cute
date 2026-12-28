@@ -15,7 +15,12 @@ class FileStorage: Storage {
     }
 
     fn save(path: String, content: Content) -> Result<Unit, String> {
-        writeFile(path, toJson(content))
+        let bytes = toJson(content)
+        // Never write what would be refused when opened.
+        if bytes.size() > mostBytes {
+            return Err("Cannot save {path}: the diagram is larger than {mostBytes / 1048576} MB. Shorten or delete some labels.")
+        }
+        writeFile(path, bytes)
     }
 }
 

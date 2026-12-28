@@ -513,6 +513,9 @@ object Editor: QObject {
 
     fn setText(id: Int, text: String) {
         cancel()
+        if text.size() > mostText {
+            refused("A label holds at most {mostText} characters; the rest was left out.")
+        }
         let fitting = text.left(mostText)
         if let s = doc.shapes[id] {
             var next = s

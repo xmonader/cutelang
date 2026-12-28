@@ -71,10 +71,12 @@ class DialogPrompts: Prompts {
 
     fn choosePage(parent: QWidget, page: Page) -> Page? {
         let dialog = PageDialog(page, parent: parent)
-        if dialog.exec() != QDialog.Accepted {
+        let chosen = if dialog.exec() == QDialog.Accepted { dialog.page() } else { page }
+        dialog.deleteLater()
+        if chosen == page {
             return null
         }
-        dialog.page()
+        chosen
     }
 }
 

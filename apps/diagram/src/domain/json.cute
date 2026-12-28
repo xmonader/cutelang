@@ -19,6 +19,8 @@ let smallestPage: Float = 100.0
 let largestPage: Float = 20000.0
 let deepestGroup: Int = 64
 let mostBytes: Int = 32 * 1024 * 1024
+// A recovery copy may be larger: work too large to save must not be lost.
+let mostKeptBytes: Int = 256 * 1024 * 1024
 
 struct Content {
     page: Page = Page()
@@ -289,9 +291,9 @@ private fn objectAt(list: QJsonArray, i: Int, what: String) -> Result<QJsonObjec
     Ok(value.toObject())
 }
 
-fn fromJson(bytes: QByteArray) -> Result<Content, String> {
-    if bytes.size() > mostBytes {
-        return Err("it is larger than {mostBytes / 1048576} MB")
+fn fromJson(bytes: QByteArray, most: Int = mostBytes) -> Result<Content, String> {
+    if bytes.size() > most {
+        return Err("it is larger than {most / 1048576} MB")
     }
     var problem = QJsonParseError()
     let document = QJsonDocument.fromJson(bytes, problem)

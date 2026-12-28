@@ -56,6 +56,8 @@ object Canvas: QGraphicsView {
     private weak var labels: LabelEditor? = null
 
     signal toolChanged()
+    // The text in the box changed and is not yet in the document.
+    signal typed()
     signal zoomChanged()
 
     init(editor: Editor, mirror: Mirror, @parent parent: QWidget? = null) {
@@ -218,6 +220,9 @@ object Canvas: QGraphicsView {
         let height = max(area.height(), 56)
         field.setGeometry(area.x() + (area.width() - width) / 2, area.y() + (area.height() - height) / 2, width, height)
         field.selectAll()
+        on field.textChanged {
+            typed()
+        }
         on field.finished(keep) {
             endText(keep)
         }
@@ -232,12 +237,18 @@ object Canvas: QGraphicsView {
         if let field = labels {
             // Cleared first: hiding the box takes its focus and calls back here.
             labels = null
-            if keep {
+            // An untouched box changes nothing: reading it back would turn
+            // non-breaking spaces into plain ones.
+            if keep && field.document().isModified() {
                 editor?.setText(field.element, field.toPlainText())
             }
+            // Not when the box closes because something else was clicked.
+            let focused = field.hasFocus()
             field.hide()
             field.deleteLater()
-            setFocus()
+            if focused {
+                setFocus()
+            }
         }
     }
 

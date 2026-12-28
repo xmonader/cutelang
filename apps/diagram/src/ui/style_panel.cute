@@ -180,6 +180,12 @@ object StylePanel: QWidget {
         }
     }
 
+    // Takes a number that was typed and not yet confirmed.
+    fn commit() {
+        lineWidth.interpretText()
+        fontSize.interpretText()
+    }
+
     // The style shown: that of the first selected element, else of new shapes.
     private fn shown() -> Style {
         let e = editor!

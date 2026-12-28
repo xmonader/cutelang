@@ -678,3 +678,142 @@ test "a drag whose release is lost is dropped at the next move" {
     assert w.editor.doc.shapes[ids[0]]!.x == 100.0
     inStep(w)
 }
+
+test "recovered work does not silently replace a newer file" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    r.answers.path = r.folder + "/a.diagram"
+    assert w.save()
+    w.editor.addShape(ShapeKind.Note, QRectF(0.0, 0.0, 50.0, 50.0))
+    w.keepWork()
+    let later = rig()
+    assert QDir().mkpath(later.folder + "/recovery")
+    let name = QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name)[0]
+    assert QFile.copy("{r.folder}/recovery/{name}", "{later.folder}/recovery/{name}")
+    var newer = contentOf(w.editor.doc)
+    newer.shapes[0].text = "written by someone else, later"
+    assert FileStorage().save(r.folder + "/a.diagram", newer) == Ok()
+    later.windows.start([])
+    let back = later.windows.open[0]
+    assert !back.save()
+    assert later.answers.questions.size() == 1
+}
+
+test "a name without its suffix does not replace a file unasked" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    assert FileStorage().save(r.folder + "/plan.diagram", Content()) == Ok()
+    r.answers.path = r.folder + "/plan"
+    assert !w.save()
+    assert r.answers.questions.size() == 1 && w.path.isEmpty()
+    r.answers.replace = true
+    assert w.save()
+}
+
+test "clicking a panel control while typing keeps the keys there" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    click(w, 160.0, 130.0)
+    key(w, Qt.Key_F2)
+    w.panel.fontSize.setFocus()
+    assert !w.canvas.editing()
+    assert w.panel.fontSize.hasFocus()
+    assert w.editor.doc.shapes.size() == 2
+}
+
+test "a label being typed is in the recovery copy" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    r.answers.path = r.folder + "/a.diagram"
+    assert w.save()
+    click(w, 160.0, 130.0)
+    key(w, Qt.Key_F2)
+    Test.type(w.canvas.labelBox()!, "halfway")
+    w.keepWork()
+    let name = QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name)[0]
+    let file = QFile("{r.folder}/recovery/{name}")
+    assert file.open(QIODevice.ReadOnly)
+    assert String.fromUtf8(file.readAll()).contains("halfway")
+}
+
+test "a number typed in the panel and not confirmed is asked about" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    r.answers.path = r.folder + "/a.diagram"
+    assert w.save()
+    click(w, 160.0, 130.0)
+    w.panel.fontSize.setFocus()
+    w.panel.fontSize.selectAll()
+    Test.type(w.panel.fontSize, "33")
+    r.answers.choice = SaveChoice.Cancel
+    assert !w.close()
+    assert r.answers.asked == 1
+}
+
+test "opening the box and leaving it untouched changes nothing" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    w.editor.setText(ids[0], "a\u{A0}b")
+    r.answers.path = r.folder + "/a.diagram"
+    assert w.save()
+    w.canvas.editText(ids[0])
+    w.canvas.finishText()
+    assert !w.editor.isDirty()
+    w.canvas.editText(ids[0])
+    w.canvas.labelBox()!.setPlainText("x".repeated(mostText + 5))
+    w.canvas.labelBox()!.document().setModified(true)
+    w.canvas.finishText()
+    assert w.statusBar().currentMessage().contains("at most")
+}
+
+test "damaged and abandoned recovery files do not hide the others" {
+    let r = rig()
+    let w = r.open()
+    twoBoxes(w)
+    w.keepWork()
+    let name = QDir(r.folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name)[0]
+    let later = rig()
+    let folder = later.folder + "/recovery"
+    assert QDir().mkpath(folder)
+    assert QFile.copy("{r.folder}/recovery/{name}", "{folder}/b.recovery")
+    for bad in ["a.recovery", "b.recovery.lock"] {
+        let file = QFile("{folder}/{bad}")
+        assert file.open(QIODevice.WriteOnly)
+        if bad == "a.recovery" {
+            file.write("nonsense".toUtf8())
+        }
+    }
+    // The empty lock is new: give it the age a power cut would have left.
+    let recovery = Recovery(folder)
+    recovery.grace = 0
+    assert recovery.stuck().isEmpty()
+    let timer = QFile("{folder}/b.recovery.lock")
+    assert timer.open(QIODevice.ReadWrite)
+    assert timer.setFileTime(QDateTime.currentDateTime().addSecs(-60), QFileDevice.FileModificationTime)
+    timer.close()
+    later.windows.start([])
+    assert later.answers.errors.size() == 1 && later.answers.errors[0].contains("a.recovery.damaged")
+    assert later.windows.open.size() == 1
+    assert later.windows.open[0].editor.doc.shapes.size() == 2
+}
+
+test "a copy locked under another computer name is reported" {
+    let r = rig()
+    let folder = r.folder + "/recovery"
+    assert QDir().mkpath(folder)
+    for part in ["c.recovery", "c.recovery.lock"] {
+        let file = QFile("{folder}/{part}")
+        assert file.open(QIODevice.WriteOnly)
+        if part.endsWith("lock") {
+            file.write("4000000\ndiagram\nsome-old-hostname\n".toUtf8())
+        }
+    }
+    r.windows.start([])
+    assert r.answers.errors.size() == 1 && r.answers.errors[0].contains("some-old-hostname")
+}

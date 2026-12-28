@@ -5,6 +5,14 @@ class Ruler: Measure {
     fn width(text: String, style: Style) -> Float { Float(text.size()) * 7.0 }
 }
 
+class Counting: Measure {
+    var longest: Int = 0
+    fn width(text: String, style: Style) -> Float {
+        longest = max(longest, text.size())
+        Float(text.size()) * 7.0
+    }
+}
+
 test fn sample() -> owned Editor {
     let e = Editor()
     let a = e.addShape(ShapeKind.Rounded, QRectF(10.0, 20.0, 120.0, 60.0))
@@ -237,4 +245,36 @@ test "text wraps at spaces and cuts words that are too long" {
     assert wrap("abcdefghij", style, 28.0, Ruler()) == ["abcd", "efgh", "ij"]
     assert wrap("a\n\nb", style, 100.0, Ruler()) == ["a", "", "b"]
     assert wrap("x".repeated(10000), style, 7.0, Ruler()).size() == mostLines
+}
+
+test "a diagram too large to open is not written, and its recovery copy loads" {
+    var content = Content()
+    let long = "\u{4E00}".repeated(mostText)
+    for i in 1..=1200 {
+        var shape = Shape(i)
+        shape.text = long
+        content.shapes.append(shape)
+    }
+    let folder = Test.tempDir()
+    let path = folder + "/big.diagram"
+    match FileStorage().save(path, content) {
+        Ok() => assert false
+        Err(reason) => assert reason.contains("larger than"), reason
+    }
+    assert !QFile.exists(path)
+    let first = Recovery(folder + "/recovery")
+    assert first.keep(content, path) == Ok()
+    let name = QDir(folder + "/recovery").entryList(["*.recovery"], QDir.Files, QDir.Name)[0]
+    let copy = Test.tempDir()
+    assert QFile.copy("{folder}/recovery/{name}", "{copy}/{name}")
+    let later = Recovery(copy)
+    assert adopted(later.adopt())!.content.shapes.size() == 1200
+}
+
+test "a very long word is wrapped without measuring all of it each time" {
+    let style = Style()
+    let measure = Counting()
+    let lines = wrap("x".repeated(mostText), style, 70.0, measure)
+    assert lines.size() == mostLines && lines[0] == "xxxxxxxxxx"
+    assert measure.longest <= 71, "{measure.longest}"
 }

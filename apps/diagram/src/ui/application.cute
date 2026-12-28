@@ -41,21 +41,26 @@ object Windows: QObject {
     // A window for each file, or for each piece of work left behind, or one
     // empty one.
     fn start(files: [String]) {
+        var window = create()
+        window.reportStuck()
         var recovered = 0
-        while recovered < 16 {
-            let window = create()
-            if !window.recover() {
-                if recovered > 0 {
-                    window.close()
-                } else if files.isEmpty() {
-                    window.show()
-                } else {
-                    window.close()
-                }
+        var tried = 0
+        while tried < 16 {
+            tried += 1
+            let found = window.recover()
+            if found == Recovered.Work {
+                window.show()
+                recovered += 1
+                window = create()
+            } else if found == Recovered.Nothing {
                 break
             }
+        }
+        // The window left over is the empty one, when one is wanted.
+        if recovered == 0 && files.isEmpty() {
             window.show()
-            recovered += 1
+        } else {
+            window.close()
         }
         for file in files {
             let window = create()

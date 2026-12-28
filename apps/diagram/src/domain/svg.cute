@@ -18,9 +18,17 @@ fn lineHeight(style: Style) -> Float { Float(style.fontSize) * 1.3 }
 let mostLines: Int = 200
 let labelPadding: Float = 6.0
 
+// No line of `room` pixels holds more characters than this, short of ones of no
+// width, so longer text is never handed to the font.
+private fn atMost(room: Float) -> Int { Int(room) + 1 }
+
+private fn fits(text: String, style: Style, room: Float, measure: Measure) -> Bool {
+    text.size() <= atMost(room) && measure.width(text, style) <= room
+}
+
 private fn fitting(word: String, style: Style, room: Float, measure: Measure) -> Int {
     var low = 1
-    var high = word.size()
+    var high = min(word.size(), atMost(room))
     while low < high {
         let middle = (low + high + 1) / 2
         if measure.width(word.left(middle), style) <= room {
@@ -39,7 +47,7 @@ fn wrap(text: String, style: Style, room: Float, measure: Measure) -> [String] {
         var line = ""
         for word in paragraph.split(" ") {
             let longer = if line.isEmpty() { word } else { "{line} {word}" }
-            if measure.width(longer, style) <= room {
+            if fits(longer, style, room, measure) {
                 line = longer
                 continue
             }
@@ -47,12 +55,13 @@ fn wrap(text: String, style: Style, room: Float, measure: Measure) -> [String] {
                 lines.append(line)
             }
             var rest = word
-            while rest.size() > 1 && measure.width(rest, style) > room && lines.size() < mostLines {
+            while rest.size() > 1 && !fits(rest, style, room, measure) && lines.size() < mostLines {
                 let n = fitting(rest, style, room, measure)
                 lines.append(rest.left(n))
                 rest = rest.mid(n)
             }
-            line = rest
+            // What is left when the lines ran out is never shown.
+            line = rest.left(atMost(room))
         }
         lines.append(line)
         if lines.size() >= mostLines {

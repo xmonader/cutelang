@@ -32,6 +32,12 @@ class SystemClipboard: Clipboard {
     fn setText(text: String) { QGuiApplication.clipboard().setText(text) }
 }
 
+enum Recovered {
+    Work
+    Damaged
+    Nothing
+}
+
 object DiagramWindow: QMainWindow {
     var services: Services
     child var editor: Editor
@@ -115,6 +121,9 @@ object DiagramWindow: QMainWindow {
         }
         on canvas.toolChanged {
             showTool()
+        }
+        on canvas.typed {
+            scheduleKeeping()
         }
         on canvas.zoomChanged {
             zoomLabel.text = "{qRound(canvas.zoom() * 100.0)}%"
@@ -337,7 +346,7 @@ object DiagramWindow: QMainWindow {
 
     private fn scheduleKeeping() {
         // Also when it became clean again, to remove the copy.
-        if (editor.isDirty() || recovery.holding()) && !closing && !keeper.isActive() {
+        if (editor.isDirty() || recovery.holding() || canvas.editing()) && !closing && !keeper.isActive() {
             keeper.start(services.keepAfter)
         }
     }
@@ -349,36 +358,67 @@ object DiagramWindow: QMainWindow {
             keeper.start(services.keepAfter)
             return
         }
-        if !editor.isDirty() {
+        var content = contentOf(editor.doc)
+        // A label still being typed is work too.
+        var typing = false
+        if let box = canvas.labelBox() {
+            if box.document().isModified() {
+                typing = true
+                let text = box.toPlainText().left(mostText)
+                for i in 0..content.shapes.size() {
+                    if content.shapes[i].id == box.element {
+                        content.shapes[i].text = text
+                    }
+                }
+                for i in 0..content.connectors.size() {
+                    if content.connectors[i].id == box.element {
+                        content.connectors[i].text = text
+                    }
+                }
+            }
+        }
+        if !editor.isDirty() && !typing {
             recovery.discard()
             return
         }
-        match recovery.keep(contentOf(editor.doc), path) {
+        match recovery.keep(content, path, seen) {
             Ok() => {}
             Err(reason) => statusBar().showMessage("Unsaved work is not being kept: {reason}", 10000)
         }
     }
 
     // Shows work that a program which did not end left behind.
-    fn recover() -> Bool {
+    fn recover() -> Recovered {
         match recovery.adopt() {
             Ok(found) => {
                 if let kept = found {
                     editor.load(documentOf(kept.content))
                     path = kept.origin
-                    seen = if path.isEmpty() { "" } else { stampOf(path) }
+                    // Not the file as it is now: it may have been changed since.
+                    seen = kept.stamp
                     editor.markUnsaved()
                     statusBar().showMessage("Recovered unsaved work on {name()}.", 10000)
-                    return true
+                    return Recovered.Work
                 }
+                Recovered.Nothing
             }
-            Err(reason) => services.prompts.showError(self, reason)
+            Err(reason) => {
+                services.prompts.showError(self, reason)
+                Recovered.Damaged
+            }
         }
-        false
+    }
+
+    // Says which copies cannot be taken over, once at the start.
+    fn reportStuck() {
+        for problem in recovery.stuck() {
+            services.prompts.showError(self, problem)
+        }
     }
 
     // True when the diagram may be replaced or the window closed.
     fn mayDiscard() -> Bool {
+        panel.commit()
         canvas.finishAll()
         if !editor.isDirty() {
             return true
@@ -456,6 +496,7 @@ object DiagramWindow: QMainWindow {
     }
 
     fn save() -> Bool {
+        panel.commit()
         canvas.finishAll()
         if path.isEmpty() {
             return saveAs()
@@ -467,13 +508,22 @@ object DiagramWindow: QMainWindow {
         canvas.finishAll()
         let suggested = if path.isEmpty() { "diagram.diagram" } else { path }
         if let file = services.prompts.saveFile(self, "Save diagram", suggested, diagramFilter) {
-            return saveTo(withSuffix(file, "diagram"))
+            let full = withSuffix(file, "diagram")
+            return mayReplace(file, full) && saveTo(full)
         }
         false
     }
 
     private fn withSuffix(file: String, suffix: String) -> String {
         if QFileInfo(file).suffix().isEmpty() { "{file}.{suffix}" } else { file }
+    }
+
+    // The dialog asked about the name as typed, not the one with the suffix.
+    private fn mayReplace(typed: String, full: String) -> Bool {
+        if typed == full || QFileInfo(full).absoluteFilePath() == path || !QFileInfo.exists(full) {
+            return true
+        }
+        services.prompts.confirm(self, "{full} already exists. Replace it?")
     }
 
     private fn saveTo(file: String) -> Bool {
@@ -505,7 +555,10 @@ object DiagramWindow: QMainWindow {
         let filter = "{kind.toUpper()} files (*.{kind})"
         let title = "Export {kind.toUpper()}"
         if let chosen = services.prompts.saveFile(self, title, "{base}.{kind}", filter) {
-            exportTo(withSuffix(chosen, kind), kind)
+            let full = withSuffix(chosen, kind)
+            if mayReplace(chosen, full) {
+                exportTo(full, kind)
+            }
         }
     }
 
