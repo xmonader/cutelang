@@ -62,7 +62,6 @@ struct Runtime {
     std::vector<std::shared_ptr<State>> ready;
     bool posted = false;
     bool hooked = false;
-    int exit_code = 0;
     QThreadPool *pool = nullptr;
     QRunnable *taker = nullptr;
     /// Lives on the main thread and is what queued calls are made to.
@@ -306,11 +305,18 @@ inline bool stop_all(int ms) {
                             [&rt] { return rt.pending.empty() && rt.running == 0; });
 }
 
+/// After a test: ends its jobs and resumes what waits for them, so that
+/// nothing of one test runs in the next.
+inline bool end_test() {
+    const bool stopped = stop_all(2000);
+    QCoreApplication::sendPostedEvents(runtime().relay, QEvent::User);
+    return stopped;
+}
+
 /// Runs before the application object is destroyed.
 inline void at_end() {
     Runtime &rt = runtime();
     const bool stopped = stop_all(2000);
-    int code = 0;
     {
         const std::lock_guard<std::mutex> lock(rt.mutex);
         rt.hooked = false;
@@ -318,19 +324,11 @@ inline void at_end() {
         for (const std::shared_ptr<State> &state : rt.ready) state->forget();
         rt.ready.clear();
         rt.posted = false;
-        code = rt.exit_code;
     }
     if (stopped) return;
     std::fputs("cute: a background job did not stop; ending the program\n", stderr);
     std::fflush(nullptr);
-    std::_Exit(code);
-}
-
-/// The code the program ends with, should a job keep it from ending on its own.
-inline void set_exit_code(int code) {
-    Runtime &rt = runtime();
-    const std::lock_guard<std::mutex> lock(rt.mutex);
-    rt.exit_code = code;
+    std::_Exit(program_code_slot());
 }
 
 /// What a thread of the pool does: the job that waited longest.
@@ -383,6 +381,7 @@ inline void submit(const std::shared_ptr<State> &state, std::function<void()> wo
         if (!rt.hooked) {
             rt.hooked = true;
             qAddPostRoutine(at_end);
+            jobs_after_test() = end_test;
         }
         std::erase_if(rt.live, [](const std::weak_ptr<State> &job) { return job.expired(); });
         rt.live.push_back(state);

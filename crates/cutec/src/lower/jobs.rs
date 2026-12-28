@@ -19,9 +19,71 @@ struct Target {
 }
 
 impl Lowerer<'_> {
-    /// Lowers the call that `background` starts. Gives what `co_await` is given
-    /// and the type it gives.
-    pub(super) fn background(&mut self, call: &Expr) -> Option<(String, Ty)> {
+    /// `background f(x)` as a value: the handle of the job.
+    pub(super) fn handle(&mut self, call: &Expr) -> Val {
+        match self.background(call) {
+            Some((work, result)) => Val::new(format!("cute::background({work})"), Ty::Job(Box::new(result))),
+            None => Val::error(),
+        }
+    }
+
+    /// `await background f(x)`: what `co_await` is given and the type it gives.
+    pub(super) fn background_result(&mut self, call: &Expr) -> Option<(String, Ty)> {
+        let (work, result) = self.background(call)?;
+        let guard = if self.ctx.guarded { "cute_guard, " } else { "" };
+        Some((format!("cute::run_in_background({guard}{work})"), result))
+    }
+
+    /// `await job` and `await stream`: nothing comes when the job was cancelled.
+    pub(super) fn await_job(&mut self, job: &str, result: Ty) -> (String, Ty) {
+        let guard = if self.ctx.guarded { "cute_guard" } else { "" };
+        let code = format!("{job}.result({guard})");
+        match result {
+            Ty::Unit => (code, Ty::Bool),
+            Ty::Optional(_) => (format!("{code}{FLATTEN}"), result),
+            other => (code, other.optional()),
+        }
+    }
+
+    /// The members of `Job`, `Stream` and `Sink`.
+    pub(super) fn job_method(&mut self, recv: Val, name: &Name, args: &[Arg], span: Span) -> Val {
+        let takes_none = |s: &mut Self| {
+            if args.is_empty() {
+                return true;
+            }
+            s.error(format!("`{}` takes no arguments", name.text), span);
+            false
+        };
+        let dot = recv.dot();
+        match (&recv.ty, name.text.as_str()) {
+            (Ty::Job(_) | Ty::Stream(..), "cancel") => {
+                if !takes_none(self) {
+                    return Val::error();
+                }
+                self.effects += 1;
+                Val::new(format!("{dot}cancel()"), Ty::Unit)
+            }
+            (Ty::Stream(piece, _), "next") => {
+                let pieces = Ty::List(piece.clone()).optional();
+                if !takes_none(self) {
+                    return Val::error();
+                }
+                if self.awaited != Some(span) {
+                    return self.fail("`next` is only used as `await stream.next()`", span);
+                }
+                let guard = if self.ctx.guarded { "cute_guard" } else { "" };
+                Val::new(format!("{dot}next({guard})"), Ty::Task(Box::new(pieces)))
+            }
+            (ty, _) => {
+                let message = format!("`{ty}` has no method `{}`", name.text);
+                self.fail(message, name.span)
+            }
+        }
+    }
+
+    /// Lowers the call that `background` starts. Gives the function the job
+    /// runs and the type it returns.
+    fn background(&mut self, call: &Expr) -> Option<(String, Ty)> {
         let ExprKind::Call(callee, args) = &call.kind else {
             self.expr(call, None);
             self.error(NOT_A_CALL, call.span);
@@ -94,12 +156,7 @@ impl Lowerer<'_> {
             }
         };
         self.uses_jobs = true;
-        let guard = if self.ctx.guarded { "cute_guard, " } else { "" };
-        let code = format!(
-            "cute::run_in_background({guard}[{}] {{ return {function}({}); }})",
-            held.join(", "),
-            passed.join(", ")
-        );
+        let code = format!("[{}] {{ return {function}({}); }}", held.join(", "), passed.join(", "));
         Some((code, method.ret.clone()))
     }
 

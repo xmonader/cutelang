@@ -45,6 +45,13 @@
 
 namespace cute {
 
+/// What a test run calls after each test to end the background jobs, set by the
+/// first job. False when one did not stop.
+CUTE_ONE_PER_PROCESS inline bool (*&jobs_after_test())() {
+    static bool (*hook)() = nullptr;
+    return hook;
+}
+
 /// What a Qt function returns that does not own its text: a view, or
 /// `const char *`. Cute copies it at once, so that nothing can dangle.
 template <class View> auto owned_text(const View &view) {

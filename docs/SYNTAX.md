@@ -1246,8 +1246,8 @@ let colour = model.data(index, Qt.ForegroundRole).toColor()
 ## Background work
 
 `await background f(x)` runs a call on another thread and gives its result
-while the event loop goes on. It stands where `await` does, inside an
-`async fn`.
+while the event loop goes on. Without `await`, `background f(x)` starts the job
+and gives its handle.
 
 ```
 struct Point {
@@ -1267,6 +1267,33 @@ The call is of a function of the module, or of a method of a struct that does no
 change it. The arguments are evaluated on this thread and copied; the job shares
 nothing with the caller. When the object whose method is waiting is deleted, or
 the program quits, the job is cancelled and the code after `await` does not run.
+
+```
+let job = background words("a b c")   // Job<Int>
+job.cancel()
+let n = await job                     // Int?, null when the job was cancelled
+```
+
+`await job` gives `R?` (for `R?` itself nothing is added, and for a job that
+returns nothing it gives whether the job ran to its end). It may be written
+more than once. A job is cancelled by `cancel`, when the last handle to it is
+dropped, when an object is deleted that the awaiting function works on, and when
+the program quits. A cancel also takes a result that was not read yet. A handle
+that is not used is an error:
+
+```
+this job is cancelled at once: keep the handle or `await` it
+```
+
+Cancelling is a request: the job looks at `cancelled()`, which is `false` outside
+a job. At the end of the program the jobs get two seconds to stop, and then the
+process ends with the code of `main`. The tests of a file cancel and wait for
+their jobs after each test. An `async fn` of a `class` keeps its instance alive,
+so dropping the last reference outside it does not cancel what it awaits.
+
+`Job<R>` is the type of a handle, for a field or a parameter. A program that
+declares a type of this name has its own instead. Handles stay on the main
+thread.
 
 What may go in and come out: `Unit`, numbers, `Bool`, `String`, `null`, ranges,
 lists, sets, maps, optionals and `Result` of these, and structs and enums of the
@@ -1307,7 +1334,6 @@ generic types and functions, interface methods, what used modules declare,
 object trees, unmarked parts of Qt, `async` and `@unchecked` code, and starting
 another job.
 
-A job cannot be kept in a variable yet: `background` is written after `await`.
 `background` is a word of the language only when a name follows it on the line.
 
 ## Qt threads

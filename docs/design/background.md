@@ -377,8 +377,6 @@ Until step 7, everything not yet analysed is refused, so each step is sound alon
 
 ## What step 3 does, and where it differs
 
-- A job can be awaited but not kept: `let job = background f(x)` is refused until
-  step 4. Program 9 therefore reports the handle too.
 - A struct method can be started only if it does not change the struct, since
   the job would change a copy.
 - The analysis is not a list of unsafe things: a name, member or call that
@@ -394,6 +392,16 @@ Until step 7, everything not yet analysed is refused, so each step is sound alon
 - `QObject`'s own members are not marked. A job's Cute objects use their own.
 - A method marked `@owned(deleteLater)` is refused whatever its marks are.
 - Which `QThread` members are safe is one: the static `msleep`.
+
+## What step 5 does, and where it differs
+
+- A handle counts as used when it is read, stored or passed on. A variable that
+  is written and never read is reported; one that is only assigned to later is
+  not.
+- The exit code is recorded as `main` returns, or as the event loop of an
+  `async fn main` ends, not by the job runtime.
+- After each test the runtime also delivers what it queued for the main thread,
+  so that a coroutine of one test does not resume in the next.
 
 ## Ten programs
 

@@ -861,7 +861,8 @@ impl Symbols {
                 Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) | Ty::WeakClass(t) | Ty::Task(t) => {
                     named(t, out);
                 }
-                Ty::Map(a, b) | Ty::Result(a, b) => {
+                Ty::Job(t) | Ty::Sink(t) => named(t, out),
+                Ty::Map(a, b) | Ty::Result(a, b) | Ty::Stream(a, b) => {
                     named(a, out);
                     named(b, out);
                 }
@@ -2027,7 +2028,9 @@ impl Symbols {
             raw_lists: is_extern,
             is_static: has("static"),
             is_const: has("const"),
-            job: has("main").then_some(false).or_else(|| has("background").then_some(true)),
+            job: has("main")
+                .then_some(false)
+                .or_else(|| has("background").then_some(true)),
             acts: has("acts"),
             is_virtual: has("virtual"),
             is_pure: has("pure"),
@@ -2602,6 +2605,10 @@ impl Symbols {
                     Ty::Set(elem)
                 }
                 ("Result", 2) => Ty::Result(inner(&args[0])?, inner(&args[1])?),
+                // Built-in, unless the program declares the name itself.
+                ("Job", 1) if self.is_built_in_name(name) => Ty::Job(inner(&args[0])?),
+                ("Stream", 2) if self.is_built_in_name(name) => Ty::Stream(inner(&args[0])?, inner(&args[1])?),
+                ("Sink", 1) if self.is_built_in_name(name) => Ty::Sink(inner(&args[0])?),
                 ("Set", _) => return fail("`Set` takes one type argument".into()),
                 ("Result", _) => return fail("`Result` takes two type arguments".into()),
                 _ => self.resolve_name(name, args, type_params, tr.span)?,
@@ -2792,6 +2799,10 @@ impl Symbols {
         self.errors.extend(errors);
     }
 
+    fn is_built_in_name(&self, name: &str) -> bool {
+        !self.types.contains_key(name) && !self.enums.contains_key(name)
+    }
+
     /// Whether `==` works on values of this type.
     pub fn comparable(&self, ty: &Ty) -> bool {
         self.comparable_in(ty, &mut Vec::new())
@@ -2800,6 +2811,7 @@ impl Symbols {
     fn comparable_in(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
             Ty::Fn(_) | Ty::LocalFn(_) | Ty::Task(_) | Ty::Range | Ty::Unit | Ty::Never => false,
+            Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_) => false,
             Ty::WeakClass(_) => false,
             // `Result<Unit, E>` has nothing to compare in its `Ok`.
             Ty::Result(t, e) => [t, e]

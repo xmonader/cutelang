@@ -1,0 +1,12 @@
+// A job that does not look at `cancelled()` must not turn the program's own
+// code into 0.
+fn spin() {
+    var n = 0
+    while true { n = (n + 1) % 1000 }
+}
+
+async fn main() -> Int {
+    let job = background spin()
+    await sleep(20)
+    3
+}

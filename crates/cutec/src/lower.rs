@@ -244,6 +244,8 @@ pub struct Ctx {
     pub self_checked: bool,
     /// The body of a `test`, `setup`, `cleanup` or `test fn`.
     pub in_test: bool,
+    /// The body of a `main` that is not `async`.
+    pub in_main: bool,
     /// ... and not of a handler inside one, so an `assert` may throw.
     pub may_assert: bool,
     /// Inside `setup` or `cleanup`.
@@ -259,6 +261,8 @@ pub struct Ctx {
 }
 
 /// What follows every `await` of a coroutine with a `cute_guard`.
+/// Marks an awaited job whose result is nullable already.
+const FLATTEN: &str = "\u{4}";
 const GUARD_CHECK: &str = "co_await cute_guard.alive();";
 
 /// C++ namespace of the module's functions: `clock` or `tr` as a global name
@@ -378,6 +382,8 @@ pub struct Lowerer<'a> {
     pub launches: Vec<crate::background::Launch>,
     /// The call that is being lowered.
     call_at: Span,
+    /// The expression that the `await` being lowered waits for.
+    awaited: Option<Span>,
     /// Generated code uses `cute/background.h`.
     pub uses_jobs: bool,
     /// That of each body by name, and those that may have to check `self`.
@@ -588,6 +594,7 @@ impl<'a> Lowerer<'a> {
                 end: 0,
             },
             uses_jobs: false,
+            awaited: None,
             acts: Acts::default(),
             bodies: Vec::new(),
             frames: Vec::new(),
@@ -776,6 +783,18 @@ impl<'a> Lowerer<'a> {
             Ty::Param(n) => n.clone(),
             Ty::Fn(sig) | Ty::LocalFn(sig) => self.cpp_fn(sig),
             Ty::Task(t) => format!("QCoro::Task<{}>", self.cpp(t)),
+            Ty::Job(t) => {
+                self.uses_jobs = true;
+                format!("cute::Job<{}>", self.cpp(t))
+            }
+            Ty::Stream(p, r) => {
+                self.uses_jobs = true;
+                format!("cute::Stream<{}, {}>", self.cpp(p), self.cpp(r))
+            }
+            Ty::Sink(t) => {
+                self.uses_jobs = true;
+                format!("cute::Sink<{}>", self.cpp(t))
+            }
         }
     }
 
@@ -950,9 +969,18 @@ impl<'a> Lowerer<'a> {
         self.scopes.push(Scope::default());
     }
 
+    /// A handle that is never read cancels its job where its scope ends.
+    fn dropped_job(&mut self, var: &Var) {
+        let handle = var.ty.non_null().unwrap_or_else(|| var.ty.clone());
+        if !var.used && !var.is_param && matches!(handle, Ty::Job(_) | Ty::Stream(..)) {
+            self.error("this job is cancelled at once: keep the handle or `await` it", var.def);
+        }
+    }
+
     pub fn pop_scope(&mut self) {
         let Some(scope) = self.scopes.pop() else { return };
         for var in scope.vars.iter().filter(|v| !v.used) {
+            self.dropped_job(var);
             if let Some(line) = var.decl.and_then(|i| self.buf.get_mut(i)) {
                 line.insert_str(0, "[[maybe_unused]] ");
             }
@@ -1014,9 +1042,11 @@ impl<'a> Lowerer<'a> {
     /// A field, read or changed through the node at `at`.
     fn mark_field(&mut self, owner: &str, at: Span, is_ident: bool) {
         // Reading or writing a field touches only the object, which the job made.
-        let known = self.sym.types.get(owner).is_some_and(|t| {
-            t.kind != TypeKind::Interface && (!t.is_extern || t.background)
-        });
+        let known = self
+            .sym
+            .types
+            .get(owner)
+            .is_some_and(|t| t.kind != TypeKind::Interface && (!t.is_extern || t.background));
         if let (Some(job), true) = (&mut self.job, known) {
             if is_ident {
                 job.mark_ident(at, Mark::Safe);
@@ -1583,6 +1613,7 @@ impl<'a> Lowerer<'a> {
     /// Pops the parameter scope and renders the parameter list.
     pub fn finish_params(&mut self) -> Vec<String> {
         let vars = self.scopes.pop().map(|s| s.vars).unwrap_or_default();
+        vars.iter().for_each(|v| self.dropped_job(v));
         vars.iter()
             .map(|v| {
                 let unused = if v.used { "" } else { "[[maybe_unused]] " };
@@ -2577,6 +2608,9 @@ impl<'a> Lowerer<'a> {
         }
         match sink {
             Sink::Discard => {
+                if matches!(val.ty, Ty::Job(_) | Ty::Stream(..)) && !matches!(e.kind, ExprKind::Ident(..)) {
+                    self.error("this job is cancelled at once: keep the handle or `await` it", e.span);
+                }
                 match &val.ty {
                     Ty::Result(..) => self.error("unused `Result`", e.span),
                     Ty::Task(t) if matches!(**t, Ty::Result(..)) => self.error("unused `Result`", e.span),
@@ -2605,6 +2639,12 @@ impl<'a> Lowerer<'a> {
                 if ty == Ty::Unit && val.ty == Ty::Unit {
                     self.emit(format!("{};", val.code));
                     return false;
+                }
+                // The application object is destroyed as `main` returns, and
+                // a job that does not stop then must not end with another code.
+                let mut val = val;
+                if self.ctx.in_main && !self.ctx.in_closure && ty == Ty::Int {
+                    val.code = format!("cute::program_code({})", val.code);
                 }
                 let limit = self.scopes.iter().rposition(|s| s.closure.is_some()).unwrap_or(0);
                 if ty.is_local_fn() && self.ctx.in_closure && !val.captures_nothing {
@@ -4179,11 +4219,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ExprKind::Await(inner) => self.await_expr(inner, expected, e.span),
-            ExprKind::Background(call) => {
-                // What it starts is checked all the same.
-                self.background(call);
-                self.fail("a job handle cannot be kept yet: write `await background ...`", e.span)
-            }
+            ExprKind::Background(call) => self.handle(call),
             ExprKind::Else(inner, fallback) => self.else_expr(inner, fallback),
         }
     }
@@ -5299,15 +5335,19 @@ impl<'a> Lowerer<'a> {
             raw = self.raw_signal(&signal);
             (self.wait_for(&sender, &signal, &ty), ty)
         } else if let ExprKind::Background(call) = &inner.kind {
-            match self.background(call) {
+            match self.background_result(call) {
                 Some(job) => job,
                 None => return Val::error(),
             }
         } else {
             // The awaited call gives what is expected here, so a generic one
             // can infer from it.
+            let outer = self.awaited.replace(inner.span);
             let val = self.expr(inner, expected);
+            self.awaited = outer;
             match val.ty.clone() {
+                Ty::Job(result) => self.await_job(&val.code, *result),
+                Ty::Stream(_, result) => self.await_job(&val.code, *result),
                 // The result is moved out of the task, so it can be awaited once.
                 Ty::Task(t) if val.lvalue => {
                     let ty = val.ty.clone();
@@ -5328,6 +5368,14 @@ impl<'a> Lowerer<'a> {
                 }
             }
         };
+        if let (Ty::Optional(_), true) = (&ty, code.ends_with(FLATTEN)) {
+            let code = code.trim_end_matches(FLATTEN);
+            let tmp = self.fresh();
+            self.emit(format!("auto {tmp} = (co_await {code}).value_or(std::nullopt);"));
+            self.check_guard();
+            self.after_await();
+            return Val::new(format!("std::move({tmp})"), ty);
+        }
         if ty == Ty::Unit {
             self.emit(format!("co_await {code};"));
             self.check_guard();
@@ -5838,10 +5886,20 @@ impl<'a> Lowerer<'a> {
     }
 
     fn builtin(&mut self, name: &str, args: &[Arg], expected: Option<&Ty>, at: Span, span: Span) -> Val {
-        if matches!(name, "print" | "abs" | "min" | "max" | "Int" | "Float" | "Ok" | "Err") {
+        if matches!(
+            name,
+            "cancelled" | "print" | "abs" | "min" | "max" | "Int" | "Float" | "Ok" | "Err"
+        ) {
             self.mark_call(Mark::Safe);
         }
         match name {
+            "cancelled" => {
+                if !args.is_empty() {
+                    return self.fail("`cancelled` takes no arguments", span);
+                }
+                self.uses_jobs = true;
+                Val::new("cute::cancelled()", Ty::Bool)
+            }
             "print" => {
                 let Some(arg) = self.single_arg(name, args, span) else {
                     return Val::error();
@@ -6360,6 +6418,9 @@ impl<'a> Lowerer<'a> {
         let recv = self.through_constraint(recv, &name.text);
         if recv.ty == Ty::Error {
             return recv;
+        }
+        if matches!(recv.ty, Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_)) {
+            return self.job_method(recv, name, args, span);
         }
         // Reading an owned list or map is reading a borrowed look at it.
         if recv.ty.owns_elements() {

@@ -1,0 +1,23 @@
+// The same for a `main` that runs the loop itself.
+import Qt.Core
+
+fn spin() {
+    var n = 0
+    while true { n = (n + 1) % 1000 }
+}
+
+object Starter: QObject {
+    async fn go() {
+        let job = background spin()
+        await sleep(20)
+        QCoreApplication.exit(5)
+        await sleep(10000)
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QCoreApplication(args)
+    let starter = Starter()
+    starter.go()
+    app.exec()
+}

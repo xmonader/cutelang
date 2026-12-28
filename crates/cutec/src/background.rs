@@ -265,7 +265,7 @@ fn look(sym: &Symbols, ty: &Ty, at: Where, seen: &mut HashSet<String>) -> Option
         }
         Ty::Fn(_) | Ty::LocalFn(_) => here(Kind::Function),
         Ty::Param(name) => here(Kind::Other(local(name))),
-        Ty::Task(_) => here(Kind::Other(ty.to_string())),
+        Ty::Task(_) | Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_) => here(Kind::Other(ty.to_string())),
     }
 }
 

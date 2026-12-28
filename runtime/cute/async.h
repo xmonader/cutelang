@@ -207,16 +207,27 @@ template <class T> QCoro::Task<void> finish(QCoro::Task<T> (*start)(), int *code
 /// Runs `async fn main` and returns its exit code. The body runs as a plain
 /// `main` would until it first waits, so an `exec` before that is the real one;
 /// then the event loop runs until the body ends or the application quits.
+/// What the program ends with, recorded before the application object is
+/// destroyed: what runs then may have to end the process itself.
+CUTE_ONE_PER_PROCESS inline int &program_code_slot() {
+    static int value = 0;
+    return value;
+}
+inline qint64 program_code(qint64 code) {
+    program_code_slot() = static_cast<int>(code);
+    return code;
+}
+
 template <class App, class T> int run_async(QCoro::Task<T> (*start)()) {
     App app(argc(), argv());
     int code = 0;
     bool done = false;
     const auto task = finish(start, &code, &done);
-    if (done) return code;
+    if (done) return static_cast<int>(program_code(code));
     for (;;) {
         const int quit = QCoreApplication::exec();
-        if (done) return code;
-        if (!std::exchange(inner_loop_ended(), false)) return quit;
+        if (done) return static_cast<int>(program_code(code));
+        if (!std::exchange(inner_loop_ended(), false)) return static_cast<int>(program_code(quit));
     }
 }
 

@@ -15,7 +15,7 @@ int main(int argc, char **argv) {
         for (;;) QThread::msleep(10);
     });
     while (!started) QThread::msleep(1);
-    cute::jobs::set_exit_code(7);
+    cute::program_code(7);
     std::printf("leaving\n");
     return 7;
 }

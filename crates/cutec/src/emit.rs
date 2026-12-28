@@ -286,14 +286,21 @@ const APPLICATION: &str = "CUTE_APPLICATION";
 /// widgets and windows work whichever of the classes a construction names.
 /// For each method that types of the module override, the versions that a call
 /// of it may run.
-fn job_overrides(sym: &Symbols, programs: &[Program]) -> HashMap<crate::background::BodyKey, Vec<crate::background::BodyKey>> {
+fn job_overrides(
+    sym: &Symbols,
+    programs: &[Program],
+) -> HashMap<crate::background::BodyKey, Vec<crate::background::BodyKey>> {
     let mut out: HashMap<_, Vec<_>> = HashMap::new();
     let types = programs.iter().flat_map(|p| &p.items).filter_map(|i| match i {
         Item::Type(t) => Some(&**t),
         _ => None,
     });
     for t in types {
-        for base in sym.ancestors(&t.name.text).iter().filter(|a| !a.is_extern && a.name != t.name.text) {
+        for base in sym
+            .ancestors(&t.name.text)
+            .iter()
+            .filter(|a| !a.is_extern && a.name != t.name.text)
+        {
             for m in t.methods.iter().filter(|m| base.methods.contains_key(&m.name.text)) {
                 let key = |owner: &str| crate::background::BodyKey {
                     owner: Some(owner.to_string()),
@@ -408,7 +415,8 @@ fn referenced_types<'a>(ty: &'a Ty, out: &mut Vec<&'a str>) {
         Ty::List(t) | Ty::Set(t) | Ty::Optional(t) | Ty::Owned(t) | Ty::WeakClass(t) | Ty::Task(t) => {
             referenced_types(t, out)
         }
-        Ty::Map(a, b) | Ty::Result(a, b) => {
+        Ty::Job(t) | Ty::Sink(t) => referenced_types(t, out),
+        Ty::Map(a, b) | Ty::Result(a, b) | Ty::Stream(a, b) => {
             referenced_types(a, out);
             referenced_types(b, out);
         }
@@ -2381,7 +2389,12 @@ impl<'a> Emitter<'a> {
                 name: m.name.text.clone(),
             }));
         }
-        let mut pieces: Vec<Piece> = t.fields.iter().filter_map(|f| f.default.as_ref()).map(Piece::Expr).collect();
+        let mut pieces: Vec<Piece> = t
+            .fields
+            .iter()
+            .filter_map(|f| f.default.as_ref())
+            .map(Piece::Expr)
+            .collect();
         pieces.extend(t.inits.iter().filter_map(|i| i.body.as_ref()).map(Piece::Block));
         pieces.extend(t.deinit.iter().map(Piece::Block));
         pieces.extend(t.handlers.iter().map(Piece::Handler));
@@ -2410,7 +2423,9 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.mark_function(f);
+        self.lw.ctx.in_main = !info.is_async;
         let (lines, params) = self.function_body(&f.params, &info.params, &info.ret, info.is_async, body, f.name.span);
+        self.lw.ctx.in_main = false;
         self.lw.ctx.unchecked = false;
         let mut ret = self.lw.cpp(&info.ret);
         if info.is_async {

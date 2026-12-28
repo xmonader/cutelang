@@ -1,0 +1,5 @@
+struct Held { job: Job<Int>? }
+fn use(h: Held) -> Int { 1 }
+async fn main() {
+    print("{await background use(Held(job: null))}") // error: `Held` cannot go to the background: its field `job` is a `Job<Int>`, which is not analysed in a job yet
+}
