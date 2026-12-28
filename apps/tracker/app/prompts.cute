@@ -38,7 +38,18 @@ class DialogPrompts: Prompts {
     }
 
     fn askConflict(name: String, detail: String) -> ConflictChoice {
-        let box = QMessageBox()
+        // With the window as parent the box stands over it. The two ways of
+        // making it differ only in that, because a parent cannot be null.
+        if let over = window {
+            let box = QMessageBox(parent: over)
+            let answer = conflictIn(box, name, detail)
+            box.deleteLater()
+            return answer
+        }
+        conflictIn(QMessageBox(), name, detail)
+    }
+
+    private fn conflictIn(box: QMessageBox, name: String, detail: String) -> ConflictChoice {
         box.setWindowModality(Qt.ApplicationModal)
         box.setWindowTitle("Saved by somebody else")
         box.setText("{name}: {detail}")
@@ -50,14 +61,13 @@ class DialogPrompts: Prompts {
         // Compared as `QPushButton`: `==` between a button and its base class
         // is accepted by cutec and refused by the C++ compiler.
         let clicked = box.clickedButton() as? QPushButton
-        let result = if clicked == mine {
+        if clicked == mine {
             ConflictChoice.KeepMine
         } else if clicked == theirs {
             ConflictChoice.TakeTheirs
         } else {
             ConflictChoice.Cancel
         }
-        result
     }
 
     fn confirm(title: String, question: String) -> Bool {

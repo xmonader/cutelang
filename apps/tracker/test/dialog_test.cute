@@ -1,0 +1,226 @@
+// The real dialogs of `DialogPrompts`, answered as a user answers them. A timer
+// waits for the dialog, works it, and closes whatever is left after a few
+// seconds, so that no test can hang in `exec`.
+
+import Qt.Widgets
+
+setup { QCoreApplication.setAttribute(Qt.AA_DontUseNativeDialogs) }
+
+class Seen {
+    var text: String = ""
+}
+
+/// Waits for a modal dialog and works it, and each one that follows it.
+object Driver: QObject {
+    child var timer: QTimer
+    var act: fn(QWidget)
+    var seen: Bool = false
+    weak var last: QWidget? = null
+    var ticks: Int = 0
+
+    init(@stored act: fn(QWidget), @parent parent: QObject? = null) {
+        self.act = act
+        timer = QTimer(parent: self)
+        on timer.timeout { tick() }
+        timer.start(10)
+    }
+
+    fn tick() {
+        ticks += 1
+        let dialog = QApplication.activeModalWidget()
+        if dialog == null { return }
+        if dialog != last {
+            seen = true
+            last = dialog
+            act(dialog!)
+        } else if ticks > 500 {
+            // What the test did has not closed it.
+            dialog!.close()
+        }
+    }
+}
+
+/// The driver lives as long as the caller keeps it, and then stops.
+test fn answering(@stored act: fn(QWidget)) -> owned Driver {
+    Driver(act)
+}
+
+fn widgetsOf(dialog: QWidget) -> [QWidget] {
+    QApplication.allWidgets().filter(|w| w.window() == dialog)
+}
+
+/// The text of a button without the mark of its shortcut.
+fn plain(text: String) -> String {
+    var result = text
+    result.replace("&", "")
+    result
+}
+
+fn press(dialog: QWidget, text: String) {
+    for w in widgetsOf(dialog) {
+        if let button = w as? QPushButton {
+            if plain(button.text) == text && button.isVisible() {
+                button.click()
+                return
+            }
+        }
+    }
+    print("no button \"{text}\"")
+    dialog.close()
+}
+
+fn escape(dialog: QWidget) {
+    Test.key(dialog, Qt.Key_Escape)
+}
+
+fn enterText(dialog: QWidget, text: String) {
+    for w in widgetsOf(dialog) {
+        if let edit = w as? QLineEdit {
+            if edit.isVisible() {
+                edit.setText(text)
+                return
+            }
+        }
+    }
+}
+
+/// One answer of each kind, given by pressing what `how` names.
+test fn saveAnswer(how: String) -> SaveChoice {
+    let driver = answering(|d| if how.isEmpty() { escape(d) } else { press(d, how) })
+    let answer = DialogPrompts().askSave("Garden")
+    assert driver.seen, "no dialog opened"
+    answer
+}
+
+test "the save question answers as its buttons say" {
+    assert saveAnswer("Save") == SaveChoice.Save
+    assert saveAnswer("Discard") == SaveChoice.Discard
+    assert saveAnswer("Cancel") == SaveChoice.Cancel
+    assert saveAnswer("") == SaveChoice.Cancel, "Escape"
+}
+
+test fn conflictAnswer(how: String, window: QWidget?) -> ConflictChoice {
+    let driver = answering(|d| if how.isEmpty() { escape(d) } else { press(d, how) })
+    let prompts = DialogPrompts()
+    prompts.window = window
+    let answer = prompts.askConflict("Garden", "Somebody else saved this project.")
+    assert driver.seen, "no dialog opened"
+    answer
+}
+
+test "the conflict question answers as its buttons say" {
+    let window = QWidget()
+    window.show()
+    for w in [window, null] {
+        assert conflictAnswer("Keep mine", w) == ConflictChoice.KeepMine
+        assert conflictAnswer("Take theirs", w) == ConflictChoice.TakeTheirs
+        assert conflictAnswer("Cancel", w) == ConflictChoice.Cancel
+        assert conflictAnswer("", w) == ConflictChoice.Cancel, "Escape"
+    }
+}
+
+test "the conflict question stands over the main window" {
+    let window = QWidget()
+    window.setGeometry(40, 40, 500, 300)
+    window.show()
+    let seen = Seen()
+    let driver = answering(|d| {
+        let inside = window.frameGeometry.contains(d.frameGeometry.center())
+        seen.text = "owned {d.parentWidget() == window}, over {inside}"
+        press(d, "Cancel")
+    })
+    let prompts = DialogPrompts()
+    prompts.window = window
+    prompts.askConflict("Garden", "Somebody else saved this project.")
+    assert driver.seen
+    assert seen.text == "owned true, over true"
+}
+
+test fn confirmed(how: String) -> Bool {
+    let driver = answering(|d| if how.isEmpty() { escape(d) } else { press(d, how) })
+    let answer = DialogPrompts().confirm("Delete project", "Delete Garden?")
+    assert driver.seen, "no dialog opened"
+    answer
+}
+
+test "only Yes confirms" {
+    assert confirmed("Yes")
+    assert !confirmed("No")
+    assert !confirmed("")
+}
+
+test fn typed(how: String) -> String? {
+    let driver = answering(|d| {
+        enterText(d, "Kitchen")
+        if how.isEmpty() { escape(d) } else { press(d, how) }
+    })
+    let answer = DialogPrompts().askText("New project", "Name", "Old")
+    assert driver.seen, "no dialog opened"
+    answer
+}
+
+test "a text is given only with OK" {
+    assert typed("OK") == "Kitchen"
+    assert typed("Cancel") == null
+    assert typed("") == null
+}
+
+test "a report shows its message until it is closed" {
+    for how in ["OK", ""] {
+        let seen = Seen()
+        let driver = answering(|d| {
+            if let box = d as? QMessageBox {
+                seen.text = "{box.windowTitle}: {box.text}"
+            }
+            if how.isEmpty() { escape(d) } else { press(d, how) }
+        })
+        DialogPrompts().report("Export failed", "Cannot write /nowhere.")
+        assert driver.seen
+        assert seen.text == "Export failed: Cannot write /nowhere."
+    }
+}
+
+/// `how`: "accept" types the path and presses the button of that name,
+/// "cancel" presses Cancel, "escape" presses Escape.
+test fn picked(save: Bool, how: String, path: String, filter: String = "") -> String? {
+    let driver = answering(|d| {
+        if let chooser = d as? QFileDialog {
+            if !filter.isEmpty() { chooser.selectNameFilter(filter) }
+        }
+        if how == "escape" {
+            escape(d)
+        } else if how == "cancel" {
+            press(d, "Cancel")
+        } else {
+            enterText(d, path)
+            press(d, if save { "Save" } else { "Open" })
+        }
+    })
+    let prompts = DialogPrompts()
+    let filters = "Project file (*.json);;Table (*.csv)"
+    let answer = if save {
+        prompts.saveFile("Export the project", "garden.json", filters)
+    } else {
+        prompts.openFile("Import a project", filters)
+    }
+    assert driver.seen, "no dialog opened"
+    answer
+}
+
+test "a file is picked to open" {
+    let folder = Test.tempDir()
+    let path = folder + "/in.json"
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly)
+    file.close()
+    assert picked(false, "accept", path) == path
+    assert picked(false, "cancel", path) == null
+    assert picked(false, "escape", path) == null
+}
+
+test "a file is picked to save" {
+    let path = Test.tempDir() + "/out.json"
+    assert picked(true, "accept", path) == path
+    assert picked(true, "cancel", path) == null
+    assert picked(true, "escape", path) == null
+}
