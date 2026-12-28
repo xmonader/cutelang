@@ -1,0 +1,95 @@
+// The questions the window asks. Tests answer them without a person.
+
+import Qt.Widgets
+
+enum PendingChoice {
+    ApplyThem
+    DiscardThem
+    StayHere
+}
+
+interface Prompts {
+    // The file functions give null when the person cancels.
+    fn openDatabase(parent: QWidget) -> String?
+    fn newDatabase(parent: QWidget) -> String?
+    fn openCsv(parent: QWidget) -> String?
+    fn saveCsv(parent: QWidget, suggested: String) -> String?
+    fn confirm(parent: QWidget, title: String, text: String) -> Bool
+    fn askPending(parent: QWidget, count: Int) -> PendingChoice
+    fn showError(parent: QWidget, text: String)
+    fn editValue(parent: QWidget, column: String, value: Value) -> Value?
+    fn newTable(parent: QWidget) -> TableDefinition?
+    fn importOptions(parent: QWidget, file: String, tables: [String], current: String,
+        @stored look: fn(Bool) -> Result<ImportPreview, String>) -> ImportOptions?
+}
+
+private let databaseFilter: String = "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)"
+private let csvFilter: String = "CSV files (*.csv *.tsv *.txt);;All files (*)"
+
+private fn chosen(path: String) -> String? {
+    if path.isEmpty() {
+        return null
+    }
+    path
+}
+
+class DialogPrompts: Prompts {
+    fn openDatabase(parent: QWidget) -> String? {
+        chosen(QFileDialog.getOpenFileName(parent, "Open database", "", databaseFilter))
+    }
+
+    fn newDatabase(parent: QWidget) -> String? {
+        chosen(QFileDialog.getSaveFileName(parent, "New database", "new.db", databaseFilter))
+    }
+
+    fn openCsv(parent: QWidget) -> String? { chosen(QFileDialog.getOpenFileName(parent, "Import CSV", "", csvFilter)) }
+
+    fn saveCsv(parent: QWidget, suggested: String) -> String? {
+        chosen(QFileDialog.getSaveFileName(parent, "Export CSV", suggested, csvFilter))
+    }
+
+    fn confirm(parent: QWidget, title: String, text: String) -> Bool {
+        let buttons = QMessageBox.Yes | QMessageBox.Cancel
+        QMessageBox.question(parent, title, text, buttons, QMessageBox.Cancel) == QMessageBox.Yes
+    }
+
+    fn askPending(parent: QWidget, count: Int) -> PendingChoice {
+        let buttons = QMessageBox.Apply | QMessageBox.Discard | QMessageBox.Cancel
+        let text = "{count} changed rows are not written to the database yet. Write them now?"
+        let answer = QMessageBox.question(parent, "Unwritten changes", text, buttons, QMessageBox.Apply)
+        if answer == QMessageBox.Apply {
+            return PendingChoice.ApplyThem
+        }
+        if answer == QMessageBox.Discard {
+            return PendingChoice.DiscardThem
+        }
+        PendingChoice.StayHere
+    }
+
+    fn showError(parent: QWidget, text: String) { QMessageBox.warning(parent, "sqlview", text) }
+
+    fn editValue(parent: QWidget, column: String, value: Value) -> Value? {
+        let dialog = CellDialog(column, value, parent: parent)
+        if dialog.exec() == QDialog.Accepted {
+            return dialog.chosen
+        }
+        null
+    }
+
+    fn newTable(parent: QWidget) -> TableDefinition? {
+        let dialog = TableDialog(parent: parent)
+        if dialog.exec() == QDialog.Accepted {
+            return dialog.definition()
+        }
+        null
+    }
+
+    fn importOptions(parent: QWidget, file: String, tables: [String], current: String,
+        @stored look: fn(Bool) -> Result<ImportPreview, String>) -> ImportOptions? {
+            let dialog = ImportDialog(file, tables, current, look, parent: parent)
+            if dialog.exec() == QDialog.Accepted {
+                return dialog.options()
+            }
+            null
+        }
+}

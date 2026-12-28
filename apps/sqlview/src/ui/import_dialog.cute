@@ -1,0 +1,98 @@
+// Where the records of a CSV file go: into a table that exists, or into a new
+// one with the types that the values suggest.
+
+import Qt.Widgets
+
+object ImportDialog: QDialog {
+    child var target: QComboBox
+    child var tableName: QLineEdit
+    child var header: QCheckBox
+    child var sample: QTableWidget
+    child var note: QLabel
+    child var buttons: QDialogButtonBox
+    private var file: String = ""
+    private var tables: [String] = []
+    private var look: fn(Bool) -> Result<ImportPreview, String>
+    private var preview: ImportPreview = ImportPreview()
+
+    init(file: String, tables: [String], current: String, @stored look: fn(Bool) -> Result<ImportPreview, String>,
+        @parent parent: QWidget? = null) {
+            self.file = file
+            self.tables = tables
+            self.look = look
+            target = QComboBox(parent: self)
+            tableName = QLineEdit(parent: self)
+            header = QCheckBox("The first line holds the column names", parent: self)
+            sample = QTableWidget(parent: self)
+            note = QLabel(parent: self)
+            note.setWordWrap(true)
+            buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+            for t in tables {
+                target.addItem(t)
+            }
+            target.addItem("New table")
+            let at = tables.indexOf(current)
+            target.setCurrentIndex(if at >= 0 { at } else { tables.size() })
+            tableName.setText(QFileInfo(file).completeBaseName())
+            header.setChecked(true)
+            sample.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            setWindowTitle("Import {QFileInfo(file).fileName()}")
+            let layout = QVBoxLayout(self)
+            let form = QFormLayout()
+            form.addRow("Into", target)
+            form.addRow("Name", tableName)
+            layout.addLayout(form)
+            layout.addWidget(header)
+            layout.addWidget(sample)
+            layout.addWidget(note)
+            layout.addWidget(buttons)
+            resize(600, 420)
+            on target.currentIndexChanged { update() }
+            on tableName.textChanged { update() }
+            on header.toggled { read() }
+            on buttons.accepted { accept() }
+            on buttons.rejected { reject() }
+            read()
+        }
+
+    private fn creates() -> Bool { target.currentIndex == tables.size() }
+
+    private fn read() {
+        match look(header.isChecked()) {
+            Ok(found) => {
+                preview = found
+                note.setText("")
+                sample.setColumnCount(found.names.size())
+                sample.setRowCount(found.sample.size())
+                var titles: [String] = []
+                for i in 0..found.names.size() {
+                    titles.append("{found.names[i]} ({found.types[i]})")
+                }
+                sample.setHorizontalHeaderLabels(titles)
+                for r in 0..found.sample.size() {
+                    for c in 0..found.sample[r].size() {
+                        sample.setItem(r, c, QTableWidgetItem(found.sample[r][c]))
+                    }
+                }
+            }
+            Err(reason) => {
+                preview = ImportPreview()
+                sample.setRowCount(0)
+                sample.setColumnCount(0)
+                note.setText("{file}: {reason}")
+            }
+        }
+        update()
+    }
+
+    private fn update() {
+        tableName.setEnabled(creates())
+        let named = !creates() || (!tableName.text.trimmed().isEmpty() && !tables.contains(tableName.text))
+        buttons.button(QDialogButtonBox.Ok)?.setEnabled(named && !preview.names.isEmpty())
+    }
+
+    fn options() -> ImportOptions {
+        let table = if creates() { tableName.text } else { tables[target.currentIndex] }
+        ImportOptions(file, table, preview.separator, header.isChecked(), creates())
+    }
+}

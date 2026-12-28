@@ -1,0 +1,103 @@
+// The editor for one value: its kind is chosen apart from its text, so that
+// NULL, empty text, a number and text that looks like one stay distinct.
+
+import Qt.Widgets
+
+// Longer values are shown in part and can only be replaced by NULL.
+let dialogLimit: Int = 200000
+
+private let kinds: [ValueKind] = [ValueKind.NullKind, ValueKind.IntegerKind, ValueKind.RealKind, ValueKind.TextKind,
+    ValueKind.BlobKind]
+
+object CellDialog: QDialog {
+    child var kind: QComboBox
+    child var text: QPlainTextEdit
+    child var note: QLabel
+    child var buttons: QDialogButtonBox
+    var original: Value = Value.Null
+    var chosen: Value = Value.Null
+    private var shown: String = ""
+    private var tooLarge: Bool = false
+
+    init(column: String, value: Value, @parent parent: QWidget? = null) {
+        original = value
+        chosen = value
+        kind = QComboBox(parent: self)
+        text = QPlainTextEdit(parent: self)
+        note = QLabel(parent: self)
+        note.setWordWrap(true)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+        for k in kinds {
+            kind.addItem(kindName(k))
+        }
+        kind.setCurrentIndex(kinds.indexOf(kindOf(value)))
+        kind.setToolTip("The type the value is stored with")
+        let full = editText(value)
+        tooLarge = full.size() > dialogLimit
+        text.setPlainText(if tooLarge { full.left(1000) } else { full })
+        text.setTabChangesFocus(true)
+        shown = exactText(text.document())
+        setWindowTitle("Edit {column}")
+        let layout = QVBoxLayout(self)
+        layout.addWidget(kind)
+        layout.addWidget(text)
+        layout.addWidget(note)
+        layout.addWidget(buttons)
+        resize(520, 360)
+        explain()
+        update()
+        on kind.currentIndexChanged { update() }
+        on buttons.accepted { take() }
+        on buttons.rejected { reject() }
+    }
+
+    private fn explain() {
+        let value = editText(original)
+        if tooLarge {
+            note.setText("This value has {value.size()} characters, too many to edit here. It can be set to NULL.")
+        } else if value.contains("\u{0}") || value.contains("\u{2028}") || value.contains("\u{2029}") ||
+            (value.contains("\r") && !value.contains("\r\n")) {
+            note.setText("This text holds characters that the editor cannot keep. It stays as it is unless you change it here.")
+        }
+    }
+
+    private fn update() {
+        let isNull = kinds[kind.currentIndex] == ValueKind.NullKind
+        text.setEnabled(!isNull)
+        text.setReadOnly(tooLarge)
+    }
+
+    /// The value the dialog stands for now, or why there is none.
+    fn current() -> Result<Value, String> {
+        let wanted = kinds[kind.currentIndex]
+        if wanted == ValueKind.NullKind {
+            return Ok(Value.Null)
+        }
+        var typedText = exactText(text.document())
+        // Untouched, the value stays exactly as it was read.
+        if typedText == shown {
+            if wanted == kindOf(original) {
+                return Ok(original)
+            }
+            typedText = editText(original)
+        } else if editText(original).contains("\r\n") {
+            typedText.replace("\n", "\r\n")
+        }
+        if tooLarge {
+            return Err("This value is too large to be edited here.")
+        }
+        typed(typedText, wanted)
+    }
+
+    fn take() {
+        match current() {
+            Ok(value) => {
+                chosen = value
+                accept()
+            }
+            Err(reason) => {
+                note.setText(reason)
+            }
+        }
+    }
+}

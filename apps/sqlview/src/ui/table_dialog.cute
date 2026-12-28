@@ -1,0 +1,104 @@
+// Naming a new table and its columns, with the statement shown as it is built.
+
+import Qt.Widgets
+
+private let typeNames: [String] = ["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC", ""]
+
+object TableDialog: QDialog {
+    child var name: QLineEdit
+    child var columns: QTableWidget
+    child var add: QPushButton
+    child var remove: QPushButton
+    child var preview: QLabel
+    child var buttons: QDialogButtonBox
+
+    init(@parent parent: QWidget? = null) {
+        name = QLineEdit(parent: self)
+        columns = QTableWidget(0, 5, parent: self)
+        add = QPushButton("Add column", parent: self)
+        remove = QPushButton("Remove column", parent: self)
+        preview = QLabel(parent: self)
+        preview.setWordWrap(true)
+        preview.setTextFormat(Qt.PlainText)
+        preview.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+        columns.setHorizontalHeaderLabels(["Name", "Type", "Key", "Not null", "Default"])
+        columns.horizontalHeader().setStretchLastSection(true)
+        setWindowTitle("New table")
+        let layout = QVBoxLayout(self)
+        let form = QFormLayout()
+        form.addRow("Table name", name)
+        layout.addLayout(form)
+        layout.addWidget(columns)
+        let row = QHBoxLayout()
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addWidget(preview)
+        layout.addWidget(buttons)
+        resize(640, 420)
+        addColumn("id", "INTEGER", true)
+        on name.textChanged { update() }
+        on columns.cellChanged { update() }
+        on add.clicked { addColumn("", "TEXT", false) }
+        on remove.clicked {
+            if columns.currentRow() >= 0 {
+                columns.removeRow(columns.currentRow())
+                update()
+            }
+        }
+        on buttons.accepted { accept() }
+        on buttons.rejected { reject() }
+        update()
+    }
+
+    fn addColumn(columnName: String, type: String, key: Bool) {
+        let at = columns.rowCount
+        columns.insertRow(at)
+        columns.setItem(at, 0, QTableWidgetItem(columnName))
+        let choice = QComboBox()
+        for t in typeNames {
+            choice.addItem(if t.isEmpty() { "(any)" } else { t })
+        }
+        choice.setCurrentIndex(typeNames.indexOf(type))
+        columns.setCellWidget(at, 1, choice)
+        for c in 2..4 {
+            let box = QTableWidgetItem()
+            box.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            box.setCheckState(if c == 2 && key { Qt.Checked } else { Qt.Unchecked })
+            columns.setItem(at, c, box)
+        }
+        columns.setItem(at, 4, QTableWidgetItem(""))
+        on choice.currentIndexChanged { update() }
+        update()
+    }
+
+    private fn textAt(row: Int32, column: Int32) -> String { columns.item(row, column)?.text() ?? "" }
+
+    private fn checked(row: Int32, column: Int32) -> Bool {
+        (columns.item(row, column)?.checkState() ?? Qt.Unchecked) == Qt.Checked
+    }
+
+    fn definition() -> TableDefinition {
+        var made: [NewColumn] = []
+        for row in 0..columns.rowCount {
+            let choice = columns.cellWidget(row, 1) as? QComboBox
+            let type = typeNames[choice?.currentIndex ?? 1]
+            made.append(NewColumn(textAt(row, 0), type, checked(row, 2), checked(row, 3), textAt(row, 4)))
+        }
+        TableDefinition(name.text, made)
+    }
+
+    fn update() {
+        var complete = false
+        match createTableSql(definition()) {
+            Ok(sql) => {
+                preview.setText(sql)
+                complete = true
+            }
+            Err(reason) => preview.setText(reason)
+        }
+        buttons.button(QDialogButtonBox.Ok)?.setEnabled(complete)
+    }
+}

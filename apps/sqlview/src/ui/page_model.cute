@@ -1,0 +1,284 @@
+// One page of a table as a model, with the edits that are not yet written laid
+// over what was read.
+
+import Qt.Widgets
+
+// Longer text is edited in the dialog, which keeps what a line edit would not.
+let inlineLimit: Int = 1000
+let tooltipLimit: Int = 2000
+
+/// Whether a line edit can show the value and give it back unchanged.
+fn editsInLine(value: Value) -> Bool {
+    match value {
+        Null => false
+        Blob(_) => false
+        Text(v) => v.size() <= inlineLimit && !v.contains("\n") && !v.contains("\r") && !v.contains("\u{0}") &&
+            !v.contains("\u{2028}") && !v.contains("\u{2029}")
+        _ => true
+    }
+}
+
+fn colorOf(value: Value) -> QColor {
+    match value {
+        Null => QColor("#8a8a8a")
+        Blob(_) => QColor("#7b3fa0")
+        Text(v) => if v.isEmpty() {
+            QColor("#8a8a8a")
+        } else if looksNumeric(v) {
+            QColor("#0b7a39")
+        } else {
+            QColor()
+        }
+        _ => QColor()
+    }
+}
+
+object PageModel: QAbstractTableModel {
+    var info: TableInfo = TableInfo()
+    var rows: [Row] = []
+    var changes: ChangeSet = ChangeSet()
+    // The position of the first row among all rows, counted from 0.
+    var first: Int = 0
+
+    signal edited()
+
+    fn load(table: TableInfo, page: [Row], offset: Int) {
+        beginResetModel()
+        info = table
+        rows = page
+        first = offset
+        endResetModel()
+    }
+
+    /// Drops every edit and shows the rows as they were read.
+    fn discard() {
+        beginResetModel()
+        changes.clear()
+        endResetModel()
+        edited()
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { rows.size() + changes.added.size() }
+    }
+
+    override fn columnCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { info.columns.size() }
+    }
+
+    fn isNew(row: Int) -> Bool { row >= rows.size() }
+
+    fn editable() -> Bool { info.readOnlyReason() == null }
+
+    private fn changeAt(row: Int) -> RowChange? {
+        if isNew(row) || rows[row].key.isEmpty() {
+            return null
+        }
+        changes.find(rows[row].key)
+    }
+
+    fn isDeleted(row: Int) -> Bool { changeAt(row)?.deleted ?? false }
+
+    fn isEdited(row: Int, column: Int) -> Bool { changeAt(row)?.edits?.contains(column) ?? false }
+
+    /// The value the cell will have, or nothing for a column of a new row that
+    /// was not given one.
+    fn valueAt(row: Int, column: Int) -> Value? {
+        if isNew(row) {
+            return changes.added[row - rows.size()].values[column]
+        }
+        if let change = changeAt(row) {
+            if let value = change.edits[column] {
+                return value
+            }
+        }
+        rows[row].cells[column]
+    }
+
+    fn canEdit(row: Int, column: Int) -> Bool {
+        editable() && column < info.columns.size() && !info.columns[column].generated && !isDeleted(row)
+    }
+
+    fn setValueAt(row: Int, column: Int, value: Value) -> Bool {
+        if !canEdit(row, column) {
+            return false
+        }
+        if isNew(row) {
+            changes.added[row - rows.size()].values[column] = value
+        } else {
+            changes.edit(rows[row], column, value)
+        }
+        dataChanged(index(row, column), index(row, column))
+        edited()
+        true
+    }
+
+    /// Takes a column of a new row back to its default.
+    fn unset(row: Int, column: Int) {
+        if isNew(row) {
+            changes.added[row - rows.size()].values.remove(column)
+            dataChanged(index(row, column), index(row, column))
+            edited()
+        }
+    }
+
+    fn addRow() -> Bool {
+        if !editable() {
+            return false
+        }
+        let at = rowCount()
+        beginInsertRows(QModelIndex(), at, at)
+        changes.added.append(NewRow())
+        endInsertRows()
+        edited()
+        true
+    }
+
+    /// Marks rows for deletion. A new row is simply taken away.
+    fn deleteRows(chosen: [Int]) {
+        if !editable() {
+            return
+        }
+        let ordered = chosen.sorted()
+        for i in 0..ordered.size() {
+            let row = ordered[ordered.size() - 1 - i]
+            if isNew(row) {
+                beginRemoveRows(QModelIndex(), row, row)
+                changes.added.removeAt(row - rows.size())
+                endRemoveRows()
+            } else {
+                changes.remove(rows[row])
+                dataChanged(index(row, 0), index(row, columnCount() - 1))
+            }
+        }
+        edited()
+    }
+
+    /// Takes back the edits and the deletion of rows.
+    fn revertRows(chosen: [Int]) {
+        for row in chosen {
+            if !isNew(row) && !rows[row].key.isEmpty() {
+                changes.revert(rows[row].key)
+                dataChanged(index(row, 0), index(row, columnCount() - 1))
+            }
+        }
+        edited()
+    }
+
+    override fn headerData(section: Int32, orientation: Qt.Orientation, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if orientation == Qt.Vertical {
+            if role != Qt.DisplayRole {
+                return QVariant()
+            }
+            return QVariant(if isNew(section) { "new" } else { "{first + section + 1}" })
+        }
+        if section >= info.columns.size() {
+            return QVariant()
+        }
+        let column = info.columns[section]
+        if role == Qt.DisplayRole {
+            return QVariant(column.name)
+        }
+        if role == Qt.ToolTipRole {
+            var parts = [if column.declared.isEmpty() { "no declared type" } else { column.declared }]
+            if column.pkPosition > 0 {
+                parts.append("primary key")
+            }
+            if column.notNull {
+                parts.append("not null")
+            }
+            if column.generated {
+                parts.append("computed, read only")
+            }
+            return QVariant(parts.join(", "))
+        }
+        QVariant()
+    }
+
+    override fn data(at: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if !at.isValid() {
+            return QVariant()
+        }
+        let row = at.row()
+        let column = at.column()
+        let value = valueAt(row, column)
+        if role == Qt.BackgroundRole {
+            if isDeleted(row) {
+                return QVariant(QColor("#f6d5d5"))
+            }
+            if isNew(row) {
+                return QVariant(QColor("#dcf0d8"))
+            }
+            return if isEdited(row, column) { QVariant(QColor("#fbedb5")) } else { QVariant() }
+        }
+        if role == Qt.FontRole {
+            var font = QFont()
+            font.setStrikeOut(isDeleted(row))
+            font.setItalic(value == null || value == Value.Null || value == Value.Text(emptyText()))
+            return QVariant(font)
+        }
+        if let v = value {
+            if role == Qt.DisplayRole {
+                return QVariant(cellText(v))
+            }
+            if role == Qt.EditRole {
+                return QVariant(editText(v))
+            }
+            if role == Qt.ForegroundRole {
+                // Marked rows have a light background, also in a dark theme.
+                let color = colorOf(v)
+                if color.isValid() {
+                    return QVariant(color)
+                }
+                return if isDeleted(row) || isNew(row) || isEdited(row, column) { QVariant(QColor("#000000")) } else { QVariant() }
+            }
+            if role == Qt.ToolTipRole {
+                let text = editText(v)
+                let shown = if text.size() > tooltipLimit { text.left(tooltipLimit) + "..." } else { text }
+                return QVariant("{kindName(kindOf(v))}\n{shown}")
+            }
+            if role == Qt.TextAlignmentRole {
+                let number = kindOf(v) == ValueKind.IntegerKind || kindOf(v) == ValueKind.RealKind
+                let side = if number { Qt.AlignRight | Qt.AlignVCenter } else { Qt.AlignLeft | Qt.AlignVCenter }
+                return QVariant(side)
+            }
+            return QVariant()
+        }
+        if role == Qt.DisplayRole {
+            return QVariant("(default)")
+        }
+        if role == Qt.ForegroundRole {
+            return QVariant(QColor("#555555"))
+        }
+        QVariant()
+    }
+
+    override fn flags(at: QModelIndex) -> Qt.ItemFlags {
+        var flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+        if at.isValid() && canEdit(at.row(), at.column()) {
+            // A column of a new row that has no value yet takes typed text too.
+            if editsInLine(valueAt(at.row(), at.column()) ?? Value.Integer(0)) {
+                flags = flags | Qt.ItemIsEditable
+            }
+        }
+        flags
+    }
+
+    override fn setData(at: QModelIndex, value: QVariant, role: Int32 = Qt.EditRole) -> Bool {
+        if !at.isValid() || role != Qt.EditRole {
+            return false
+        }
+        let text = value.toString()
+        let current = valueAt(at.row(), at.column())
+        // A line edit that was opened and closed changes nothing.
+        if let before = current {
+            if text == editText(before) {
+                return false
+            }
+        } else if text.isEmpty() {
+            return false
+        }
+        let column = info.columns[at.column()]
+        setValueAt(at.row(), at.column(), typedInto(text, current ?? Value.Null, column.affinity()))
+    }
+}

@@ -1,0 +1,58 @@
+// A line edit over each column of a table, which moves with the columns.
+
+import Qt.Widgets
+
+object FilterRow: QWidget {
+    var edits: [child QLineEdit] = []
+    weak var view: QTableView? = null
+
+    signal changed(column: Int, text: String)
+
+    init(view: QTableView, @parent parent: QWidget? = null) {
+        self.view = view
+        setFixedHeight(QLineEdit().sizeHint().height())
+        on view.horizontalHeader().sectionResized { place() }
+        on view.horizontalScrollBar().valueChanged { place() }
+        on view.horizontalHeader().geometriesChanged { place() }
+    }
+
+    fn build(names: [String]) {
+        // Forgetting a child does not delete it.
+        for old in edits {
+            old.hide()
+            old.deleteLater()
+        }
+        edits.clear()
+        for i in 0..names.size() {
+            let edit = QLineEdit(parent: self)
+            edit.setPlaceholderText("filter")
+            edit.setToolTip("Filter {names[i]}: part of the value, or =x, !=x, <x, <=x, >x, >=x, NULL, !NULL. Press Enter.")
+            edit.setClearButtonEnabled(true)
+            let column = i
+            on edit.returnPressed { changed(column, edit.text) }
+            // The clear button empties without Enter.
+            on edit.textChanged(text) {
+                if text.isEmpty() {
+                    changed(column, "")
+                }
+            }
+            edits.append(edit)
+            edit.show()
+        }
+        place()
+    }
+
+    fn place() {
+        if let table = view {
+            let left = table.verticalHeader().width() + table.frameWidth
+            for i in 0..edits.size() {
+                edits[i].setGeometry(left + table.columnViewportPosition(i), 0, table.columnWidth(i), height())
+            }
+        }
+    }
+
+    override fn resizeEvent(event: QResizeEvent) {
+        super.resizeEvent(event)
+        place()
+    }
+}

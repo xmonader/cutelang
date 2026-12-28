@@ -20,10 +20,23 @@ cute_target_sources(sqlview
     src/storage/sqlite.cute
     src/storage/apply.cute
     src/storage/csvfiles.cute
+    src/storage/history.cute
+    src/ui/page_model.cute
+    src/ui/result_model.cute
+    src/ui/highlighter.cute
+    src/ui/cell_dialog.cute
+    src/ui/table_dialog.cute
+    src/ui/import_dialog.cute
+    src/ui/prompts.cute
+    src/ui/filter_row.cute
+    src/ui/data_page.cute
+    src/ui/query_page.cute
+    src/ui/main_window.cute
     src/main.cute)
 target_link_libraries(sqlview PRIVATE Qt6::Widgets Qt6::Sql)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
 cute_add_test(sqlview TARGET sqlview HELPERS test/support.cute FILES
     test/domain_test.cute
-    test/storage_test.cute)
+    test/storage_test.cute
+    test/window_test.cute)

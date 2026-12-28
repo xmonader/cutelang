@@ -1,0 +1,51 @@
+// The rows of a query, which cannot be edited.
+
+import Qt.Widgets
+
+object ResultModel: QAbstractTableModel {
+    var table: ResultTable = ResultTable()
+
+    fn load(result: ResultTable) {
+        beginResetModel()
+        table = result
+        endResetModel()
+    }
+
+    override fn rowCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { table.rows.size() }
+    }
+
+    override fn columnCount(parent: QModelIndex = QModelIndex()) -> Int32 {
+        if parent.isValid() { 0 } else { table.columns.size() }
+    }
+
+    override fn headerData(section: Int32, orientation: Qt.Orientation, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if role != Qt.DisplayRole {
+            return QVariant()
+        }
+        if orientation == Qt.Vertical {
+            return QVariant(section + 1)
+        }
+        QVariant(table.columns.value(section) ?? "")
+    }
+
+    override fn data(at: QModelIndex, role: Int32 = Qt.DisplayRole) -> QVariant {
+        if !at.isValid() {
+            return QVariant()
+        }
+        let value = table.rows[at.row()][at.column()]
+        if role == Qt.DisplayRole {
+            return QVariant(cellText(value))
+        }
+        if role == Qt.ForegroundRole {
+            let color = colorOf(value)
+            return if color.isValid() { QVariant(color) } else { QVariant() }
+        }
+        if role == Qt.ToolTipRole {
+            let text = editText(value)
+            let shown = if text.size() > tooltipLimit { text.left(tooltipLimit) + "..." } else { text }
+            return QVariant("{kindName(kindOf(value))}\n{shown}")
+        }
+        QVariant()
+    }
+}
