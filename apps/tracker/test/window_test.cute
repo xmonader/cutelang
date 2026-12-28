@@ -687,3 +687,22 @@ async test "text that cannot be applied stops a slow load from replacing the pro
     await sleep(300)
     assert window.workspace.session.project.id == "house"
 }
+
+async test "keeping mine after a delete still asks when the id is taken again" {
+    let folder = Test.tempDir()
+    stock(folder)
+    let prompts = FakePrompts()
+    prompts.conflictAnswer = ConflictChoice.KeepMine
+    let window = windowOn(folderPreferences(folder), prompts)
+    await window.start()
+    await window.workspace.open("garden")
+    enterTask(window, "Mine")
+    let others = FileStore(folder)
+    assert others.remove("garden", 1) == Ok()
+    let other = renamed(sampleProject(), "Made again")
+    prompts.onConflict = || recreate(others, other)
+    await window.save()
+    assert prompts.asked.size() == 2, prompts.asked.join("; ")
+    assert window.workspace.session.project.id == "garden"
+    assert storedProject(folder, "garden").tasks.size() == 4
+}

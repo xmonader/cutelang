@@ -247,7 +247,7 @@ object Workspace: QObject {
                         if !stillOpen { return false }
                         // A project that was never stored cannot have been
                         // changed by others: somebody has one with the same id.
-                        if expected == 0 && theirs > 0 {
+                        if version == 0 && theirs > 0 {
                             tried.append(id)
                             id = projectIdFor(project.name, takenIds() + tried)
                             session.rekey(id)
