@@ -2,7 +2,8 @@
 # Compiler tests that need no C++ build. Every `.cute` file is one independent
 # check; they run in parallel, each printing its result in one write.
 #   examples/fail, tests/fail  the first error must be on the `// error:` line
-#                              and contain its text
+#                              and contain its text; each further marker needs
+#                              an error on its line too
 #   tests/check                must be accepted
 #   tests/modules/<case>       `check --manifest main.manifest` there; the
 #                              `// error:` line in one of its files, if any
@@ -33,7 +34,13 @@ check_one() {
         echo "FAIL $f: expected line $line containing: $expected"
         echo "  got: $first"
         return 1
-      fi ;;
+      fi
+      while IFS=: read -r line expected; do
+        expected="${expected#*// error: }"
+        if ! grep -F "$f:$line:" <<<"$out" | grep -qF "$expected"; then
+          echo "FAIL $f: no error on line $line containing: $expected"; return 1
+        fi
+      done < <(grep -n '// error: ' "$f" | tail -n +2) ;;
     *)
       if [ "$rc" -ne 0 ]; then echo "FAIL $f"; echo "$out"; return 1; fi ;;
   esac
