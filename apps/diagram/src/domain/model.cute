@@ -1,0 +1,213 @@
+// The document: shapes, connectors, groups and the page. No widgets here.
+
+enum ShapeKind {
+    Rectangle
+    Rounded
+    Ellipse
+    Diamond
+    Text
+    Note
+}
+
+enum Route {
+    Straight
+    Elbow
+}
+
+// Colours are "#rrggbb", or "" for none.
+struct Style {
+    fill: String = "#ffffff"
+    line: String = "#333333"
+    width: Float = 1.5
+    dashed: Bool = false
+    ink: String = "#111111"
+    fontSize: Int = 11
+    bold: Bool = false
+    italic: Bool = false
+}
+
+struct Shape {
+    id: Int = 0
+    kind: ShapeKind = ShapeKind.Rectangle
+    x: Float = 0.0
+    y: Float = 0.0
+    w: Float = 120.0
+    h: Float = 60.0
+    text: String = ""
+    style: Style = Style()
+    group: Int = 0
+    z: Int = 0
+
+    fn rect() -> QRectF { QRectF(x, y, w, h) }
+}
+
+struct Connector {
+    id: Int = 0
+    from: Int = 0
+    to: Int = 0
+    route: Route = Route.Straight
+    startArrow: Bool = false
+    endArrow: Bool = true
+    text: String = ""
+    style: Style = Style()
+    group: Int = 0
+    z: Int = 0
+}
+
+struct Page {
+    width: Float = 1122.0
+    height: Float = 794.0
+}
+
+// Everything that is saved. `links` is derived: the connectors of each shape.
+class Document {
+    var page: Page = Page()
+    var shapes: [Int: Shape] = [:]
+    var connectors: [Int: Connector] = [:]
+    // The parent of each group, 0 for a group that is not inside another.
+    var groups: [Int: Int] = [:]
+    var links: [Int: Set<Int>] = [:]
+    var nextId: Int = 1
+
+    fn newId() -> Int {
+        let id = nextId
+        nextId += 1
+        id
+    }
+
+    fn setShape(shape: Shape) {
+        shapes[shape.id] = shape
+        nextId = max(nextId, shape.id + 1)
+    }
+
+    fn removeShape(id: Int) {
+        shapes.remove(id)
+    }
+
+    fn setConnector(connector: Connector) {
+        removeConnector(connector.id)
+        connectors[connector.id] = connector
+        link(connector.from, connector.id)
+        link(connector.to, connector.id)
+        nextId = max(nextId, connector.id + 1)
+    }
+
+    fn removeConnector(id: Int) {
+        if let old = connectors[id] {
+            unlink(old.from, id)
+            unlink(old.to, id)
+            connectors.remove(id)
+        }
+    }
+
+    private fn link(shape: Int, connector: Int) {
+        if !links.contains(shape) {
+            links[shape] = []
+        }
+        links[shape]!.insert(connector)
+    }
+
+    private fn unlink(shape: Int, connector: Int) {
+        if links.contains(shape) {
+            links[shape]!.remove(connector)
+            if links[shape]!.isEmpty() {
+                links.remove(shape)
+            }
+        }
+    }
+
+    fn connectorsOf(shape: Int) -> [Int] {
+        var found: [Int] = []
+        if let set = links[shape] {
+            for id in set {
+                found.append(id)
+            }
+        }
+        found.sorted()
+    }
+
+    fn setGroup(id: Int, parent: Int) {
+        groups[id] = parent
+        nextId = max(nextId, id + 1)
+    }
+
+    fn has(id: Int) -> Bool { shapes.contains(id) || connectors.contains(id) }
+
+    fn groupOf(id: Int) -> Int {
+        if let s = shapes[id] {
+            return s.group
+        }
+        connectors[id]?.group ?? 0
+    }
+
+    fn zOf(id: Int) -> Int {
+        if let s = shapes[id] {
+            return s.z
+        }
+        connectors[id]?.z ?? 0
+    }
+
+    // The outermost group around `group`, or 0.
+    fn topGroup(group: Int) -> Int {
+        var at = group
+        var steps = 0
+        while at != 0 && (groups[at] ?? 0) != 0 && steps <= groups.size() {
+            at = groups[at] ?? 0
+            steps += 1
+        }
+        at
+    }
+
+    // Every element of each outermost group, keyed by that group.
+    fn members() -> [Int: [Int]] {
+        var found: [Int: [Int]] = [:]
+        for s in shapes.values() {
+            if s.group != 0 {
+                let top = topGroup(s.group)
+                if !found.contains(top) {
+                    found[top] = []
+                }
+                found[top]!.append(s.id)
+            }
+        }
+        for c in connectors.values() {
+            if c.group != 0 {
+                let top = topGroup(c.group)
+                if !found.contains(top) {
+                    found[top] = []
+                }
+                found[top]!.append(c.id)
+            }
+        }
+        found
+    }
+
+    // Ids of all shapes and connectors, the lowest first.
+    fn stacked() -> [Int] {
+        var keys: [ZKey] = []
+        for s in shapes.values() {
+            keys.append(ZKey(s.z, s.id))
+        }
+        for c in connectors.values() {
+            keys.append(ZKey(c.z, c.id))
+        }
+        keys.sort(|a, b| a.z < b.z || (a.z == b.z && a.id < b.id))
+        keys.map(|k| k.id)
+    }
+
+    fn topZ() -> Int {
+        var top = 0
+        for s in shapes.values() {
+            top = max(top, s.z)
+        }
+        for c in connectors.values() {
+            top = max(top, c.z)
+        }
+        top
+    }
+}
+
+private struct ZKey {
+    z: Int
+    id: Int
+}

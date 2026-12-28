@@ -1,0 +1,930 @@
+// One open diagram: the document, what is selected, and every change a person
+// can make to it. The window and the canvas only call this.
+
+enum Alignment {
+    Left
+    Centre
+    Right
+    Top
+    Middle
+    Bottom
+}
+
+enum Stacking {
+    ToFront
+    Forward
+    Backward
+    ToBack
+}
+
+// A shape or a group, moved as one by align and distribute.
+private struct Block {
+    ids: [Int]
+    box: QRectF
+}
+
+object Editor: QObject {
+    var doc: Document = Document()
+    var history: History = History()
+    var selection: Set<Int> = []
+    var rules: SnapRules = SnapRules()
+    // What new shapes and connectors look like.
+    var shapeStyle: Style = Style()
+    var lineStyle: Style = Style()
+    var route: Route = Route.Straight
+    private var recorder: Recorder? = null
+    // What the dragged selection is snapped against, taken when the drag starts.
+    private var others: [QRectF] = []
+    private var movingBox: QRectF? = null
+
+    // Elements that were added, removed or look different now.
+    signal changed(ids: [Int])
+    // Another document took the place of this one.
+    signal replaced()
+    signal selected()
+    // Dirty state, undo texts or page changed.
+    signal stateChanged()
+    // Something could not be done, in words for the person.
+    signal refused(reason: String)
+
+    fn load(next: Document) {
+        recorder = null
+        doc = next
+        history = History()
+        selection = []
+        replaced()
+        selected()
+        stateChanged()
+    }
+
+    fn isDirty() -> Bool { history.isDirty() || pending() }
+
+    fn markSaved() {
+        history.markSaved()
+        stateChanged()
+    }
+
+    fn markUnsaved() {
+        history.markUnsaved()
+        stateChanged()
+    }
+
+    // ----- one step of undo -----
+
+    fn gesturing() -> Bool { recorder != null }
+
+    private fn pending() -> Bool {
+        if let r = recorder {
+            return r.edit.shapes.size() + r.edit.connectors.size() > 0
+        }
+        false
+    }
+
+    // Changes made until `commit` become one step.
+    fn begin() {
+        if recorder == null {
+            recorder = Recorder(doc)
+            movingBox = null
+        }
+    }
+
+    fn commit(label: String) {
+        if let r = recorder {
+            recorder = null
+            if let edit = r.finish(label) {
+                history.push(edit)
+            }
+            stateChanged()
+        }
+    }
+
+    // Puts everything back as it was at `begin`.
+    fn cancel() {
+        if let r = recorder {
+            recorder = null
+            applyEdit(doc, r.edit, false)
+            changed(touched(r.edit))
+            pruneSelection()
+            stateChanged()
+        }
+    }
+
+    private fn touched(edit: Edit) -> [Int] {
+        var ids: Set<Int> = []
+        for id in edit.shapes.keys() {
+            ids.insert(id)
+            for c in doc.connectorsOf(id) {
+                ids.insert(c)
+            }
+        }
+        for id in edit.connectors.keys() {
+            ids.insert(id)
+        }
+        var found: [Int] = []
+        for id in ids {
+            found.append(id)
+        }
+        found
+    }
+
+    // Runs `change` as part of the open gesture, or as a step of its own.
+    private fn step(label: String, change: fn(Recorder)) {
+        let own = recorder == null
+        begin()
+        let r = recorder!
+        change(r)
+        let ids = touched(r.edit)
+        changed(ids)
+        if own {
+            commit(label)
+            pruneSelection()
+        }
+    }
+
+    fn undo() {
+        cancel()
+        if let edit = history.undo(doc) {
+            changed(touched(edit))
+            pruneSelection()
+            stateChanged()
+        }
+    }
+
+    fn redo() {
+        cancel()
+        if let edit = history.redo(doc) {
+            changed(touched(edit))
+            pruneSelection()
+            stateChanged()
+        }
+    }
+
+    // ----- selection -----
+
+    private fn pruneSelection() {
+        var kept: Set<Int> = []
+        for id in selection {
+            if doc.has(id) {
+                kept.insert(id)
+            }
+        }
+        if kept.size() != selection.size() {
+            selection = kept
+        }
+        selected()
+    }
+
+    // The ids of `ids` and of everything grouped with any of them.
+    fn withGroups(ids: [Int]) -> Set<Int> {
+        var all: Set<Int> = []
+        var members: [Int: [Int]] = [:]
+        var looked = false
+        for id in ids {
+            if all.contains(id) || !doc.has(id) {
+                continue
+            }
+            let group = doc.groupOf(id)
+            if group == 0 {
+                all.insert(id)
+                continue
+            }
+            if !looked {
+                members = doc.members()
+                looked = true
+            }
+            if let list = members[doc.topGroup(group)] {
+                for other in list {
+                    all.insert(other)
+                }
+            }
+        }
+        all
+    }
+
+    fn select(ids: [Int], extend: Bool = false) {
+        var next = withGroups(ids)
+        if extend {
+            for id in selection {
+                next.insert(id)
+            }
+        }
+        selection = next
+        selected()
+    }
+
+    fn toggle(id: Int) {
+        let these = withGroups([id])
+        if selection.contains(id) {
+            for other in these {
+                selection.remove(other)
+            }
+        } else {
+            for other in these {
+                selection.insert(other)
+            }
+        }
+        selected()
+    }
+
+    fn selectAll() {
+        var all: Set<Int> = []
+        for id in doc.shapes.keys() {
+            all.insert(id)
+        }
+        for id in doc.connectors.keys() {
+            all.insert(id)
+        }
+        selection = all
+        selected()
+    }
+
+    fn clearSelection() {
+        selection = []
+        selected()
+    }
+
+    // The selected ids, the lowest first.
+    fn selectedIds() -> [Int] {
+        var ids: [Int] = []
+        for id in selection {
+            ids.append(id)
+        }
+        ids.sorted()
+    }
+
+    fn selectedShapes() -> [Shape] {
+        var found: [Shape] = []
+        for id in selectedIds() {
+            if let s = doc.shapes[id] {
+                found.append(s)
+            }
+        }
+        found
+    }
+
+    // ----- adding and removing -----
+
+    private fn room(shapes: Int, connectors: Int) -> Bool {
+        if doc.shapes.size() + shapes > mostElements || doc.connectors.size() + connectors > mostElements {
+            refused("A diagram holds at most {mostElements} shapes and {mostElements} connectors.")
+            return false
+        }
+        true
+    }
+
+    private fn styleFor(kind: ShapeKind) -> Style {
+        var style = shapeStyle
+        if kind == ShapeKind.Text {
+            style.fill = ""
+            style.line = ""
+        } else if kind == ShapeKind.Note {
+            style.fill = "#fff3a6"
+            style.line = "#b59f2e"
+        }
+        style
+    }
+
+    // Returns the id, or 0 when the diagram is full.
+    fn addShape(kind: ShapeKind, rect: QRectF) -> Int {
+        if !room(1, 0) {
+            return 0
+        }
+        let id = doc.newId()
+        var shape = Shape(id, kind)
+        shape.x = bounded(rect.x())
+        shape.y = bounded(rect.y())
+        shape.w = side(rect.width())
+        shape.h = side(rect.height())
+        shape.text = if kind == ShapeKind.Text { "Text" } else { "" }
+        shape.style = styleFor(kind)
+        shape.z = doc.topZ() + 1
+        step("Add {kindName(kind)}", |r| r.put(shape))
+        select([id])
+        id
+    }
+
+    // The size a new shape has when it is placed with a click.
+    fn defaultSize(kind: ShapeKind) -> QSizeF {
+        match kind {
+            ShapeKind.Ellipse => QSizeF(120.0, 80.0)
+            ShapeKind.Diamond => QSizeF(120.0, 80.0)
+            ShapeKind.Text => QSizeF(100.0, 30.0)
+            ShapeKind.Note => QSizeF(140.0, 100.0)
+            _ => QSizeF(120.0, 60.0)
+        }
+    }
+
+    fn connect(from: Int, to: Int) -> Int {
+        if from == to || !doc.shapes.contains(from) || !doc.shapes.contains(to) || !room(0, 1) {
+            return 0
+        }
+        let connector = Connector(doc.newId(), from, to, route, false, true, "", lineStyle, 0, doc.topZ() + 1)
+        step("Connect", |r| r.connect(connector))
+        select([connector.id])
+        connector.id
+    }
+
+    // Joins the selected shapes one after the other, in the order they were made.
+    fn connectSelected() {
+        let shapes = selectedShapes()
+        if shapes.size() < 2 {
+            refused("Select two or more shapes to connect them.")
+            return
+        }
+        if !room(0, shapes.size() - 1) {
+            return
+        }
+        var made: [Connector] = []
+        let z = doc.topZ()
+        for i in 1..shapes.size() {
+            made.append(Connector(doc.newId(), shapes[i - 1].id, shapes[i].id, route, false, true, "", lineStyle, 0, z + i))
+        }
+        step("Connect", |r| {
+            for c in made {
+                r.connect(c)
+            }
+        })
+    }
+
+    fn deleteSelection() {
+        if selection.isEmpty() {
+            return
+        }
+        cancel()
+        var shapes: [Int] = []
+        var lines: Set<Int> = []
+        for id in selection {
+            if doc.shapes.contains(id) {
+                shapes.append(id)
+                for c in doc.connectorsOf(id) {
+                    lines.insert(c)
+                }
+            } else {
+                lines.insert(id)
+            }
+        }
+        step("Delete", |r| {
+            for id in lines {
+                r.disconnect(id)
+            }
+            for id in shapes {
+                r.drop(id)
+            }
+            tidyGroups(r)
+        })
+    }
+
+    // Removes groups with nothing in them and dissolves groups with one thing.
+    private fn tidyGroups(r: Recorder) {
+        var again = !r.doc.groups.isEmpty()
+        while again {
+            again = false
+            var count: [Int: Int] = [:]
+            for s in r.doc.shapes.values() {
+                count[s.group] = (count[s.group] ?? 0) + 1
+            }
+            for c in r.doc.connectors.values() {
+                count[c.group] = (count[c.group] ?? 0) + 1
+            }
+            for id in r.doc.groups.keys() {
+                let parent = r.doc.groups[id]!
+                count[parent] = (count[parent] ?? 0) + 1
+            }
+            for id in r.doc.groups.keys() {
+                if (count[id] ?? 0) < 2 {
+                    moveOut(r, id, r.doc.groups[id]!)
+                    r.ungroup(id)
+                    again = true
+                    break
+                }
+            }
+        }
+    }
+
+    // Puts what is directly in `group` into `parent` instead.
+    private fn moveOut(r: Recorder, group: Int, parent: Int) {
+        for s in r.doc.shapes.values() {
+            if s.group == group {
+                var copy = s
+                copy.group = parent
+                r.put(copy)
+            }
+        }
+        for c in r.doc.connectors.values() {
+            if c.group == group {
+                var copy = c
+                copy.group = parent
+                r.connect(copy)
+            }
+        }
+        for id in r.doc.groups.keys() {
+            if r.doc.groups[id]! == group {
+                r.group(id, parent)
+            }
+        }
+    }
+
+    // ----- moving and sizing -----
+
+    private fn bounded(v: Float) -> Float {
+        if v < -mostCoordinate { -mostCoordinate } else if v > mostCoordinate { mostCoordinate } else if v == v { v } else { 0.0 }
+    }
+
+    private fn side(v: Float) -> Float {
+        if v > mostCoordinate { mostCoordinate } else if v >= smallestSide { v } else { smallestSide }
+    }
+
+    // Moves the selected shapes to where they were at `begin`, plus the offset.
+    // Calling it again with another offset replaces the move.
+    fn moveSelection(dx: Float, dy: Float) {
+        let ids = selectedIds()
+        step("Move", |r| {
+            for id in ids {
+                if let now = r.doc.shapes[id] {
+                    let from = r.original(id) ?? now
+                    var next = now
+                    next.x = bounded(from.x + dx)
+                    next.y = bounded(from.y + dy)
+                    r.put(next)
+                }
+            }
+        })
+    }
+
+    // Starts a drag of the selection.
+    fn beginMove() {
+        begin()
+        others = []
+        var box: QRectF? = null
+        for s in doc.shapes.values() {
+            if selection.contains(s.id) {
+                box = joined(box, s.rect())
+            } else {
+                others.append(s.rect())
+            }
+        }
+        movingBox = box
+    }
+
+    // A drag step: moves by the offset from the start, snapped. Returns the
+    // lines to show.
+    fn dragBy(dx: Float, dy: Float, snap: Bool) -> [Guide] {
+        if let box = movingBox {
+            var move = Snap()
+            if snap {
+                move = snapBox(box.translated(dx, dy), others, rules)
+            }
+            moveSelection(dx + move.dx, dy + move.dy)
+            return move.guides
+        }
+        []
+    }
+
+    // Arrow keys: each press is a step.
+    fn nudge(dx: Float, dy: Float) {
+        cancel()
+        moveSelection(dx, dy)
+    }
+
+    fn resizeShape(id: Int, rect: QRectF) {
+        if let s = doc.shapes[id] {
+            var next = s
+            next.x = bounded(rect.x())
+            next.y = bounded(rect.y())
+            next.w = side(rect.width())
+            next.h = side(rect.height())
+            step("Resize", |r| r.put(next))
+        }
+    }
+
+    // ----- text and looks -----
+
+    fn textOf(id: Int) -> String {
+        if let s = doc.shapes[id] {
+            return s.text
+        }
+        doc.connectors[id]?.text ?? ""
+    }
+
+    fn setText(id: Int, text: String) {
+        cancel()
+        let fitting = text.left(mostText)
+        if let s = doc.shapes[id] {
+            var next = s
+            next.text = fitting
+            step("Edit text", |r| r.put(next))
+        } else if let c = doc.connectors[id] {
+            var next = c
+            next.text = fitting
+            step("Edit text", |r| r.connect(next))
+        }
+    }
+
+    // Changes the style of the selection, and of what will be drawn next.
+    fn restyle(label: String, change: fn(Style) -> Style) {
+        cancel()
+        shapeStyle = change(shapeStyle)
+        lineStyle = change(lineStyle)
+        var shapes: [Shape] = []
+        var lines: [Connector] = []
+        for id in selectedIds() {
+            if let s = doc.shapes[id] {
+                var next = s
+                next.style = change(s.style)
+                shapes.append(next)
+            } else if let c = doc.connectors[id] {
+                var next = c
+                next.style = change(c.style)
+                lines.append(next)
+            }
+        }
+        if shapes.isEmpty() && lines.isEmpty() {
+            stateChanged()
+            return
+        }
+        step(label, |r| {
+            for s in shapes {
+                r.put(s)
+            }
+            for c in lines {
+                r.connect(c)
+            }
+        })
+    }
+
+    private fn changeLines(label: String, change: fn(Connector) -> Connector) {
+        cancel()
+        var lines: [Connector] = []
+        for id in selectedIds() {
+            if let c = doc.connectors[id] {
+                lines.append(change(c))
+            }
+        }
+        if !lines.isEmpty() {
+            step(label, |r| {
+                for c in lines {
+                    r.connect(c)
+                }
+            })
+        }
+    }
+
+    fn setRoute(next: Route) {
+        route = next
+        changeLines("Change route", |c| {
+            var copy = c
+            copy.route = next
+            copy
+        })
+    }
+
+    fn setArrows(start: Bool, end: Bool) {
+        changeLines("Change arrows", |c| {
+            var copy = c
+            copy.startArrow = start
+            copy.endArrow = end
+            copy
+        })
+    }
+
+    // ----- groups and stacking -----
+
+    fn group() {
+        cancel()
+        var loose: [Int] = []
+        var tops: Set<Int> = []
+        for id in selectedIds() {
+            let g = doc.groupOf(id)
+            if g == 0 {
+                loose.append(id)
+            } else {
+                tops.insert(doc.topGroup(g))
+            }
+        }
+        if loose.size() + tops.size() < 2 {
+            refused("Select two or more shapes or groups to make a group.")
+            return
+        }
+        for top in tops {
+            if depthOf(top) >= deepestGroup {
+                refused("Groups can be at most {deepestGroup} deep.")
+                return
+            }
+        }
+        if doc.groups.size() >= mostElements {
+            refused("A diagram holds at most {mostElements} groups.")
+            return
+        }
+        let id = doc.newId()
+        step("Group", |r| {
+            r.group(id, 0)
+            for item in loose {
+                if let s = r.doc.shapes[item] {
+                    var next = s
+                    next.group = id
+                    r.put(next)
+                } else if let c = r.doc.connectors[item] {
+                    var next = c
+                    next.group = id
+                    r.connect(next)
+                }
+            }
+            for top in tops {
+                r.group(top, id)
+            }
+        })
+    }
+
+    // How many groups are nested in `group`, itself counted.
+    private fn depthOf(group: Int) -> Int {
+        var deepest = 1
+        for id in doc.groups.keys() {
+            var at = id
+            var depth = 1
+            while at != group && at != 0 && depth <= deepestGroup {
+                at = doc.groups[at] ?? 0
+                depth += 1
+            }
+            if at == group {
+                deepest = max(deepest, depth)
+            }
+        }
+        deepest
+    }
+
+    fn ungroup() {
+        cancel()
+        var tops: Set<Int> = []
+        for id in selectedIds() {
+            let g = doc.groupOf(id)
+            if g != 0 {
+                tops.insert(doc.topGroup(g))
+            }
+        }
+        if tops.isEmpty() {
+            return
+        }
+        step("Ungroup", |r| {
+            for top in tops {
+                moveOut(r, top, 0)
+                r.ungroup(top)
+            }
+        })
+    }
+
+    fn restack(how: Stacking) {
+        cancel()
+        if selection.isEmpty() {
+            return
+        }
+        var order = doc.stacked()
+        var kept: [Int] = []
+        var moved: [Int] = []
+        for id in order {
+            if selection.contains(id) {
+                moved.append(id)
+            } else {
+                kept.append(id)
+            }
+        }
+        if how == Stacking.ToFront {
+            order = kept
+            order.append(moved)
+        } else if how == Stacking.ToBack {
+            order = moved
+            order.append(kept)
+        } else if how == Stacking.Forward {
+            var i = order.size() - 2
+            while i >= 0 {
+                if selection.contains(order[i]) && !selection.contains(order[i + 1]) {
+                    order.swapItemsAt(i, i + 1)
+                }
+                i -= 1
+            }
+        } else {
+            for i in 1..order.size() {
+                if selection.contains(order[i]) && !selection.contains(order[i - 1]) {
+                    order.swapItemsAt(i, i - 1)
+                }
+            }
+        }
+        step("Change order", |r| {
+            for i in 0..order.size() {
+                let id = order[i]
+                if let s = r.doc.shapes[id] {
+                    var next = s
+                    next.z = i + 1
+                    r.put(next)
+                } else if let c = r.doc.connectors[id] {
+                    var next = c
+                    next.z = i + 1
+                    r.connect(next)
+                }
+            }
+        })
+    }
+
+    // ----- aligning -----
+
+    // The selected shapes, those of one group taken together.
+    private fn units() -> [Block] {
+        var found: [Block] = []
+        var place: [Int: Int] = [:]
+        for s in selectedShapes() {
+            let key = if s.group == 0 { s.id } else { doc.topGroup(s.group) }
+            if let at = place[key] {
+                found[at].ids.append(s.id)
+                found[at].box = joined(found[at].box, s.rect())
+            } else {
+                place[key] = found.size()
+                found.append(Block([s.id], s.rect()))
+            }
+        }
+        found
+    }
+
+    private fn shift(r: Recorder, unit: Block, dx: Float, dy: Float) {
+        for id in unit.ids {
+            var next = r.doc.shapes[id]!
+            next.x = bounded(next.x + dx)
+            next.y = bounded(next.y + dy)
+            r.put(next)
+        }
+    }
+
+    fn align(how: Alignment) {
+        cancel()
+        let all = units()
+        if all.size() < 2 {
+            refused("Select two or more shapes to align them.")
+            return
+        }
+        var box: QRectF? = null
+        for u in all {
+            box = joined(box, u.box)
+        }
+        let b = box!
+        step("Align", |r| {
+            for u in all {
+                let dx = match how {
+                    Alignment.Left => b.x() - u.box.x()
+                    Alignment.Centre => centre(b).x() - centre(u.box).x()
+                    Alignment.Right => b.x() + b.width() - u.box.x() - u.box.width()
+                    _ => 0.0
+                }
+                let dy = match how {
+                    Alignment.Top => b.y() - u.box.y()
+                    Alignment.Middle => centre(b).y() - centre(u.box).y()
+                    Alignment.Bottom => b.y() + b.height() - u.box.y() - u.box.height()
+                    _ => 0.0
+                }
+                shift(r, u, dx, dy)
+            }
+        })
+    }
+
+    // Makes the gaps between neighbours equal; the outer two stay.
+    fn distribute(horizontal: Bool) {
+        cancel()
+        var all = units()
+        if all.size() < 3 {
+            refused("Select three or more shapes to distribute them.")
+            return
+        }
+        all.sort(|a, b| if horizontal { a.box.x() < b.box.x() } else { a.box.y() < b.box.y() })
+        var used = 0.0
+        for u in all {
+            used += if horizontal { u.box.width() } else { u.box.height() }
+        }
+        let first = all[0].box
+        let last = all[all.size() - 1].box
+        let span = if horizontal { last.x() + last.width() - first.x() } else { last.y() + last.height() - first.y() }
+        let gap = (span - used) / Float(all.size() - 1)
+        step("Distribute", |r| {
+            var at = if horizontal { first.x() } else { first.y() }
+            for u in all {
+                if horizontal {
+                    shift(r, u, at - u.box.x(), 0.0)
+                    at += u.box.width() + gap
+                } else {
+                    shift(r, u, 0.0, at - u.box.y())
+                    at += u.box.height() + gap
+                }
+            }
+        })
+    }
+
+    // ----- copy and paste -----
+
+    // The selection as a diagram of its own, or null when nothing is selected.
+    // A connector comes along when both its shapes do.
+    fn copied() -> Content? {
+        var content = Content(page: doc.page)
+        var wanted: [Int] = []
+        for id in doc.stacked() {
+            if !selection.contains(id) {
+                continue
+            }
+            if let s = doc.shapes[id] {
+                content.shapes.append(s)
+                wanted.append(s.group)
+            } else if let c = doc.connectors[id] {
+                if selection.contains(c.from) && selection.contains(c.to) {
+                    content.connectors.append(c)
+                    wanted.append(c.group)
+                }
+            }
+        }
+        if content.shapes.isEmpty() {
+            return null
+        }
+        // The groups that are named, and the groups around them.
+        for group in wanted {
+            var at = group
+            while at != 0 && !content.groups.contains(at) {
+                content.groups[at] = doc.groups[at] ?? 0
+                at = content.groups[at]!
+            }
+        }
+        content
+    }
+
+    // Adds `content` as new elements, moved by the offset, and selects them.
+    fn paste(content: Content, offset: Float) {
+        cancel()
+        if !room(content.shapes.size(), content.connectors.size())
+            || doc.groups.size() + content.groups.size() > mostElements {
+            return
+        }
+        var renamed: [Int: Int] = [0: 0]
+        for s in content.shapes {
+            renamed[s.id] = doc.newId()
+        }
+        for c in content.connectors {
+            renamed[c.id] = doc.newId()
+        }
+        for id in content.groups.keys().sorted() {
+            renamed[id] = doc.newId()
+        }
+        var levels: [Int: Int] = [:]
+        var order: [Int] = []
+        for s in content.shapes {
+            order.append(s.z)
+        }
+        for c in content.connectors {
+            order.append(c.z)
+        }
+        order.sort(|a, b| a < b)
+        let top = doc.topZ()
+        for level in order {
+            if !levels.contains(level) {
+                levels[level] = top + levels.size() + 1
+            }
+        }
+        var fresh: [Int] = []
+        step("Paste", |r| {
+            for id in content.groups.keys() {
+                r.group(renamed[id]!, renamed[content.groups[id]!] ?? 0)
+            }
+            for s in content.shapes {
+                var next = s
+                next.id = renamed[s.id]!
+                next.x = bounded(s.x + offset)
+                next.y = bounded(s.y + offset)
+                next.group = renamed[s.group] ?? 0
+                next.z = levels[s.z]!
+                r.put(next)
+                fresh.append(next.id)
+            }
+            for c in content.connectors {
+                var next = c
+                next.id = renamed[c.id]!
+                next.from = renamed[c.from]!
+                next.to = renamed[c.to]!
+                next.group = renamed[c.group] ?? 0
+                next.z = levels[c.z]!
+                r.connect(next)
+                fresh.append(next.id)
+            }
+            tidyGroups(r)
+        })
+        select(fresh)
+    }
+
+    fn duplicate() {
+        if let content = copied() {
+            paste(content, rules.grid * 2.0)
+        }
+    }
+
+    // ----- the page -----
+
+    fn setPage(width: Float, height: Float) {
+        cancel()
+        if width >= smallestPage && width <= largestPage && height >= smallestPage && height <= largestPage {
+            step("Change page size", |r| r.setPage(Page(width, height)))
+        } else {
+            refused("A page side is from {smallestPage} to {largestPage}.")
+        }
+    }
+}

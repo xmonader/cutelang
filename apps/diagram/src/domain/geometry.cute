@@ -1,0 +1,218 @@
+// Outlines, connector routes, arrow heads and hit tests.
+
+fn centre(r: QRectF) -> QPointF { QPointF(r.x() + r.width() / 2.0, r.y() + r.height() / 2.0) }
+
+fn fabs(v: Float) -> Float { if v < 0.0 { -v } else { v } }
+
+fn distance(a: QPointF, b: QPointF) -> Float {
+    QLineF(a, b).length()
+}
+
+// Where the line from the middle of the shape towards `toward` leaves its outline.
+fn boundaryPoint(shape: Shape, toward: QPointF) -> QPointF {
+    let c = centre(shape.rect())
+    let dx = toward.x() - c.x()
+    let dy = toward.y() - c.y()
+    if fabs(dx) < 0.000001 && fabs(dy) < 0.000001 {
+        return c
+    }
+    let a = shape.w / 2.0
+    let b = shape.h / 2.0
+    var t = 1.0
+    if shape.kind == ShapeKind.Ellipse {
+        t = 1.0 / QLineF(0.0, 0.0, dx / a, dy / b).length()
+    } else if shape.kind == ShapeKind.Diamond {
+        t = 1.0 / (fabs(dx) / a + fabs(dy) / b)
+    } else {
+        let tx = if fabs(dx) > 0.000001 { a / fabs(dx) } else { 1000000.0 }
+        let ty = if fabs(dy) > 0.000001 { b / fabs(dy) } else { 1000000.0 }
+        t = if tx < ty { tx } else { ty }
+    }
+    QPointF(c.x() + dx * t, c.y() + dy * t)
+}
+
+// The points a connector goes through, from the first shape to the second.
+fn routePoints(route: Route, from: Shape, to: Shape) -> [QPointF] {
+    let a = centre(from.rect())
+    let b = centre(to.rect())
+    if route == Route.Straight {
+        return [boundaryPoint(from, b), boundaryPoint(to, a)]
+    }
+    let dx = b.x() - a.x()
+    let dy = b.y() - a.y()
+    // Leave by the sides that face each other, along the axis with more room.
+    let gapX = fabs(dx) - (from.w + to.w) / 2.0
+    let gapY = fabs(dy) - (from.h + to.h) / 2.0
+    if gapX >= gapY {
+        let right = dx >= 0.0
+        let start = QPointF(if right { from.x + from.w } else { from.x }, a.y())
+        let end = QPointF(if right { to.x } else { to.x + to.w }, b.y())
+        let mid = (start.x() + end.x()) / 2.0
+        return withoutRepeats([start, QPointF(mid, start.y()), QPointF(mid, end.y()), end])
+    }
+    let down = dy >= 0.0
+    let start = QPointF(a.x(), if down { from.y + from.h } else { from.y })
+    let end = QPointF(b.x(), if down { to.y } else { to.y + to.h })
+    let mid = (start.y() + end.y()) / 2.0
+    withoutRepeats([start, QPointF(start.x(), mid), QPointF(end.x(), mid), end])
+}
+
+private fn withoutRepeats(points: [QPointF]) -> [QPointF] {
+    var kept: [QPointF] = []
+    for p in points {
+        if kept.isEmpty() || distance(kept[kept.size() - 1], p) > 0.001 {
+            kept.append(p)
+        }
+    }
+    if kept.size() < 2 {
+        kept.append(points[points.size() - 1])
+    }
+    kept
+}
+
+// The three corners of an arrow head at `tip`, coming from `from`.
+fn arrowHead(from: QPointF, tip: QPointF, size: Float) -> [QPointF] {
+    let length = distance(from, tip)
+    if length < 0.000001 {
+        return []
+    }
+    let ux = (tip.x() - from.x()) / length
+    let uy = (tip.y() - from.y()) / length
+    let bx = tip.x() - ux * size
+    let by = tip.y() - uy * size
+    let half = size * 0.45
+    [tip, QPointF(bx - uy * half, by + ux * half), QPointF(bx + uy * half, by - ux * half)]
+}
+
+fn arrowSize(style: Style) -> Float { 8.0 + style.width * 2.0 }
+
+fn segmentDistance(p: QPointF, a: QPointF, b: QPointF) -> Float {
+    let dx = b.x() - a.x()
+    let dy = b.y() - a.y()
+    let square = dx * dx + dy * dy
+    if square < 0.000001 {
+        return distance(p, a)
+    }
+    var t = ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / square
+    t = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+    distance(p, QPointF(a.x() + t * dx, a.y() + t * dy))
+}
+
+fn shapeContains(shape: Shape, p: QPointF) -> Bool {
+    if p.x() < shape.x || p.x() > shape.x + shape.w || p.y() < shape.y || p.y() > shape.y + shape.h {
+        return false
+    }
+    let a = shape.w / 2.0
+    let b = shape.h / 2.0
+    let dx = fabs(p.x() - shape.x - a) / a
+    let dy = fabs(p.y() - shape.y - b) / b
+    if shape.kind == ShapeKind.Ellipse {
+        return dx * dx + dy * dy <= 1.0
+    }
+    if shape.kind == ShapeKind.Diamond {
+        return dx + dy <= 1.0
+    }
+    true
+}
+
+fn pointsOf(doc: Document, connector: Connector) -> [QPointF] {
+    if let from = doc.shapes[connector.from] {
+        if let to = doc.shapes[connector.to] {
+            return routePoints(connector.route, from, to)
+        }
+    }
+    []
+}
+
+fn boundsOfPoints(points: [QPointF]) -> QRectF {
+    if points.isEmpty() {
+        return QRectF()
+    }
+    var left = points[0].x()
+    var right = left
+    var top = points[0].y()
+    var bottom = top
+    for p in points {
+        left = min(left, p.x())
+        right = max(right, p.x())
+        top = min(top, p.y())
+        bottom = max(bottom, p.y())
+    }
+    QRectF(left, top, right - left, bottom - top)
+}
+
+// Grows `box` to take in `r`; a null box becomes `r`.
+fn joined(box: QRectF?, r: QRectF) -> QRectF {
+    if let b = box {
+        let left = min(b.x(), r.x())
+        let top = min(b.y(), r.y())
+        return QRectF(left, top, max(b.x() + b.width(), r.x() + r.width()) - left,
+            max(b.y() + b.height(), r.y() + r.height()) - top)
+    }
+    r
+}
+
+fn overlaps(a: QRectF, b: QRectF) -> Bool {
+    a.x() <= b.x() + b.width() && b.x() <= a.x() + a.width()
+        && a.y() <= b.y() + b.height() && b.y() <= a.y() + a.height()
+}
+
+fn encloses(outer: QRectF, inner: QRectF) -> Bool {
+    inner.x() >= outer.x() && inner.y() >= outer.y()
+        && inner.x() + inner.width() <= outer.x() + outer.width()
+        && inner.y() + inner.height() <= outer.y() + outer.height()
+}
+
+// The topmost element under `p`; `slack` is how far off a line still counts.
+fn elementAt(doc: Document, p: QPointF, slack: Float) -> Int {
+    var best = 0
+    var bestZ = -1000000000000
+    for s in doc.shapes.values() {
+        if (s.z > bestZ || (s.z == bestZ && s.id > best)) && shapeContains(s, p) {
+            best = s.id
+            bestZ = s.z
+        }
+    }
+    for c in doc.connectors.values() {
+        if c.z > bestZ || (c.z == bestZ && c.id > best) {
+            let points = pointsOf(doc, c)
+            for i in 1..points.size() {
+                if segmentDistance(p, points[i - 1], points[i]) <= slack + c.style.width / 2.0 {
+                    best = c.id
+                    bestZ = c.z
+                    break
+                }
+            }
+        }
+    }
+    best
+}
+
+// The topmost shape under `p`, not counting connectors.
+fn shapeAt(doc: Document, p: QPointF) -> Int {
+    var best = 0
+    var bestZ = -1000000000000
+    for s in doc.shapes.values() {
+        if (s.z > bestZ || (s.z == bestZ && s.id > best)) && shapeContains(s, p) {
+            best = s.id
+            bestZ = s.z
+        }
+    }
+    best
+}
+
+// Elements wholly inside `area`.
+fn elementsIn(doc: Document, area: QRectF) -> [Int] {
+    var found: [Int] = []
+    for s in doc.shapes.values() {
+        if encloses(area, s.rect()) {
+            found.append(s.id)
+        }
+    }
+    for c in doc.connectors.values() {
+        if encloses(area, boundsOfPoints(pointsOf(doc, c))) {
+            found.append(c.id)
+        }
+    }
+    found
+}

@@ -1,0 +1,230 @@
+// A change of the document that can be undone, and the undo stacks.
+//
+// An edit holds what each changed thing was and what it became, so one code
+// path applies and reverts every kind of change.
+//
+// Cute cannot derive from QUndoCommand (it is not a QObject), so QUndoStack
+// cannot hold these and `History` takes its place.
+
+struct ShapeChange {
+    before: Shape? = null
+    after: Shape? = null
+}
+
+struct ConnectorChange {
+    before: Connector? = null
+    after: Connector? = null
+}
+
+struct GroupChange {
+    before: Int? = null
+    after: Int? = null
+}
+
+struct PageChange {
+    before: Page
+    after: Page
+}
+
+struct Edit {
+    label: String = ""
+    shapes: [Int: ShapeChange] = [:]
+    connectors: [Int: ConnectorChange] = [:]
+    groups: [Int: GroupChange] = [:]
+    page: PageChange? = null
+    serial: Int = 0
+
+    fn isEmpty() -> Bool { shapes.isEmpty() && connectors.isEmpty() && groups.isEmpty() && page == null }
+}
+
+// Puts the document into the state after `edit`, or back into the one before.
+fn applyEdit(doc: Document, edit: Edit, forward: Bool) {
+    for id in edit.connectors.keys() {
+        doc.removeConnector(id)
+    }
+    for id in edit.shapes.keys() {
+        let change = edit.shapes[id]!
+        if let s = if forward { change.after } else { change.before } {
+            doc.setShape(s)
+        } else {
+            doc.removeShape(id)
+        }
+    }
+    for id in edit.connectors.keys() {
+        let change = edit.connectors[id]!
+        if let c = if forward { change.after } else { change.before } {
+            doc.setConnector(c)
+        }
+    }
+    for id in edit.groups.keys() {
+        let change = edit.groups[id]!
+        if let parent = if forward { change.after } else { change.before } {
+            doc.setGroup(id, parent)
+        } else {
+            doc.groups.remove(id)
+        }
+    }
+    if let p = edit.page {
+        doc.page = if forward { p.after } else { p.before }
+    }
+}
+
+// Changes a document and remembers how to take the changes back. The document
+// is changed at once, so a drag shows as it goes; `finish` gives the one edit
+// for everything since the start.
+class Recorder {
+    var doc: Document
+    var edit: Edit = Edit()
+
+    init(doc: Document) { self.doc = doc }
+
+    fn put(shape: Shape) {
+        if !edit.shapes.contains(shape.id) {
+            edit.shapes[shape.id] = ShapeChange(before: doc.shapes[shape.id])
+        }
+        edit.shapes[shape.id]!.after = shape
+        doc.setShape(shape)
+    }
+
+    fn drop(id: Int) {
+        if let old = doc.shapes[id] {
+            if !edit.shapes.contains(id) {
+                edit.shapes[id] = ShapeChange(before: old)
+            }
+            edit.shapes[id]!.after = null
+            doc.removeShape(id)
+        }
+    }
+
+    fn connect(connector: Connector) {
+        if !edit.connectors.contains(connector.id) {
+            edit.connectors[connector.id] = ConnectorChange(before: doc.connectors[connector.id])
+        }
+        edit.connectors[connector.id]!.after = connector
+        doc.setConnector(connector)
+    }
+
+    fn disconnect(id: Int) {
+        if let old = doc.connectors[id] {
+            if !edit.connectors.contains(id) {
+                edit.connectors[id] = ConnectorChange(before: old)
+            }
+            edit.connectors[id]!.after = null
+            doc.removeConnector(id)
+        }
+    }
+
+    fn group(id: Int, parent: Int) {
+        if !edit.groups.contains(id) {
+            edit.groups[id] = GroupChange(before: doc.groups[id])
+        }
+        edit.groups[id]!.after = parent
+        doc.setGroup(id, parent)
+    }
+
+    fn ungroup(id: Int) {
+        if let old = doc.groups[id] {
+            if !edit.groups.contains(id) {
+                edit.groups[id] = GroupChange(before: old)
+            }
+            edit.groups[id]!.after = null
+            doc.groups.remove(id)
+        }
+    }
+
+    fn setPage(page: Page) {
+        let before = edit.page?.before ?? doc.page
+        edit.page = PageChange(before, page)
+        doc.page = page
+    }
+
+    // What the element was when recording started, or what it is now.
+    fn original(id: Int) -> Shape? {
+        if let change = edit.shapes[id] {
+            return change.before
+        }
+        doc.shapes[id]
+    }
+
+    // The edit without the things that ended as they began, or null.
+    fn finish(label: String) -> Edit? {
+        var done = Edit(label)
+        for id in edit.shapes.keys() {
+            let c = edit.shapes[id]!
+            if c.before != c.after {
+                done.shapes[id] = c
+            }
+        }
+        for id in edit.connectors.keys() {
+            let c = edit.connectors[id]!
+            if c.before != c.after {
+                done.connectors[id] = c
+            }
+        }
+        for id in edit.groups.keys() {
+            let c = edit.groups[id]!
+            if c.before != c.after {
+                done.groups[id] = c
+            }
+        }
+        if let p = edit.page {
+            if p.before != p.after {
+                done.page = p
+            }
+        }
+        if done.isEmpty() {
+            return null
+        }
+        done
+    }
+}
+
+class History {
+    private var done: [Edit] = []
+    private var undone: [Edit] = []
+    private var serial: Int = 0
+    // The serial on top when the file was saved; -1 when no state matches it.
+    private var saved: Int = 0
+    private var floor: Int = 0
+    var limit: Int = 200
+
+    fn push(edit: Edit) {
+        serial += 1
+        var numbered = edit
+        numbered.serial = serial
+        done.append(numbered)
+        undone.clear()
+        if done.size() > limit {
+            floor = done[0].serial
+            done.removeAt(0)
+        }
+    }
+
+    fn canUndo() -> Bool { !done.isEmpty() }
+    fn canRedo() -> Bool { !undone.isEmpty() }
+    fn undoText() -> String { done.value(done.size() - 1)?.label ?? "" }
+    fn redoText() -> String { undone.value(undone.size() - 1)?.label ?? "" }
+
+    fn undo(doc: Document) -> Edit? {
+        if let step = done.takeLast() {
+            applyEdit(doc, step, false)
+            undone.append(step)
+            return step
+        }
+        null
+    }
+
+    fn redo(doc: Document) -> Edit? {
+        if let step = undone.takeLast() {
+            applyEdit(doc, step, true)
+            done.append(step)
+            return step
+        }
+        null
+    }
+
+    private fn top() -> Int { done.value(done.size() - 1)?.serial ?? floor }
+    fn markSaved() { saved = top() }
+    fn markUnsaved() { saved = -1 }
+    fn isDirty() -> Bool { top() != saved }
+}

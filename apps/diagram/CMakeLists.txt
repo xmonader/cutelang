@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.21)
+project(diagram LANGUAGES CXX)
+
+find_package(Cute REQUIRED)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+qt_standard_project_setup()
+enable_testing()
+
+qt_add_executable(diagram)
+cute_target_sources(diagram
+    src/domain/model.cute
+    src/domain/edit.cute
+    src/domain/geometry.cute
+    src/domain/snapping.cute
+    src/domain/json.cute
+    src/domain/editor.cute
+    src/main.cute)
+target_link_libraries(diagram PRIVATE Qt6::Widgets)
+
+# `cmake --build <dir> --target check` builds and runs the tests.
+cute_add_test(diagram TARGET diagram FILES
+    test/domain_test.cute)

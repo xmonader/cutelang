@@ -1,0 +1,390 @@
+// The file format, also used for the clipboard. Both come from strangers, so
+// everything is checked before any of it is used.
+//
+//   {"format": "cute-diagram", "version": 1,
+//    "page": {"width", "height"},
+//    "shapes": [{"id", "kind", "x", "y", "w", "h", "text", "style", "group", "z"}],
+//    "connectors": [{"id", "from", "to", "route", "startArrow", "endArrow",
+//                    "text", "style", "group", "z"}],
+//    "groups": [{"id", "parent"}]}
+
+let formatName: String = "cute-diagram"
+let formatVersion: Int = 1
+
+let mostElements: Int = 20000
+let mostText: Int = 10000
+let mostCoordinate: Float = 1000000.0
+let smallestSide: Float = 1.0
+let smallestPage: Float = 100.0
+let largestPage: Float = 20000.0
+let deepestGroup: Int = 64
+let mostBytes: Int = 32 * 1024 * 1024
+
+struct Content {
+    page: Page = Page()
+    shapes: [Shape] = []
+    connectors: [Connector] = []
+    groups: [Int: Int] = [:]
+}
+
+fn contentOf(doc: Document) -> Content {
+    var content = Content(page: doc.page, groups: doc.groups)
+    for id in doc.stacked() {
+        if let s = doc.shapes[id] {
+            content.shapes.append(s)
+        } else {
+            content.connectors.append(doc.connectors[id]!)
+        }
+    }
+    content
+}
+
+// The document that holds `content`. Ids and stacking numbers are given out
+// afresh, from 1, so that no file can use up the numbers new elements need.
+fn documentOf(content: Content) -> Document {
+    let doc = Document()
+    doc.page = content.page
+    var renamed: [Int: Int] = [0: 0]
+    for s in content.shapes {
+        renamed[s.id] = doc.newId()
+    }
+    for c in content.connectors {
+        renamed[c.id] = doc.newId()
+    }
+    for id in content.groups.keys().sorted() {
+        renamed[id] = doc.newId()
+    }
+    var levels: [Int] = []
+    for s in content.shapes {
+        levels.append(s.z)
+    }
+    for c in content.connectors {
+        levels.append(c.z)
+    }
+    levels.sort(|a, b| a < b)
+    var rank: [Int: Int] = [:]
+    for level in levels {
+        if !rank.contains(level) {
+            rank[level] = rank.size() + 1
+        }
+    }
+    for s in content.shapes {
+        var copy = s
+        copy.id = renamed[s.id]!
+        copy.group = renamed[s.group]!
+        copy.z = rank[s.z]!
+        doc.setShape(copy)
+    }
+    for c in content.connectors {
+        var copy = c
+        copy.id = renamed[c.id]!
+        copy.from = renamed[c.from]!
+        copy.to = renamed[c.to]!
+        copy.group = renamed[c.group]!
+        copy.z = rank[c.z]!
+        doc.setConnector(copy)
+    }
+    for id in content.groups.keys() {
+        doc.setGroup(renamed[id]!, renamed[content.groups[id]!]!)
+    }
+    doc
+}
+
+fn kindName(kind: ShapeKind) -> String {
+    match kind {
+        ShapeKind.Rectangle => "rectangle"
+        ShapeKind.Rounded => "rounded"
+        ShapeKind.Ellipse => "ellipse"
+        ShapeKind.Diamond => "diamond"
+        ShapeKind.Text => "text"
+        ShapeKind.Note => "note"
+    }
+}
+
+private fn kindNamed(name: String) -> ShapeKind? {
+    for kind in allKinds() {
+        if kindName(kind) == name {
+            return kind
+        }
+    }
+    null
+}
+
+fn allKinds() -> [ShapeKind] {
+    [ShapeKind.Rectangle, ShapeKind.Rounded, ShapeKind.Ellipse, ShapeKind.Diamond, ShapeKind.Text, ShapeKind.Note]
+}
+
+private fn styleJson(s: Style) -> QJsonObject {
+    var o = QJsonObject()
+    o.insert("fill", s.fill)
+    o.insert("line", s.line)
+    o.insert("width", s.width)
+    o.insert("dashed", s.dashed)
+    o.insert("ink", s.ink)
+    o.insert("fontSize", s.fontSize)
+    o.insert("bold", s.bold)
+    o.insert("italic", s.italic)
+    o
+}
+
+fn toJson(content: Content) -> QByteArray {
+    var shapes = QJsonArray()
+    for s in content.shapes {
+        var o = QJsonObject()
+        o.insert("id", s.id)
+        o.insert("kind", kindName(s.kind))
+        o.insert("x", s.x)
+        o.insert("y", s.y)
+        o.insert("w", s.w)
+        o.insert("h", s.h)
+        o.insert("text", s.text)
+        o.insert("style", styleJson(s.style))
+        o.insert("group", s.group)
+        o.insert("z", s.z)
+        shapes.append(o)
+    }
+    var connectors = QJsonArray()
+    for c in content.connectors {
+        var o = QJsonObject()
+        o.insert("id", c.id)
+        o.insert("from", c.from)
+        o.insert("to", c.to)
+        o.insert("route", if c.route == Route.Elbow { "elbow" } else { "straight" })
+        o.insert("startArrow", c.startArrow)
+        o.insert("endArrow", c.endArrow)
+        o.insert("text", c.text)
+        o.insert("style", styleJson(c.style))
+        o.insert("group", c.group)
+        o.insert("z", c.z)
+        connectors.append(o)
+    }
+    var groups = QJsonArray()
+    for id in content.groups.keys().sorted() {
+        var o = QJsonObject()
+        o.insert("id", id)
+        o.insert("parent", content.groups[id]!)
+        groups.append(o)
+    }
+    var page = QJsonObject()
+    page.insert("width", content.page.width)
+    page.insert("height", content.page.height)
+    var root = QJsonObject()
+    root.insert("format", formatName)
+    root.insert("version", formatVersion)
+    root.insert("page", page)
+    root.insert("shapes", shapes)
+    root.insert("connectors", connectors)
+    root.insert("groups", groups)
+    QJsonDocument(root).toJson()
+}
+
+fn validColour(c: String) -> Bool {
+    if c.isEmpty() {
+        return true
+    }
+    QRegularExpression(r"^#[0-9a-fA-F]{6}$").match(c).hasMatch()
+}
+
+private fn numberIn(o: QJsonObject, key: String, low: Float, high: Float) -> Result<Float, String> {
+    let value = o.value(key)
+    if !value.isDouble() {
+        return Err("`{key}` is not a number")
+    }
+    let n = value.toDouble()
+    // Written this way round so that a number that is not a number is refused.
+    if !(n >= low && n <= high) {
+        return Err("`{key}` is {n}, outside {low} to {high}")
+    }
+    Ok(n)
+}
+
+private fn wholeIn(o: QJsonObject, key: String, low: Int, high: Int) -> Result<Int, String> {
+    let value = o.value(key)
+    let n = value.toInteger(low - 1)
+    if !value.isDouble() || Float(n) != value.toDouble() || n < low || n > high {
+        return Err("`{key}` is not a whole number from {low} to {high}")
+    }
+    Ok(n)
+}
+
+private fn textIn(o: QJsonObject, key: String) -> Result<String, String> {
+    let value = o.value(key)
+    if !value.isString() {
+        return Err("`{key}` is not text")
+    }
+    let text = value.toString()
+    if text.size() > mostText {
+        return Err("`{key}` is longer than {mostText} characters")
+    }
+    Ok(text)
+}
+
+private fn flagIn(o: QJsonObject, key: String) -> Result<Bool, String> {
+    let value = o.value(key)
+    if !value.isBool() {
+        return Err("`{key}` is not true or false")
+    }
+    Ok(value.toBool())
+}
+
+private fn colourIn(o: QJsonObject, key: String) -> Result<String, String> {
+    let text = textIn(o, key)?
+    if !validColour(text) {
+        return Err("`{key}` is not a colour")
+    }
+    Ok(text)
+}
+
+private fn styleFrom(o: QJsonObject) -> Result<Style, String> {
+    let value = o.value("style")
+    if !value.isObject() {
+        return Err("`style` is missing")
+    }
+    let s = value.toObject()
+    Ok(Style(colourIn(s, "fill")?, colourIn(s, "line")?, numberIn(s, "width", 0.0, 100.0)?, flagIn(s, "dashed")?,
+        colourIn(s, "ink")?, wholeIn(s, "fontSize", 4, 200)?, flagIn(s, "bold")?, flagIn(s, "italic")?))
+}
+
+let mostId: Int = 1000000000000
+
+private fn shapeFrom(o: QJsonObject) -> Result<Shape, String> {
+    let name = textIn(o, "kind")?
+    if let kind = kindNamed(name) {
+        let far = mostCoordinate
+        return Ok(Shape(wholeIn(o, "id", 1, mostId)?, kind, numberIn(o, "x", -far, far)?, numberIn(o, "y", -far, far)?,
+            numberIn(o, "w", smallestSide, far)?, numberIn(o, "h", smallestSide, far)?, textIn(o, "text")?,
+            styleFrom(o)?, wholeIn(o, "group", 0, mostId)?, wholeIn(o, "z", -mostId, mostId)?))
+    }
+    Err("there is no shape called \"{name.left(40)}\"")
+}
+
+private fn connectorFrom(o: QJsonObject) -> Result<Connector, String> {
+    let name = textIn(o, "route")?
+    if name != "straight" && name != "elbow" {
+        return Err("there is no route called \"{name.left(40)}\"")
+    }
+    let route = if name == "elbow" { Route.Elbow } else { Route.Straight }
+    Ok(Connector(wholeIn(o, "id", 1, mostId)?, wholeIn(o, "from", 1, mostId)?, wholeIn(o, "to", 1, mostId)?, route,
+        flagIn(o, "startArrow")?, flagIn(o, "endArrow")?, textIn(o, "text")?, styleFrom(o)?,
+        wholeIn(o, "group", 0, mostId)?, wholeIn(o, "z", -mostId, mostId)?))
+}
+
+private fn listIn(root: QJsonObject, key: String) -> Result<QJsonArray, String> {
+    let value = root.value(key)
+    if !value.isArray() {
+        return Err("`{key}` is not a list")
+    }
+    let list = value.toArray()
+    if list.size() > mostElements {
+        return Err("it has {list.size()} {key}; the most is {mostElements}")
+    }
+    Ok(list)
+}
+
+private fn objectAt(list: QJsonArray, i: Int, what: String) -> Result<QJsonObject, String> {
+    let value = list.at(i)
+    if !value.isObject() {
+        return Err("{what} {i + 1} is not an object")
+    }
+    Ok(value.toObject())
+}
+
+fn fromJson(bytes: QByteArray) -> Result<Content, String> {
+    if bytes.size() > mostBytes {
+        return Err("it is larger than {mostBytes / 1048576} MB")
+    }
+    var problem = QJsonParseError()
+    let document = QJsonDocument.fromJson(bytes, problem)
+    if document.isNull() {
+        return Err("it is not valid JSON ({problem.errorString()} at byte {problem.offset}), perhaps only half written")
+    }
+    let root = document.object()
+    if root.value("format").toString() != formatName {
+        return Err("it is not a diagram")
+    }
+    let version = root.value("version").toInteger(0)
+    if version > formatVersion {
+        return Err("it was written by a newer version of this program (file version {version})")
+    }
+    if version != formatVersion {
+        return Err("its version number is missing or unknown")
+    }
+    var content = Content()
+    let page = root.value("page").toObject()
+    content.page = Page(numberIn(page, "width", smallestPage, largestPage)?,
+        numberIn(page, "height", smallestPage, largestPage)?)
+    var ids: Set<Int> = []
+    var shapeIds: Set<Int> = []
+    let shapes = listIn(root, "shapes")?
+    for i in 0..shapes.size() {
+        let s = match shapeFrom(objectAt(shapes, i, "shape")?) {
+            Ok(shape) => shape
+            Err(reason) => return Err("shape {i + 1}: {reason}")
+        }
+        if ids.contains(s.id) {
+            return Err("the id {s.id} is used twice")
+        }
+        ids.insert(s.id)
+        shapeIds.insert(s.id)
+        content.shapes.append(s)
+    }
+    let connectors = listIn(root, "connectors")?
+    for i in 0..connectors.size() {
+        let c = match connectorFrom(objectAt(connectors, i, "connector")?) {
+            Ok(connector) => connector
+            Err(reason) => return Err("connector {i + 1}: {reason}")
+        }
+        if ids.contains(c.id) {
+            return Err("the id {c.id} is used twice")
+        }
+        if !shapeIds.contains(c.from) || !shapeIds.contains(c.to) {
+            return Err("connector {i + 1} joins a shape that is not there")
+        }
+        if c.from == c.to {
+            return Err("connector {i + 1} joins a shape to itself")
+        }
+        ids.insert(c.id)
+        content.connectors.append(c)
+    }
+    let groups = listIn(root, "groups")?
+    for i in 0..groups.size() {
+        let o = objectAt(groups, i, "group")?
+        let id = wholeIn(o, "id", 1, mostId)?
+        if ids.contains(id) {
+            return Err("the id {id} is used twice")
+        }
+        ids.insert(id)
+        content.groups[id] = wholeIn(o, "parent", 0, mostId)?
+    }
+    checkGroups(content)?
+    Ok(content)
+}
+
+// Every group that is named exists, and no group is inside itself.
+private fn checkGroups(content: Content) -> Result<Unit, String> {
+    for id in content.groups.keys() {
+        var at = id
+        var depth = 0
+        while at != 0 {
+            if !content.groups.contains(at) {
+                return Err("group {id} is inside a group that is not there")
+            }
+            depth += 1
+            if depth > deepestGroup {
+                return Err("group {id} is inside itself or more than {deepestGroup} groups deep")
+            }
+            at = content.groups[at]!
+        }
+    }
+    for s in content.shapes {
+        if s.group != 0 && !content.groups.contains(s.group) {
+            return Err("a shape belongs to group {s.group}, which is not there")
+        }
+    }
+    for c in content.connectors {
+        if c.group != 0 && !content.groups.contains(c.group) {
+            return Err("a connector belongs to group {c.group}, which is not there")
+        }
+    }
+    Ok()
+}

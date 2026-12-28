@@ -1,0 +1,342 @@
+// The document, its commands and undo, the geometry and snapping.
+
+test fn box(e: Editor, x: Float, y: Float, w: Float = 100.0, h: Float = 60.0) -> Int {
+    e.addShape(ShapeKind.Rectangle, QRectF(x, y, w, h))
+}
+
+// Everything that is saved, as text, so two states can be compared.
+test fn state(e: Editor) -> String {
+    String.fromUtf8(toJson(contentOf(e.doc)))
+}
+
+test "every change undoes back to the exact state before and redoes forward" {
+    let e = Editor()
+    var states: [String] = [state(e)]
+    let a = box(e, 0.0, 0.0)
+    states.append(state(e))
+    let b = box(e, 300.0, 100.0)
+    states.append(state(e))
+    let c = e.connect(a, b)
+    assert c != 0
+    states.append(state(e))
+    e.select([a, b])
+    e.group()
+    states.append(state(e))
+    e.nudge(5.0, 5.0)
+    states.append(state(e))
+    e.setText(a, "Start")
+    states.append(state(e))
+    e.restyle("Fill", |s| {
+        var next = s
+        next.fill = "#ff0000"
+        next
+    })
+    states.append(state(e))
+    e.duplicate()
+    states.append(state(e))
+    e.restack(Stacking.ToBack)
+    states.append(state(e))
+    e.ungroup()
+    states.append(state(e))
+    e.setPage(500.0, 400.0)
+    states.append(state(e))
+    e.selectAll()
+    e.deleteSelection()
+    states.append(state(e))
+    assert e.doc.shapes.isEmpty() && e.doc.connectors.isEmpty() && e.doc.groups.isEmpty()
+    assert e.doc.links.isEmpty()
+
+    var i = states.size() - 1
+    while i > 0 {
+        e.undo()
+        i -= 1
+        assert state(e) == states[i], "undo to state {i}"
+    }
+    assert !e.history.canUndo()
+    for j in 1..states.size() {
+        e.redo()
+        assert state(e) == states[j], "redo to state {j}"
+    }
+    assert !e.history.canRedo()
+}
+
+test "a drag is one step, and cancelling it leaves no step" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    let before = state(e)
+    e.beginMove()
+    e.dragBy(10.0, 0.0, false)
+    e.dragBy(25.0, 0.0, false)
+    e.dragBy(40.0, 7.0, false)
+    e.commit("Move")
+    assert e.doc.shapes[a]!.x == 40.0
+    e.undo()
+    assert state(e) == before
+
+    e.redo()
+    e.beginMove()
+    e.dragBy(100.0, 100.0, false)
+    e.cancel()
+    assert e.doc.shapes[a]!.x == 40.0
+    assert e.history.undoText() == "Move"
+    assert !e.gesturing()
+}
+
+test "a drag back to the start is no step at all" {
+    let e = Editor()
+    box(e, 10.0, 10.0)
+    e.markSaved()
+    e.beginMove()
+    e.dragBy(30.0, 0.0, false)
+    e.dragBy(0.0, 0.0, false)
+    e.commit("Move")
+    assert !e.isDirty()
+    assert e.history.undoText() == "Add rectangle"
+}
+
+test "undo and delete during an open drag do not leave half a change" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    e.beginMove()
+    e.dragBy(50.0, 0.0, false)
+    e.undo()
+    assert e.doc.shapes.isEmpty(), "the drag is dropped, then the addition undone"
+    e.redo()
+    assert e.doc.shapes[a]!.x == 0.0
+    e.select([a])
+    e.beginMove()
+    e.dragBy(50.0, 0.0, false)
+    e.deleteSelection()
+    assert e.doc.shapes.isEmpty()
+    e.undo()
+    assert e.doc.shapes[a]!.x == 0.0
+}
+
+test "dirty follows the saved state through undo and redo" {
+    let e = Editor()
+    assert !e.isDirty()
+    box(e, 0.0, 0.0)
+    assert e.isDirty()
+    e.markSaved()
+    assert !e.isDirty()
+    box(e, 200.0, 0.0)
+    assert e.isDirty()
+    e.undo()
+    assert !e.isDirty()
+    e.undo()
+    assert e.isDirty()
+    e.redo()
+    assert !e.isDirty()
+    // A new change after undoing past the saved state never reaches it again.
+    e.undo()
+    box(e, 400.0, 0.0)
+    assert e.isDirty()
+    e.undo()
+    assert e.isDirty()
+}
+
+test "the undo stack is bounded" {
+    let e = Editor()
+    e.history.limit = 3
+    for i in 0..10 {
+        box(e, Float(i) * 200.0, 0.0)
+    }
+    var steps = 0
+    while e.history.canUndo() {
+        e.undo()
+        steps += 1
+    }
+    assert steps == 3
+    assert e.doc.shapes.size() == 7
+    assert e.isDirty()
+}
+
+test "deleting a shape deletes its connectors and undo brings both back" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    let b = box(e, 300.0, 0.0)
+    let c = box(e, 600.0, 0.0)
+    e.connect(a, b)
+    e.connect(b, c)
+    e.select([b])
+    e.deleteSelection()
+    assert e.doc.connectors.isEmpty()
+    assert e.doc.shapes.size() == 2
+    e.undo()
+    assert e.doc.connectors.size() == 2
+    assert e.doc.connectorsOf(b).size() == 2
+}
+
+test "connecting a shape to itself or to nothing is refused" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    assert e.connect(a, a) == 0
+    assert e.connect(a, 999) == 0
+    assert e.doc.connectors.isEmpty()
+}
+
+test "a group is selected, moved and copied as one, also when nested" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    let b = box(e, 200.0, 0.0)
+    let c = box(e, 400.0, 0.0)
+    e.select([a, b])
+    e.group()
+    e.select([a, c])
+    assert e.selection.size() == 3
+    e.group()
+    e.clearSelection()
+    e.select([b])
+    assert e.selection.size() == 3
+    e.duplicate()
+    assert e.doc.shapes.size() == 6
+    assert e.doc.groups.size() == 4
+    assert e.selection.size() == 3
+    e.ungroup()
+    e.select([e.selectedIds()[0]])
+    assert e.selection.size() == 2, "the inner group is still there"
+}
+
+test "deleting all but one of a group dissolves it" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    let b = box(e, 200.0, 0.0)
+    e.select([a, b])
+    e.group()
+    e.selection = [b]
+    e.deleteSelection()
+    assert e.doc.groups.isEmpty()
+    assert e.doc.shapes[a]!.group == 0
+}
+
+test "copy takes a connector only with both ends" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    let b = box(e, 300.0, 0.0)
+    e.connect(a, b)
+    e.select([a])
+    assert e.copied()!.connectors.isEmpty()
+    e.selectAll()
+    let content = e.copied()!
+    assert content.connectors.size() == 1
+    e.paste(content, 20.0)
+    assert e.doc.shapes.size() == 4 && e.doc.connectors.size() == 2
+    e.clearSelection()
+    assert e.copied() == null
+}
+
+test "restacking keeps the order within what moves" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    let b = box(e, 10.0, 0.0)
+    let c = box(e, 20.0, 0.0)
+    e.select([a, b])
+    e.restack(Stacking.ToFront)
+    assert e.doc.stacked() == [c, a, b]
+    e.restack(Stacking.Backward)
+    assert e.doc.stacked() == [a, b, c]
+    e.select([a])
+    e.restack(Stacking.Forward)
+    assert e.doc.stacked() == [b, a, c]
+}
+
+test "aligning moves groups as one and distributing equalises the gaps" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0, 100.0, 50.0)
+    let b = box(e, 130.0, 80.0, 40.0, 50.0)
+    let c = box(e, 400.0, 160.0, 60.0, 50.0)
+    e.select([a, b, c])
+    e.distribute(true)
+    let gap1 = e.doc.shapes[b]!.x - 100.0
+    let gap2 = 400.0 - e.doc.shapes[b]!.x - 40.0
+    assert gap1 == gap2
+    e.align(Alignment.Top)
+    assert e.doc.shapes[b]!.y == 0.0 && e.doc.shapes[c]!.y == 0.0
+    e.align(Alignment.Right)
+    assert e.doc.shapes[a]!.x == 360.0 && e.doc.shapes[b]!.x == 420.0 && e.doc.shapes[c]!.x == 400.0
+}
+
+test "aligning or distributing too little says so and changes nothing" {
+    let e = Editor()
+    let spy = Test.spy(e.refused)
+    let a = box(e, 0.0, 0.0)
+    e.select([a])
+    e.align(Alignment.Left)
+    e.distribute(false)
+    e.group()
+    assert spy.count == 3
+    assert e.history.undoText() == "Add rectangle"
+}
+
+test "sizes and positions stay within bounds" {
+    let e = Editor()
+    let a = e.addShape(ShapeKind.Ellipse, QRectF(1.0e9, -1.0e9, 0.0, -5.0))
+    let s = e.doc.shapes[a]!
+    assert s.x == mostCoordinate && s.y == -mostCoordinate && s.w == 1.0 && s.h == 1.0
+    e.resizeShape(a, QRectF(0.0, 0.0, 1.0e12, 2.0))
+    assert e.doc.shapes[a]!.w == mostCoordinate
+    e.setText(a, "x".repeated(20000))
+    assert e.doc.shapes[a]!.text.size() == mostText
+    e.setPage(1.0, 500.0)
+    assert e.doc.page.width != 1.0
+}
+
+test "a connector leaves each outline where the route says" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0, 100.0, 100.0)
+    let b = box(e, 300.0, 0.0, 100.0, 100.0)
+    let c = e.connect(a, b)
+    let straight = pointsOf(e.doc, e.doc.connectors[c]!)
+    assert straight == [QPointF(100.0, 50.0), QPointF(300.0, 50.0)]
+    e.select([c])
+    e.setRoute(Route.Elbow)
+    e.select([b])
+    e.nudge(0.0, 200.0)
+    let elbow = pointsOf(e.doc, e.doc.connectors[c]!)
+    assert elbow == [QPointF(100.0, 50.0), QPointF(200.0, 50.0), QPointF(200.0, 250.0), QPointF(300.0, 250.0)]
+    e.nudge(-300.0, 0.0)
+    let down = pointsOf(e.doc, e.doc.connectors[c]!)
+    assert down[0] == QPointF(50.0, 100.0) && down[down.size() - 1] == QPointF(50.0, 200.0)
+}
+
+test "shapes on top of each other still give a connector something to draw" {
+    let e = Editor()
+    let a = box(e, 0.0, 0.0)
+    let b = box(e, 0.0, 0.0)
+    let c = e.connect(a, b)
+    assert pointsOf(e.doc, e.doc.connectors[c]!).size() == 2
+    e.select([c])
+    e.setRoute(Route.Elbow)
+    assert pointsOf(e.doc, e.doc.connectors[c]!).size() >= 2
+    assert arrowHead(QPointF(1.0, 1.0), QPointF(1.0, 1.0), 10.0).isEmpty()
+}
+
+test "hit tests follow the outline and the stacking" {
+    let e = Editor()
+    let a = e.addShape(ShapeKind.Ellipse, QRectF(0.0, 0.0, 100.0, 100.0))
+    assert elementAt(e.doc, QPointF(50.0, 50.0), 3.0) == a
+    assert elementAt(e.doc, QPointF(3.0, 3.0), 3.0) == 0, "the corner is outside an ellipse"
+    let b = e.addShape(ShapeKind.Diamond, QRectF(20.0, 20.0, 100.0, 100.0))
+    assert elementAt(e.doc, QPointF(70.0, 70.0), 3.0) == b
+    assert elementAt(e.doc, QPointF(25.0, 25.0), 3.0) == a
+    let c = box(e, 300.0, 300.0)
+    let line = e.connect(b, c)
+    let points = pointsOf(e.doc, e.doc.connectors[line]!)
+    let mid = QPointF((points[0].x() + points[1].x()) / 2.0, (points[0].y() + points[1].y()) / 2.0 + 2.0)
+    assert elementAt(e.doc, mid, 4.0) == line
+    assert elementsIn(e.doc, QRectF(-5.0, -5.0, 130.0, 130.0)).sorted() == [a, b]
+}
+
+test "a box snaps to another shape first and to the grid otherwise" {
+    var rules = SnapRules(grid: 10.0, reach: 6.0)
+    let others = [QRectF(200.0, 100.0, 80.0, 40.0)]
+    let near = snapBox(QRectF(203.0, 300.0, 50.0, 20.0), others, rules)
+    assert near.dx == -3.0, "left edges line up"
+    assert near.guides.size() == 1 && near.guides[0].vertical && near.guides[0].at == 200.0
+    assert near.guides[0].from == 100.0 && near.guides[0].to == 320.0
+    let far = snapBox(QRectF(13.0, 47.0, 50.0, 20.0), others, rules)
+    assert far.dx == -3.0 && far.dy == 3.0 && far.guides.isEmpty()
+    rules.useGrid = false
+    let off = snapBox(QRectF(13.0, 47.0, 50.0, 20.0), others, rules)
+    assert off.dx == 0.0 && off.dy == 0.0
+}

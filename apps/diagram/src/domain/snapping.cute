@@ -1,0 +1,111 @@
+// Where a dragged box comes to rest: against the edges and middles of other
+// shapes first, else on the grid.
+
+struct Guide {
+    // A vertical line at x = `at` when true, else a horizontal one at y = `at`.
+    vertical: Bool = true
+    at: Float = 0.0
+    from: Float = 0.0
+    to: Float = 0.0
+}
+
+struct Snap {
+    dx: Float = 0.0
+    dy: Float = 0.0
+    guides: [Guide] = []
+}
+
+struct SnapRules {
+    grid: Float = 10.0
+    useGrid: Bool = true
+    useShapes: Bool = true
+    // How close, in scene units, a line must be to pull the box to it.
+    reach: Float = 6.0
+}
+
+private struct Pull {
+    offset: Float
+    at: Float
+}
+
+// The smallest move that puts one of `mine` on one of `theirs`, within reach.
+private fn nearest(mine: [Float], theirs: [Float], reach: Float) -> Pull? {
+    var best: Pull? = null
+    for t in theirs {
+        for m in mine {
+            let d = t - m
+            if fabs(d) <= reach {
+                if best == null || fabs(d) < fabs(best!.offset) {
+                    best = Pull(d, t)
+                }
+            }
+        }
+    }
+    best
+}
+
+private fn linesX(r: QRectF) -> [Float] { [r.x(), r.x() + r.width() / 2.0, r.x() + r.width()] }
+private fn linesY(r: QRectF) -> [Float] { [r.y(), r.y() + r.height() / 2.0, r.y() + r.height()] }
+
+fn toGrid(v: Float, grid: Float) -> Float {
+    if grid <= 0.0 {
+        return v
+    }
+    Float(qRound64(v / grid)) * grid
+}
+
+fn snapBox(box: QRectF, others: [QRectF], rules: SnapRules) -> Snap {
+    var result = Snap()
+    var pullX: Pull? = null
+    var pullY: Pull? = null
+    if rules.useShapes {
+        let mineX = linesX(box)
+        let mineY = linesY(box)
+        for other in others {
+            if let p = nearest(mineX, linesX(other), rules.reach) {
+                if pullX == null || fabs(p.offset) < fabs(pullX!.offset) {
+                    pullX = p
+                }
+            }
+            if let p = nearest(mineY, linesY(other), rules.reach) {
+                if pullY == null || fabs(p.offset) < fabs(pullY!.offset) {
+                    pullY = p
+                }
+            }
+        }
+    }
+    if let p = pullX {
+        result.dx = p.offset
+    } else if rules.useGrid {
+        result.dx = toGrid(box.x(), rules.grid) - box.x()
+    }
+    if let p = pullY {
+        result.dy = p.offset
+    } else if rules.useGrid {
+        result.dy = toGrid(box.y(), rules.grid) - box.y()
+    }
+    let moved = box.translated(result.dx, result.dy)
+    if let p = pullX {
+        var from = moved.y()
+        var to = moved.y() + moved.height()
+        for other in others {
+            if linesX(other).contains(p.at) {
+                from = min(from, other.y())
+                to = max(to, other.y() + other.height())
+            }
+        }
+        result.guides.append(Guide(true, p.at, from, to))
+    }
+    if let p = pullY {
+        var from = moved.x()
+        var to = moved.x() + moved.width()
+        for other in others {
+            if linesY(other).contains(p.at) {
+                from = min(from, other.x())
+                to = max(to, other.x() + other.width())
+            }
+        }
+        result.guides.append(Guide(false, p.at, from, to))
+    }
+    result
+}
