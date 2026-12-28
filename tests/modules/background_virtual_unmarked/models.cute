@@ -1,0 +1,6 @@
+object Meter: QObject {
+    @virtual fn unit() -> String { "m" }
+}
+
+@background
+fn measure() -> String { Meter().unit() } // error: `measure` is `@background`, but cannot run in the background: it calls `Meter.unit`, which an importer may replace: mark it `@background`

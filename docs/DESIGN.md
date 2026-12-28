@@ -733,8 +733,12 @@ may hold. A job holds only what it made itself: its arguments are values, and no
 unmarked static function or constant can be read, so every object, class
 instance and function value in it comes from code that is followed. Creating a
 type is a body of its own (`T()` in a chain): field defaults, `init`, `deinit`,
-handlers, overrides and the same of its bases. A call of an overridden method is
-a call of every version.
+handlers, overrides and the same of its bases. A call of an overridden or interface method is
+a call of every version. Generic bodies are analysed once, with `T` accepted:
+the values of `T` were checked where the job got them, and a method of a
+constraint is an interface call. A constant is a body of its own. A module is
+analysed alone: `@background` is what another module may rely on, and marked
+methods, with every version of them, are checked where they are declared.
 The calls then form a graph over the files of the module, and the first unsafe
 step found on each path gives the chain in the message. A construct that lowering
 learns later is refused in jobs until it is marked.

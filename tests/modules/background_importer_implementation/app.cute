@@ -1,0 +1,6 @@
+import Models
+import Qt.Core
+
+class Bad: Named { fn name() -> String { QDir.currentPath() } } // error: `Bad.name` is `@background`, but cannot run in the background: it calls `QDir.currentPath`, which is not marked safe there
+
+fn main() {}

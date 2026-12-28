@@ -1,0 +1,35 @@
+// What a library promises with `@background`, run from a program that uses it.
+import Qt.Core
+
+struct Point {
+    x: Int
+    @background fn doubled() -> Int { x * 2 }
+}
+
+interface Named {
+    @background fn name() -> String
+}
+
+@background
+fn width(p: Point) -> Int { p.doubled() }
+
+@background
+fn largest<T: Comparable>(xs: [T]) -> T? {
+    var best: T? = null
+    for x in xs {
+        if let b = best {
+            if x > b { best = x }
+        } else {
+            best = x
+        }
+    }
+    best
+}
+
+@background
+fn named<T: Named>(x: T) -> String { x.name() }
+
+@background
+fn count(n: Int, out: Sink<Int>) {
+    for i in 0..n { out.send(i) }
+}

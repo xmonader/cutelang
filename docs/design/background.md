@@ -408,6 +408,20 @@ Until step 7, everything not yet analysed is refused, so each step is sound alon
 - A stream is not awaited at once: `await background f(x)` of a function with a
   `Sink` is refused, since nothing could read the pieces.
 
+## What step 7 does, and where it differs
+
+- An importer does not analyse the bodies of a used module. It may run only what
+  is marked `@background` there, which the library's own build checks. This
+  replaces "the importer reads the sources of what it uses": a body edit in a
+  library cannot refuse an importer, and the library's author says what is
+  meant to run in a job.
+- So in a job of an importer, the classes and objects of a used module cannot be
+  created, nor its constants read. Its functions can return them, and a struct
+  without default values can be made.
+- Generic bodies record nothing per type parameter. A value of `T` can only have
+  come from the caller, which was checked, and a constraint's method is a call of
+  every implementation, not only of the type that was given.
+
 ## Ten programs
 
 **1. Accepted.**

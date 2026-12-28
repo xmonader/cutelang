@@ -4,5 +4,5 @@ import Models
 fn job(p: Point) -> Int { width(p) }
 
 async fn main() {
-    print("{await background job(Point(1))}") // error: `job` cannot run in the background: it calls `width`, a function of a used module, which is not analysed in a job yet
+    print("{await background job(Point(1))}") // error: `job` cannot run in the background: it calls `width`, of a used module, which is not marked `@background`
 }

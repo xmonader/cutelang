@@ -1,0 +1,7 @@
+import Qt.Core
+fn here() -> String { QDir.currentPath() }
+let home: String = here()
+fn job() -> Int { home.size() }
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `home`, which calls `here`, which calls `QDir.currentPath`, which is not marked safe there
+}

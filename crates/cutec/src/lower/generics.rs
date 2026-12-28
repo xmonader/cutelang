@@ -149,6 +149,37 @@ impl Lowerer<'_> {
         }
     }
 
+    /// What each type parameter of `f` is in this call.
+    pub(super) fn type_arguments(
+        &mut self,
+        name: &str,
+        f: &Method,
+        type_args: &[TypeRef],
+        args: &[Arg],
+        expected: Option<&Ty>,
+        at: Span,
+    ) -> Option<HashMap<String, Ty>> {
+        let known = if type_args.is_empty() {
+            self.infer(name, f, args, expected, at)
+        } else {
+            self.explicit(name, f, type_args, at)
+        };
+        let known = known?;
+        for generic in &f.generics {
+            let ty = &known[&generic.name];
+            let refused = match ty {
+                t if t.is_owner() => "a type argument cannot own objects".to_string(),
+                Ty::Unit => format!("`{}` cannot be `Unit`, which holds nothing", generic.name),
+                Ty::Task(_) | Ty::Sink(_) | Ty::Never => format!("`{}` cannot be `{ty}`", generic.name),
+                t if t.holds_closure() => format!("`{}` cannot be a closure", generic.name),
+                _ => continue,
+            };
+            self.error(refused, at);
+            return None;
+        }
+        Some(known)
+    }
+
     /// A call of a generic function of the module.
     pub(super) fn generic_call(
         &mut self,
@@ -160,23 +191,9 @@ impl Lowerer<'_> {
         at: Span,
     ) -> Val {
         self.acts.calls.insert(name.to_string());
-        let known = if type_args.is_empty() {
-            self.infer(name, f, args, expected, at)
-        } else {
-            self.explicit(name, f, type_args, at)
+        let Some(known) = self.type_arguments(name, f, type_args, args, expected, at) else {
+            return Val::error();
         };
-        let Some(known) = known else { return Val::error() };
-        for generic in &f.generics {
-            let ty = &known[&generic.name];
-            let refused = match ty {
-                t if t.is_owner() => "a type argument cannot own objects".to_string(),
-                Ty::Unit => format!("`{}` cannot be `Unit`, which holds nothing", generic.name),
-                Ty::Task(_) | Ty::Sink(_) | Ty::Never => format!("`{}` cannot be `{ty}`", generic.name),
-                t if t.holds_closure() => format!("`{}` cannot be a closure", generic.name),
-                _ => continue,
-            };
-            return self.fail(refused, at);
-        }
         let params: Vec<ParamInfo> = f
             .params
             .iter()

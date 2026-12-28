@@ -1,7 +1,0 @@
-class Box<T> { var items: [T] = [] }
-fn job() -> Unit {
-    let b = Box<Int>()
-}
-async fn main() {
-    await background job() // error: `job` cannot run in the background: it calls `Box()`, which is generic, which is not analysed in a job yet
-}

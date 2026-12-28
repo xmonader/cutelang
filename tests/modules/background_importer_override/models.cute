@@ -1,0 +1,5 @@
+import Qt.Core
+
+object Meter: QObject {
+    @virtual @background fn unit() -> String { "m" }
+}

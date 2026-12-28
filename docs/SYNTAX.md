@@ -1263,8 +1263,8 @@ async fn main() {
 }
 ```
 
-The call is of a function of the module, or of a method of a struct that does not
-change it. The arguments are evaluated on this thread and copied; the job shares
+The call is of a function, or of a method of a struct that does not change it.
+A generic function takes its type arguments from the arguments. The arguments are evaluated on this thread and copied; the job shares
 nothing with the caller. When the object whose method is waiting is deleted, or
 the program quits, the job is cancelled and the code after `await` does not run.
 
@@ -1341,8 +1341,11 @@ chain:
 ```
 
 Safe are: values of the types above and closures written in the job; the
-functions, the classes, objects and struct types of the module, under the same
-rule, with their default values, `init`, `deinit`, handlers and overrides;
+functions, constants, interfaces, classes, objects and struct types of the
+module, generic or not, under the same rule, with their default values, `init`,
+`deinit`, handlers and overrides. A call of a `@virtual` or interface method is
+a call of every version of it. A constant may be read when its type may cross.
+Also
 signals between objects that the job made; `print`, `abs`, `min`, `max`, `Int`,
 `Float`, `Ok`, `Err`; the methods of lists, sets, maps, ranges and most methods
 of `String`; and what the bindings mark.
@@ -1357,10 +1360,27 @@ sizes, rectangles, `QColor` and `QImage`, which may cross, and `QFile`,
 `QImageWriter`, `QPainter`, `QElapsedTimer`, `QCryptographicHash`, `QLocale`,
 `QThread.msleep` and a few static functions of `String`.
 
-Everything else is refused, because nothing has looked at it: constants,
-generic types and functions, interface methods, what used modules declare,
-object trees, unmarked parts of Qt, `async` and `@unchecked` code, and starting
-another job.
+Everything else is refused, because nothing has looked at it: object trees,
+unmarked parts of Qt, `async` and `@unchecked` code, and starting another job.
+
+`@background` on a function or method checks it where it is declared, so that a
+library finds its own mistakes:
+
+```
+@background
+fn width(p: Point) -> Int { p.x }
+
+object Meter: QObject {
+    @virtual @background fn unit() -> String { "m" }
+}
+```
+
+On a `@virtual` or interface method it holds for every override and
+implementation, in whatever module. A named module needs it on one that its jobs
+call, because an importer can add versions. A module that uses another can run
+in a job only what is marked `@background` there; it cannot create the classes
+and objects of the other module, or read its constants. `@background` on a
+`@cpp` declaration is a promise that nothing checks.
 
 `background` is a word of the language only when a name follows it on the line.
 

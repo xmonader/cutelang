@@ -25,8 +25,17 @@ pub struct BodyKey {
 }
 
 pub const NEW: &str = "<new>";
+/// The owner of the key of a constant's initialiser.
+const CONSTANT: &str = "<const>";
 
 impl BodyKey {
+    pub fn constant(name: &str) -> BodyKey {
+        BodyKey {
+            owner: Some(CONSTANT.to_string()),
+            name: name.to_string(),
+        }
+    }
+
     pub fn new_of(ty: &str) -> BodyKey {
         BodyKey {
             owner: Some(ty.to_string()),
@@ -37,6 +46,7 @@ impl BodyKey {
     fn show(&self) -> String {
         let name = resolve::local(&self.name);
         match &self.owner {
+            Some(owner) if owner == CONSTANT => name.to_string(),
             Some(owner) if name == NEW => format!("{}()", resolve::local(owner)),
             Some(owner) => format!("{}.{name}", resolve::local(owner)),
             None => name.to_string(),
@@ -126,6 +136,8 @@ pub struct Summary {
 pub struct Launch {
     pub at: Span,
     pub target: BodyKey,
+    /// What the message says of the target.
+    pub claim: &'static str,
 }
 
 /// What a value holds that may not cross.
@@ -178,7 +190,7 @@ fn look(sym: &Symbols, ty: &Ty, at: Where, seen: &mut HashSet<String>) -> Option
         inside_a_job
             && sym.types.get(name).is_some_and(|t| match t.is_extern {
                 true => t.background || t.sendable || name == "QObject",
-                false => t.kind != TypeKind::Interface && t.type_params.is_empty(),
+                false => t.kind != TypeKind::Interface,
             })
     };
     match ty {
@@ -245,7 +257,7 @@ fn look(sym: &Symbols, ty: &Ty, at: Where, seen: &mut HashSet<String>) -> Option
             })
         }
         Ty::QtEnum(_) | Ty::Flags(_) => None,
-        Ty::Class(name, args) if args.is_empty() && of_a_job(name) => None,
+        Ty::Class(name, args) if of_a_job(name) => args.iter().find_map(|t| inside(t, seen)),
         Ty::Class(name, _) => here(Kind::Class(local(name))),
         Ty::WeakClass(t) if inside_a_job => look(sym, t, at, seen),
         Ty::WeakClass(t) => look(sym, t, at, seen).or_else(|| here(Kind::Other(ty.to_string()))),
@@ -256,6 +268,8 @@ fn look(sym: &Symbols, ty: &Ty, at: Where, seen: &mut HashSet<String>) -> Option
             let name = t.object().map(local).unwrap_or_else(|| t.to_string());
             here(Kind::Object(name))
         }
+        // What a job holds behind an interface, it made.
+        Ty::Interface(_) if inside_a_job => None,
         Ty::Interface(name) => here(Kind::Interface(local(name))),
         // Every function value of a job was made by it, from code that is
         // followed: none can cross.
@@ -264,6 +278,8 @@ fn look(sym: &Symbols, ty: &Ty, at: Where, seen: &mut HashSet<String>) -> Option
             parts.find_map(|t| look(sym, t, at, seen))
         }
         Ty::Fn(_) | Ty::LocalFn(_) => here(Kind::Function),
+        // What a generic body is given was checked where it was given.
+        Ty::Param(_) if inside_a_job => None,
         Ty::Param(name) => here(Kind::Other(local(name))),
         // The job's own end of its stream.
         Ty::Sink(piece) if inside_a_job => blocked(sym, piece, Where::Crossing),
@@ -394,12 +410,20 @@ const VALUE_TYPES: &[&str] = &["String", "List", "Set", "Map", "Range"];
 /// function by its qualified name.
 pub fn callee_mark(sym: &Symbols, method: &Method, name: &str) -> Mark {
     let show = resolve::local(name);
+    // The library checks what it marks, and an importer is checked against it.
+    let promised = |what: &str| match method.job {
+        Some(true) => Mark::Safe,
+        _ => Mark::Refused(format!(
+            "calls `{what}`, of a used module, which is not marked `@background`"
+        )),
+    };
     let Some(owner) = sym.types.get(&method.owner) else {
         return match () {
-            _ if method.is_extern => Mark::Refused(format!("calls `{show}`, which is not marked safe there")),
-            _ if !sym.is_own(method.def) => Mark::Refused(format!(
-                "calls `{show}`, a function of a used module, which is not analysed in a job yet"
-            )),
+            _ if method.is_extern && method.job != Some(true) => {
+                Mark::Refused(format!("calls `{show}`, which is not marked safe there"))
+            }
+            _ if method.is_extern => Mark::Safe,
+            _ if !sym.is_own(method.def) => promised(show),
             _ => Mark::Calls(BodyKey {
                 owner: None,
                 name: name.to_string(),
@@ -425,15 +449,14 @@ pub fn callee_mark(sym: &Symbols, method: &Method, name: &str) -> Mark {
             Mark::Refused(format!("calls `{shown}`, which is not marked safe there"))
         }
     } else if !sym.is_own(method.def) {
+        promised(&shown)
+    } else if sym.ctx.module.is_some()
+        && sym.is_overridable(&method.owner, name)
+        && !sym.marked_background(&method.owner, name)
+    {
         Mark::Refused(format!(
-            "calls `{shown}`, a method of a used module, which is not analysed in a job yet"
+            "calls `{shown}`, which an importer may replace: mark it `@background`"
         ))
-    } else if owner.kind == TypeKind::Interface {
-        Mark::Refused(format!(
-            "calls `{shown}`, a method of an interface, which is not analysed in a job yet"
-        ))
-    } else if method.is_virtual && sym.ctx.module.is_some() {
-        Mark::Refused(format!("calls `{shown}`, which an importer may override"))
     } else {
         Mark::Calls(BodyKey {
             owner: Some(method.owner.clone()),
@@ -453,7 +476,7 @@ pub fn construction_mark(sym: &Symbols, name: &str, info: &TypeInfo) -> Mark {
         };
     }
     match info.kind {
-        TypeKind::Struct => Mark::Safe,
+        TypeKind::Struct if sym.is_own(info.def) || info.fields.iter().all(|f| f.default.is_none()) => Mark::Safe,
         _ if !sym.is_own(info.def) => Mark::Refused(format!(
             "creates a `{show}` of a used module, which is not analysed in a job yet"
         )),
@@ -467,6 +490,11 @@ struct Walk<'a> {
     records: &'a Records,
     steps: Vec<Step>,
 }
+
+/// What a launch says of a function that may not run in a job.
+pub const LAUNCHED: &str = "cannot run in the background";
+/// And what a mark says of it.
+pub const MARKED: &str = "is `@background`, but cannot run in the background";
 
 /// A part of the source that a body consists of.
 pub enum Piece<'a> {
@@ -741,7 +769,7 @@ pub fn analyse(
             }
         }
         let name = launch.target.show();
-        out.push((launch.at, format!("`{name}` cannot run in the background: {reason}")));
+        out.push((launch.at, format!("`{name}` {}: {reason}", launch.claim)));
     }
     out
 }

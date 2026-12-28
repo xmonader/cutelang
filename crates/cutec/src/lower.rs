@@ -4343,14 +4343,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn read_constant(&mut self, constant: &ConstInfo, span: Span) -> Val {
-        if let Some(job) = &mut self.job {
-            let name = resolve::local(&constant.name);
-            job.mark_ident(
-                span,
-                Mark::Refused(format!(
-                    "reads the constant `{name}`, which is not analysed in a job yet"
-                )),
-            );
+        if self.job.is_some() {
+            let mark = self.constant_mark(constant);
+            if let Some(job) = &mut self.job {
+                job.mark_ident(span, mark.clone());
+                job.mark_member(span, mark);
+            }
         }
         self.refs.push((span, constant.def));
         // One of a module that is used is declared by its header.
@@ -4361,6 +4359,20 @@ impl<'a> Lowerer<'a> {
         }
         let code = format!("{}()", self.sym.constant_ref(&constant.name));
         Val::new(code, constant.ty.clone())
+    }
+
+    /// What reading a constant is, to a job: its first reader makes it, on its
+    /// own thread.
+    fn constant_mark(&self, constant: &ConstInfo) -> Mark {
+        let name = resolve::local(&constant.name);
+        let refused = |why: &str| Mark::Refused(format!("reads the constant `{name}`, {why}"));
+        if !self.sym.is_own(constant.def) {
+            return refused("of a used module, which is not analysed in a job");
+        }
+        match crate::background::blocked(self.sym, &constant.ty, crate::background::Where::Crossing) {
+            Some(_) => refused(&format!("a `{}`, which threads cannot share", constant.ty)),
+            None => Mark::Calls(crate::background::BodyKey::constant(&constant.name)),
+        }
     }
 
     pub fn declare_constant(&mut self, constant: &ConstInfo) {

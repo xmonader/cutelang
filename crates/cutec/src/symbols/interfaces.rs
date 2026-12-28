@@ -167,8 +167,8 @@ impl Symbols {
             let mut fail = |message: &str| self.errors.push(Diagnostic::new(message, m.name.span));
             if m.params.iter().any(|p| p.default.is_some()) {
                 fail("a method of an interface takes no default values");
-            } else if !m.attrs.is_empty() {
-                fail("a method of an interface takes no attributes");
+            } else if m.attrs.iter().any(|a| a.name != "background") {
+                fail("a method of an interface takes no attribute but `@background`");
             }
         }
         // The rule of `async fn` for what it borrows, which a type that writes

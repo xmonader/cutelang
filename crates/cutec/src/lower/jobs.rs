@@ -2,6 +2,7 @@
 //! Whether the function is safe to run there is found over the whole module,
 //! in `crate::background`.
 
+use super::generics::substitute;
 use super::*;
 use crate::background::{blocked, BodyKey, Launch, Where};
 
@@ -169,9 +170,37 @@ impl Lowerer<'_> {
             })
             .collect();
         let candidates: Vec<Vec<ParamInfo>> = methods.iter().map(|m| m.params.clone()).collect();
-        let (index, vals) = self.choose(&candidates, args, &name, false, callee.span)?;
+        let generic = methods.first().filter(|m| !m.generics.is_empty()).cloned();
+        let (index, vals, types) = match generic {
+            None => {
+                let (index, vals) = self.choose(&candidates, args, &name, false, callee.span)?;
+                (index, vals, Vec::new())
+            }
+            Some(f) => {
+                // The parameters as the arguments make them, checked like any.
+                let known = self.type_arguments(&name, &f, &[], args, None, callee.span)?;
+                let filled = std::rc::Rc::make_mut(&mut methods[0]);
+                filled.params = f
+                    .params
+                    .iter()
+                    .take(filled.params.len())
+                    .map(|p| map_param(p, &|t| substitute(t, &known)))
+                    .collect();
+                filled.ret = substitute(&f.ret, &known);
+                let vals = self.arguments(&filled.params.clone(), args, &name, false, callee.span)?;
+                let types: Vec<Ty> = f.generics.iter().map(|g| known[&g.name].clone()).collect();
+                (0, vals, types)
+            }
+        };
         let method = methods[index].clone();
-        let piece = pieces[index].clone();
+        let piece = match pieces[index].clone() {
+            Some((name, ty)) if !types.is_empty() => {
+                let names = method.generics.iter().map(|g| g.name.clone());
+                let known = names.zip(types.iter().cloned()).collect();
+                Some((name, substitute(&ty, &known)))
+            }
+            other => other,
+        };
         if let Some(val) = &receiver {
             if !method.is_const {
                 let message = format!(
@@ -199,10 +228,16 @@ impl Lowerer<'_> {
                 return None;
             }
         }
-        self.launches.push(Launch {
-            at: call.span,
-            target: target.key.clone(),
-        });
+        // What another module or `@cpp` promises was checked there, or cannot be.
+        if method.is_extern || !self.sym.is_own(method.def) {
+            self.note_use(&target.key.name);
+        } else {
+            self.launches.push(Launch {
+                at: call.span,
+                target: target.key.clone(),
+                claim: crate::background::LAUNCHED,
+            });
+        }
 
         // Every value is copied into a variable before the job starts, so that
         // the job shares nothing with this function.
@@ -224,7 +259,14 @@ impl Lowerer<'_> {
             None => String::new(),
         };
         let function = match receiver {
-            None => self.function_ref(&target.key.name),
+            None if types.is_empty() => self.function_ref(&target.key.name),
+            None => {
+                let raw = std::mem::replace(&mut self.raw_types, false);
+                let spelled: Vec<String> = types.iter().map(|t| self.cpp_element(t)).collect();
+                self.raw_types = raw;
+                self.record_use(Body::function(&target.key.name), types, call.span);
+                format!("{}<{}>", self.function_ref(&target.key.name), spelled.join(", "))
+            }
             Some(val) => {
                 let tmp = self.fresh();
                 let ty = self.cpp(&val.ty);
@@ -311,7 +353,10 @@ impl Lowerer<'_> {
                 if methods.is_empty() {
                     return refuse(self, NOT_A_CALL.into());
                 }
-                if methods.iter().any(|m| m.is_extern || !self.sym.is_own(m.def)) {
+                if methods
+                    .iter()
+                    .any(|m| (m.is_extern || !self.sym.is_own(m.def)) && m.job != Some(true))
+                {
                     let message = format!("`{name}` cannot run in the background: it is not analysed in a job yet");
                     return refuse(self, message);
                 }
@@ -329,16 +374,14 @@ impl Lowerer<'_> {
                     return refuse(self, NOT_A_CALL.into());
                 };
                 self.refs.push((callee.span, f.def));
-                let why = if f.is_extern {
+                let why = if f.is_extern && f.job != Some(true) {
                     Some("it is not marked safe there")
-                } else if !self.sym.is_own(f.def) {
-                    Some("a function of a used module is not analysed in a job yet")
+                } else if !self.sym.is_own(f.def) && f.job != Some(true) {
+                    Some("it is of a used module and not marked `@background`")
                 } else if f.is_async {
                     Some("it is `async`, and a job has no event loop")
                 } else if f.is_test {
                     Some("a test helper is not analysed in a job yet")
-                } else if !f.generics.is_empty() {
-                    Some("a generic function is not analysed in a job yet")
                 } else {
                     None
                 };

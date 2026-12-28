@@ -1,0 +1,13 @@
+import Models
+
+class Fine: Named { fn name() -> String { "fine" } }
+
+fn job() -> String { "{named(Fine())} {width(Point(2))} {largest([1, 2]) ?? 0}" }
+
+async fn main() {
+    print(await background job())
+    print("{(await background largest(["a", "b"])) ?? ""}")
+    print("{await background width(Point(4))} {await background Point(1).doubled()}")
+    let s = background count(3)
+    print("{await s}")
+}

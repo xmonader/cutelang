@@ -164,6 +164,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             has_qml,
         });
     }
+    launches.extend(marked_roots(sym, programs));
     let overrides = job_overrides(sym, programs);
     let jobs = crate::background::analyse(&summaries, &launches, &overrides);
     out.errors
@@ -286,27 +287,88 @@ const APPLICATION: &str = "CUTE_APPLICATION";
 /// widgets and windows work whichever of the classes a construction names.
 /// For each method that types of the module override, the versions that a call
 /// of it may run.
+/// Every version that a call of a method can run, by the method that the call
+/// names: overrides of it, and implementations of one of an interface.
 fn job_overrides(
     sym: &Symbols,
     programs: &[Program],
 ) -> HashMap<crate::background::BodyKey, Vec<crate::background::BodyKey>> {
+    use crate::background::BodyKey;
+    let key = |owner: &str, name: &str| BodyKey {
+        owner: Some(owner.to_string()),
+        name: name.to_string(),
+    };
     let mut out: HashMap<_, Vec<_>> = HashMap::new();
     let types = programs.iter().flat_map(|p| &p.items).filter_map(|i| match i {
-        Item::Type(t) => Some(&**t),
+        Item::Type(t) if t.kind != TypeKind::Interface => Some(&**t),
         _ => None,
     });
+    let declared: HashSet<(&str, &str)> = types
+        .clone()
+        .flat_map(|t| t.methods.iter().map(|m| (t.name.text.as_str(), m.name.text.as_str())))
+        .collect();
     for t in types {
-        for base in sym
-            .ancestors(&t.name.text)
-            .iter()
-            .filter(|a| !a.is_extern && a.name != t.name.text)
-        {
+        let name = &t.name.text;
+        let ancestors = sym.ancestors(name);
+        for base in ancestors.iter().filter(|a| !a.is_extern && a.name != *name) {
             for m in t.methods.iter().filter(|m| base.methods.contains_key(&m.name.text)) {
-                let key = |owner: &str| crate::background::BodyKey {
-                    owner: Some(owner.to_string()),
-                    name: m.name.text.clone(),
+                out.entry(key(&base.name, &m.name.text))
+                    .or_default()
+                    .push(key(name, &m.name.text));
+            }
+        }
+        for interface in ancestors.iter().flat_map(|a| &a.interfaces) {
+            let Some(info) = sym.types.get(interface) else { continue };
+            for method in info.methods.keys() {
+                // The nearest type that has one; without any, the default, and
+                // without that something that was not looked at.
+                let has = ancestors
+                    .iter()
+                    .find(|a| declared.contains(&(a.name.as_str(), method.as_str())));
+                let version = match has {
+                    Some(a) => key(&a.name, method),
+                    None if sym.defaults.contains(&(interface.clone(), method.clone())) => continue,
+                    None => key(name, method),
                 };
-                out.entry(key(&base.name)).or_default().push(key(&t.name.text));
+                out.entry(key(interface, method)).or_default().push(version);
+            }
+        }
+    }
+    out
+}
+
+/// What a `@background` mark says has to be checked where it is declared:
+/// functions, methods and every version of a marked one.
+fn marked_roots(sym: &Symbols, programs: &[Program]) -> Vec<crate::background::Launch> {
+    use crate::background::{BodyKey, Launch, MARKED};
+    let mut out = Vec::new();
+    let files = sym.files[sym.ctx.own.clone()].iter();
+    for (program, _) in programs.iter().zip(files) {
+        for item in &program.items {
+            match item {
+                Item::Fn(f) if f.body.is_some() && attr(&f.attrs, "background").is_some() => out.push(Launch {
+                    at: f.name.span,
+                    target: BodyKey {
+                        owner: None,
+                        name: f.name.text.clone(),
+                    },
+                    claim: MARKED,
+                }),
+                Item::Type(t) => {
+                    let marked = t
+                        .methods
+                        .iter()
+                        .filter(|m| sym.marked_background(&t.name.text, &m.name.text));
+                    out.extend(marked.map(|m| Launch {
+                        at: m.name.span,
+                        target: BodyKey {
+                            owner: Some(t.name.text.clone()),
+                            name: m.name.text.clone(),
+                        },
+                        claim: MARKED,
+                    }));
+                }
+                _ => {}
             }
         }
     }
@@ -1854,9 +1916,7 @@ impl<'a> Emitter<'a> {
             return;
         };
         self.owned_by(t, &m.name.text);
-        if t.kind != TypeKind::Interface {
-            self.lw.job = Some(Default::default());
-        }
+        self.lw.job = Some(Default::default());
         let of_type = self.lw.ctx.unchecked;
         self.lw.ctx.unchecked |= attr(&m.attrs, UNCHECKED).is_some();
         let mut params = info.params.clone();
@@ -2169,7 +2229,13 @@ impl<'a> Emitter<'a> {
             stmts: vec![value],
             span: c.value.span,
         };
+        self.lw.job = Some(Default::default());
         let (lines, _) = self.function_body(&[], &[], &info.ty, false, &body, c.name.span);
+        let records = self.lw.job.take().unwrap_or_default();
+        let key = crate::background::BodyKey::constant(&c.name.text);
+        let pieces = [crate::background::Piece::Block(&body)];
+        let summary = crate::background::summary(key, &records, &pieces, Vec::new());
+        self.lw.summaries.push(summary);
         let ty = self.lw.cpp(&info.ty);
         self.defs.push(format!(
             "const {ty} &{CONSTANTS}::{}() {{",
@@ -2326,9 +2392,6 @@ impl<'a> Emitter<'a> {
         if f.is_test {
             first.push("is a test helper, which is not analysed in a job yet".to_string());
         }
-        if !info.generics.is_empty() {
-            first.push("is generic, which is not analysed in a job yet".to_string());
-        }
         // Of the function, or of the type whose method it is.
         if self.lw.ctx.unchecked {
             first.push("is marked `@unchecked`, which nothing checks".to_string());
@@ -2356,11 +2419,6 @@ impl<'a> Emitter<'a> {
             return;
         };
         let mut first = Vec::new();
-        if !t.type_params.is_empty() {
-            first.push(Step::Direct(
-                "is generic, which is not analysed in a job yet".to_string(),
-            ));
-        }
         if attr(&t.attrs, UNCHECKED).is_some() {
             first.push(Step::Direct("is marked `@unchecked`, which nothing checks".to_string()));
         }

@@ -2801,6 +2801,33 @@ impl Symbols {
         self.errors.extend(errors);
     }
 
+    /// Whether an importer of the module can put its own code behind a call of
+    /// `owner.name`.
+    pub fn is_overridable(&self, owner: &str, name: &str) -> bool {
+        self.is_interface(owner)
+            || self.ancestors(owner).iter().any(|a| {
+                a.methods.get(name).is_some_and(|m| m.iter().any(|m| m.is_virtual))
+                    || a.interfaces
+                        .iter()
+                        .filter_map(|i| self.types.get(i))
+                        .any(|i| i.methods.contains_key(name))
+            })
+    }
+
+    /// Whether `owner.name`, or a method it is a version of, is marked
+    /// `@background`: every version of it then has to run in a job.
+    pub fn marked_background(&self, owner: &str, name: &str) -> bool {
+        let marked = |t: &TypeInfo| {
+            t.methods
+                .get(name)
+                .is_some_and(|m| m.iter().any(|m| m.job == Some(true)))
+        };
+        self.ancestors(owner)
+            .iter()
+            .any(|a| marked(a) || a.interfaces.iter().filter_map(|i| self.types.get(i)).any(&marked))
+            || self.types.get(owner).is_some_and(marked)
+    }
+
     fn is_built_in_name(&self, name: &str) -> bool {
         !self.types.contains_key(name) && !self.enums.contains_key(name)
     }

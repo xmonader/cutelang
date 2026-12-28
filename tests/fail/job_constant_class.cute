@@ -1,8 +1,0 @@
-class C { var n: Int = 0 }
-let shared: [String] = []
-fn job() -> Unit {
-    print("{shared.size()}")
-}
-async fn main() {
-    await background job() // error: `job` cannot run in the background: it reads the constant `shared`, which is not analysed in a job yet
-}

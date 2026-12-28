@@ -1,0 +1,8 @@
+import Models
+import Qt.Core
+
+object Feet: Meter {
+    override fn unit() -> String { QDir.currentPath() } // error: `Feet.unit` is `@background`, but cannot run in the background: it calls `QDir.currentPath`, which is not marked safe there
+}
+
+fn main() {}
