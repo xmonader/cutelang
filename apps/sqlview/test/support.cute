@@ -1,0 +1,57 @@
+// What the tests share: databases made on the spot in a temporary folder.
+
+import Qt.Widgets
+
+/// A new database file holding what `script` makes.
+test fn database(script: String, name: String = "test.db") -> String {
+    let path = Test.tempDir() + "/" + name
+    let store = SqliteStore()
+    assert store.create(path) == Ok()
+    let report = store.execute(script, 100, || true)
+    assert !report.failed, report.log.join("; ")
+    path
+}
+
+test fn opened(path: String) -> owned SqliteStore {
+    let store = SqliteStore()
+    let result = store.open(path)
+    assert result == Ok(), failureOf(result) ?? ""
+    store
+}
+
+test fn info(store: SqliteStore, table: String) -> TableInfo {
+    match store.tableInfo(table) {
+        Ok(found) => found
+        Err(reason) => {
+            assert false, reason
+            TableInfo()
+        }
+    }
+}
+
+test fn rowsOf(store: SqliteStore, table: String, request: PageRequest = PageRequest()) -> [Row] {
+    let t = info(store, table)
+    var total = 0
+    match store.count(t, request.filters) {
+        Ok(n) => {
+            total = n
+        }
+        Err(reason) => {
+            assert false, reason
+        }
+    }
+    match store.rows(t, request, total) {
+        Ok(found) => found
+        Err(reason) => {
+            assert false, reason
+            []
+        }
+    }
+}
+
+/// The values of the first column of a query.
+test fn column(store: SqliteStore, query: String) -> [Value] {
+    let report = store.execute(query, 100000, || true)
+    assert !report.failed, report.log.join("; ")
+    report.result.rows.map(|r| r[0])
+}

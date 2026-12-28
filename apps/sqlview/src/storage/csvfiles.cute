@@ -1,0 +1,282 @@
+// Tables to and from CSV files. A file is written whole or not at all, and read
+// one line at a time.
+
+/// Calls `visit` with every record of the file until it answers false.
+private fn readRecords(path: String, separator: String, visit: fn(CsvRecord) -> Result<Bool, String>) -> Result<Unit, String> {
+    var source = QFile(path)
+    if !source.open(QIODevice.ReadOnly) {
+        return Err(source.errorString())
+    }
+    let reader = CsvReader(separator)
+    var number = 0
+    while !source.atEnd() {
+        let bytes = source.readLine()
+        number += 1
+        if bytes.isEmpty() {
+            break
+        }
+        if !bytes.isValidUtf8() {
+            return Err("line {number} is not UTF-8 text")
+        }
+        var line = QVariant(bytes).toString()
+        if number == 1 && line.startsWith("\u{FEFF}") {
+            line = line.mid(1)
+        }
+        let fed = reader.feed(line)?
+        if let record = fed {
+            if !visit(record)? {
+                return Ok()
+            }
+        }
+    }
+    // The last line may have no line break, which `feed` does not need.
+    if source.error() != QFileDevice.NoError {
+        return Err(source.errorString())
+    }
+    reader.finish()
+}
+
+private fn separatorOf(path: String) -> Result<String, String> {
+    var source = QFile(path)
+    if !source.open(QIODevice.ReadOnly) {
+        return Err(source.errorString())
+    }
+    let first = source.readLine(65536)
+    let start = hexOf(first.left(2))
+    if start == "fffe" || start == "feff" {
+        return Err("this file is UTF-16; save it as UTF-8 first")
+    }
+    Ok(detectSeparator(QVariant(first).toString()))
+}
+
+private fn typeOf(value: Value) -> String {
+    match value {
+        Null => ""
+        Blob(_) => "BLOB"
+        Text(v) => {
+            if wholeNumber(v) != null {
+                return "INTEGER"
+            }
+            if realNumber(v) != null && !losesSpelling(v) {
+                return "REAL"
+            }
+            "TEXT"
+        }
+        _ => "TEXT"
+    }
+}
+
+/// The narrowest type that holds both.
+private fn joinTypes(a: String, b: String) -> String {
+    if a.isEmpty() || a == b {
+        return b
+    }
+    if b.isEmpty() {
+        return a
+    }
+    if (a == "INTEGER" && b == "REAL") || (a == "REAL" && b == "INTEGER") {
+        return "REAL"
+    }
+    "TEXT"
+}
+
+private fn headerNames(record: CsvRecord, header: Bool) -> [String] {
+    var names: [String] = []
+    for i in 0..record.fields.size() {
+        var name = if header { record.fields[i].text.trimmed() } else { "" }
+        if name.isEmpty() {
+            name = "column{i + 1}"
+        }
+        var unique = name
+        var n = 2
+        while names.map(|x| x.toLower()).contains(unique.toLower()) {
+            unique = "{name}_{n}"
+            n += 1
+        }
+        names.append(unique)
+    }
+    names
+}
+
+/// Reads the whole file, so that a broken line is found before anything is
+/// written and the suggested types hold for every record.
+fn previewCsv(path: String, header: Bool) -> Result<ImportPreview, String> {
+    var preview = ImportPreview(separatorOf(path)?)
+    var first = true
+    readRecords(path, preview.separator, |record| {
+        if first {
+            first = false
+            preview.names = headerNames(record, header)
+            preview.types = preview.names.map(|n| "")
+            if header {
+                return Ok(true)
+            }
+        }
+        if record.fields.size() != preview.names.size() {
+            return Err("line {record.line}: {record.fields.size()} fields, but the file has {preview.names.size()} columns")
+        }
+        for i in 0..record.fields.size() {
+            preview.types[i] = joinTypes(preview.types[i], typeOf(csvValue(record.fields[i])))
+        }
+        if preview.sample.size() < 20 {
+            preview.sample.append(record.fields.map(|f| cellText(csvValue(f))))
+        }
+        Ok(true)
+    })?
+    if preview.names.isEmpty() {
+        return Err("the file is empty")
+    }
+    preview.types = preview.types.map(|t| if t.isEmpty() { "TEXT" } else { t })
+    Ok(preview)
+}
+
+fn newTable(name: String, preview: ImportPreview) -> TableDefinition {
+    var columns: [NewColumn] = []
+    for i in 0..preview.names.size() {
+        columns.append(NewColumn(preview.names[i], preview.types[i]))
+    }
+    TableDefinition(name, columns)
+}
+
+/// The columns of the table that the fields of a record go to, in order.
+private fn targets(table: TableInfo, first: CsvRecord, header: Bool, create: Bool) -> Result<[Int], String> {
+    let writable: [Int] = []
+    var found = writable
+    if create {
+        for i in 0..table.columns.size() {
+            found.append(i)
+        }
+        return Ok(found)
+    }
+    if !header {
+        for i in 0..table.columns.size() {
+            if !table.columns[i].generated {
+                found.append(i)
+            }
+        }
+        return Ok(found)
+    }
+    let names = table.columnNames().map(|n| n.toLower())
+    for field in first.fields {
+        let i = names.indexOf(field.text.trimmed().toLower())
+        if i < 0 {
+            return Err("the table has no column named `{field.text}`")
+        }
+        if table.columns[i].generated {
+            return Err("`{field.text}` is computed by the database and cannot be imported")
+        }
+        if found.contains(i) {
+            return Err("the column `{field.text}` is in the file twice")
+        }
+        found.append(i)
+    }
+    Ok(found)
+}
+
+/// Adds the records of the file to the table. The caller holds a transaction.
+fn importRows(db: SqlRunner, table: TableInfo, options: ImportOptions, keepGoing: fn() -> Bool) -> Result<Int, String> {
+    let separator = if options.separator.isEmpty() { separatorOf(options.path)? } else { options.separator }
+    var columns: [Int] = []
+    var sql = ""
+    var first = true
+    var count = 0
+    readRecords(options.path, separator, |record| {
+        if first {
+            first = false
+            columns = targets(table, record, options.header, options.create)?
+            let names = columns.map(|c| quoteName(table.columns[c].name))
+            let marks = columns.map(|c| "?")
+            sql = "INSERT OR ABORT INTO {quoteName(table.name)} ({names.join(", ")}) VALUES ({marks.join(", ")})"
+            if options.header {
+                return Ok(true)
+            }
+        }
+        if record.fields.size() != columns.size() {
+            return Err("line {record.line}: {record.fields.size()} fields where {columns.size()} are expected")
+        }
+        var values: [Value] = []
+        for i in 0..columns.size() {
+            let value = csvValue(record.fields[i])
+            let column = table.columns[columns[i]]
+            let affinity = column.affinity()
+            if affinity != Affinity.TextAffinity && affinity != Affinity.NoAffinity {
+                if let text = textOf(value) {
+                    if losesSpelling(text) {
+                        return Err("line {record.line}: `{column.name}` is a number column and would not keep `{text}` as written")
+                    }
+                }
+            }
+            values.append(value)
+        }
+        let ran = db.run(sql, values, |_| true)
+        match ran {
+            Err(reason) => {
+                return Err("line {record.line}: {reason}")
+            }
+            Ok(_) => {}
+        }
+        count += 1
+        if count % 256 == 0 && !keepGoing() {
+            return Err("cancelled, nothing was imported")
+        }
+        Ok(true)
+    })?
+    Ok(count)
+}
+
+private fn writeLine(target: QSaveFile, line: String) -> Bool { target.write(line.toUtf8()) >= 0 }
+
+/// Writes rows that a query gave.
+fn writeRows(path: String, columns: [String], rows: [[Value]]) -> Result<Int, String> {
+    var target = QSaveFile(path)
+    if !target.open(QIODevice.WriteOnly) {
+        return Err(target.errorString())
+    }
+    var good = writeLine(target, csvHeader(columns, ","))
+    for row in rows {
+        good = good && writeLine(target, csvLine(row.map(|v| csvText(v, ",")), ","))
+    }
+    if !good || !target.commit() {
+        return Err(target.errorString())
+    }
+    Ok(rows.size())
+}
+
+/// Writes the rows of a table that pass the filters, in the order shown.
+fn writeTable(db: SqlRunner, table: TableInfo, request: PageRequest, path: String, keepGoing: fn() -> Bool) -> Result<Int, String> {
+    // A computed column could not be read back in.
+    let columns = table.columns.filter(|c| !c.generated).map(|c| c.name)
+    let filter = whereClause(table, request.filters)
+    let order = orderClause(table, request, false)
+    let names = columns.map(|c| quoteName(c)).join(", ")
+    var target = QSaveFile(path)
+    if !target.open(QIODevice.WriteOnly) {
+        return Err(target.errorString())
+    }
+    var good = writeLine(target, csvHeader(columns, ","))
+    var count = 0
+    var cancelled = false
+    let ran = db.run("SELECT {names} FROM {quoteName(table.name)}{filter.sql}{order}", filter.params, |cells| {
+        good = good && writeLine(target, csvLine(cells.map(|v| csvText(v, ",")), ","))
+        count += 1
+        if count % 256 == 0 && !keepGoing() {
+            cancelled = true
+        }
+        good && !cancelled
+    })
+    match ran {
+        Err(reason) => {
+            target.cancelWriting()
+            return Err(reason)
+        }
+        Ok(_) => {}
+    }
+    if cancelled {
+        target.cancelWriting()
+        return Err("cancelled, no file was written")
+    }
+    if !good || !target.commit() {
+        return Err(target.errorString())
+    }
+    Ok(count)
+}

@@ -1,0 +1,7 @@
+// sqlview, a browser and editor for SQLite files.
+
+import Qt.Widgets
+
+fn main(args: [String]) -> Int {
+    0
+}

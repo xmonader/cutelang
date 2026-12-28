@@ -1,0 +1,197 @@
+// Comma separated values as RFC 4180 describes them, read one line at a time so
+// that a large file is never held whole. NULL is an empty field, empty text is
+// `""` and a blob is written `X'00ff'`, so that a table comes back as it left.
+
+struct CsvField {
+    text: String = ""
+    quoted: Bool = false
+}
+
+struct CsvRecord {
+    // The line of the file on which the record starts, counted from 1.
+    line: Int = 0
+    fields: [CsvField] = []
+}
+
+class CsvReader {
+    var separator: String = ","
+    private var fields: [CsvField] = []
+    private var pieces: [String] = []
+    private var quoted: Bool = false
+    private var inQuotes: Bool = false
+    private var line: Int = 0
+    private var start: Int = 0
+
+    init(separator: String) { self.separator = separator }
+
+    /// Takes the next line of the file, with its line break. Gives a record when
+    /// this line ends one.
+    fn feed(text: String) -> Result<CsvRecord?, String> {
+        line += 1
+        if !inQuotes {
+            start = line
+        }
+        var i = 0
+        var body = text
+        var ending = ""
+        if body.endsWith("\n") {
+            body.chop(1)
+            ending = "\n"
+            if body.endsWith("\r") {
+                body.chop(1)
+                ending = "\r\n"
+            }
+        }
+        let size = body.size()
+        while i < size {
+            if inQuotes {
+                let quote = body.indexOf("\"", i)
+                if quote < 0 {
+                    pieces.append(body.mid(i))
+                    i = size
+                } else if body.mid(quote + 1, 1) == "\"" {
+                    pieces.append(body.mid(i, quote + 1 - i))
+                    i = quote + 2
+                } else {
+                    pieces.append(body.mid(i, quote - i))
+                    i = quote + 1
+                    inQuotes = false
+                    if i < size && body.mid(i, separator.size()) != separator {
+                        return Err("line {line}: text after the closing quote of a field")
+                    }
+                }
+            } else if body.mid(i, separator.size()) == separator {
+                closeField()
+                i += separator.size()
+            } else if body.mid(i, 1) == "\"" {
+                if quoted || !pieces.isEmpty() {
+                    return Err("line {line}: a quote inside a field that does not start with one")
+                }
+                quoted = true
+                inQuotes = true
+                i += 1
+            } else {
+                var next = body.indexOf(separator, i)
+                if next < 0 {
+                    next = size
+                }
+                let piece = body.mid(i, next - i)
+                if piece.contains("\"") {
+                    return Err("line {line}: a quote inside a field that does not start with one")
+                }
+                pieces.append(piece)
+                i = next
+            }
+        }
+        if inQuotes {
+            // The line break belongs to the field.
+            pieces.append(ending)
+            return Ok(null)
+        }
+        closeField()
+        let record = CsvRecord(start, fields)
+        fields = []
+        // A blank line holds no record.
+        if record.fields.size() == 1 && !record.fields[0].quoted && record.fields[0].text.isEmpty() {
+            return Ok(null)
+        }
+        Ok(record)
+    }
+
+    /// To call after the last line.
+    fn finish() -> Result<Unit, String> {
+        if inQuotes {
+            return Err("line {start}: a quoted field is never closed")
+        }
+        Ok()
+    }
+
+    private fn closeField() {
+        fields.append(CsvField(pieces.join(emptyText()), quoted))
+        pieces = []
+        quoted = false
+    }
+}
+
+/// The separator that splits the first line into the most fields.
+fn detectSeparator(firstLine: String) -> String {
+    var best = ","
+    var most = 0
+    for candidate in [",", ";", "\t"] {
+        let found = firstLine.count(candidate)
+        if found > most {
+            most = found
+            best = candidate
+        }
+    }
+    best
+}
+
+private fn isBlobLiteral(text: String) -> Bool {
+    text.size() >= 3 && text.startsWith("X'") && text.endsWith("'") && bytesFromHex(text.mid(2, text.size() - 3)) != null
+}
+
+private fn quoted(text: String) -> String {
+    var doubled = text
+    doubled.replace("\"", "\"\"")
+    "\"{doubled}\""
+}
+
+fn csvText(value: Value, separator: String) -> String {
+    match value {
+        Null => emptyText()
+        Integer(v) => "{v}"
+        Real(v) => realText(v)
+        Blob(v) => "X'{hexOf(v)}'"
+        Text(v) => {
+            let plain = !v.isEmpty() && !v.contains(separator) && !v.contains("\"") && !v.contains("\n") &&
+                !v.contains("\r") && v.trimmed() == v && !isBlobLiteral(v) && !v.startsWith("\u{FEFF}")
+            if plain { v } else { quoted(v) }
+        }
+    }
+}
+
+fn csvLine(cells: [String], separator: String) -> String { cells.join(separator) + "\r\n" }
+
+fn csvHeader(names: [String], separator: String) -> String {
+    csvLine(names.map(|n| csvText(Value.Text(n), separator)), separator)
+}
+
+fn csvValue(field: CsvField) -> Value {
+    if !field.quoted {
+        if field.text.isEmpty() {
+            return Value.Null
+        }
+        if isBlobLiteral(field.text) {
+            if let bytes = bytesFromHex(field.text.mid(2, field.text.size() - 3)) {
+                return Value.Blob(bytes)
+            }
+        }
+    }
+    Value.Text(if field.text.isEmpty() { emptyText() } else { field.text })
+}
+
+/// Whether a numeric column would keep the number and lose how it was written,
+/// as `007`, `+5` or a number too long for 64 bits.
+fn losesSpelling(text: String) -> Bool {
+    if !looksNumeric(text) {
+        return false
+    }
+    if wholeNumber(text) != null {
+        return false
+    }
+    let body = if text.startsWith("-") { text.mid(1) } else { text }
+    if body.size() > 1 && body.startsWith("0") && !body.startsWith("0.") {
+        return true
+    }
+    if body.startsWith("+") || text.trimmed() != text {
+        return true
+    }
+    var digits = 0
+    for i in 0..body.size() {
+        if "0123456789".contains(body.mid(i, 1)) {
+            digits += 1
+        }
+    }
+    digits > 17
+}

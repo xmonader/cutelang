@@ -1,0 +1,91 @@
+// The edits of one table that have not been written yet. A row is known by its
+// key; what was read is kept, to see later whether somebody else changed it.
+
+struct RowChange {
+    key: [Value] = []
+    original: [Value] = []
+    // Column number to the new value.
+    edits: [Int: Value] = [:]
+    deleted: Bool = false
+
+    fn isNothing() -> Bool { !deleted && edits.isEmpty() }
+}
+
+struct NewRow {
+    // Columns that were not given a value take their default.
+    values: [Int: Value] = [:]
+}
+
+class ChangeSet {
+    var rows: [String: RowChange] = [:]
+    // The keys of `rows` in the order of the first edit.
+    var order: [String] = []
+    var added: [NewRow] = []
+
+    fn isEmpty() -> Bool { rows.isEmpty() && added.isEmpty() }
+
+    fn size() -> Int { rows.size() + added.size() }
+
+    fn clear() {
+        rows.clear()
+        order.clear()
+        added.clear()
+    }
+
+    fn find(key: [Value]) -> RowChange? { rows[keyText(key)] }
+
+    private fn entry(row: Row) -> RowChange {
+        rows[keyText(row.key)] ?? RowChange(row.key, row.cells)
+    }
+
+    private fn put(change: RowChange) {
+        let key = keyText(change.key)
+        if change.isNothing() {
+            rows.remove(key)
+            order.removeAll(key)
+            return
+        }
+        if !rows.contains(key) {
+            order.append(key)
+        }
+        rows[key] = change
+    }
+
+    /// Gives a column of a row a new value. The value the row had takes the
+    /// edit back.
+    fn edit(row: Row, column: Int, value: Value) {
+        var change = entry(row)
+        if change.original.value(column) == value {
+            change.edits.remove(column)
+        } else {
+            change.edits[column] = value
+        }
+        put(change)
+    }
+
+    fn remove(row: Row) {
+        var change = entry(row)
+        change.deleted = true
+        put(change)
+    }
+
+    /// Takes back everything about one row.
+    fn revert(key: [Value]) {
+        let text = keyText(key)
+        rows.remove(text)
+        order.removeAll(text)
+    }
+
+    /// Takes over what another program wrote as the values the edits start
+    /// from, after a person agreed to write over them.
+    fn rebase(row: Row) {
+        let key = keyText(row.key)
+        if let found = rows[key] {
+            var change = found
+            change.original = row.cells
+            rows[key] = change
+        }
+    }
+
+    fn pending() -> [RowChange] { order.map(|key| rows[key]!) }
+}

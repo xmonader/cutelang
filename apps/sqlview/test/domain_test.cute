@@ -1,0 +1,221 @@
+// The parts that need no database: values, SQL text, filters, edits and CSV.
+
+import Qt.Widgets
+
+test "kinds of values are told apart in a cell" {
+    assert cellText(Value.Null) == "NULL"
+    assert cellText(Value.Text(emptyText())) == "(empty)"
+    assert cellText(Value.Text("12")) == "\"12\""
+    assert cellText(Value.Integer(12)) == "12"
+    assert cellText(Value.Real(12.0)) == "12.0"
+    assert cellText(Value.Text("NULL")) == "NULL", "the text NULL looks alike, and is told apart by colour and tooltip"
+    assert cellText(Value.Text("a\nb")) == "a\u{21B5}b"
+    assert cellText(Value.Blob(QByteArray.fromHex("00ff".toUtf8()))) == "blob, 2 bytes: 00ff"
+    assert cellText(Value.Blob(emptyBytes())) == "blob, empty"
+    assert cellText(Value.Text("x".repeated(500))).size() == shownCharacters + 3
+}
+
+test "a typed value is what the person chose" {
+    assert typed("", ValueKind.TextKind) == Ok(Value.Text(emptyText()))
+    assert typed("9223372036854775807", ValueKind.IntegerKind) == Ok(Value.Integer(9223372036854775807))
+    assert typed("9223372036854775808", ValueKind.IntegerKind) != Ok(Value.Integer(9223372036854775807))
+    assert typed("007", ValueKind.TextKind) == Ok(Value.Text("007"))
+    assert typed("1e999", ValueKind.RealKind) != Ok(Value.Real(1.0))
+    assert failureOfValue(typed("abc", ValueKind.IntegerKind)).contains("whole number")
+    assert failureOfValue(typed("0g", ValueKind.BlobKind)).contains("hexadecimal")
+    assert failureOfValue(typed("abc", ValueKind.BlobKind)).contains("hexadecimal")
+    assert typed("00 FF", ValueKind.BlobKind) == Ok(Value.Blob(QByteArray.fromHex("00ff".toUtf8())))
+}
+
+test fn failureOfValue(result: Result<Value, String>) -> String {
+    match result {
+        Ok(_) => ""
+        Err(reason) => reason
+    }
+}
+
+test "typing into a cell keeps its kind" {
+    let integer = Value.Integer(1)
+    let text = Value.Text("a")
+    assert typedInto("12", integer, Affinity.IntegerAffinity) == Value.Integer(12)
+    assert typedInto("007", integer, Affinity.IntegerAffinity) == Value.Text("007")
+    assert typedInto("12", text, Affinity.IntegerAffinity) == Value.Text("12")
+    assert typedInto("12", Value.Null, Affinity.TextAffinity) == Value.Text("12")
+    assert typedInto("12", Value.Null, Affinity.IntegerAffinity) == Value.Integer(12)
+    assert typedInto("1.5", Value.Null, Affinity.RealAffinity) == Value.Real(1.5)
+    assert typedInto("", text, Affinity.TextAffinity) == Value.Text(emptyText())
+}
+
+test "edit text reads back as the same value" {
+    let values: [Value] = [Value.Integer(-9223372036854775807), Value.Real(0.1), Value.Real(1e300),
+        Value.Text("two\nlines"), Value.Blob(QByteArray.fromHex("deadbeef".toUtf8()))]
+    for v in values {
+        assert typed(editText(v), kindOf(v)) == Ok(v)
+    }
+}
+
+test "keys of different values differ" {
+    assert keyText([Value.Integer(1)]) != keyText([Value.Text("1")])
+    assert keyText([Value.Text("a"), Value.Text("b")]) != keyText([Value.Text("a1:b")])
+    assert keyText([Value.Null]) != keyText([Value.Text(emptyText())])
+}
+
+test "column types follow the rules of SQLite" {
+    assert affinityOf("BIGINT") == Affinity.IntegerAffinity
+    assert affinityOf("varchar(10)") == Affinity.TextAffinity
+    assert affinityOf("") == Affinity.NoAffinity
+    assert affinityOf("double") == Affinity.RealAffinity
+    assert affinityOf("DECIMAL(10,2)") == Affinity.NumericAffinity
+}
+
+test fn texts(script: String) -> [String] { splitStatements(script).map(|s| s.text) }
+
+test "a script is split at the semicolons that end statements" {
+    assert texts("select 1; select 2") == ["select 1", "select 2"]
+    assert texts("select ';'; select \"a;b\" from `c;d`, [e;f]") == ["select ';'", "select \"a;b\" from `c;d`, [e;f]"]
+    assert texts("-- ;\n/* ; */\n;;") == []
+    assert texts("select 'it''s; here'") == ["select 'it''s; here'"]
+    let trigger = "CREATE TEMP TRIGGER t AFTER INSERT ON a BEGIN\n  SELECT CASE WHEN 1 THEN 2 END;\n  DELETE FROM b;\nEND"
+    assert texts(trigger + "; select 3") == [trigger, "select 3"]
+    assert texts("begin; commit;") == ["begin", "commit"]
+}
+
+test "a statement is placed where it is in the script" {
+    let script = "select 1;\n  selec 2;"
+    let second = splitStatements(script)[1]
+    assert second.start == 12
+    assert placeOf(script, second.start) == "line 2, column 3"
+    assert errorPosition("select * form t", "near \"form\": syntax error") == 9
+    assert errorPosition("select nope from t", "no such column: nope") == 7
+}
+
+test "what only reads is told apart from what writes" {
+    assert onlyReads("select 1")
+    assert onlyReads("  -- note\n SELECT 1")
+    assert onlyReads("with x as (select 1) select * from x")
+    assert !onlyReads("with x as (select 1) delete from t")
+    assert !onlyReads("update t set a = 'select'")
+    assert !onlyReads("BEGIN")
+}
+
+test "the scanner carries an open comment or string to the next line" {
+    let first = scan("select 'abc")
+    assert first.open == "'"
+    let second = scan("def' from t", first.open)
+    assert second.open == ""
+    assert second.tokens[0].kind == TokenKind.StringLiteral
+    assert second.tokens[0].length == 4
+    assert scan("/* a", "").open == "/*"
+}
+
+test "names are quoted so that they cannot be read as anything else" {
+    assert quoteName("a`b") == "`a``b`"
+    assert quoteText("it's") == "'it''s'"
+}
+
+test "a filter is a parameter, never a part of the statement" {
+    let contains = condition("name", "50%_x")
+    assert contains.params == [Value.Text("%50\\%\\_x%")]
+    assert condition("n", "NULL").sql == "`n` IS NULL"
+    assert condition("n", ">=10").params == [Value.Integer(10)]
+    assert condition("n", "=12").params.size() == 2
+    assert condition("n", "=';drop table t;--").params.size() == 1
+}
+
+test "rows near the end are read from the end" {
+    let table = TableInfo("t", false, false, false, [Column("a", "TEXT")])
+    var request = PageRequest(0, 100)
+    assert !pageQuery(table, request, 1000).reversed
+    request.offset = 950
+    let last = pageQuery(table, request, 1000)
+    assert last.reversed
+    assert last.query.params == [Value.Integer(50), Value.Integer(0)]
+    assert last.query.sql.contains("ORDER BY `rowid` DESC")
+    let view = TableInfo("v", true, false, false, [Column("a", "TEXT")])
+    assert !pageQuery(view, request, 1000).reversed
+}
+
+test "an edit that restores the value is forgotten" {
+    let changes = ChangeSet()
+    let row = Row([Value.Integer(1)], [Value.Text("a"), Value.Null])
+    changes.edit(row, 0, Value.Text("b"))
+    assert changes.size() == 1
+    changes.edit(row, 0, Value.Text("a"))
+    assert changes.isEmpty()
+    changes.edit(row, 1, Value.Text(emptyText()))
+    assert changes.size() == 1, "empty text is not NULL"
+    changes.remove(row)
+    assert changes.pending()[0].deleted
+    changes.revert(row.key)
+    assert changes.isEmpty()
+}
+
+test "a table without any key is read only" {
+    let columns = [Column("rowid", ""), Column("_rowid_", ""), Column("oid", "")]
+    assert TableInfo("t", false, false, false, columns).readOnlyReason() != null
+    assert TableInfo("t", false, false, false, [Column("rowid", "")]).rowidName() == "_rowid_"
+    assert TableInfo("v", true).readOnlyReason() != null
+}
+
+test "CREATE TABLE quotes names and literals" {
+    let definition = TableDefinition("my `table`", [NewColumn("id", "INTEGER", true), NewColumn("b", "TEXT", false, true, "it's")])
+    let expected = "CREATE TABLE `my ``table``` (`id` INTEGER, `b` TEXT NOT NULL DEFAULT 'it''s', PRIMARY KEY (`id`))"
+    assert createTableSql(definition) == Ok(expected)
+    let twice = createTableSql(TableDefinition("t", [NewColumn("a"), NewColumn("A")]))
+    assert twice != Ok("")
+}
+
+test fn parsed(text: String, separator: String = ",") -> [[Value]] {
+    let reader = CsvReader(separator)
+    var rows: [[Value]] = []
+    var lines = text.split("\n")
+    for i in 0..lines.size() {
+        let line = if i + 1 < lines.size() { lines[i] + "\n" } else { lines[i] }
+        if line.isEmpty() {
+            continue
+        }
+        match reader.feed(line) {
+            Ok(record) => {
+                if let r = record {
+                    rows.append(r.fields.map(|f| csvValue(f)))
+                }
+            }
+            Err(reason) => {
+                assert false, reason
+            }
+        }
+    }
+    assert reader.finish() == Ok()
+    rows
+}
+
+test "CSV keeps NULL, empty text, quotes, separators and line breaks" {
+    let values: [Value] = [Value.Null, Value.Text(emptyText()), Value.Text("a,b"), Value.Text("say \"hi\""),
+        Value.Text("one\r\ntwo\nthree"), Value.Text("  padded "), Value.Blob(QByteArray.fromHex("00ff".toUtf8())),
+        Value.Text("X'00ff'"), Value.Integer(5)]
+    let line = csvLine(values.map(|v| csvText(v, ",")), ",")
+    let back = parsed(line)
+    assert back.size() == 1
+    var expected = values
+    expected[8] = Value.Text("5")
+    assert back[0] == expected
+}
+
+test "a broken CSV line is refused with its number" {
+    let reader = CsvReader(",")
+    assert reader.feed("a,\"b\"c\n") != Ok(null)
+    let open = CsvReader(",")
+    assert open.feed("\"never closed\n") == Ok(null)
+    assert open.finish() != Ok()
+    assert parsed("a;b\n\n1;2\n", ";").size() == 2, "a blank line is no record"
+    assert detectSeparator("a;b;c,d") == ";"
+}
+
+test "a number column would not keep some spellings" {
+    assert losesSpelling("007")
+    assert losesSpelling("+5")
+    assert losesSpelling("12345678901234567890")
+    assert !losesSpelling("42")
+    assert !losesSpelling("0.5")
+    assert !losesSpelling("hello")
+}

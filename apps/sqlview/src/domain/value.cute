@@ -1,0 +1,294 @@
+// A value as SQLite stores it. The five storage classes stay apart from the
+// moment they are read until they are written back, so that NULL, empty text,
+// a number and a number stored as text are never mistaken for one another.
+
+enum Value {
+    Null
+    Integer(v: Int)
+    Real(v: Float)
+    Text(v: String)
+    Blob(v: QByteArray)
+}
+
+/// The five classes by name, as the cell editor offers them.
+enum ValueKind {
+    NullKind
+    IntegerKind
+    RealKind
+    TextKind
+    BlobKind
+}
+
+/// How a column converts what is stored in it, from its declared type.
+enum Affinity {
+    IntegerAffinity
+    TextAffinity
+    NoAffinity
+    RealAffinity
+    NumericAffinity
+}
+
+fn affinityOf(declared: String) -> Affinity {
+    let type = declared.toUpper()
+    if type.contains("INT") {
+        return Affinity.IntegerAffinity
+    }
+    if type.contains("CHAR") || type.contains("CLOB") || type.contains("TEXT") {
+        return Affinity.TextAffinity
+    }
+    if type.isEmpty() || type.contains("BLOB") {
+        return Affinity.NoAffinity
+    }
+    if type.contains("REAL") || type.contains("FLOA") || type.contains("DOUB") {
+        return Affinity.RealAffinity
+    }
+    Affinity.NumericAffinity
+}
+
+fn kindOf(value: Value) -> ValueKind {
+    match value {
+        Null => ValueKind.NullKind
+        Integer(_) => ValueKind.IntegerKind
+        Real(_) => ValueKind.RealKind
+        Text(_) => ValueKind.TextKind
+        Blob(_) => ValueKind.BlobKind
+    }
+}
+
+fn kindName(kind: ValueKind) -> String {
+    match kind {
+        ValueKind.NullKind => "NULL"
+        ValueKind.IntegerKind => "integer"
+        ValueKind.RealKind => "real"
+        ValueKind.TextKind => "text"
+        ValueKind.BlobKind => "blob"
+    }
+}
+
+/// An empty string that is not null. `""` is a null QString, which the SQLite
+/// driver stores as NULL, so empty text is always bound as this.
+fn emptyText() -> String { "-".left(0) }
+
+fn emptyBytes() -> QByteArray { emptyText().toUtf8() }
+
+/// A whole number written the only way SQLite itself writes it: no plus sign,
+/// no leading zero, no spaces.
+fn wholeNumber(text: String) -> Int? {
+    if let n = text.toInt() {
+        if "{n}" == text {
+            return n
+        }
+    }
+    null
+}
+
+/// A finite number with a point or an exponent, or a whole number.
+fn realNumber(text: String) -> Float? {
+    if let n = text.toFloat() {
+        if qIsFinite(n) && text.trimmed() == text {
+            return n
+        }
+    }
+    null
+}
+
+/// Whether the text reads as a number, which is what makes a column with a
+/// numeric type turn it into one.
+fn looksNumeric(text: String) -> Bool {
+    let trimmed = text.trimmed()
+    if trimmed.isEmpty() {
+        return false
+    }
+    if let n = trimmed.toFloat() {
+        return qIsFinite(n)
+    }
+    false
+}
+
+fn realText(x: Float) -> String {
+    let text = "{x}"
+    if text.contains(".") || text.contains("e") || text.contains("n") {
+        return text
+    }
+    text + ".0"
+}
+
+fn hexOf(bytes: QByteArray) -> String { QVariant(bytes.toHex()).toString() }
+
+/// Reads hexadecimal digits, two to a byte. Spaces and line breaks between the
+/// bytes are allowed.
+fn bytesFromHex(text: String) -> QByteArray? {
+    var digits = text
+    digits.remove(" ")
+    digits.remove("\n")
+    if digits.size() % 2 != 0 {
+        return null
+    }
+    for i in 0..digits.size() {
+        if !"0123456789abcdefABCDEF".contains(digits.mid(i, 1)) {
+            return null
+        }
+    }
+    if digits.isEmpty() {
+        return emptyBytes()
+    }
+    QByteArray.fromHex(digits.toUtf8())
+}
+
+/// The value as text that `typed` reads back into the same value.
+fn editText(value: Value) -> String {
+    match value {
+        Null => emptyText()
+        Integer(v) => "{v}"
+        Real(v) => realText(v)
+        Text(v) => v
+        Blob(v) => hexOf(v)
+    }
+}
+
+let shownCharacters: Int = 120
+
+/// One line for a table cell.
+fn cellText(value: Value) -> String {
+    match value {
+        Null => "NULL"
+        Integer(v) => "{v}"
+        Real(v) => realText(v)
+        Blob(v) => blobText(v)
+        Text(v) => {
+            if v.isEmpty() {
+                return "(empty)"
+            }
+            let line = oneLine(if v.size() > shownCharacters { v.left(shownCharacters) + "..." } else { v })
+            if looksNumeric(v) { "\"{line}\"" } else { line }
+        }
+    }
+}
+
+fn oneLine(text: String) -> String {
+    var line = text
+    line.replace("\r\n", "\u{21B5}")
+    line.replace("\n", "\u{21B5}")
+    line.replace("\r", "\u{21B5}")
+    line.replace("\t", "\u{2192}")
+    line.replace("\u{0}", "\u{2400}")
+    line
+}
+
+private fn blobText(bytes: QByteArray) -> String {
+    let size = bytes.size()
+    if size == 0 {
+        return "blob, empty"
+    }
+    let start = hexOf(bytes.left(12))
+    let more = if size > 12 { "..." } else { "" }
+    "blob, {size} bytes: {start}{more}"
+}
+
+fn intOf(value: Value) -> Int? {
+    match value {
+        Integer(n) => n
+        _ => null
+    }
+}
+
+fn textOf(value: Value) -> String? {
+    match value {
+        Text(v) => v
+        _ => null
+    }
+}
+
+/// Why something failed, or nothing.
+fn failureOf(result: Result<Unit, String>) -> String? {
+    match result {
+        Ok() => null
+        Err(reason) => reason
+    }
+}
+
+/// The value that a person means by `text` when they chose `kind`.
+fn typed(text: String, kind: ValueKind) -> Result<Value, String> {
+    match kind {
+        ValueKind.NullKind => Ok(Value.Null)
+        ValueKind.TextKind => Ok(Value.Text(if text.isEmpty() { emptyText() } else { text }))
+        ValueKind.IntegerKind => {
+            if let n = text.trimmed().toInt() {
+                return Ok(Value.Integer(n))
+            }
+            Err("`{text}` is not a whole number that fits in 64 bits")
+        }
+        ValueKind.RealKind => {
+            if let n = realNumber(text.trimmed()) {
+                return Ok(Value.Real(n))
+            }
+            Err("`{text}` is not a finite number")
+        }
+        ValueKind.BlobKind => {
+            if let bytes = bytesFromHex(text) {
+                return Ok(Value.Blob(bytes))
+            }
+            Err("a blob is written as hexadecimal digits, two for each byte")
+        }
+    }
+}
+
+/// The value for text typed into a cell that held `current`: the cell keeps
+/// its kind where the text allows it. A NULL cell takes what the column's type
+/// would make of the text.
+fn typedInto(text: String, current: Value, column: Affinity) -> Value {
+    match current {
+        Text(_) => Value.Text(if text.isEmpty() { emptyText() } else { text })
+        Integer(_) => numberOr(text)
+        Real(_) => {
+            if let n = realNumber(text) {
+                return Value.Real(n)
+            }
+            Value.Text(text)
+        }
+        Blob(_) => {
+            if let bytes = bytesFromHex(text) {
+                return Value.Blob(bytes)
+            }
+            Value.Text(text)
+        }
+        Null => {
+            if column == Affinity.TextAffinity || column == Affinity.NoAffinity {
+                return Value.Text(text)
+            }
+            numberOr(text)
+        }
+    }
+}
+
+private fn numberOr(text: String) -> Value {
+    if let n = wholeNumber(text) {
+        return Value.Integer(n)
+    }
+    if text.contains(".") || text.contains("e") {
+        if let x = realNumber(text) {
+            return Value.Real(x)
+        }
+    }
+    Value.Text(if text.isEmpty() { emptyText() } else { text })
+}
+
+/// A string that two lists of values share only when they are equal, for use
+/// as a map key.
+fn keyText(values: [Value]) -> String {
+    var out = ""
+    for value in values {
+        let text = editText(value)
+        out += "{kindName(kindOf(value))} {text.size()}:{text};"
+    }
+    out
+}
+
+/// The key as a person reads it in a message.
+fn describeKey(names: [String], values: [Value]) -> String {
+    var parts: [String] = []
+    for i in 0..values.size() {
+        parts.append("{names.value(i) ?? "?"} = {cellText(values[i])}")
+    }
+    parts.join(", ")
+}

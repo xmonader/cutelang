@@ -1,0 +1,96 @@
+// What the window asks of a database. Every call returns before it gives its
+// answer, so a long query holds the window; a later version can move the
+// implementation to a job behind the same interface.
+
+/// Rows that a statement returned, up to the limit that was asked for.
+struct ResultTable {
+    columns: [String] = []
+    rows: [[Value]] = []
+    truncated: Bool = false
+}
+
+struct ScriptReport {
+    // One line for each statement that was run, and one for the end.
+    log: [String] = []
+    // The rows of the last statement that gave any.
+    result: ResultTable = ResultTable()
+    hasResult: Bool = false
+    failed: Bool = false
+    cancelled: Bool = false
+    // Where in the script the error is, -1 when there is none.
+    errorPosition: Int = -1
+    // Whether a statement that can write was run.
+    wrote: Bool = false
+}
+
+struct PlanStep {
+    depth: Int = 0
+    detail: String = ""
+}
+
+struct ApplyReport {
+    updated: Int = 0
+    deleted: Int = 0
+    inserted: Int = 0
+    // Rows that triggers and foreign keys changed besides.
+    others: Int = 0
+}
+
+enum ApplyError {
+    // Somebody else changed the row since it was read.
+    Conflict(key: [Value], reason: String)
+    Failed(reason: String)
+}
+
+fn reasonOf(error: ApplyError) -> String {
+    match error {
+        Conflict(_, reason) => reason
+        Failed(reason) => reason
+    }
+}
+
+struct ImportOptions {
+    path: String = ""
+    table: String = ""
+    separator: String = ","
+    // Whether the first record holds the names of the columns.
+    header: Bool = true
+    // The table is made first, with columns of the types the values suggest.
+    create: Bool = false
+}
+
+struct ImportPreview {
+    separator: String = ","
+    names: [String] = []
+    // The first records, as text.
+    sample: [[String]] = []
+    // The types a new table would get.
+    types: [String] = []
+}
+
+interface Store {
+    fn path() -> String
+    fn open(file: String) -> Result<Unit, String>
+    /// Makes a new database. An existing file is left alone.
+    fn create(file: String) -> Result<Unit, String>
+    fn close()
+
+    fn schema() -> Result<[SchemaObject], String>
+    fn tableInfo(name: String) -> Result<TableInfo, String>
+    fn count(table: TableInfo, filters: [Int: String]) -> Result<Int, String>
+    fn rows(table: TableInfo, request: PageRequest, total: Int) -> Result<[Row], String>
+    fn row(table: TableInfo, key: [Value]) -> Result<Row?, String>
+    /// Writes all changes in one transaction, or none of them.
+    fn apply(table: TableInfo, changes: ChangeSet) -> Result<ApplyReport, ApplyError>
+    fn createTable(definition: TableDefinition) -> Result<Unit, String>
+
+    /// Runs the statements of a script one after another and stops at the first
+    /// that fails. `keepGoing` is asked between statements and between rows.
+    fn execute(script: String, limit: Int, keepGoing: fn() -> Bool) -> ScriptReport
+    fn plan(statement: String) -> Result<[PlanStep], String>
+    fn checkIntegrity() -> Result<[String], String>
+
+    fn exportTable(table: TableInfo, request: PageRequest, file: String, keepGoing: fn() -> Bool) -> Result<Int, String>
+    fn previewImport(file: String, header: Bool) -> Result<ImportPreview, String>
+    fn importCsv(options: ImportOptions, keepGoing: fn() -> Bool) -> Result<Int, String>
+}
