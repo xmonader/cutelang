@@ -716,6 +716,18 @@ An unused `Result` is a compile error.
 
 ## Background jobs
 
+`await background f(x)` is the one form the language has so far. Lowering
+(`lower/jobs.rs`) checks what crosses, copies each argument into a variable of
+its own and moves those into the lambda that
+`cute::run_in_background` runs. `crate::background` decides which functions may
+run there. It is deny by default: while a body is lowered, each name, member and
+call that was looked at is marked, and the walk over the body takes a node
+without a mark as unsafe; the type of every value and variable must be one that
+may cross, so no object, class instance or stored function can exist in a job.
+The calls then form a graph over the files of the module, and the first unsafe
+step found on each path gives the chain in the message. A construct that lowering
+learns later is refused in jobs until it is marked.
+
 `runtime/cute/background.h` runs jobs on a `QThreadPool` of its own
 (`max(2, idealThreadCount)` threads, 8 MB stacks). A job's state (flag, result,
 queue of a stream, waiting coroutines) is shared by the job and its handles. The

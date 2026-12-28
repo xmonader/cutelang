@@ -375,6 +375,18 @@ About 3100 lines. The counts are estimates.
 
 Until step 7, everything not yet analysed is refused, so each step is sound alone.
 
+## What step 3 does, and where it differs
+
+- A job can be awaited but not kept: `let job = background f(x)` is refused until
+  step 4. Program 9 therefore reports the handle too.
+- A struct method can be started only if it does not change the struct, since
+  the job would change a copy.
+- Nothing of Qt is marked safe yet apart from methods of `String`, and classes
+  are not analysed, so program 4 is still refused.
+- The analysis is not a list of unsafe things: a name, member or call that
+  lowering did not mark is unsafe, and so is any value of a type that may not
+  cross.
+
 ## Ten programs
 
 **1. Accepted.**

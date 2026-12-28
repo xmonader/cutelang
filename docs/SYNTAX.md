@@ -1243,6 +1243,60 @@ item.setData(QVariant(QColor("#abcdef")), Qt.ForegroundRole)
 let colour = model.data(index, Qt.ForegroundRole).toColor()
 ```
 
+## Background work
+
+`await background f(x)` runs a call on another thread and gives its result
+while the event loop goes on. It stands where `await` does, inside an
+`async fn`.
+
+```
+struct Point {
+    x: Int
+    fn doubled() -> Int { x * 2 }
+}
+
+fn words(text: String) -> Int { text.split(" ").size() }
+
+async fn main() {
+    print("{await background words("a b c")}")
+    print("{await background Point(2).doubled()}")
+}
+```
+
+The call is of a function of the module, or of a method of a struct that does not
+change it. The arguments are evaluated on this thread and copied; the job shares
+nothing with the caller. When the object whose method is waiting is deleted, or
+the program quits, the job is cancelled and the code after `await` does not run.
+
+What may go in and come out: `Unit`, numbers, `Bool`, `String`, `null`, ranges,
+lists, sets, maps, optionals and `Result` of these, and structs and enums of the
+module whose fields are such values. Objects, class instances, interface values,
+function values and Qt's types may not:
+
+```
+`label` cannot go to the background: a `QLabel` belongs to the thread that made it; pass the values you need
+```
+
+A function may run in a job when all it does is known to be safe there. This is
+found from its body and from every function it calls, and the error names the
+chain:
+
+```
+`summarize` cannot run in the background: it calls `warn`, which calls `QMessageBox.information`, which is not marked safe there
+```
+
+Safe are: values of the types above and local closures; the functions and struct
+methods of the module, under the same rule, with their default values; `print`,
+`abs`, `min`, `max`, `Int`, `Float`, `Ok`, `Err`; the methods of lists, sets,
+maps, ranges and most methods of `String`. Everything else is refused, because
+nothing has looked at it: classes and objects (also ones that the job would make
+itself), constants, generic functions, interface methods, functions of used
+modules, functions and types of Qt, `async` and `@unchecked` functions, function
+values from outside, and starting another job.
+
+A job cannot be kept in a variable yet: `background` is written after `await`.
+`background` is a word of the language only when a name follows it on the line.
+
 ## Qt threads
 
 Nothing checks what a Qt thread touches, so code that starts one says so with
