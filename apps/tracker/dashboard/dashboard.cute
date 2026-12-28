@@ -1,0 +1,117 @@
+// The statistics of the open project, drawn by QML. QML sees only the types
+// declared here: rows of plain values, filled from the numbers of `Models`.
+
+import Qt.Qml
+import Qt.Quick
+import Models
+
+struct Bar {
+    var label: String = ""
+    var value: Int = 0
+    var note: String = ""
+}
+
+struct OverdueRow {
+    var title: String = ""
+    var due: String = ""
+    var days: Int = 0
+}
+
+struct DayBar {
+    var date: String = ""
+    var openTasks: Int = 0
+    var openHours: Int = 0
+}
+
+@qml
+object DashboardData: QObject {
+    prop projectName: String = ""
+    prop total: Int = 0
+    prop open: Int = 0
+    prop done: Int = 0
+    prop blocked: Int = 0
+    prop openHours: Int = 0
+    prop states: [Bar] = []
+    prop labels: [Bar] = []
+    prop overdue: [OverdueRow] = []
+    prop burndown: [DayBar] = []
+    /// The tallest day, for scaling.
+    prop peak: Int = 1
+
+    fn fill(project: Project, today: QDate, days: Int = 30) {
+        let s = statistics(project, today, days)
+        projectName = project.name
+        total = s.total
+        open = s.open
+        done = s.done
+        blocked = s.blocked
+        openHours = s.openHours
+        var bars: [Bar] = []
+        for i in 0..allStates.size() {
+            bars.append(Bar(stateLabel(allStates[i]), s.byState[i]))
+        }
+        states = bars
+        var loads: [Bar] = []
+        for l in s.labels {
+            loads.append(Bar(l.label, l.openTasks, "{l.openTasks} open, {l.doneTasks} done, {l.openHours} h"))
+            if loads.size() == 8 { break }
+        }
+        labels = loads
+        var late: [OverdueRow] = []
+        for t in s.overdue {
+            late.append(OverdueRow("#{t.id} {t.title}", isoDate(t.due), t.due.daysTo(today)))
+        }
+        overdue = late
+        var points: [DayBar] = []
+        var highest = 1
+        for p in s.burndown {
+            points.append(DayBar(isoDate(p.date), p.openTasks, p.openHours))
+            highest = max(highest, p.openTasks)
+        }
+        burndown = points
+        peak = highest
+    }
+}
+
+/// Loads the QML window on first use and keeps it up to date while it is open.
+object DashboardWindow: QObject {
+    child var data: DashboardData
+    owned var engine: QQmlApplicationEngine? = null
+
+    init(@parent parent: QObject? = null) {
+        data = DashboardData(parent: self)
+    }
+
+    fn isOpen() -> Bool { engine != null }
+
+    /// Returns why the window could not be shown, or null.
+    fn open(project: Project, today: QDate) -> String? {
+        data.fill(project, today)
+        if let shown = engine {
+            for root in shown.rootObjects() {
+                if let window = root as? QQuickWindow {
+                    window.show()
+                    window.raise()
+                    window.requestActivate()
+                }
+            }
+            return null
+        }
+        let created = QQmlApplicationEngine()
+        created.rootContext().setContextProperty("dashboard", data)
+        created.loadFromModule("Dashboard", "DashboardView")
+        if created.rootObjects().isEmpty() {
+            return "The dashboard cannot be loaded; the reason is on the terminal."
+        }
+        engine = created
+        null
+    }
+
+    fn update(project: Project, today: QDate) {
+        if isOpen() { data.fill(project, today) }
+    }
+
+    fn close() {
+        engine = null
+    }
+}

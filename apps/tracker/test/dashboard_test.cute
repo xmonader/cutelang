@@ -1,0 +1,67 @@
+// The dashboard as QML shows it.
+
+import Qt.Quick
+import Models
+import Dashboard
+
+test fn shown(data: DashboardData) -> QmlTest {
+    let ui = Test.qml()
+    ui.setContextProperty("dashboard", data)
+    ui.load("Dashboard", "DashboardView")
+    ui
+}
+
+test fn textOf(ui: QmlTest, name: String) -> String {
+    ui.find(name).property("text").toString()
+}
+
+test "the numbers of the project are on the screen" {
+    let data = DashboardData()
+    data.fill(sampleProject(), QDate(2026, 3, 10), 10)
+    let ui = shown(data)
+    assert ui.find("dashboardWindow").property("title").toString() == "Garden - Dashboard"
+    assert textOf(ui, "total") == "3"
+    assert textOf(ui, "open") == "2"
+    assert textOf(ui, "done") == "1"
+    assert textOf(ui, "blocked") == "1"
+    assert textOf(ui, "openHours") == "6"
+    assert textOf(ui, "state0") == "1", "one task to do"
+    assert textOf(ui, "label0") == "2", "two open tasks carry the busiest label"
+    assert textOf(ui, "overdueHeading") == "Overdue (1)"
+    assert ui.waitUntil(2000, || ui.exists("overdue0"))
+    assert textOf(ui, "overdue0") == "#3 Plant tomatoes (2 days)"
+}
+
+test "the burndown bars follow the open tasks" {
+    let data = DashboardData()
+    data.fill(sampleProject(), QDate(2026, 3, 10), 10)
+    let ui = shown(data)
+    assert ui.waitUntil(2000, || ui.find("day0").property("height").toDouble() > 0.0)
+    let first = ui.find("day0").property("height").toDouble()
+    let last = ui.find("day9").property("height").toDouble()
+    assert first > last, "three tasks were open on the first day, two on the last"
+}
+
+test "a change of the project shows while the window is open" {
+    let data = DashboardData()
+    data.fill(sampleProject(), QDate(2026, 3, 10), 10)
+    let ui = shown(data)
+    var p = sampleProject()
+    p.tasks[1].state = State.Done
+    p.tasks[1].finished = QDate(2026, 3, 10)
+    data.fill(p, QDate(2026, 3, 10), 10)
+    assert textOf(ui, "open") == "1"
+    assert textOf(ui, "blocked") == "0"
+}
+
+test "an empty project has a dashboard too" {
+    let data = DashboardData()
+    var p = Project()
+    p.name = "Empty"
+    data.fill(p, QDate(2026, 3, 10))
+    let ui = shown(data)
+    assert textOf(ui, "total") == "0"
+    assert textOf(ui, "overdueHeading") == "Overdue (0)"
+    assert data.peak == 1
+    assert data.burndown.size() == 30
+}
