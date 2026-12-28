@@ -1,0 +1,7 @@
+object Dial: QObject {
+    var total: Int = 0
+
+    @virtual fn add(units: Int) { total += units }
+}
+
+private fn smallest() -> Int { 1 }

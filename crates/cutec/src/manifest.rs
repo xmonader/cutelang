@@ -147,15 +147,24 @@ pub fn units(path: &Path, read: &dyn Fn(&Path) -> Result<String, String>) -> Res
     if tests_module {
         // The module as its other users see it, then the test on top.
         test_of = module.take();
-        graph.units.push(Unit {
-            module: test_of.clone(),
-            sources: std::mem::take(&mut sources),
-            helpers: Vec::new(),
-            tests: Vec::new(),
-            uses: uses.clone(),
-            test_of: None,
-        });
-        uses.push(graph.units.len() - 1);
+        // A library for the tests may use the tested one, which is then a
+        // unit already.
+        let tested = std::mem::take(&mut sources);
+        match graph.units.iter().position(|u| u.module == test_of) {
+            Some(i) if !uses.contains(&i) => uses.push(i),
+            Some(_) => {}
+            None => {
+                graph.units.push(Unit {
+                    module: test_of.clone(),
+                    sources: tested,
+                    helpers: Vec::new(),
+                    tests: Vec::new(),
+                    uses: uses.clone(),
+                    test_of: None,
+                });
+                uses.push(graph.units.len() - 1);
+            }
+        }
     }
     graph.units.push(Unit {
         module,
@@ -197,6 +206,20 @@ mod tests {
         let names: Vec<Option<&str>> = units.iter().map(|u| u.module.as_deref()).collect();
         assert_eq!(names, [Some("Models"), Some("Store"), None]);
         assert_eq!(units[2].uses, [1, 0]);
+    }
+
+    #[test]
+    fn a_tested_module_that_a_library_of_the_test_uses_is_one_unit() {
+        let units = graph(&[
+            ("t", "module Models\nsource m.cute\nuses r\ntest t.cute"),
+            ("r", "module Rig\nsource r.cute\nuses m"),
+            ("m", "module Models\nsource m.cute"),
+        ])
+        .unwrap();
+        let names: Vec<Option<&str>> = units.iter().map(|u| u.module.as_deref()).collect();
+        assert_eq!(names, [Some("Models"), Some("Rig"), None]);
+        assert_eq!(units[2].uses, [1, 0]);
+        assert_eq!(units[2].test_of.as_deref(), Some("Models"));
     }
 
     #[test]

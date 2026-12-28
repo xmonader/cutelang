@@ -1,0 +1,8 @@
+import Meter
+import Rig
+
+test "a program's test uses a library that the program does not" {
+    let dial = Dial()
+    run(dial, 3)
+    assert dial.total == 6
+}

@@ -251,8 +251,11 @@ FAIL!  : CuteTests::a_private_struct_of_its_own_module() assert Guide() == Guide
    right: Guide(color: Red)
    Loc: [foreign/test/canvas_test.cute(8)]
 
+kiosk.kiosk_test.a_morning_is_cheaper__by_a_clock_of_a_library_the_program_does_not_use Passed
+meter.meter_test.a_library_for_tests_drives_the_tested_one Passed
+gas_meter.gas_meter_test.a_program_s_test_uses_a_library_that_the_program_does_not Passed
 
-63% tests passed, 34 tests failed out of 91
+64% tests passed, 34 tests failed out of 94
 
 
 The following tests FAILED:

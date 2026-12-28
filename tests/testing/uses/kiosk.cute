@@ -1,0 +1,7 @@
+fn price(hour: Int) -> Int {
+    if hour < 12 { 3 } else { 4 }
+}
+
+fn main() {
+    print("{price(9)}")
+}

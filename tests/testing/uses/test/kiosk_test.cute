@@ -1,0 +1,5 @@
+import Fakes
+
+test "a morning is cheaper, by a clock of a library the program does not use" {
+    assert price(Clock().hour) == 3
+}

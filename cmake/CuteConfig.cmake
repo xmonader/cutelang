@@ -7,13 +7,15 @@
 #
 #   enable_testing()
 #   cute_add_test(<name> TARGET <target> FILES test/window_test.cute ...
-#                 [HELPERS test/fakes.cute ...])
+#                 [HELPERS test/fakes.cute ...] [USES <library>...])
 #
 # Each file of FILES becomes a Qt Test executable `<name>.<file>`, built with the
 # files of HELPERS. For an executable the .cute files of the executable, without
 # its `fn main`, are compiled once for all of them. For a library with a MODULE
 # they link the library, and also see the private declarations of the module.
 # Every `test` is a CTest test `<name>.<file>.<test>`;
+# USES lists libraries with a MODULE that the test files may import besides
+# those of the tested target.
 # `cmake --build <dir> --target check` builds and runs all of them. Call it after
 # `target_link_libraries` and `qt_add_qml_module`.
 # -DCUTE_CHECKED=ON adds run-time checks for deleted objects and narrowing.

@@ -1,0 +1,10 @@
+import Meter
+import Rig
+import Fakes
+
+test "a library for tests drives the tested one" {
+    let dial = Dial()
+    run(dial, Clock().hour)
+    assert dial.total == 18
+    assert smallest() == 1
+}

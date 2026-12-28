@@ -7,14 +7,17 @@
 # the helper files, and links one of the two.
 
 # How cutec is told what to compile: the files themselves, or a manifest when
-# modules are involved. `helpers` and `test` are empty for the shared build.
-function(_cute_input out_args out_depends manifest target helpers test)
+# modules are involved. `extra` names libraries that only the test files import;
+# it, `helpers` and `test` are empty for the shared build.
+function(_cute_input out_args out_depends manifest target extra helpers test)
   get_target_property(_app ${target} CUTE_SOURCES)
   get_target_property(_module ${target} CUTE_MODULE)
   get_target_property(_uses ${target} CUTE_USES)
   if(NOT _uses)
     set(_uses)
   endif()
+  list(APPEND _uses ${extra})
+  list(REMOVE_DUPLICATES _uses)
   if(NOT _module AND NOT _uses)
     set(_args ${_app})
     foreach(_helper IN LISTS helpers)
@@ -131,7 +134,7 @@ function(_cute_test_library target)
     file(MAKE_DIRECTORY "${_gen_dir}")
     _cute_generated(_generated "${_gen_dir}" ${_app})
     _cute_flags(_flags _tools)
-    _cute_input(_input _depends "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${_lib}.manifest" ${target} "" "")
+    _cute_input(_input _depends "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${_lib}.manifest" ${target} "" "" "")
     add_custom_command(
       OUTPUT ${_generated}
       COMMAND "${CUTE_COMPILER}" compile ${_input} --for-tests --out-dir "${_gen_dir}" ${_flags}
@@ -170,10 +173,11 @@ function(_cute_test_library target)
 endfunction()
 
 function(cute_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 _arg "" "TARGET" "FILES;HELPERS")
+  cmake_parse_arguments(PARSE_ARGV 1 _arg "" "TARGET" "FILES;HELPERS;USES")
   if(NOT _arg_TARGET OR NOT _arg_FILES OR _arg_UNPARSED_ARGUMENTS)
     message(FATAL_ERROR
-      "usage: cute_add_test(<name> TARGET <executable> FILES <test.cute>... [HELPERS <helper.cute>...])")
+      "usage: cute_add_test(<name> TARGET <executable> FILES <test.cute>... "
+      "[HELPERS <helper.cute>...] [USES <library>...])")
   endif()
   if(NOT TARGET ${_arg_TARGET})
     message(FATAL_ERROR "cute_add_test: there is no target `${_arg_TARGET}`")
@@ -187,6 +191,9 @@ function(cute_add_test name)
   if(NOT _app)
     message(FATAL_ERROR "cute_add_test: call cute_target_sources(${_arg_TARGET} ...) first")
   endif()
+  # The tested library is linked anyway.
+  set(_extra ${_arg_USES})
+  list(REMOVE_ITEM _extra ${_arg_TARGET})
   if(NOT CMAKE_TESTING_ENABLED)
     message(FATAL_ERROR "cute_add_test: call enable_testing() in the top CMakeLists.txt first")
   endif()
@@ -216,7 +223,7 @@ function(cute_add_test name)
     file(MAKE_DIRECTORY "${_gen_dir}")
     _cute_generated(_generated "${_gen_dir}" ${_helpers} "${_abs}")
     _cute_input(_input _depends "${CMAKE_CURRENT_BINARY_DIR}/cute_gen/${_exe}.manifest" ${_arg_TARGET}
-      "${_helpers}" "${_abs}")
+      "${_extra}" "${_helpers}" "${_abs}")
     add_custom_command(
       OUTPUT ${_generated}
       COMMAND "${CUTE_COMPILER}" compile ${_input} --tests-only --out-dir "${_gen_dir}" ${_flags}
@@ -251,6 +258,11 @@ function(cute_add_test name)
         endforeach()
       endif()
     endif()
+    foreach(_used IN LISTS _extra)
+      _cute_static_plugin(_plugin ${_used})
+      target_link_libraries(${_exe} PRIVATE ${_used} ${_plugin})
+      _cute_keep_qml(${_exe} PRIVATE ${_used})
+    endforeach()
     # `async test` needs QCoro even when the app does not.
     foreach(_source IN LISTS _helpers _abs)
       set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_source}")
