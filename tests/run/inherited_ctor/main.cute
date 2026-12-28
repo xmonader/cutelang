@@ -1,0 +1,7 @@
+// `QItemSelection` inherits the constructors of `QList`, the one without
+// arguments too.
+
+fn main() {
+    var selection = QItemSelection()
+    print("{selection.indexes().size()} {selection == QItemSelection()}")
+}

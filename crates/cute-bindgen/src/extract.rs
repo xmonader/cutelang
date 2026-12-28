@@ -825,6 +825,7 @@ impl Extractor<'_> {
         }
         let (mut declares_init, mut public_init) = (false, false);
         let mut members: Vec<Cursor> = Vec::new();
+        let mut inherits_inits = false;
         for m in children {
             match m.kind() {
                 CXCursor_UsingDeclaration if m.is_public() => {
@@ -832,7 +833,9 @@ impl Extractor<'_> {
                         .children()
                         .into_iter()
                         .filter(|r| r.kind() == CXCursor_OverloadedDeclRef);
-                    members.extend(targets.flat_map(Cursor::overloads));
+                    let targets: Vec<Cursor> = targets.flat_map(Cursor::overloads).collect();
+                    inherits_inits |= targets.iter().any(|t| t.kind() == CXCursor_Constructor);
+                    members.extend(targets);
                 }
                 _ => members.push(m),
             }
@@ -903,7 +906,11 @@ impl Extractor<'_> {
                 _ => {}
             }
         }
-        if !declares_init && bits.has(4) {
+        // libclang does not list the default constructor among those that a
+        // `using Base::Base` brings in: there the compiler's answer counts.
+        let takes_nothing = |i: &Func| i.params.iter().all(|p| p.default.is_some());
+        let missing = !declares_init || inherits_inits && !out.inits.iter().any(takes_nothing);
+        if bits.has(4) && missing {
             public_init = true;
             out.inits.push(Func {
                 name: "init".into(),
