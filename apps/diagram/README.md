@@ -49,6 +49,8 @@ another window or program has changed asks first.
 - Images cannot be placed, and SVG or other formats cannot be imported.
 - A PDF page holds the text as outlines, so it cannot be searched or copied.
 - A picture larger than 8192 pixels on a side is scaled down.
+- A diagram whose file would pass 32 MB is not saved; the message says so.
+- A label holds 10,000 characters and shows at most 200 lines.
 
 ## Build, run, test
 
