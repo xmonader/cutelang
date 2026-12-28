@@ -27,26 +27,35 @@
 
 namespace cute {
 
+/// Thrown through a coroutine that must not go on, and through those that
+/// await it, so that their frames are freed. Nothing catches it on the way:
+/// no code of the program runs, only the destructors of what they hold.
+struct Stopped {};
+
 /// The objects an `async fn` works on. When one of them was deleted while the
 /// function waited, the function never continues: `co_await guard.alive()`
-/// suspends for good instead of returning.
+/// ends it instead of returning.
 class Guard {
 public:
+    Guard() = default;
     Guard(std::initializer_list<const QObject *> objects) {
         for (const QObject *object : objects) {
             if (object != nullptr) objects_.append(object);
         }
     }
     struct Alive {
-        bool ready;
-        bool await_ready() const noexcept { return ready; }
+        bool alive;
+        bool await_ready() const noexcept { return true; }
         void await_suspend(std::coroutine_handle<>) const noexcept {}
-        void await_resume() const noexcept {}
+        void await_resume() const {
+            if (!alive) throw Stopped{};
+        }
     };
     Alive alive() const {
         const auto gone = [](const QPointer<const QObject> &object) { return object.isNull(); };
         return {std::none_of(objects_.begin(), objects_.end(), gone)};
     }
+    const QList<QPointer<const QObject>> &objects() const { return objects_; }
 
 private:
     QList<QPointer<const QObject>> objects_;
@@ -180,10 +189,16 @@ inline int exec() {
 }
 
 template <class T> QCoro::Task<void> finish(QCoro::Task<T> (*start)(), int *code, bool *done) {
-    if constexpr (std::is_void_v<T>) {
-        co_await start();
-    } else {
-        *code = static_cast<int>(co_await start());
+    try {
+        if constexpr (std::is_void_v<T>) {
+            co_await start();
+        } else {
+            *code = static_cast<int>(co_await start());
+        }
+    } catch (const Stopped &) {
+        // `main` waits for what will not come: the application goes on until
+        // it is told to quit.
+        co_return;
     }
     *done = true;
     QCoreApplication::exit(*code);

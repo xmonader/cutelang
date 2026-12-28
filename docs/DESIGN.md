@@ -589,6 +589,14 @@ type `T` is read back as a plain pointer and checked at the call. An `async`
 function returns `QCoro::Task<cute::plain_t<T>>`, the plain pointer, and puts a
 bare `T` parameter into its `cute::Guard` through `cute::watched`.
 
+A coroutine whose object was deleted while it waited is ended by an exception,
+`cute::Stopped`, thrown by the check after the `await`. QCoro hands it to each
+caller that awaits, so the whole chain unwinds and its frames are freed. Until
+this existed the frames stayed suspended and were never freed (measured: 1,000
+stopped pairs kept 2,000 locals and 8.8 MB). No code of the program catches it;
+destructors run, and with them `deinit`. A coroutine that waits for a signal of
+a deleted object is still never resumed, and keeps its frame.
+
 `async fn main` runs on the application that `cute::run_async` creates, and a
 construction of an application class lowers to `cute::application<T>()`, which
 does not own it. The body starts before the event loop, so an `exec` before the

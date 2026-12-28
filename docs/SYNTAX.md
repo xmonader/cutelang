@@ -507,6 +507,8 @@ methods can still hand it to QML.
 - An `async fn` of an `object`, or one with a borrowed QObject parameter, stops
   for good at an `await` when that object has been deleted in the meantime: the
   code after the `await` does not run, and neither does a caller that awaits it.
+  Their local variables are destroyed then, so a `deinit` of an object they
+  held runs.
 - An `async fn` of a `class` keeps its object alive while it runs.
 - A `struct` cannot have an `async fn`, and an `async fn` cannot borrow a list of
   objects or an object that is not a QObject.
