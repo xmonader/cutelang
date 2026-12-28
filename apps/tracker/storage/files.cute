@@ -41,6 +41,19 @@ class FileStore: ProjectStore {
         "{folder}/{id}.json"
     }
 
+    /// The last version of a deleted project. A new project with the same id
+    /// counts on from it, so it is never taken for the old one.
+    private fn tombstone(id: String) -> String {
+        pathOf(id) + ".deleted"
+    }
+
+    private fn deletedVersion(id: String) -> Int {
+        match readLimited(tombstone(id)) {
+            Ok(data) => String.fromUtf8(data).toInt() ?? 0
+            Err(_) => 0
+        }
+    }
+
     private fn read(id: String) -> Result<Document, StoreError> {
         if !isValidProjectId(id) { return Err(StoreError.Refused("\"{id}\" is not a project id.")) }
         let path = pathOf(id)
@@ -113,19 +126,23 @@ class FileStore: ProjectStore {
             }
         }
         if current != expected { return Err(StoreError.Conflict(current)) }
-        let data = encodeDocument(project, expected + 1, token)
+        let next = if current == 0 { deletedVersion(project.id) + 1 } else { expected + 1 }
+        let data = encodeDocument(project, next, token)
         if data.size() > maxDocumentBytes {
             return Err(StoreError.Refused("The project is larger than 16 MB."))
         }
         if let problem = writeAtomically(pathOf(project.id), data) {
             return Err(StoreError.Unavailable(problem))
         }
-        Ok(expected + 1)
+        Ok(next)
     }
 
     fn remove(id: String, expected: Int) -> Result<Unit, StoreError> {
         let there = read(id)?
         if there.version != expected { return Err(StoreError.Conflict(there.version)) }
+        if let problem = writeAtomically(tombstone(id), "{there.version}".toUtf8()) {
+            return Err(StoreError.Unavailable(problem))
+        }
         let file = QFile(pathOf(id))
         if !file.remove() {
             return Err(StoreError.Unavailable("Cannot delete {pathOf(id)}: {file.errorString()}."))

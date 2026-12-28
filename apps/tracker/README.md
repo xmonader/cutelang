@@ -71,7 +71,9 @@ so when somebody else saved first you are asked: keep yours, or take theirs.
 There is no merge of the two.
 
 A file that cannot be read is named with the reason and is never overwritten.
-Files are written with `QSaveFile`.
+Files are written with `QSaveFile`. Deleting a project leaves a small
+`<id>.json.deleted` file with its last version, so that a new project with the
+same name is not taken for the old one.
 
 `tracker-server` listens on 127.0.0.1 only. It has no login and no encryption;
 do not put it behind a forwarder that opens it to a network.

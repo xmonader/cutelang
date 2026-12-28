@@ -200,3 +200,15 @@ test "the comma separated export quotes and defuses text" {
     assert lines[1].startsWith("1,'=HYPERLINK(1),done,normal,,2,shopping,,")
     assert lines[2].startsWith("2,\"a, \"\"b\"\"\",doing,high,2026-03-12,6,outdoor,1,")
 }
+
+test "a project made again after a delete is not taken for the old one" {
+    let store = FileStore(Test.tempDir())
+    assert saved(store, sampleProject(), 0) == 1
+    assert store.remove("garden", 1) == Ok()
+    var other = sampleProject()
+    other.name = "Another garden"
+    let version = saved(store, other, 0)
+    assert version > 1
+    assert store.save(sampleProject(), 1, newToken()) == Err(StoreError.Conflict(version))
+    assert store.remove("garden", 1) == Err(StoreError.Conflict(version))
+}
