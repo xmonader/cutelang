@@ -1,0 +1,253 @@
+// The HTTP interface over a folder of projects. It listens on 127.0.0.1 only:
+// there is no login, so it must not be reachable from other machines.
+//
+//   GET    /projects                  the list
+//   GET    /projects/<id>             one project
+//   PUT    /projects/<id>             save; the body names the version it replaces
+//   DELETE /projects/<id>?version=n
+
+import Qt.Network
+import Models
+import Storage
+
+private let maxHeaderBytes: Int = 16384
+
+struct Response {
+    var status: Int = 200
+    var body: QJsonObject = QJsonObject()
+}
+
+private fn failure(status: Int, reason: String) -> Response {
+    var body = QJsonObject()
+    body.insert("error", reason)
+    Response(status, body)
+}
+
+private fn errorResponse(problem: StoreError) -> Response {
+    match problem {
+        StoreError.NotFound(what) => failure(404, describeError(problem))
+        StoreError.Conflict(theirs) => {
+            var r = failure(409, describeError(problem))
+            r.body.insert("version", QJsonValue(theirs))
+            r
+        }
+        StoreError.Damaged(reason) => failure(422, reason)
+        StoreError.Unavailable(reason) => failure(503, reason)
+        StoreError.Refused(reason) => failure(400, reason)
+    }
+}
+
+private fn reasonPhrase(status: Int) -> String {
+    match status {
+        200 => "OK"
+        400 => "Bad Request"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        409 => "Conflict"
+        413 => "Payload Too Large"
+        422 => "Unprocessable Content"
+        _ => "Service Unavailable"
+    }
+}
+
+/// What the server does for one request, without any sockets.
+fn handle(store: FileStore, verb: String, target: String, body: QByteArray) -> Response {
+    let question = target.indexOf("?")
+    let path = if question < 0 { target } else { target.left(question) }
+    let query = if question < 0 { "" } else { target.mid(question + 1) }
+    if path == "/projects" {
+        if verb != "GET" { return failure(405, "Only GET is allowed here.") }
+        return listResponse(store)
+    }
+    if !path.startsWith("/projects/") { return failure(404, "There is nothing at {path}.") }
+    let id = path.mid(10)
+    // The id names a file, so nothing else may pass.
+    if !isValidProjectId(id) { return failure(400, "\"{id}\" is not a project id.") }
+    if verb == "GET" {
+        return match store.load(id) {
+            Ok(stored) => {
+                var root = QJsonObject()
+                root.insert("format", QJsonValue(formatVersion))
+                root.insert("version", QJsonValue(stored.version))
+                root.insert("project", QJsonValue(projectToJson(stored.project)))
+                Response(200, root)
+            }
+            Err(problem) => errorResponse(problem)
+        }
+    }
+    if verb == "PUT" { return saveResponse(store, id, body) }
+    if verb == "DELETE" {
+        var expected: Int? = null
+        if query.startsWith("version=") { expected = query.mid(8).toInt() }
+        if expected == null { return failure(400, "DELETE needs ?version=n.") }
+        return match store.remove(id, expected!) {
+            Ok(_) => Response()
+            Err(problem) => errorResponse(problem)
+        }
+    }
+    failure(405, "{verb} is not allowed.")
+}
+
+private fn listResponse(store: FileStore) -> Response {
+    match store.list() {
+        Ok(listing) => {
+            var projects = QJsonArray()
+            for info in listing.projects {
+                var o = QJsonObject()
+                o.insert("id", info.id)
+                o.insert("name", info.name)
+                o.insert("version", QJsonValue(info.version))
+                o.insert("tasks", QJsonValue(info.tasks))
+                o.insert("open", QJsonValue(info.open))
+                projects.append(QJsonValue(o))
+            }
+            var problems = QJsonArray()
+            for problem in listing.problems {
+                problems.append(QJsonValue(problem))
+            }
+            var root = QJsonObject()
+            root.insert("projects", QJsonValue(projects))
+            root.insert("problems", QJsonValue(problems))
+            Response(200, root)
+        }
+        Err(problem) => errorResponse(problem)
+    }
+}
+
+private fn saveResponse(store: FileStore, id: String, body: QByteArray) -> Response {
+    match decodeDocument(body, "The request") {
+        Ok(document) => {
+            if document.project.id != id { return failure(400, "The project id does not match the address.") }
+            match store.save(document.project, document.version, document.token) {
+                Ok(version) => {
+                    var root = QJsonObject()
+                    root.insert("version", QJsonValue(version))
+                    Response(200, root)
+                }
+                Err(problem) => errorResponse(problem)
+            }
+        }
+        Err(problem) => failure(400, problem)
+    }
+}
+
+/// One connection: collects a request, answers it and closes.
+private object Connection: QObject {
+    signal requested(verb: String, target: String, body: QByteArray)
+    var buffer: QByteArray = QByteArray()
+    var answered: Bool = false
+    weak var socket: QTcpSocket? = null
+    child var idle: QTimer
+
+    init(socket: QTcpSocket, idleMs: Int, @parent parent: QObject? = null) {
+        self.socket = socket
+        idle = QTimer(parent: self)
+        idle.setSingleShot(true)
+        idle.start(idleMs)
+        on idle.timeout { drop() }
+        on socket.readyRead { receive() }
+        on socket.disconnected {
+            deleteLater()
+            socket.deleteLater()
+        }
+    }
+
+    fn drop() {
+        if let s = socket { s.abort() }
+    }
+
+    fn receive() {
+        if answered { return }
+        if let s = socket {
+            buffer.append(s.readAll())
+        }
+        let end = buffer.indexOf("\r\n\r\n".toUtf8())
+        if end < 0 {
+            if buffer.size() > maxHeaderBytes { answer(failure(413, "The header is too long.")) }
+            return
+        }
+        let lines = String.fromLatin1(buffer.left(end)).split("\r\n")
+        let first = lines[0].split(" ")
+        if first.size() != 3 {
+            answer(failure(400, "Not an HTTP request."))
+            return
+        }
+        var length = 0
+        for i in 1..lines.size() {
+            let colon = lines[i].indexOf(":")
+            if lines[i].left(colon).toLower() == "content-length" {
+                length = lines[i].mid(colon + 1).trimmed().toInt() ?? -1
+            }
+        }
+        if length < 0 || length > maxDocumentBytes {
+            answer(failure(413, "The body is too large."))
+            return
+        }
+        if buffer.size() < end + 4 + length { return }
+        requested(first[0], first[1], buffer.mid(end + 4, length))
+    }
+
+    fn answer(response: Response) {
+        if answered { return }
+        answered = true
+        idle.stop()
+        if let s = socket {
+            let body = QJsonDocument(response.body).toJson(QJsonDocument.Compact)
+            var head = "HTTP/1.1 {response.status} {reasonPhrase(response.status)}\r\n"
+            head += "Content-Type: application/json\r\nConnection: close\r\n"
+            head += "Content-Length: {body.size()}\r\n\r\n"
+            s.write(head.toUtf8())
+            s.write(body)
+            s.disconnectFromHost()
+        }
+    }
+}
+
+object TrackerServer: QObject {
+    signal served(verb: String, target: String, status: Int)
+    var store: FileStore
+    /// A connection that sends nothing for this long is closed.
+    var idleMs: Int = 30000
+    child var listener: QTcpServer
+
+    init(folder: String, @parent parent: QObject? = null) {
+        store = FileStore(folder)
+        listener = QTcpServer(parent: self)
+        on listener.newConnection { accept() }
+    }
+
+    /// Port 0 picks a free one. Returns what went wrong.
+    fn start(port: Int = 0) -> String? {
+        if !listener.listen(QHostAddress(QHostAddress.LocalHost), port) {
+            return "Cannot listen on 127.0.0.1:{port}: {listener.errorString()}."
+        }
+        null
+    }
+
+    fn stop() {
+        listener.close()
+    }
+
+    fn port() -> Int {
+        Int(listener.serverPort())
+    }
+
+    fn address() -> String {
+        "http://127.0.0.1:{port()}"
+    }
+
+    private fn accept() {
+        while let socket = listener.nextPendingConnection() {
+            let connection = Connection(socket, idleMs, parent: self)
+            on connection.requested(verb, target, body) in self {
+                respond(connection, verb, target, body)
+            }
+        }
+    }
+
+    private fn respond(connection: Connection, verb: String, target: String, body: QByteArray) {
+        let response = handle(store, verb, target, body)
+        connection.answer(response)
+        served(verb, target, response.status)
+    }
+}

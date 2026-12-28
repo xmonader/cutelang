@@ -1,0 +1,53 @@
+// A server that answers with whatever a test tells it to: rubbish, errors,
+// nothing at all, or a cut connection.
+
+import Qt.Network
+
+object OddServer: QObject {
+    child var listener: QTcpServer
+    /// The whole answer, headers included. Empty: never answer.
+    var reply: String = ""
+    /// Hang up after reading the request, without a byte.
+    var hangUp: Bool = false
+    /// So many requests get a 503 before `reply` is used.
+    var failFirst: Int = 0
+    var requests: [String] = []
+
+    init(@parent parent: QObject? = null) {
+        listener = QTcpServer(parent: self)
+        listener.listen(QHostAddress(QHostAddress.LocalHost), 0)
+        on listener.newConnection { accept() }
+    }
+
+    fn address() -> String {
+        "http://127.0.0.1:{listener.serverPort()}"
+    }
+
+    fn accept() {
+        while let socket = listener.nextPendingConnection() {
+            on socket.readyRead in self { read(socket) }
+        }
+    }
+
+    fn read(socket: QTcpSocket) {
+        let text = String.fromLatin1(socket.readAll())
+        if !text.contains("\r\n\r\n") { return }
+        requests.append(text.split("\r\n")[0])
+        if hangUp {
+            socket.abort()
+            return
+        }
+        var answer = reply
+        if failFirst > 0 {
+            failFirst -= 1
+            answer = httpReply(503, "\{\}")
+        }
+        if answer.isEmpty() { return }
+        socket.write(answer.toUtf8())
+        socket.disconnectFromHost()
+    }
+}
+
+fn httpReply(status: Int, body: String) -> String {
+    "HTTP/1.1 {status} X\r\nContent-Length: {body.toUtf8().size()}\r\nConnection: close\r\n\r\n{body}"
+}

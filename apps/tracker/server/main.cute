@@ -1,0 +1,41 @@
+// tracker-server: serves a folder of projects to the tracker on this machine.
+//
+//   tracker-server [--port N] FOLDER
+
+import Models
+import Storage
+import Server
+
+fn main(args: [String]) -> Int {
+    let app = QCoreApplication(args)
+    var port = 8713
+    var folder = ""
+    var i = 1
+    while i < args.size() {
+        if args[i] == "--port" && i + 1 < args.size() {
+            port = args[i + 1].toInt() ?? -1
+            i += 2
+            continue
+        }
+        if args[i].startsWith("-") || !folder.isEmpty() {
+            folder = ""
+            break
+        }
+        folder = args[i]
+        i += 1
+    }
+    if folder.isEmpty() || port < 0 || port > 65535 {
+        print("usage: tracker-server [--port N] FOLDER")
+        return 2
+    }
+    let server = TrackerServer(folder)
+    if let problem = server.start(port) {
+        print(problem)
+        return 1
+    }
+    print("Serving {folder} at {server.address()}")
+    on server.served(verb, target, status) {
+        print("{status} {verb} {target}")
+    }
+    app.exec()
+}

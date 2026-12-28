@@ -1,0 +1,200 @@
+// The HTTP client against the real server on a free port, and against a server
+// that misbehaves.
+
+import Qt.Network
+import Models
+import Storage
+import Server
+
+test fn started(folder: String) -> owned TrackerServer {
+    let server = TrackerServer(folder)
+    assert server.start() == null
+    server
+}
+
+test fn client(address: String) -> owned HttpStore {
+    let store = HttpStore(address)
+    store.retryDelayMs = 10
+    store.timeoutMs = 2000
+    store
+}
+
+test async fn mustSave(store: HttpStore, project: Project, expected: Int) -> Int {
+    var version = 0
+    match await store.save(project, expected, newToken()) {
+        Ok(v) => {
+            version = v
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    version
+}
+
+test async fn failureOfLoad(store: HttpStore, id: String) -> String {
+    var message = ""
+    match await store.load(id) {
+        Ok(s) => {
+            assert false, "loaded"
+        }
+        Err(problem) => {
+            message = describeError(problem)
+        }
+    }
+    message
+}
+
+async test "a project goes through the server and back" {
+    let folder = Test.tempDir()
+    let server = started(folder)
+    let store = client(server.address())
+    assert await mustSave(store, sampleProject(), 0) == 1
+    assert QFile.exists(folder + "/garden.json")
+    match await store.load("garden") {
+        Ok(stored) => {
+            assert stored.version == 1
+            assert stored.project == sampleProject()
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    match await store.list() {
+        Ok(listing) => {
+            assert listing.projects.map(|p| p.name) == ["Garden"]
+            assert listing.projects[0].open == 2
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    assert await store.remove("garden", 1) == Ok()
+    assert await failureOfLoad(store, "garden") == "the project garden is not there."
+}
+
+async test "two people cannot overwrite each other" {
+    let server = started(Test.tempDir())
+    let ann = client(server.address())
+    let bob = client(server.address())
+    await mustSave(ann, sampleProject(), 0)
+    var bobs = sampleProject()
+    bobs.name = "Bob's garden"
+    assert await mustSave(bob, bobs, 1) == 2
+    assert await ann.save(sampleProject(), 1, newToken()) == Err(StoreError.Conflict(2))
+    assert await ann.remove("garden", 1) == Err(StoreError.Conflict(2))
+    assert await ann.save(sampleProject(), 1, "again") == Err(StoreError.Conflict(2))
+    assert await mustSave(ann, sampleProject(), 2) == 3
+}
+
+async test "a repeated save with the same token is accepted once" {
+    let server = started(Test.tempDir())
+    let store = client(server.address())
+    assert await store.save(sampleProject(), 0, "t1") == Ok(1)
+    assert await store.save(sampleProject(), 0, "t1") == Ok(1)
+}
+
+async test "a server that stops is reported after the retries" {
+    let server = started(Test.tempDir())
+    let store = client(server.address())
+    await mustSave(store, sampleProject(), 0)
+    let retries = Test.spy(store.retrying)
+    server.stop()
+    let message = await failureOfLoad(store, "garden")
+    assert message.contains(server.address()) || message.contains("127.0.0.1")
+    assert retries.count == 2
+}
+
+async test "a connection cut in the middle is tried again, then reported" {
+    let odd = OddServer()
+    odd.hangUp = true
+    let store = client(odd.address())
+    let message = await failureOfLoad(store, "garden")
+    assert message.startsWith(odd.address())
+    assert odd.requests.size() == 3
+}
+
+async test "a server error that passes is retried until it works" {
+    let odd = OddServer()
+    odd.failFirst = 2
+    odd.reply = httpReply(200, String.fromUtf8(encodeDocument(sampleProject(), 4, "")))
+    let store = client(odd.address())
+    match await store.load("garden") {
+        Ok(stored) => {
+            assert stored.version == 4
+        }
+        Err(problem) => {
+            assert false, describeError(problem)
+        }
+    }
+    assert odd.requests.size() == 3
+}
+
+async test "a slow server runs into the time limit" {
+    let odd = OddServer()
+    let store = client(odd.address())
+    store.timeoutMs = 100
+    store.attempts = 2
+    let message = await failureOfLoad(store, "garden")
+    assert message.endsWith("no answer within 100 ms"), message
+    assert odd.requests.size() == 2
+}
+
+async test "a damaged answer is not taken for a project" {
+    let odd = OddServer()
+    odd.reply = httpReply(200, "\{\"format\": 1, \"project\": ")
+    let store = client(odd.address())
+    assert (await failureOfLoad(store, "garden")).contains("not valid JSON")
+    odd.reply = httpReply(200, "<html>hello</html>")
+    assert (await failureOfLoad(store, "garden")).contains("not valid JSON")
+    match await store.list() {
+        Ok(listing) => {
+            assert false, "read a web page as a list"
+        }
+        Err(problem) => {
+            assert describeError(problem).contains("not valid JSON")
+        }
+    }
+    odd.reply = httpReply(200, "\{\}")
+    assert await store.save(sampleProject(), 0, "t") == Err(StoreError.Damaged("{odd.address()}: the answer has no version."))
+}
+
+async test "an answer of 4xx is not retried" {
+    let odd = OddServer()
+    odd.reply = httpReply(400, "\{\"error\": \"no\"\}")
+    let store = client(odd.address())
+    assert (await failureOfLoad(store, "garden")) == "{odd.address()}: no"
+    assert odd.requests.size() == 1
+}
+
+async test "a damaged file on the server reaches the client with its name" {
+    let folder = Test.tempDir()
+    assert writeAtomically(folder + "/garden.json", "nonsense".toUtf8()) == null
+    let server = started(folder)
+    let message = await failureOfLoad(client(server.address()), "garden")
+    assert message.contains("garden.json")
+}
+
+test "the server refuses what is outside the folder and odd requests" {
+    let store = FileStore(Test.tempDir())
+    assert handle(store, "GET", "/projects/..%2Fsecret", QByteArray()).status == 400
+    assert handle(store, "GET", "/projects/../x", QByteArray()).status == 400
+    assert handle(store, "GET", "/other", QByteArray()).status == 404
+    assert handle(store, "POST", "/projects", QByteArray()).status == 405
+    assert handle(store, "PATCH", "/projects/garden", QByteArray()).status == 405
+    assert handle(store, "DELETE", "/projects/garden", QByteArray()).status == 400
+    assert handle(store, "PUT", "/projects/garden", "junk".toUtf8()).status == 400
+    var other = sampleProject()
+    other.id = "other"
+    assert handle(store, "PUT", "/projects/garden", encodeDocument(other, 0, "t")).status == 400
+}
+
+async test "a request larger than the limit is turned away" {
+    let server = started(Test.tempDir())
+    let socket = QTcpSocket()
+    socket.connectToHost(QHostAddress(QHostAddress.LocalHost), server.port())
+    assert socket.waitForConnected(2000)
+    socket.write("PUT /projects/a HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n".toUtf8())
+    await socket.disconnected
+    assert String.fromLatin1(socket.readAll()).startsWith("HTTP/1.1 413")
+}

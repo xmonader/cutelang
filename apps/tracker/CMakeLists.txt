@@ -12,3 +12,4 @@ set(TRACKER_LIBRARY_TYPE STATIC CACHE STRING "How the module libraries are built
 
 add_subdirectory(models)
 add_subdirectory(storage)
+add_subdirectory(server)
