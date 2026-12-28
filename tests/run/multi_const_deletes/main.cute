@@ -1,5 +1,5 @@
 import Qt.Core
-import Models
+import Sheets
 
 class Holder {
     owned var model: Table? = null

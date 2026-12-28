@@ -1,6 +1,6 @@
 import Qt.Core
-import Models
-import Other
+import Lang
+import Echo
 
 object Counting: Table {
     var extra: Int = 0
@@ -11,14 +11,14 @@ object Counting: Table {
     }
 }
 
-fn plus(n: Int = Models.limit) -> Int { n + 1 }
+fn plus(n: Int = Lang.limit) -> Int { n + 1 }
 
 fn read(m: QAbstractItemModel) -> String {
     "{m.rowCount()} {m.data(m.index(0, 0)).toString()}"
 }
 
 fn main() {
-    print("{Models.title} {Other.title} {shout} {limit} {Models.range.high}")
+    print("{Lang.title} {Echo.title} {shout} {limit} {Lang.range.high}")
     print("{columns.size()} {padded(7)} {withDefault()} {plus()}")
 
     let root = QObject()
@@ -26,7 +26,7 @@ fn main() {
     if let item = o as? Item {
         print("{item.label()} {item.note}")
     }
-    let base = o as? Models.Base
+    let base = o as? Lang.Base
     print("{base != null} {(root as? Base) == null}")
 
     let t = Table()
