@@ -1,6 +1,6 @@
 // Two coroutines in `next` of one stream would lose pieces: the program stops.
 fn slow(out: Sink<Int>) {
-    while !cancelled() { }
+    while !cancelled() {}
 }
 
 object Reader: QObject {
