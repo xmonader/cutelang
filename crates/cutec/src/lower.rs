@@ -6977,8 +6977,15 @@ impl<'a> Lowerer<'a> {
                 "const cute::Dropping cute_dropping(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
             Loan::Destroys => {
-                let item = method.params.first().and_then(|p| p.ty.non_null().or(Some(p.ty.clone())));
-                let class = item.as_ref().and_then(Ty::object).map(|c| self.use_type(c)).unwrap_or_default();
+                let item = method
+                    .params
+                    .first()
+                    .and_then(|p| p.ty.non_null().or(Some(p.ty.clone())));
+                let class = item
+                    .as_ref()
+                    .and_then(Ty::object)
+                    .map(|c| self.use_type(c))
+                    .unwrap_or_default();
                 around(format!(
                     "auto *cute_item = cute::taken<{class}>({args}); cute_r->{name}(cute_item); \
                      cute::Registry::instance().retire(cute_item);"

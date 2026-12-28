@@ -1498,7 +1498,11 @@ impl<'a> Emitter<'a> {
         for (field, ty) in fields {
             let cpp = self.lw.cpp(ty);
             let empty = !zero.is_empty() && *ty == Ty::String;
-            let zero = if empty { format!("{{{EMPTY_TEXT}}}") } else { zero.to_string() };
+            let zero = if empty {
+                format!("{{{EMPTY_TEXT}}}")
+            } else {
+                zero.to_string()
+            };
             self.decls.push(format!("{cpp} {field}{zero};"));
         }
         self.decls.extend_from_slice(methods);
@@ -3234,7 +3238,10 @@ impl<'a> Emitter<'a> {
         }
         let base_inits = info.base.as_deref().map(|b| self.lw.inits_of(b)).unwrap_or_default();
         let parent_unused = !base_inits.iter().flat_map(|i| &i.params).any(|p| p.parent);
-        let base_is_qt = info.base.as_deref().is_some_and(|b| self.sym.types.get(b).is_some_and(|b| b.is_extern));
+        let base_is_qt = info
+            .base
+            .as_deref()
+            .is_some_and(|b| self.sym.types.get(b).is_some_and(|b| b.is_extern));
         // Qt may have no constructor that takes this parent alone.
         let parent_type = parent.and_then(|at| inits[0].params[at].ty.object().map(str::to_string));
         let not_taken = base_is_qt
@@ -3321,7 +3328,12 @@ impl<'a> Emitter<'a> {
         let has_parent = !parent.is_empty();
         let fits = |i: &&Rc<Init>| i.params.iter().all(|p| p.optional || p.parent && has_parent);
         let Some(init) = inits.iter().find(fits) else {
-            if self.sym.types.get(base).is_some_and(|b| !(b.is_extern && b.inits.is_empty())) {
+            if self
+                .sym
+                .types
+                .get(base)
+                .is_some_and(|b| !(b.is_extern && b.inits.is_empty()))
+            {
                 let at = t.inits.first().map_or(t.name.span, |i| i.span);
                 let message = format!("`{base}` needs arguments: start `init` with `super.init(...)`");
                 self.lw.error(message, at);
