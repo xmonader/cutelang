@@ -224,3 +224,32 @@ test "a file is picked to save" {
     assert picked(true, "cancel", path) == null
     assert picked(true, "escape", path) == null
 }
+
+test "a name without an ending takes that of the chosen kind" {
+    let folder = Test.tempDir()
+    assert picked(true, "accept", folder + "/table", "Table (*.csv)") == folder + "/table.csv"
+    assert picked(true, "accept", folder + "/copy") == folder + "/copy.json"
+    assert picked(true, "accept", folder + "/named.csv") == folder + "/named.csv"
+}
+
+test "a completed name does not replace a file without a question" {
+    let folder = Test.tempDir()
+    let path = folder + "/kept.json"
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly)
+    file.close()
+    for how in ["No", "Yes"] {
+        let driver = answering(|d| {
+            if let chooser = d as? QFileDialog {
+                enterText(chooser, folder + "/kept")
+                press(chooser, "Save")
+            } else {
+                press(d, how)
+            }
+        })
+        let answer = DialogPrompts().saveFile("Export", "garden.json", "Project file (*.json)")
+        assert driver.seen
+        let wanted: String? = if how == "Yes" { path } else { null }
+        assert answer == wanted
+    }
+}

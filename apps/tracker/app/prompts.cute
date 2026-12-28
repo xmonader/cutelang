@@ -85,9 +85,20 @@ class DialogPrompts: Prompts {
         if path.isEmpty() { null } else { path }
     }
 
+    /// A name typed without an ending gets the one of the chosen kind of file,
+    /// because the export picks its format by the ending.
     fn saveFile(title: String, suggestion: String, filter: String) -> String? {
-        let path = QFileDialog.getSaveFileName(window, title, suggestion, filter)
-        if path.isEmpty() { null } else { path }
+        var chosen = ""
+        let path = QFileDialog.getSaveFileName(window, title, suggestion, filter, chosen)
+        if path.isEmpty() { return null }
+        if !QFileInfo(path).suffix().isEmpty() { return path }
+        let ending = if chosen.contains("*.csv") { ".csv" } else { ".json" }
+        let full = path + ending
+        // The dialog asked about the name as typed, not about this one.
+        if QFile.exists(full) && !confirm("Replace file", "{full} exists. Replace it?") {
+            return null
+        }
+        full
     }
 
     fn report(title: String, message: String) {
