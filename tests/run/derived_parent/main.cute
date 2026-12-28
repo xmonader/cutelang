@@ -1,0 +1,63 @@
+// An object without `init` over a Qt class whose constructors take different
+// kinds of parent passes its parent to the constructor for that kind.
+
+import Qt.Widgets
+import Qt.Qml
+
+object Marks: QSyntaxHighlighter {
+    override fn highlightBlock(text: String) {
+        print("block {text}")
+    }
+}
+
+// The same through an object of the program.
+object Bold: Marks {}
+
+// No constructor of the base takes a parent alone.
+object Picks: QItemSelectionModel {}
+
+object Scope: QQmlContext {}
+object Pages: QStackedLayout {}
+object Panel: QWindow {}
+
+fn main() {
+    let app = QApplication([])
+    let edit = QPlainTextEdit()
+    edit.setPlainText("one")
+    let marks = Marks(edit.document())
+    marks.rehighlight()
+    print("{marks.document() == edit.document()} {marks.parent() == edit.document()}")
+
+    let other = QPlainTextEdit()
+    other.setPlainText("two")
+    let bold = Bold(other.document())
+    bold.rehighlight()
+    print("{bold.document() == other.document()}")
+
+    // A parent that is not a document: the highlighter has none to work on.
+    let owner = QObject()
+    let idle = Marks(owner)
+    let none = Marks()
+    let nothing = Marks(null)
+    print("{idle.parent() == owner} {idle.document() == null} {none.parent() == null} {nothing.document() == null}")
+
+    let picks = Picks(owner)
+    print("{picks.parent() == owner}")
+
+    let engine = QQmlEngine()
+    let scope = Scope(engine)
+    let inner = Scope(scope)
+    print("{scope.engine() == engine} {inner.parentContext() == scope}")
+
+    let widget = QWidget()
+    let pages = Pages(widget)
+    let loose = Pages(null)
+    print("{widget.layout() == pages} {loose.parent() == null}")
+
+    let window = QWindow()
+    let panel = Panel(window)
+    print("{panel.parent() == window} {Panel(null).parent() == null}")
+
+    // Passing `null` to Qt itself is not ambiguous either.
+    print("{QStackedLayout(null).count()} {QWindow(null).parent() == null}")
+}

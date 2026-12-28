@@ -6983,6 +6983,12 @@ impl<'a> Lowerer<'a> {
     fn pass_raw(&mut self, vals: &mut [Val], params: &[ParamInfo]) {
         for (val, param) in vals.iter_mut().zip(params).filter(|(_, p)| !p.ty.has_param()) {
             val.code = self.plain_for_qt(std::mem::take(&mut val.code), &param.ty);
+            // Qt overloads on the type of a pointer, which `nullptr` has none of.
+            if val.code == "nullptr" {
+                if let Some(Ty::Object(n)) = param.ty.non_null() {
+                    val.code = format!("static_cast<{}*>(nullptr)", self.use_type(&n));
+                }
+            }
         }
     }
 
@@ -7397,30 +7403,64 @@ impl<'a> Lowerer<'a> {
         if !info.inits.is_empty() || info.is_extern {
             return info.inits.clone();
         }
-        let parent = match info.kind {
-            TypeKind::Object => self.sym.parent_param_type(name).map(|ty| ParamInfo {
-                name: "parent".into(),
-                ty,
-                default: Some(Expr {
-                    kind: ExprKind::Null,
-                    span: info.def,
-                }),
-                optional: true,
-                transfer: false,
-                releases: false,
-                parent: true,
-                by_ref: false,
-                only_called: false,
-                pass: Default::default(),
-            }),
-            _ => None,
+        let types = match info.kind {
+            TypeKind::Object => self.implicit_parents(name),
+            _ => Vec::new(),
         };
-        vec![Rc::new(Init {
-            params: parent.into_iter().collect(),
-            implicit: false,
-            argv: false,
-            main: false,
-        })]
+        let implicit = |params| {
+            Rc::new(Init {
+                params,
+                implicit: false,
+                argv: false,
+                main: false,
+            })
+        };
+        if types.is_empty() {
+            return vec![implicit(Vec::new())];
+        }
+        let span = info.def;
+        types
+            .into_iter()
+            .map(|ty| {
+                implicit(vec![ParamInfo {
+                    name: "parent".into(),
+                    ty,
+                    default: Some(Expr {
+                        kind: ExprKind::Null,
+                        span,
+                    }),
+                    optional: true,
+                    transfer: false,
+                    releases: false,
+                    parent: true,
+                    by_ref: false,
+                    only_called: false,
+                    pass: Default::default(),
+                }])
+            })
+            .collect()
+    }
+
+    /// What an object without `init` takes as its parent: one type for each
+    /// constructor of the base that needs nothing but a parent. A highlighter
+    /// takes a `QObject` or a `QTextDocument`, and only the second attaches it.
+    fn implicit_parents(&self, name: &str) -> Vec<Ty> {
+        let base = self.sym.types.get(name).and_then(|t| t.base.as_deref());
+        let mut out: Vec<Ty> = Vec::new();
+        for init in base.map(|b| self.inits_of(b)).unwrap_or_default() {
+            if !init.params.iter().all(|p| p.optional || p.parent) {
+                continue;
+            }
+            if let Some(p) = init.params.iter().find(|p| p.parent) {
+                if !out.contains(&p.ty) {
+                    out.push(p.ty.clone());
+                }
+            }
+        }
+        if out.is_empty() {
+            out.extend(self.sym.parent_param_type(name));
+        }
+        out
     }
 
     fn construct(

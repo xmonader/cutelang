@@ -1,0 +1,12 @@
+// A highlighter cannot be made without its parent, which this `init` never
+// hands over.
+
+import Qt.Widgets
+
+object Marks: QSyntaxHighlighter {
+    init(limit: Int) {} // error: `QSyntaxHighlighter` needs arguments: start `init` with `super.init(...)`
+
+    override fn highlightBlock(text: String) {}
+}
+
+fn main() {}

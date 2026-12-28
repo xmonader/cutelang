@@ -2,6 +2,7 @@
 //! source file. Function bodies come from `lower`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::deletes::{self, Framed};
@@ -2530,15 +2531,18 @@ impl<'a> Emitter<'a> {
 
     /// `init` parameters as C++, with the parent's default for C++ callers.
     fn init_params(&mut self, t: &TypeDecl) -> Vec<String> {
-        let Some(init) = self.lw.inits_of(&t.name.text).first().cloned() else {
+        let inits = self.lw.inits_of(&t.name.text);
+        let Some(init) = inits.first().cloned() else {
             return Vec::new();
         };
         let last = init.params.len();
+        // With several parent types `nullptr` has a constructor of its own.
+        let only = inits.len() == 1;
         init.params
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let default = if p.parent && p.optional && i + 1 == last {
+                let default = if only && p.parent && p.optional && i + 1 == last {
                     " = nullptr"
                 } else {
                     ""
@@ -2907,6 +2911,14 @@ impl<'a> Emitter<'a> {
         lines.push("public:".into());
         let params = self.init_params(t).join(", ");
         lines.push(format!("explicit {name}({params});"));
+        let inits = self.lw.inits_of(&t.name.text);
+        if inits.len() > 1 {
+            for init in &inits[1..] {
+                let ty = self.lw.cpp(&init.params[0].ty);
+                lines.push(format!("explicit {name}({ty} parent);"));
+            }
+            lines.push(format!("explicit {name}(std::nullptr_t = nullptr);"));
+        }
         if matches!(creation, Creation::WithDefaults(_)) {
             lines.push(format!("{name}();"));
         }
@@ -3219,14 +3231,41 @@ impl<'a> Emitter<'a> {
         }
         let base_inits = info.base.as_deref().map(|b| self.lw.inits_of(b)).unwrap_or_default();
         let parent_unused = !base_inits.iter().flat_map(|i| &i.params).any(|p| p.parent);
-        if !base_args.is_empty() && parent_unused {
+        let base_is_qt = info.base.as_deref().is_some_and(|b| self.sym.types.get(b).is_some_and(|b| b.is_extern));
+        // Qt may have no constructor that takes this parent alone.
+        let parent_type = parent.and_then(|at| inits[0].params[at].ty.object().map(str::to_string));
+        let not_taken = base_is_qt
+            && parent_type.is_some_and(|ty| {
+                !base_inits.iter().any(|i| {
+                    i.params.iter().all(|p| p.optional || p.parent)
+                        && i.params.iter().any(|p| {
+                            let takes = p.parent.then(|| p.ty.object()).flatten();
+                            takes.is_some_and(|to| self.sym.upcast_distance(&ty, to).is_some())
+                        })
+                })
+            });
+        if !base_args.is_empty() && (parent_unused || not_taken) {
             lines.insert(0, format!("this->setParent({base_args});"));
+        }
+        if not_taken {
+            base_args = String::new();
         }
         if let Some(args) = self.base_arguments(t, info, &base_args) {
             base_args = args;
         }
         // Before anything that can emit.
         lines.splice(0..0, self.signal_bodies(t, info));
+        // The same constructor for each further type of parent.
+        if inits.len() > 1 {
+            let first = self.lw.cpp(&inits[0].params[0].ty);
+            for init in &inits[1..] {
+                let ty = self.lw.cpp(&init.params[0].ty);
+                let head = format!("{name}::{name}({ty} parent) : {base}({base_args}) {{");
+                self.define(t, head, lines.clone());
+            }
+            let none = format!("{name}::{name}(std::nullptr_t) : {name}(static_cast<{first}>(nullptr)) {{");
+            self.define(t, none, Vec::new());
+        }
         self.define(
             t,
             format!("{name}::{name}({}) : {base}({base_args}) {{", params.join(", ")),
@@ -3276,13 +3315,10 @@ impl<'a> Emitter<'a> {
         if inits.iter().any(|i| i.argv) {
             return Some("cute::argc(), cute::argv()".into());
         }
-        let Some(init) = inits.iter().find(|i| i.params.iter().all(|p| p.optional || p.parent)) else {
-            if !self
-                .sym
-                .types
-                .get(base)
-                .is_none_or(|b| b.is_abstract || b.is_extern && b.inits.is_empty())
-            {
+        let has_parent = !parent.is_empty();
+        let fits = |i: &&Rc<Init>| i.params.iter().all(|p| p.optional || p.parent && has_parent);
+        let Some(init) = inits.iter().find(fits) else {
+            if self.sym.types.get(base).is_some_and(|b| !(b.is_extern && b.inits.is_empty())) {
                 let at = t.inits.first().map_or(t.name.span, |i| i.span);
                 let message = format!("`{base}` needs arguments: start `init` with `super.init(...)`");
                 self.lw.error(message, at);

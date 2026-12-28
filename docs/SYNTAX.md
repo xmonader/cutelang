@@ -389,6 +389,11 @@ reassignable.
   arguments to the base type. It is required when the base type cannot be
   created without arguments. The parent is passed on by itself. The arguments
   can use the parameters of `init`, not `self`.
+- An object without `init` takes a parent, of each type that a constructor of
+  its Qt base takes alone. A highlighter takes a `QTextDocument`, which it then
+  highlights, or any other `QObject`, which only owns it. Where no constructor
+  of the base takes the parent alone, as for `QItemSelectionModel`, the parent
+  is set after the base is built.
 
 ### What QML can use
 
