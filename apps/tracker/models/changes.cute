@@ -24,33 +24,30 @@ fn reversed(change: Change) -> Change {
     }
 }
 
-/// The project after the change. The input is not touched.
-fn applied(project: Project, change: Change) -> Project {
-    var result = project
-    match change {
-        Change.Insert(index, task) => {
-            result.tasks.insert(min(index, result.tasks.size()), task)
-            result.nextId = max(result.nextId, task.id + 1)
-        }
-        Change.Delete(index, task) => {
-            let i = result.indexOfTask(task.id)
-            if i >= 0 { result.tasks.removeAt(i) }
-        }
-        Change.Update(before, after) => {
-            let i = result.indexOfTask(before.id)
-            if i >= 0 { result.tasks[i] = after }
-        }
-        Change.Rename(before, after) => {
-            result.name = after
-        }
-    }
-    result
-}
-
+/// The project after the changes. The input is not touched. All steps work on
+/// one copy: a copy for each step would cost the whole list every time.
 fn appliedAll(project: Project, changes: [Change]) -> Project {
     var result = project
-    for c in changes {
-        result = applied(result, c)
+    for change in changes {
+        match change {
+            Change.Insert(index, task) => {
+                result.tasks.insert(min(index, result.tasks.size()), task)
+                result.nextId = max(result.nextId, task.id + 1)
+            }
+            Change.Delete(index, task) => {
+                // The position is usually right, which saves a search.
+                let there = index < result.tasks.size() && result.tasks[index].id == task.id
+                let i = if there { index } else { result.indexOfTask(task.id) }
+                if i >= 0 { result.tasks.removeAt(i) }
+            }
+            Change.Update(before, after) => {
+                let i = result.indexOfTask(before.id)
+                if i >= 0 { result.tasks[i] = after }
+            }
+            Change.Rename(before, after) => {
+                result.name = after
+            }
+        }
     }
     result
 }

@@ -384,3 +384,26 @@ async test "the dashboard follows the project" {
     enterTask(window, "One more")
     assert window.dashboard.data.total == 4
 }
+
+@timeout(30000) async test "five thousand tasks can be shown, selected and moved" {
+    let folder = Test.tempDir()
+    var p = Project()
+    p.id = "big"
+    p.name = "Big"
+    for i in 0..5000 {
+        var t = newTask(i + 1, "task {i}")
+        p.tasks.append(t)
+    }
+    p.nextId = 5001
+    assert FileStore(folder).save(p, 0, newToken()) == Ok(1)
+    let window = windowOn(folderPreferences(folder), FakePrompts())
+    await window.start()
+    var timer = QElapsedTimer()
+    timer.start()
+    await window.workspace.open("big")
+    assert window.proxy.rowCount() == 5000
+    window.table.selectAll()
+    window.moveSelected(1)
+    assert window.board.columns[1].count == 5000
+    print("5000 tasks, open, select all and move: {timer.elapsed()} ms")
+}

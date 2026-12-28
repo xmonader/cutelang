@@ -82,8 +82,23 @@ object Board: QWidget {
         []
     }
 
+    /// Selects these cards without a signal for each one.
+    fn select(ids: Set<Int>) {
+        for column in columns {
+            column.blockSignals(true)
+            for i in 0..column.count {
+                let item = column.item(i)!
+                item.setSelected(ids.contains(item.data(Qt.UserRole).toInt()))
+            }
+            column.blockSignals(false)
+        }
+    }
+
     fn show(tasks: [Task], blocked: Set<Int>, today: QDate) {
-        let keep = selectedIds()
+        var keep: Set<Int> = []
+        for id in selectedIds() {
+            keep.insert(id)
+        }
         for column in columns {
             column.blockSignals(true)
             column.clear()

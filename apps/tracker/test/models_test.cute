@@ -180,3 +180,30 @@ test "project ids are safe file names" {
     assert !isValidProjectId("A")
     assert !isValidProjectId("x".repeated(65))
 }
+
+@timeout(30000) async test "twenty thousand tasks stay workable" {
+    var p = Project()
+    p.id = "big"
+    p.name = "Big"
+    for i in 0..20000 {
+        var t = newTask(i + 1, "task {i}")
+        if i % 10 != 0 { t.dependencies = [i] }
+        p.tasks.append(t)
+    }
+    p.nextId = 20001
+    let s = Session(FixedClock())
+    s.open(p)
+    var ids: [Int] = []
+    for i in 0..5000 {
+        ids.append(i * 4 + 1)
+    }
+    var timer = QElapsedTimer()
+    timer.start()
+    assert s.setState(ids, State.Done) == 5000
+    assert s.remove(ids) == 5000
+    assert s.undo() && s.undo()
+    assert s.project.tasks == p.tasks
+    assert findCycle(s.project).isEmpty()
+    assert statistics(s.project, QDate(2026, 3, 10)).total == 20000
+    print("20000 tasks: {timer.elapsed()} ms")
+}
