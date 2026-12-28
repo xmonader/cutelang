@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.21)
+project(logview LANGUAGES CXX)
+
+find_package(Cute REQUIRED)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+find_package(QCoro6 REQUIRED COMPONENTS Core)
+qt_standard_project_setup()
+enable_testing()
+
+qt_add_executable(logview)
+cute_target_sources(logview
+    src/domain/format.cute
+    src/main.cute)
+target_link_libraries(logview PRIVATE Qt6::Widgets QCoro::Core)
+
+# `cmake --build <dir> --target check` builds and runs the tests.
+cute_add_test(logview TARGET logview FILES
+    test/format_test.cute)
