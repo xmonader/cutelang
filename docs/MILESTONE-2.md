@@ -40,6 +40,23 @@ tests replace storage and network by fakes. Done when it passes the memory check
 when each compiler defect found on the way is fixed with a regression test, and when
 the build times of a clean build and of a one-line change are recorded in this file.
 
+Done as `apps/tracker`: 3,597 lines of Cute, 1,661 lines of tests (84 tests) and 208 lines
+of QML, in the modules `Models`, `Storage` and `Dashboard`, a widgets program and a server.
+The tests pass with g++, clang++, shared libraries and the memory checker. Build times on
+2026-12-28 with Ninja, 4 jobs, 22 cores and a load of 5 to 8:
+
+| Change | Time | C++ files compiled |
+|---|---|---|
+| clean build | 94.9 s | 90 |
+| nothing | 0.02 s | 0 |
+| a line in a body of `Models` | 4.0 s | 1 |
+| a new public function in `Models` | 80.3 s | 62 |
+| a line in a widget file | 6.0 s | 2 |
+| a line in a test | 6.0 s | 1 |
+
+`cutec` alone takes 0.3 s for the program. A changed declaration in a module that everything
+uses is the weak point: it recompiles two thirds of the files.
+
 ## Decisions
 
 Decided as recommended. The designs assume these.
