@@ -16,3 +16,4 @@ cute_add_test(shop_stock TARGET shop HELPERS stock.cute FILES price_test.cute sc
 add_subdirectory(qml)
 add_subdirectory(lib)
 add_subdirectory(shared)
+add_subdirectory(foreign)

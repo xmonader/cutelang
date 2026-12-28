@@ -1,0 +1,15 @@
+enum Color {
+    Red
+    Green
+}
+
+enum Shape {
+    Dot
+    Square(side: Int)
+}
+
+struct Brush {
+    var color: Color = Color.Red
+    var shape: Shape = Shape.Dot
+    private var hairs: Int = 9
+}

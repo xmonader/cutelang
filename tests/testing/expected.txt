@@ -215,8 +215,44 @@ board.deletion_test.a_method_that_an_override_deletes_stops_at_its_next_use_of_s
 board.deletion_test.so_does_one_that_an_implementation_of_an_interface_deletes Passed
 dials.dial_test.the_QML_of_a_shared_library_uses_its_types Passed
 gauge.gauge_test.an_application_loads_what_a_shared_library_it_uses_has_for_QML Passed
+easel.easel_test.an_enum ***Failed
+FAIL!  : CuteTests::an_enum() assert Color.Red == Color.Green
+   left:  Red
+   right: Green
+   Loc: [foreign/test/easel_test.cute(5)]
 
-67% tests passed, 28 tests failed out of 85
+easel.easel_test.an_enum_with_fields ***Failed
+FAIL!  : CuteTests::an_enum_with_fields() assert Shape.Square(3) == Shape.Dot
+   left:  Square(side: 3)
+   right: Dot
+   Loc: [foreign/test/easel_test.cute(9)]
+
+easel.easel_test.a_struct ***Failed
+FAIL!  : CuteTests::a_struct() assert Brush() == Brush(color: Color.Green)
+   left:  Brush(color: Red, shape: Dot, hairs: 9)
+   right: Brush(color: Green, shape: Dot, hairs: 9)
+   Loc: [foreign/test/easel_test.cute(13)]
+
+easel.easel_test.a_struct_of_another_library_in_a_list ***Failed
+FAIL!  : CuteTests::a_struct_of_another_library_in_a_list() assert [Stroke()] == [Stroke(length: 2)]
+   left:  [Stroke(brush: Brush(color: Red, shape: Dot, hairs: 9), length: 1)]
+   right: [Stroke(brush: Brush(color: Red, shape: Dot, hairs: 9), length: 2)]
+   Loc: [foreign/test/easel_test.cute(17)]
+
+canvas.canvas_test.its_own_struct__with_one_of_another_module_inside ***Failed
+FAIL!  : CuteTests::its_own_struct__with_one_of_another_module_inside() assert Stroke() == Stroke(length: 2)
+   left:  Stroke(brush: Brush(color: Red, shape: Dot, hairs: 9), length: 1)
+   right: Stroke(brush: Brush(color: Red, shape: Dot, hairs: 9), length: 2)
+   Loc: [foreign/test/canvas_test.cute(4)]
+
+canvas.canvas_test.a_private_struct_of_its_own_module ***Failed
+FAIL!  : CuteTests::a_private_struct_of_its_own_module() assert Guide() == Guide(color: Color.Red)
+   left:  Guide(color: Green)
+   right: Guide(color: Red)
+   Loc: [foreign/test/canvas_test.cute(8)]
+
+
+63% tests passed, 34 tests failed out of 91
 
 
 The following tests FAILED:
@@ -248,3 +284,9 @@ The following tests FAILED:
   - panel.warnings_test.a_component_that_does_not_exist (Failed)
   - panel.warnings_test.a_name_nothing_has (Failed)
   - panel.warnings_test.a_click_on_a_hidden_item (Failed)
+  - easel.easel_test.an_enum (Failed)
+  - easel.easel_test.an_enum_with_fields (Failed)
+  - easel.easel_test.a_struct (Failed)
+  - easel.easel_test.a_struct_of_another_library_in_a_list (Failed)
+  - canvas.canvas_test.its_own_struct__with_one_of_another_module_inside (Failed)
+  - canvas.canvas_test.a_private_struct_of_its_own_module (Failed)

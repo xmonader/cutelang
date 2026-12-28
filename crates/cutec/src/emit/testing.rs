@@ -255,25 +255,52 @@ impl Emitter<'_> {
         self.defs.push(String::new());
     }
 
-    /// `cute_repr` for the module's structs and enums, found by argument lookup.
+    /// `cute_repr` for every struct and enum a test can see, found by argument
+    /// lookup: those of its own files, and in their namespaces those of the
+    /// modules used. The tests of a library are compiled apart from it, so
+    /// their module is one of the modules used, private types included.
     fn printers(&mut self, programs: &[Program]) {
+        let own: Vec<&Item> = programs.iter().flat_map(|p| &p.items).collect();
+        let (heads, bodies) = self.printers_of(&own, true);
+        self.defs.extend(heads);
+        self.defs.extend(bodies);
+        let sym = self.sym;
+        let mut all_heads = Vec::new();
+        let mut all_bodies = Vec::new();
+        for dep in &sym.ctx.deps {
+            let tested = sym.ctx.test_of.as_deref() == Some(dep.name.as_str());
+            let items: Vec<&Item> = dep.programs.iter().flat_map(|p| &p.items).collect();
+            let (heads, bodies) = self.printers_of(&items, tested);
+            for (lines, all) in [(heads, &mut all_heads), (bodies, &mut all_bodies)] {
+                if !lines.is_empty() {
+                    all.push(format!("namespace {} {{", dep.name));
+                    all.extend(lines);
+                    all.push(format!("}} // namespace {}", dep.name));
+                }
+            }
+        }
+        self.foreign = all_heads;
+        self.foreign.append(&mut all_bodies);
+    }
+
+    /// The declarations and definitions of the printers of the structs and
+    /// enums among `items`.
+    fn printers_of(&self, items: &[&Item], private: bool) -> (Vec<String>, Vec<String>) {
         let mut heads = Vec::new();
         let mut bodies = Vec::new();
-        for item in programs.iter().flat_map(|p| &p.items) {
+        for item in items {
             let (name, lines) = match item {
-                Item::Type(t) if t.kind == TypeKind::Struct => {
-                    let Some(info) = self.sym.types.get(&t.name.text) else {
+                Item::Type(t) if t.kind == TypeKind::Struct && (private || !t.is_private) => {
+                    let Some(info) = self.sym.types.get(&t.name.text).filter(|i| !i.is_extern) else {
                         continue;
                     };
                     let fields: Vec<(String, String)> =
                         info.fields.iter().map(|f| (f.name.clone(), f.getter.clone())).collect();
-                    (
-                        &t.name.text,
-                        vec![format!("return {};", record(&t.name.text, "v", &fields))],
-                    )
+                    let text = record(crate::resolve::local(&t.name.text), "v", &fields);
+                    (&t.name.text, vec![format!("return {text};")])
                 }
-                Item::Enum(e) => {
-                    let Some(info) = self.sym.enums.get(&e.name.text) else {
+                Item::Enum(e) if private || !e.is_private => {
+                    let Some(info) = self.sym.enums.get(&e.name.text).filter(|i| !i.is_extern) else {
                         continue;
                     };
                     let mut lines = Vec::new();
@@ -302,15 +329,14 @@ impl Emitter<'_> {
             };
             let head = format!(
                 "[[maybe_unused]] static QString cute_repr([[maybe_unused]] const {} &v)",
-                cpp_name(name)
+                decl_name(name)
             );
             heads.push(format!("{head};"));
             bodies.push(format!("{head} {{"));
             bodies.extend(lines);
             bodies.push("}".into());
         }
-        self.defs.extend(heads);
-        self.defs.extend(bodies);
+        (heads, bodies)
     }
 }
 

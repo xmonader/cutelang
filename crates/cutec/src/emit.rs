@@ -55,6 +55,8 @@ struct Emitter<'a> {
     interfaces: Vec<String>,
     templates: Vec<String>,
     defs: Vec<String>,
+    /// Printers of types of other modules, for the namespaces of those.
+    foreign: Vec<String>,
 }
 
 /// Checks and emits the module. `programs[i]` was parsed from the `i`th of its
@@ -112,6 +114,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             interfaces: Vec::new(),
             templates: Vec::new(),
             defs: Vec::new(),
+            foreign: Vec::new(),
             body_name: String::new(),
         };
         let (mut decl_headers, has_qml) = em.program(program);
@@ -902,6 +905,7 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
     let runner = em.defs.iter().position(|l| l == "QTEST_MAIN(CuteTests)");
     let mut defs = em.defs;
     let runner = runner.map(|at| defs.remove(at));
+    c.extend(em.foreign);
     c.extend(open);
     c.extend(defs);
     c.extend(close);
