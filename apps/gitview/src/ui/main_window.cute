@@ -324,15 +324,6 @@ object MainWindow: QMainWindow {
         await run("Unstage", |repo, job| await repo.unstage(entries, unborn, job))
     }
 
-    // Size and time of each file, to notice that one was written.
-    private fn stamps(entries: [FileEntry]) -> [String] {
-        let root = session.root()
-        entries.map(|e| {
-            let info = QFileInfo("{root}/{utf8(e.path)}")
-            if info.exists() { "{info.size()} {info.lastModified().toMSecsSinceEpoch()}" } else { "gone" }
-        })
-    }
-
     async fn discard(entries: [FileEntry]) {
         if entries.isEmpty() {
             return
@@ -351,15 +342,25 @@ object MainWindow: QMainWindow {
         if names.size() > 12 {
             list += "\nand {names.size() - 12} more"
         }
-        let before = stamps(entries)
-        let yes = await dialogs.confirm("Discard changes", "This loses {lost.join(" and ")}. It cannot be undone.\n\n{list}", "Discard")
-        if !yes {
+        let repo = session.repository
+        if repo == null {
             return
         }
-        // An editor may have saved while the question was open.
-        if stamps(entries) != before {
-            showError("Discard did not work", "A file changed while you were asked. Nothing was discarded.")
-            session.refresh()
+        let job = Job()
+        session.track(job)
+        let read = await repo!.fingerprint(entries, job)
+        session.untrack(job)
+        var taken = ""
+        match read {
+            Ok(text) => { taken = text }
+            Err(reason) => {
+                showError("Discard did not work", reason)
+                return
+            }
+        }
+        let before = taken
+        let yes = await dialogs.confirm("Discard changes", "This loses {lost.join(" and ")}. It cannot be undone.\n\n{list}", "Discard")
+        if !yes {
             return
         }
         await run("Discard", |repo, job| {
@@ -373,7 +374,16 @@ object MainWindow: QMainWindow {
                             return Err("{e.name()} changed while you were asked. Nothing was discarded.")
                         }
                     }
-                    await repo.discard(entries, job)
+                    // An editor may have saved while the question was open.
+                    match await repo.fingerprint(entries, job) {
+                        Ok(after) => {
+                            if after != before {
+                                return Err("A file changed while you were asked. Nothing was discarded.")
+                            }
+                            await repo.discard(entries, job)
+                        }
+                        Err(reason) => Err(reason)
+                    }
                 }
                 Err(reason) => Err(reason)
             }
@@ -381,12 +391,12 @@ object MainWindow: QMainWindow {
     }
 
     async fn stageHunk(diff: FileDiff, index: Int) {
-        let patch = diff.patchFor(index)
+        let patch = diff.patchFor(index, false)
         await run("Stage hunk", |repo, job| await repo.applyPatch(patch, true, false, job))
     }
 
     async fn unstageHunk(diff: FileDiff, index: Int) {
-        let patch = diff.patchFor(index)
+        let patch = diff.patchFor(index, true)
         await run("Unstage hunk", |repo, job| await repo.applyPatch(patch, true, true, job))
     }
 
@@ -397,7 +407,7 @@ object MainWindow: QMainWindow {
             return
         }
         // Git refuses the patch when those lines have changed since.
-        let patch = diff.patchFor(index)
+        let patch = diff.patchFor(index, true)
         await run("Discard hunk", |repo, job| await repo.applyPatch(patch, false, true, job))
     }
 
@@ -497,8 +507,10 @@ object MainWindow: QMainWindow {
         }
         let job = Job()
         session.track(job)
+        let at = await repo!.tipOf(name, job)
         let counted = await repo!.onlyOn(name, job)
         session.untrack(job)
+        let tip = at else { "" }
         var found = 0
         match counted {
             Ok(n) => { found = n }
@@ -518,11 +530,11 @@ object MainWindow: QMainWindow {
             return
         }
         await run("Delete branch", |repo, job| {
-            let again = await repo.onlyOn(name, job)
-            match again {
-                Ok(n) => {
-                    if n > only {
-                        return Err("{name} got new commits while you were asked. It was not deleted.")
+            // The same commits as the question was about, not only as many.
+            match await repo.tipOf(name, job) {
+                Ok(now) => {
+                    if now != tip {
+                        return Err("{name} changed while you were asked. It was not deleted.")
                     }
                     await repo.deleteBranch(name, true, job)
                 }

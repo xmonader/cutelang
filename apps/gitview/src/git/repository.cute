@@ -7,10 +7,10 @@ private let readTimeout: Int = 120000
 let diffLimit: Int = 2000000
 let blameLimit: Int = 8000000
 
-private fn command(directory: String, args: [String], input: QByteArray = QByteArray(), limit: Int = 0, timeout: Int = 0, stream: Bool = false) -> GitCommand {
+private fn command(directory: String, args: [String], input: QByteArray = QByteArray(), limit: Int = 0, timeout: Int = 0, stream: Bool = false, offline: Bool = false) -> GitCommand {
     var all = baseArgs()
     all.append(args)
-    GitCommand(args: all, directory: directory, input: input, limit: limit, timeout: timeout, stream: stream)
+    GitCommand(args: all, directory: directory, input: input, limit: limit, timeout: timeout, stream: stream, offline: offline)
 }
 
 // "git version 2.53.0" is new enough from 2.26, which reads names from a file.
@@ -32,7 +32,7 @@ async fn findRoot(runner: GitRunner, folder: String, job: Job) -> Result<String,
     if !versionIsSupported(said) {
         return Err("Git 2.26 or newer is needed. Found: {said}")
     }
-    let top = await runner.run(command(folder, ["rev-parse", "--show-toplevel"], timeout: readTimeout), job)
+    let top = await runner.run(command(folder, ["rev-parse", "--show-toplevel"], timeout: readTimeout, offline: true), job)
     if !top.ok() {
         return Err("{folder} cannot be opened.\n{top.message()}")
     }
@@ -56,7 +56,7 @@ object Repository: QObject {
     }
 
     private async fn read(args: [String], job: Job, limit: Int = 0) -> GitOutput {
-        await runner.run(command(root, args, limit: limit, timeout: readTimeout), job)
+        await runner.run(command(root, args, limit: limit, timeout: readTimeout, offline: true), job)
     }
 
     private async fn output(args: [String], job: Job) -> Result<QByteArray, String> {
@@ -122,7 +122,7 @@ object Repository: QObject {
 
     // The history arrives in pieces on `job.output`.
     async fn history(filter: HistoryFilter, unborn: Bool, job: Job) -> Result<Unit, String> {
-        let result = await runner.run(command(root, logArgs(filter, unborn), stream: true), job)
+        let result = await runner.run(command(root, logArgs(filter, unborn), stream: true, offline: true), job)
         if !result.ok() {
             return Err(result.message())
         }
@@ -202,6 +202,53 @@ object Repository: QObject {
         await changeNames(["reset", "-q"], paths, job)
     }
 
+    // What the files hold now, to notice that one was written. Git reads them,
+    // so a name that is not UTF-8 works too. A deleted file has nothing.
+    async fn fingerprint(entries: [FileEntry], job: Job) -> Result<String, String> {
+        var names = QByteArray()
+        for entry in entries {
+            if entry.work != "D" && !entry.submodule && !entry.isFolder() {
+                names.append(quotedName(entry.path))
+            }
+        }
+        if names.isEmpty() {
+            return Ok("")
+        }
+        let result = await runner.run(command(root, ["hash-object", "--no-filters", "--stdin-paths"], input: names, timeout: readTimeout, offline: true), job)
+        if !result.ok() {
+            return Err(result.message())
+        }
+        Ok(utf8(result.out))
+    }
+
+    // Untracked and ignored files that writing these names would destroy: one
+    // at the name, in a folder at the name, or where a folder of it has to be.
+    async fn inTheWay(paths: [QByteArray], job: Job) -> Result<[QByteArray], String> {
+        if paths.isEmpty() {
+            return Ok([])
+        }
+        let slash = "/".toUtf8()
+        var tops: [String] = []
+        for path in paths {
+            let at = path.indexOf(slash)
+            let top = pathspec(if at < 0 { path } else { path.first(at) })
+            if !tops.contains(top) {
+                tops.append(top)
+            }
+        }
+        var args = ["ls-files", "-z", "--others", "--"]
+        args.append(tops)
+        let data = (await output(args, job))?
+        var found: [QByteArray] = []
+        for other in splitBytes(data, nulByte()) {
+            if paths.filter(|path| collides(path, other)).isEmpty() {
+                continue
+            }
+            found.append(other)
+        }
+        Ok(found)
+    }
+
     // Throws away what is not staged. The caller has asked.
     async fn discard(entries: [FileEntry], job: Job) -> Result<Unit, String> {
         var tracked: [QByteArray] = []
@@ -220,6 +267,10 @@ object Repository: QObject {
             }
         }
         if !tracked.isEmpty() {
+            let blocking = (await inTheWay(tracked, job))?
+            if !blocking.isEmpty() {
+                return Err("Files that git does not track are in the way and would be deleted: {named(blocking)}. Move or delete them first. Nothing was discarded.")
+            }
             (await changeNames(["restore", "--worktree"], tracked, job))?
         }
         if !newNames.isEmpty() {
@@ -270,7 +321,7 @@ object Repository: QObject {
 
     async fn createBranch(name: String, start: String, job: Job) -> Result<Unit, String> {
         (await checkName(name, job))?
-        var args = ["switch", "-c", name]
+        var args = ["switch", "--no-overwrite-ignore", "-c", name]
         if !start.isEmpty() {
             args.append(start)
         }
@@ -279,17 +330,17 @@ object Repository: QObject {
 
     async fn switchTo(name: String, job: Job) -> Result<Unit, String> {
         (await checkName(name, job))?
-        await change(["switch", "--no-guess", name], job)
+        await change(["switch", "--no-overwrite-ignore", "--no-guess", name], job)
     }
 
     // A new local branch that follows `remote`, such as "origin/topic".
     async fn trackRemote(remote: String, job: Job) -> Result<Unit, String> {
-        await change(["switch", "--track", "refs/remotes/{remote}"], job)
+        await change(["switch", "--no-overwrite-ignore", "--track", "refs/remotes/{remote}"], job)
     }
 
     // A commit that is not on a branch: HEAD is left detached.
     async fn checkoutCommit(sha: String, job: Job) -> Result<Unit, String> {
-        await change(["switch", "--detach", sha], job)
+        await change(["switch", "--no-overwrite-ignore", "--detach", sha], job)
     }
 
     async fn renameBranch(from: String, to: String, job: Job) -> Result<Unit, String> {
@@ -301,6 +352,12 @@ object Repository: QObject {
     async fn onlyOn(branch: String, job: Job) -> Result<Int, String> {
         let data = (await output(["rev-list", "--count", "refs/heads/{branch}", "--not", "--exclude={branch}", "--branches", "--remotes", "--tags", "HEAD", "--"], job))?
         Ok(utf8(data).trimmed().toInt() ?? 0)
+    }
+
+    // The commit a branch is at.
+    async fn tipOf(branch: String, job: Job) -> Result<String, String> {
+        let data = (await output(["rev-parse", "--verify", "refs/heads/{branch}"], job))?
+        Ok(utf8(data).trimmed())
     }
 
     // Refused by git when commits would be lost, unless `force`.
@@ -348,11 +405,17 @@ object Repository: QObject {
         await change(["fetch", "--all", "--progress"], job)
     }
 
+    // Fetch, then merge. `git pull` would overwrite ignored files without a
+    // word, and cannot be told not to.
     async fn pull(merge: Bool, job: Job) -> Result<Unit, String> {
-        if merge {
-            return await change(["pull", "--progress", "--no-rebase", "--no-edit"], job)
+        (await change(["fetch", "--progress"], job))?
+        let added = (await output(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", "@\{upstream\}", "--"], job))?
+        let blocking = (await inTheWay(splitBytes(added, nulByte()), job))?
+        if !blocking.isEmpty() {
+            return Err("The new commits bring files where git has untracked or ignored ones: {named(blocking)}. Move or delete them first. Nothing was merged.")
         }
-        await change(["pull", "--progress", "--ff-only"], job)
+        let how = if merge { "--no-edit" } else { "--ff-only" }
+        await change(["merge", how, "--no-overwrite-ignore", "@\{upstream\}"], job)
     }
 
     // `remote` is named only for a branch that does not follow one yet.
@@ -367,6 +430,37 @@ object Repository: QObject {
     async fn abortMerge(job: Job) -> Result<Unit, String> {
         await change(["merge", "--abort"], job)
     }
+}
+
+// One line of `--stdin-paths`, quoted as C would.
+private fn quotedName(path: QByteArray) -> QByteArray {
+    var name = path
+    for pair in [["\\", "\\\\"], ["\"", "\\\""], ["\n", "\\n"], ["\r", "\\r"]] {
+        name.replace(pair[0].toUtf8(), pair[1].toUtf8())
+    }
+    var line = "\"".toUtf8()
+    line.append(name)
+    line.append("\"\n".toUtf8())
+    line
+}
+
+private fn collides(tracked: QByteArray, other: QByteArray) -> Bool {
+    let slash = "/".toUtf8()
+    var inside = tracked
+    inside.append(slash)
+    var above = other
+    if !above.endsWith(slash) {
+        above.append(slash)
+    }
+    other == tracked || other.startsWith(inside) || tracked.startsWith(above)
+}
+
+private fn named(paths: [QByteArray]) -> String {
+    var text = paths.mid(0, 5).map(|p| shownPath(p)).join(", ")
+    if paths.size() > 5 {
+        text += " and {paths.size() - 5} more"
+    }
+    text
 }
 
 // Whether a file still has the lines a merge leaves in a conflict.

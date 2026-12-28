@@ -12,6 +12,9 @@ struct GitCommand {
     timeout: Int = 0
     // Give the output to `Job.output` as it comes, and keep none.
     stream: Bool = false
+    // Git may not contact anything. For reading: a repository set up to fetch
+    // missing objects would otherwise run its `core.sshCommand`.
+    offline: Bool = false
 }
 
 struct GitOutput {
@@ -105,6 +108,11 @@ private object ProcessRun: QObject {
         env.insert("GIT_OPTIONAL_LOCKS", "0")
         env.insert("GIT_EDITOR", "true")
         env.insert("GIT_SEQUENCE_EDITOR", "true")
+        if command.offline {
+            // An empty list allows no protocol, whatever the config says.
+            env.insert("GIT_ALLOW_PROTOCOL", "")
+            env.insert("GIT_NO_LAZY_FETCH", "1")
+        }
         // These would point git at another repository than the folder's.
         for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_LITERAL_PATHSPECS"] {
             env.remove(name)

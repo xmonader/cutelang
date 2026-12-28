@@ -100,9 +100,10 @@ struct FileDiff {
         true
     }
 
-    // A patch of this file with only this hunk. A change of the file mode is
-    // left out: it is staged with the whole file.
-    fn patchFor(index: Int) -> QByteArray {
+    // A patch of this file with only this hunk, to apply forwards or in
+    // `reverse`. A change of the file mode is left out: it is staged with the
+    // whole file.
+    fn patchFor(index: Int, reverse: Bool) -> QByteArray {
         var patch = QByteArray()
         let newline = "\n".toUtf8()
         for line in splitBytes(header, newline) {
@@ -112,7 +113,7 @@ struct FileDiff {
             patch.append(line)
             patch.append(newline)
         }
-        patch.append(hunks[index].bytes)
+        patch.append(placed(hunks[index].bytes, reverse))
         patch
     }
 
@@ -145,6 +146,22 @@ struct DiffOutput {
         }
         null
     }
+}
+
+// The numbers git wrote count the other hunks as applied too. Alone, the hunk
+// is where the side it is applied to has it: the old side forwards, the new one
+// in reverse. Git looks at that place first, which matters in repeating text.
+private fn placed(hunk: QByteArray, reverse: Bool) -> QByteArray {
+    let end = hunk.indexOf("\n".toUtf8())
+    let parts = utf8(hunk.first(end)).split(" ")
+    let old = parts[1].mid(1).split(",")
+    let new = parts[2].mid(1).split(",")
+    let start = if reverse { new[0] } else { old[0] }
+    let oldCount = if old.size() > 1 { ",{old[1]}" } else { "" }
+    let newCount = if new.size() > 1 { ",{new[1]}" } else { "" }
+    var out = "@@ -{start}{oldCount} +{start}{newCount} @@".toUtf8()
+    out.append(hunk.sliced(end))
+    out
 }
 
 struct HunkRange {

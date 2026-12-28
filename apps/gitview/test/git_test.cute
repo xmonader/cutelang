@@ -290,26 +290,26 @@ async test "hunks are staged, unstaged and discarded one at a time" {
     assert diff.hunks.size() == 3
     assert diff.hunksApply()
 
-    ok(await repository.applyPatch(diff.patchFor(1), true, false, Job()))
+    ok(await repository.applyPatch(diff.patchFor(1, false), true, false, Job()))
     assert (await git(repo, ["show", ":f"])).contains("middle changed")
     assert !(await git(repo, ["show", ":f"])).contains("second changed")
 
     file = entry(await statusOf(repository), "f")
     let staged = await diffOf(repository, DiffSource.Staged, file)
     assert staged.hunks.size() == 1
-    ok(await repository.applyPatch(staged.patchFor(0), true, true, Job()))
+    ok(await repository.applyPatch(staged.patchFor(0, true), true, true, Job()))
     assert !(await git(repo, ["show", ":f"])).contains("middle changed")
 
     diff = await diffOf(repository, DiffSource.Unstaged, file)
     // The last line has no line break, and stays that way.
-    ok(await repository.applyPatch(diff.patchFor(2), false, true, Job()))
+    ok(await repository.applyPatch(diff.patchFor(2, true), false, true, Job()))
     let now = repo.read("f")
     assert now.contains("second changed\r\n")
     assert now.contains("middle changed")
     assert now.endsWith("line 40")
 
     // A patch of a hunk that is gone is refused and changes nothing.
-    let again = failure(await repository.applyPatch(diff.patchFor(2), false, true, Job()))
+    let again = failure(await repository.applyPatch(diff.patchFor(2, true), false, true, Job()))
     assert !again.isEmpty()
     assert repo.read("f") == now
 }
@@ -586,7 +586,7 @@ async test "reading runs no program that the repository names" {
     let status = await statusOf(repository)
     let diff = await diffOf(repository, DiffSource.Unstaged, entry(status, "f.dat"))
     assert diff.additions() == 1
-    ok(await repository.applyPatch(diff.patchFor(0), true, false, Job()))
+    ok(await repository.applyPatch(diff.patchFor(0, false), true, false, Job()))
     let commits = await historyOf(repository)
     match await repository.commitFiles(commits[0].sha, "", Job()) {
         Ok(files) => { let _ = await repository.diff(DiffSource.OfCommit(commits[0].sha, ""), files[0], Job()) }
@@ -606,4 +606,121 @@ async test "git's own variables of the environment do not redirect it" {
     qunsetenv("GIT_DIR")
     qunsetenv("GIT_INDEX_FILE")
     assert status.entries.map(|e| utf8(e.path)) == ["here"]
+}
+
+// Four functions that read the same, so that a line number decides which one a
+// hunk belongs to.
+test fn blocks(changedIn: [Int], added: Int) -> String {
+    var lines: [String] = []
+    for i in 0..added {
+        lines.append("new line {i}")
+    }
+    for n in 1..=4 {
+        for line in ["fn same()", "a = 1", "one", "b = 2", "two", "three", "four", "end"] {
+            let changed = line == "b = 2" && changedIn.contains(n)
+            lines.append(if changed { "b = 99" } else { line })
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+async test "a hunk lands on its own block in text that repeats" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("f", blocks([], 0))
+    await commitAll(repo, "base")
+    repo.write("f", blocks([2, 3], 8))
+    var file = entry(await statusOf(repository), "f")
+    var diff = await diffOf(repository, DiffSource.Unstaged, file)
+    assert diff.hunks.size() == 3
+
+    ok(await repository.applyPatch(diff.patchFor(2, false), true, false, Job()))
+    assert (await git(repo, ["show", ":f"])) == blocks([3], 0), "staged into the third function"
+
+    file = entry(await statusOf(repository), "f")
+    let staged = await diffOf(repository, DiffSource.Staged, file)
+    ok(await repository.applyPatch(staged.patchFor(0, true), true, true, Job()))
+    assert (await git(repo, ["show", ":f"])) == blocks([], 0)
+
+    diff = await diffOf(repository, DiffSource.Unstaged, file)
+    ok(await repository.applyPatch(diff.patchFor(2, true), false, true, Job()))
+    assert repo.read("f") == blocks([2], 8), "discarded in the third function"
+}
+
+async test "discarding a deletion does not take untracked files with it" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("a", "file\n")
+    repo.write("d/x", "in a folder\n")
+    await commitAll(repo, "base")
+    QFile.remove(repo.path("a"))
+    repo.write("a/notes", "precious\n")
+    QDir(repo.path("d")).removeRecursively()
+    repo.write("d", "precious too\n")
+    var status = await statusOf(repository)
+    for name in ["a", "d/x"] {
+        let refused = failure(await repository.discard([entry(status, name)], Job()))
+        assert refused.contains("in the way"), refused
+    }
+    assert repo.read("a/notes") == "precious\n"
+    assert repo.read("d") == "precious too\n"
+    // Once they are gone the files come back.
+    QDir(repo.path("a")).removeRecursively()
+    QFile.remove(repo.path("d"))
+    status = await statusOf(repository)
+    ok(await repository.discard(status.unstaged(), Job()))
+    assert repo.read("a") == "file\n"
+    assert repo.read("d/x") == "in a folder\n"
+}
+
+async test "reading a partial clone fetches nothing, so runs no ssh command" {
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write("a", "one\n")
+    await commitAll(repo, "base")
+    let blob = (await git(repo, ["rev-parse", "HEAD:a"])).trimmed()
+    repo.write("a", "two\n")
+    assert QFile.remove(repo.path(".git/objects/{blob.left(2)}/{blob.mid(2)}"))
+    let trap = repo.path("ran")
+    for setting in [["core.repositoryformatversion", "1"], ["extensions.partialclone", "x"], ["remote.x.promisor", "true"], ["remote.x.url", "ssh://host.invalid/r"], ["protocol.ssh.allow", "always"], ["core.sshCommand", "touch '{trap}'; false"]] {
+        await git(repo, ["config", setting[0], setting[1]])
+    }
+    let file = entry(await statusOf(repository), "a")
+    let change = FileChange(status: "M", path: file.path)
+    let _ = await repository.diff(DiffSource.Unstaged, change, Job())
+    let _ = await repository.blame(file.path, "", Job())
+    let _ = await historyOf(repository)
+    assert !repo.exists("ran")
+}
+
+async test "switching and pulling keep ignored files" {
+    let server = Test.tempDir()
+    let repo = await newRepo()
+    let repository = repo.repository()
+    repo.write(".gitignore", "secret\n")
+    await commitAll(repo, "base")
+    await git(repo, ["init", "-q", "--bare", "-b", "main", server])
+    await git(repo, ["remote", "add", "origin", server])
+    await git(repo, ["push", "-q", "-u", "origin", "main"])
+    await git(repo, ["switch", "-q", "-c", "other"])
+    repo.write("secret", "committed elsewhere\n")
+    await git(repo, ["add", "-f", "secret"])
+    await git(repo, ["commit", "-q", "-m", "tracks it"])
+    await git(repo, ["switch", "-q", "main"])
+    repo.write("secret", "my only copy\n")
+    assert !failure(await repository.switchTo("other", Job())).isEmpty()
+    assert repo.read("secret") == "my only copy\n"
+
+    // The same file arrives from the server, by moving forward and by a merge.
+    await git(repo, ["push", "-q", "origin", "other:main"])
+    let forward = failure(await repository.pull(false, Job()))
+    assert forward.contains("secret"), forward
+    assert repo.read("secret") == "my only copy\n"
+    repo.write("mine", "m\n")
+    await git(repo, ["add", "mine"])
+    await git(repo, ["commit", "-q", "-m", "mine"])
+    let merged = failure(await repository.pull(true, Job()))
+    assert merged.contains("secret"), merged
+    assert repo.read("secret") == "my only copy\n"
+    assert !repo.exists(".git/MERGE_HEAD")
 }

@@ -58,13 +58,21 @@ was written while the question was open is not discarded, a branch that got new
 commits is not deleted, a stash whose number moved is not dropped, and a commit
 is refused when the index or the last commit is not the one that was shown.
 
+Ignored and untracked files are not overwritten: a switch refuses, and so do a
+pull and a discard that would have to write where such a file is. Pull is a
+fetch of the branch's remote followed by a merge of its upstream, because
+`git pull` cannot be told to leave ignored files alone.
+
 One change runs at a time. Closing while one runs, or with a typed commit
 message, asks.
 
 ## What git still runs
 
 Opening a folder reads it. For reading, the program passes `--no-ext-diff`,
-`--no-textconv`, `-c core.fsmonitor=false` and `-c log.showSignature=false`.
+`--no-textconv`, `-c core.fsmonitor=false` and `-c log.showSignature=false`,
+and allows no protocol (`GIT_ALLOW_PROTOCOL` empty), so that reading contacts
+nothing and runs no `core.sshCommand`. The price: in a partial clone, a diff
+that needs a missing object shows git's error instead of fetching it.
 
 That does not make a folder from a stranger safe. These still run when the
 folder's `.git/config` or `.git/hooks` asks for them. A clone does not bring

@@ -532,3 +532,47 @@ async test "a folder that does not open leaves the message, and a file saved dur
     await settled(w)
     assert repo.read("f") == "written by an editor just now\n"
 }
+
+async test "a file whose name is not UTF-8, saved during the question, is kept" {
+    let repo = await newRepo()
+    // Only a shell can write a name with such a byte.
+    let script = "!f() \{ printf '%s\\n' \"$1\" > \"$(printf 'x\\377')\"; \}; f"
+    await git(repo, ["-c", "alias.put={script}", "put", "committed"])
+    await commitAll(repo, "base")
+    await git(repo, ["-c", "alias.put={script}", "put", "first edit"])
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    let page = w.changes
+    w.tabs.setCurrentWidget(page)
+    select(page.unstaged, "x")
+    await settled(w)
+    Test.click(page.discardButton)
+    let dialog = await dialogOf(w)
+    await git(repo, ["-c", "alias.put={script}", "put", "saved just now"])
+    press(dialog, "Discard")
+    let why = await answer(w, "OK")
+    assert why.contains("changed while you were asked"), why
+    await settled(w)
+    assert (await git(repo, ["diff"])).contains("+saved just now")
+}
+
+async test "a branch that was rewritten during the question is not deleted" {
+    let repo = await fortyLines()
+    await git(repo, ["switch", "-q", "-c", "topic"])
+    await commitAll(repo, "first wording")
+    await git(repo, ["switch", "-q", "main"])
+    let rig = Rig()
+    let w = rig.window
+    await opened(rig, repo)
+    w.deleteBranch("topic")
+    let dialog = await dialogOf(w)
+    await git(repo, ["switch", "-q", "topic"])
+    await git(repo, ["commit", "-q", "--amend", "--allow-empty", "-m", "second wording"])
+    await git(repo, ["switch", "-q", "main"])
+    press(dialog, "Delete and lose them")
+    let why = await answer(w, "OK")
+    assert why.contains("changed while you were asked"), why
+    await settled(w)
+    assert (await git(repo, ["log", "-1", "--format=%s", "topic"])) == "second wording\n"
+}
