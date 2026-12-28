@@ -1,6 +1,6 @@
 # Work off the main thread
 
-Written against commit 72d7fee. Status: proposed, nothing here has been built. Facts about today's code are cited by file and line. One was run: the program under "The problem", piped to `cutec check /dev/stdin`.
+Written against commit 72d7fee. Status: approved on 2026-12-28 with one change, `@unchecked` for Qt's own threads. Facts about today's code are cited by file and line. One was run: the program under "The problem", piped to `cutec check /dev/stdin`.
 
 ## The problem
 
@@ -33,7 +33,7 @@ The runtime does not make this safe. `Registry` and `Takeovers` take a lock (`ru
 
 ## The design in one paragraph
 
-`background f(a, b)` runs a free function on a pool thread. The arguments are copied in and the result is copied out, and only values may cross. The compiler works out, over calls, whether `f` touches anything that belongs to another thread. Qt is refused unless the binding says a member is safe. A job has no reference to any object of the main thread, so it cannot touch a dead one. Starting threads in any other way is refused.
+`background f(a, b)` runs a free function on a pool thread. The arguments are copied in and the result is copied out, and only values may cross. The compiler works out, over calls, whether `f` touches anything that belongs to another thread. Qt is refused unless the binding says a member is safe. A job has no reference to any object of the main thread, so it cannot touch a dead one. Starting threads in any other way needs the mark `@unchecked`.
 
 ## What changed from the first proposal
 
@@ -240,9 +240,24 @@ The registry needs no change. A job's objects are confined to its thread, its en
 
 ## Today's threads
 
-`QThread` as a base class, `QThread.start`, `moveToThread`, and `QThreadPool.start`, `tryStart` and `startOnReservedThread` are refused. The static `QThread` functions stay. No program in `apps`, `examples` or `tests` uses the refused ones.
+A program may still use them, and has to say that nothing checks it (decided by the user):
 
-A program that really needs a Qt thread writes it in C++ and declares it with `@cpp`. That is the existing way to leave the checks.
+```cute
+@unchecked object Worker: QThread {
+    override fn run() { ... }
+}
+
+@unchecked fn startOn(thread: QThread, worker: Worker) { worker.moveToThread(thread) }
+```
+
+`@unchecked` goes on an `object`, a method or a free function. Only marked code may derive
+from `QThread`, construct one, or call `moveToThread`, `QThreadPool.start`, `tryStart` and
+`startOnReservedThread`. A marked object covers all its methods. The mark does not spread:
+code that calls a marked function or makes a marked object needs none, and `start` of a
+marked object is an ordinary call. Nothing else is switched off by it: ownership, types and
+the run-time checks stay as they are. In a job, unchecked code is not safe and is refused.
+The static functions of `QThread` need no mark. No program in `apps`, `examples` or `tests`
+uses any of these today.
 
 ## Tests
 
@@ -268,7 +283,7 @@ Two canary programs with deliberate races, one on a plain variable and one on th
 | job from a job | ``` `scan` cannot run in the background: it starts a job of its own ``` |
 | constant | ``` `render` cannot run in the background: it reads `logo`, a `QPixmap` ``` |
 | unused handle | ``` this job is cancelled at once: keep the handle or `await` it ``` |
-| Qt thread | ``` Cute does not run Qt threads: nothing would check what they touch; use `background` ``` |
+| Qt thread | ``` nothing checks what a Qt thread touches: use `background`, or mark `Worker` with `@unchecked` ``` |
 | missing mark | ``` a job can call `describe` of module `Models` only when it is marked `@background` ``` |
 
 ## Decisions
@@ -288,7 +303,7 @@ Two canary programs with deliberate races, one on a plain variable and one on th
 | Thread pool or QtConcurrent | `QThreadPool`. It is in Qt Core and the futures would add nothing to the awaiter. |
 | Coroutine moving to a pool | No. Guards and checked references in the frame would be touched off the main thread. |
 | Jobs from jobs | Refused for now. A parent waiting on a child in a full pool deadlocks. |
-| Old Qt threads | Refused, not warned. The language promises to refuse memory mistakes, and a warning accepts them. |
+| Old Qt threads | Refused without `@unchecked` (the user's choice). The mark can be searched for in a review, and programs that need a Qt thread stay possible in Cute. |
 | Sanitizer noise | Synchronise with `std` types and ignore uninstrumented modules. Wide suppressions would hide our own races. |
 
 ## Rejected alternatives
@@ -334,7 +349,7 @@ About 3100 lines. The counts are estimates.
 1. A wrong mark in the bindings is a silent race. Each mark needs a look at Qt's documentation and source, and the set should grow slowly.
 2. A way into a job that skips the analysis is also silent: a conversion, a generated `==`, a destructor, string formatting of an object. Every place that emits a call must record it. Start by refusing what is not recorded.
 3. Cooperative cancel depends on the author. A loop without `cancelled()` keeps a pool thread busy.
-4. Refusing Qt threads breaks programs outside this repository.
+4. Programs outside this repository that use Qt threads need the mark from now on.
 5. Body edits in a library can refuse importers.
 6. Not tried: the sanitizer with this Qt build, `QImageReader` plugins and fonts on pool threads, `qAddPostRoutine` with `run_async`, the cost of `destroyed` connections per await.
 
@@ -342,7 +357,7 @@ About 3100 lines. The counts are estimates.
 
 | # | Step | Depends on | Acceptance test |
 |---|------|------------|-----------------|
-| 1 | Refuse Qt threads; `print` writes once (150 lines) | none | Program 8 is refused. Everything else is unchanged. |
+| 1 | `@unchecked` for Qt threads; `print` writes once (200 lines) | none | Program 8 is refused without the mark and runs with it. Everything else is unchanged. |
 | 2 | `background.h` and the sanitizer harness, driven by hand-written C++ (500) | none | Result, stream, cancel and exit tests pass clean; both canaries are reported. |
 | 3 | `await background f(x)` for free functions; values that are not Qt; interfaces, virtuals, generics and constants refused (800) | 2 | Programs 1, 2, 3, 6, 7, 9. |
 | 4 | Binding marks and first Qt set (350) | 3 | Programs 4 and 10; a thumbnail job returns a `QImage` under the sanitizer. |
@@ -438,7 +453,8 @@ async fn run(@stored f: fn(Int) -> Int) {
 fn main() {}
 ```
 
-**8. Refused:** ``` Cute does not run Qt threads: nothing would check what they touch; use `background` ```
+**8. Refused:** ``` nothing checks what a Qt thread touches: use `background`, or mark `Worker` with `@unchecked` ```
+With `@unchecked` before `object` it is accepted.
 
 ```cute
 object Worker: QThread {
