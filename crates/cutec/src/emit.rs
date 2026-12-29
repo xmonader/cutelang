@@ -2962,7 +2962,12 @@ impl<'a> Emitter<'a> {
                 // Declared first, so it goes last: when the other members are gone.
                 lines.push(format!("cute::Listed<{name}> cute_listed_{{this}};"));
             }
-        } else if info.base.as_deref().is_some_and(|b| self.sym.types[b].is_extern) {
+        } else if info
+            .base
+            .as_deref()
+            .and_then(|b| self.sym.types.get(b))
+            .is_some_and(|b| b.is_extern)
+        {
             // Declared first, so it goes last: when the other members are gone.
             lines.push(format!(
                 "static_assert(std::has_virtual_destructor_v<{base}>, \"`{}` cannot be a base type: Qt could \

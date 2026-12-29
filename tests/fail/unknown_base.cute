@@ -1,0 +1,4 @@
+// A base that no file declares.
+object D: Nope {}        // error: unknown base type `Nope`
+
+fn main() {}
