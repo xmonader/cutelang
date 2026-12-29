@@ -390,6 +390,12 @@ returned. A `paint` method that removes an item, and a `clear()` from the
 handler of an item that it would delete, stop the program. In an item class a
 `child` field may hold an item made with `parent: self`.
 
+An item removed while any method of an item runs is deleted when the event loop
+runs next, because Qt may go on to use it. These stop the program too: giving
+a command, a layout item, a header item or a cell that already has a place to a
+second one, and a `deinit` that changes the list, table, tree, model or stack
+that is deleting its item.
+
 ## Declarations
 
 ```

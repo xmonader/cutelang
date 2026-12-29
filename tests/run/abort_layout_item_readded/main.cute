@@ -1,0 +1,16 @@
+// An item that Qt made, added to its layout again.
+import Qt.Widgets
+
+object Gap: QSpacerItem {
+    init() { super.init(3, 4) }
+}
+
+fn main() {
+    let app = QApplication([])
+    let w = QWidget()
+    let layout = QVBoxLayout()
+    w.setLayout(layout)
+    layout.addSpacing(4)
+    layout.addItem(layout.itemAt(0)!)
+    print("done {layout.count()}")
+}

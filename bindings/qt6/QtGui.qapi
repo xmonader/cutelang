@@ -7047,8 +7047,8 @@ extern object QUndoStack: QObject {
     signal canRedoChanged(canRedo: Bool)
     signal undoTextChanged(@ref undoText: String)
     signal redoTextChanged(@ref redoText: String)
-    fn clear()
-    fn push(@transfer cmd: QUndoCommand?)
+    @drops fn clear()
+    @drops fn push(@transfer cmd: QUndoCommand?)
     @const fn count() -> Int32
     @const fn index() -> Int32
     @const fn text(idx: Int32) -> String

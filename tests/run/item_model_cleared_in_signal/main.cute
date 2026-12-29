@@ -1,0 +1,15 @@
+// A handler of `rowsRemoved` that clears the model while `removeRow` runs.
+import Qt.Widgets
+import Qt.Gui
+
+fn main() {
+    let app = QApplication([])
+    let m = QStandardItemModel()
+    m.rowsRemoved.connect(|parent, first, last| {
+        if m.rowCount() == 0 { m.clear() }
+    })
+    let e = QStandardItem("a")
+    m.appendRow(e)
+    m.removeRow(0)
+    print("done {m.rowCount()}")
+}

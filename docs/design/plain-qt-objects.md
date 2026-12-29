@@ -594,6 +594,18 @@ What was built differs from the text above in these places.
   `const T *` arrives as `cute_c_name` and the method works on a copy.
 - A list or map of `child` fields may hold items, so that an item class can keep
   its child items.
+- Commands and layout items cannot be asked who has them, so each call that
+  takes one is recorded, and a second one stops the program.
+- An item handed back while any item method runs waits for the event loop, not
+  only one that holds the running item: `itemChange` may remove the new parent
+  that Qt is about to use.
+- A `deinit` may not change the list, tree, table, model or stack that is
+  deleting its item. While `clear()` runs, the records of the program's items
+  stay, so that a pointer Qt still hands out reads as null.
+- Two faults of Qt are not stopped. An event filter that removes the item it
+  is watching and returns `false` crashes Qt 6.10, as the same C++ does. A
+  `deinit` that runs while the widget holding it is destroyed still sees that
+  widget through a `weak` reference, which was so before for child objects.
 - The diagram turns on mouse tracking in its view. The group of items it had
   before turned it on by accident.
 

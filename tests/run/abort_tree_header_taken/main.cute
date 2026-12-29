@@ -1,0 +1,17 @@
+// A top-level item of one tree set as the header of another.
+import Qt.Widgets
+
+object Node: QTreeWidgetItem {
+    deinit { print("gone node") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let tree = QTreeWidget()
+    let c = Node()
+    let w: weak Node? = c
+    tree.addTopLevelItem(c)
+    let other = QTreeWidget()
+    other.setHeaderItem(w!)
+    print("done")
+}

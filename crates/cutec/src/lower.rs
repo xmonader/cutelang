@@ -7212,7 +7212,15 @@ impl<'a> Lowerer<'a> {
         let Some(class) = ty.non_null().as_ref().unwrap_or(&ty).object().map(str::to_string) else {
             return;
         };
-        if borrowed || list {
+        // A command or a layout item cannot be asked who has it, so every call
+        // that takes one is recorded.
+        let kept = self
+            .sym
+            .ancestors(&class)
+            .iter()
+            .any(|a| a.name == "QUndoCommand" || a.name == "QLayoutItem")
+            && !self.sym.is_qobject(&class);
+        if borrowed || list || kept {
             let class = self.use_type(&class);
             *code = format!("cute::taken<{class}>({code})");
         }

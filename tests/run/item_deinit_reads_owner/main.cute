@@ -1,0 +1,23 @@
+// A `deinit` that reads its owner while `clear()` deletes the items.
+import Qt.Widgets
+
+object Row: QListWidgetItem {
+    var name: String = ""
+    weak var list: QListWidget? = null
+    deinit {
+        if let l = list {
+            if l.count > 0 {
+                if let first = l.item(0) as? Row { print("gone {name}, first is {first.name}") }
+            }
+        }
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let list = QListWidget()
+    list.addItem(Row(name: "a", list: list))
+    list.addItem(Row(name: "b", list: list))
+    list.clear()
+    print("done")
+}

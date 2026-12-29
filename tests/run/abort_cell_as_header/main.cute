@@ -1,0 +1,16 @@
+// A cell of a table set as its header.
+import Qt.Widgets
+
+object Cell: QTableWidgetItem {
+    deinit { print("gone cell") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let table = QTableWidget(1, 1)
+    let c = Cell()
+    let w: weak Cell? = c
+    table.setItem(0, 0, c)
+    table.setHorizontalHeaderItem(0, w!)
+    print("done")
+}

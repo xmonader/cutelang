@@ -1,0 +1,18 @@
+// A `deinit` that shrinks the table during `removeRow`.
+import Qt.Widgets
+
+object Cell: QTableWidgetItem {
+    var on_gone: (fn())? = null
+    deinit { if let f = on_gone { f() } }
+}
+
+fn main() {
+    let app = QApplication([])
+    let table = QTableWidget(2, 1)
+    let c = Cell()
+    c.on_gone = || { table.setRowCount(0) }
+    table.setItem(0, 0, c)
+    table.setItem(1, 0, QTableWidgetItem("b"))
+    table.removeRow(0)
+    print("done")
+}

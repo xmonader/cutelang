@@ -5,6 +5,9 @@
 #include <QtCore/QCoreApplication>
 #ifdef QT_WIDGETS_LIB
 #include <QtWidgets/QGraphicsScene>  // an item's `scene()` is only declared by its header
+#include <QtWidgets/QListWidget>
+#include <QtWidgets/QTableWidget>
+#include <QtWidgets/QTreeWidget>
 #endif
 #include <QtCore/QHash>
 #include <QtCore/QList>
@@ -258,11 +261,16 @@ private:
 /// a pointer to freed memory.
 inline void check_taken(const void *object);
 
+/// Commands and layout items cannot be asked who has them, and a second owner
+/// would delete them again.
+template <class T> void claim(T *object);
+
 /// For an argument that a Qt call takes over. The call looks the same whether
 /// the object is borrowed here or has no owner at all.
 template <class T> T *taken(std::type_identity_t<T> *object) {
     if (object != nullptr) {
         check_taken(whole(object));
+        claim(object);
         Takeovers::instance().add(whole(object));
     }
     return object;
@@ -376,6 +384,9 @@ struct Life {
     bool dying = false;
     /// Qt owns it in a way nothing can ask about: a command with a parent.
     bool held = false;
+    /// A call took over this command or layout item, which Qt cannot be asked
+    /// about, and nothing has handed it back.
+    bool kept = false;
     /// Records of objects that Qt deletes with this one, forgotten with it.
     std::vector<std::uintptr_t> with;
     QPointer<const QObject> owner;
@@ -499,6 +510,11 @@ public:
         count_ = entries_.size();
         return true;
     }
+    /// Destroyed, though a list of Qt may still hand out the pointer.
+    bool dead(const void *pointer) {
+        const Token life = find(pointer);
+        return life != nullptr && !life->alive;
+    }
     /// Deleted, or in its destructor. An object with no record is neither.
     bool gone(const void *pointer) {
         const Token life = find(pointer);
@@ -540,7 +556,46 @@ public:
         if (count_ == 0) return;
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto it = current(address(object));
-        if (it != entries_.end()) it->second.life->bound = false;
+        if (it != entries_.end()) {
+            it->second.life->bound = false;
+        }
+    }
+    /// The program owns `object` again.
+    void unkeep(const void *object) {
+        if (count_ == 0) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = current(address(object));
+        if (it != entries_.end()) it->second.life->kept = false;
+    }
+    /// Notes that a call takes `object`; false when something keeps it already.
+    bool keep(const void *object) {
+        if (count_ == 0) return true;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = current(address(object));
+        if (it == entries_.end()) return true;
+        Life &life = *it->second.life;
+        if (life.held || life.kept || life.bound) return false;
+        life.kept = true;
+        return true;
+    }
+    /// Keeps the record of an object with a destructor of ours until `unhold`,
+    /// so that a pointer to it that Qt still hands out reads as deleted.
+    Token hold(const void *object) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = entry(address(object));
+        if (it == entries_.end() || it->second.life->enrolled == 0 || !it->second.life->alive) return {};
+        ++it->second.life->enrolled;
+        return it->second.life;
+    }
+    /// The start of the record `life` is, if it is still the one at `object`
+    /// and `hold` was the last to keep it.
+    bool unhold(const void *object, const Token &life) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = entry(address(object));
+        if (it == entries_.end() || it->second.life != life || --life->enrolled != 0) return false;
+        drop(it);
+        count_ = entries_.size();
+        return true;
     }
     /// The same for everything `owner` lent.
     void unbind_all(const QObject *owner) {
@@ -809,6 +864,14 @@ template <class T> QObject *qobject_side(T *object) {
     }
 }
 
+template <class T> void claim(T *object) {
+    if constexpr (requires { object->mergeWith(nullptr); } || requires { object->spacerItem(); }) {
+        if (qobject_side(object) == nullptr && !Registry::instance().keep(start_of(object))) {
+            fail("gave away an object that something else already keeps and deletes");
+        }
+    }
+}
+
 /// Notices when one object is gone: a `QPointer` for a QObject, the token of
 /// the object otherwise. An object with neither, one that Qt created itself and
 /// no method lent, always counts as there.
@@ -880,12 +943,19 @@ template <class From, bool Cleared, class T> void bind_result(From *from, T *obj
 template <class From, bool Cleared = true, class T> T *lend(std::type_identity_t<From> *from, T *object) {
     Registry::instance().sweep();
     bind_result<From, Cleared>(from, object);
+    if constexpr (!std::is_base_of_v<QObject, T>) {
+        // While a list is cleared it keeps the pointers of what it deleted.
+        if (object != nullptr && Registry::instance().dead(object)) return nullptr;
+    }
     return object;
 }
 template <class From, bool Cleared = true, class T>
 QList<T *> lend(std::type_identity_t<From> *from, QList<T *> objects) {
     Registry::instance().sweep();
     for (T *object : std::as_const(objects)) bind_result<From, Cleared>(from, object);
+    if constexpr (!std::is_base_of_v<QObject, T>) {
+        objects.removeIf([](T *object) { return object != nullptr && Registry::instance().dead(object); });
+    }
     return objects;
 }
 
@@ -939,7 +1009,15 @@ template <class T> void held_in_layout(T *layout, std::unordered_set<const void 
 /// `QStandardItemModel`, the children of a `QStandardItem`, what is in a layout,
 /// the header of a tree.
 template <class T> void held_items(T *owner, std::unordered_set<const void *> &out) {
-    if constexpr (requires { owner->invisibleRootItem()->child(0, 0); }) {
+    if constexpr (requires { owner->item(0)->listWidget(); }) {
+        for (int i = 0; i < owner->count(); ++i) out.insert(owner->item(i));
+    } else if constexpr (requires { owner->topLevelItem(0); }) {
+        out.insert(owner->headerItem());
+        for (int i = 0; i < owner->topLevelItemCount(); ++i) {
+            out.insert(owner->topLevelItem(i));
+            each_under(owner->topLevelItem(i), [&out](auto *child) { out.insert(child); });
+        }
+    } else if constexpr (requires { owner->invisibleRootItem()->child(0, 0); }) {
         held_under(owner->invisibleRootItem(), out);
         for (int i = 0; i < owner->columnCount(); ++i) out.insert(owner->horizontalHeaderItem(i));
         for (int i = 0; i < owner->rowCount(); ++i) out.insert(owner->verticalHeaderItem(i));
@@ -982,6 +1060,8 @@ struct removeRows {};
 struct removeColumns {};
 struct clearContents {};
 struct removeWidget {};
+struct push {};
+struct clear {};
 }  // namespace drops
 
 /// How many items such calls have looked at. A test reads it: a call may look
@@ -994,9 +1074,42 @@ inline std::uint64_t &dropping_looked() {
 /// Around a call that deletes some of what `owner` holds: the items that were
 /// there and are not afterwards are gone. Only those the call can delete are
 /// looked at, and nothing while no item is recorded.
+template <class What, class O> class Dropping;
+
+/// The containers whose items a call is deleting now.
+inline std::vector<const void *> &deleting() {
+    static thread_local std::vector<const void *> owners;
+    return owners;
+}
+/// Whether a `deinit` of an item is running.
+inline bool in_deinit();
+template <class T> bool has_owner(T *item);
+template <class T> void delete_item(T *item);
+
+/// Around such a call. Qt goes on through its list of items afterwards, so a
+/// `deinit` that the call runs may not change the same container.
+class Deleting {
+public:
+    explicit Deleting(const void *owner) : owner_(owner) {
+        if (owner_ == nullptr) return;
+        if (in_deinit() && std::ranges::find(deleting(), owner_) != deleting().end()) {
+            fail("a `deinit` cannot change what is deleting its item");
+        }
+        deleting().push_back(owner_);
+    }
+    ~Deleting() {
+        if (owner_ != nullptr) deleting().pop_back();
+    }
+    Deleting(const Deleting &) = delete;
+    Deleting &operator=(const Deleting &) = delete;
+
+private:
+    const void *owner_;
+};
+
 template <class What, class O> class Dropping {
 public:
-    template <class... A> explicit Dropping(O *owner, const A &...args) : owner_(owner) {
+    template <class... A> explicit Dropping(O *owner, const A &...args) : owner_(owner), deleting_(owner) {
         if (!Registry::instance().empty()) before(args...);
     }
     ~Dropping() {
@@ -1031,13 +1144,33 @@ private:
             if (static_cast<const void *>(held()) != old) gone(items);
         };
     }
-    /// Deleted if `count` is smaller afterwards.
-    template <class Count> void removed(Count count, std::vector<const void *> items) {
+    /// Deleted by the call. The container is not asked: a handler that the
+    /// call runs may have cleared or filled it again.
+    void removed(std::vector<const void *> items) {
         if (items.empty()) return;
-        const int then = count();
-        after_ = [count, then, items = std::move(items)] {
-            if (count() < then) gone(items);
-        };
+        after_ = [items = std::move(items)] { gone(items); };
+    }
+    /// A pointer that knows when a handler deleted the object.
+    template <class Q> static auto watched(Q *object) {
+        if constexpr (std::is_base_of_v<QObject, Q>) {
+            return QPointer<Q>(object);
+        } else {
+            return object;
+        }
+    }
+    /// Qt does not look whether an item given as a header or a cell has a place
+    /// already, and would delete it in both.
+    template <class I, class A> static I *check_free(I *here, const A &given) {
+        I *item = static_cast<I *>(given);
+        if (item != nullptr && item != here && has_owner(item)) {
+            fail("gave away an object that something else already keeps and deletes");
+        }
+        return item;
+    }
+    /// Qt ignores an item for a cell that the table does not have.
+    template <class I> void ignored(I *item) {
+        if (item == nullptr) return;
+        after_ = [item] { delete_item(item); };
     }
     /// What cannot be told from the arguments: everything, as before and after.
     void everything() {
@@ -1045,9 +1178,23 @@ private:
         held_items(owner_, held);
         if (held.empty()) return;
         dropping_looked() += held.size();
-        after_ = [owner = owner_, held = std::move(held)] {
+        after_ = [q = watched(owner_), held = std::move(held)] {
             std::unordered_set<const void *> now;
-            held_items(owner, now);
+            if (q) held_items(static_cast<O *>(q), now);
+            for (const void *item : held) {
+                if (item != nullptr && !now.contains(item)) Registry::instance().retire(item);
+            }
+        };
+    }
+
+    template <class W> void everything_of(W *widget) {
+        std::unordered_set<const void *> held;
+        held_items(widget, held);
+        if (held.empty()) return;
+        dropping_looked() += held.size();
+        after_ = [q = QPointer<W>(widget), held = std::move(held)] {
+            std::unordered_set<const void *> now;
+            if (q) held_items(q.data(), now);
             for (const void *item : held) {
                 if (item != nullptr && !now.contains(item)) Registry::instance().retire(item);
             }
@@ -1071,9 +1218,10 @@ private:
             item(owner_, static_cast<QObject *>(nullptr), first, rest...);
         } else if constexpr (requires { owner_->headerItem(); }) {
             if constexpr (std::is_same_v<What, drops::setHeaderItem>) {
+                check_free(owner_->headerItem(), first);
                 std::vector<const void *> old;
                 note(owner_->headerItem(), old);
-                replaced([owner = owner_] { return owner->headerItem(); }, std::move(old));
+                replaced([q = watched(owner_)] { return q ? q->headerItem() : nullptr; }, std::move(old));
             }
         } else if constexpr (requires { owner_->itemAt(0); }) {
             everything();
@@ -1081,6 +1229,13 @@ private:
 #ifdef QT_GUI_LIB
             // A model reached as a `QAbstractItemModel`.
             if constexpr (std::is_base_of_v<QAbstractItemModel, O>) {
+#ifdef QT_WIDGETS_LIB
+                // The model of a list, tree or table widget.
+                QObject *widget = static_cast<QAbstractItemModel *>(owner_)->parent();
+                if (auto *list = qobject_cast<QListWidget *>(widget)) return everything_of(list);
+                if (auto *tree = qobject_cast<QTreeWidget *>(widget)) return everything_of(tree);
+                if (auto *table = qobject_cast<QTableWidget *>(widget)) return everything_of(table);
+#endif
                 if (auto *standard = qobject_cast<QStandardItemModel *>(static_cast<QAbstractItemModel *>(owner_))) {
                     model(standard, first, rest...);
                 }
@@ -1096,16 +1251,24 @@ private:
             auto *t = owner_;
             const int at = static_cast<int>(first);
             std::vector<const void *> old;
+            const auto q = watched(t);
             if constexpr (std::is_same_v<What, drops::setItem>) {
-                const int column = static_cast<int>(std::get<0>(std::forward_as_tuple(rest...)));
+                const auto both = std::forward_as_tuple(rest...);
+                const int column = static_cast<int>(std::get<0>(both));
+                auto *given = check_free(t->item(at, column), std::get<1>(both));
+                if (at < 0 || at >= t->rowCount() || column < 0 || column >= t->columnCount()) return ignored(given);
                 note(t->item(at, column), old);
-                replaced([t, at, column] { return t->item(at, column); }, std::move(old));
+                replaced([q, at, column] { return q ? q->item(at, column) : nullptr; }, std::move(old));
             } else if constexpr (std::is_same_v<What, drops::setHorizontalHeaderItem>) {
+                auto *given = check_free(t->horizontalHeaderItem(at), std::get<0>(std::forward_as_tuple(rest...)));
+                if (at < 0 || at >= t->columnCount()) return ignored(given);
                 note(t->horizontalHeaderItem(at), old);
-                replaced([t, at] { return t->horizontalHeaderItem(at); }, std::move(old));
+                replaced([q, at] { return q ? q->horizontalHeaderItem(at) : nullptr; }, std::move(old));
             } else if constexpr (std::is_same_v<What, drops::setVerticalHeaderItem>) {
+                auto *given = check_free(t->verticalHeaderItem(at), std::get<0>(std::forward_as_tuple(rest...)));
+                if (at < 0 || at >= t->rowCount()) return ignored(given);
                 note(t->verticalHeaderItem(at), old);
-                replaced([t, at] { return t->verticalHeaderItem(at); }, std::move(old));
+                replaced([q, at] { return q ? q->verticalHeaderItem(at) : nullptr; }, std::move(old));
             } else if constexpr (rows) {
                 const int from = row_count ? std::max(at, 0) : at;
                 const int to = row_count ? (at < 0 ? 0 : t->rowCount()) : at + 1;
@@ -1113,7 +1276,7 @@ private:
                     note(t->verticalHeaderItem(row), old);
                     for (int column = 0; column < t->columnCount(); ++column) note(t->item(row, column), old);
                 }
-                removed([t] { return t->rowCount(); }, std::move(old));
+                removed(std::move(old));
             } else if constexpr (columns) {
                 const int from = column_count ? std::max(at, 0) : at;
                 const int to = column_count ? (at < 0 ? 0 : t->columnCount()) : at + 1;
@@ -1121,7 +1284,7 @@ private:
                     note(t->horizontalHeaderItem(column), old);
                     for (int row = 0; row < t->rowCount(); ++row) note(t->item(row, column), old);
                 }
-                removed([t] { return t->columnCount(); }, std::move(old));
+                removed(std::move(old));
             } else {
                 everything();
             }
@@ -1133,7 +1296,9 @@ private:
                       std::is_same_v<What, drops::setVerticalHeaderItem>) {
             constexpr bool horizontal = std::is_same_v<What, drops::setHorizontalHeaderItem>;
             const int at = static_cast<int>(first);
-            const auto held = [m, at] { return horizontal ? m->horizontalHeaderItem(at) : m->verticalHeaderItem(at); };
+            const auto held = [q = watched(m), at] {
+                return !q ? nullptr : horizontal ? q->horizontalHeaderItem(at) : q->verticalHeaderItem(at);
+            };
             std::vector<const void *> old;
             note_tree(held(), old);
             replaced(held, std::move(old));
@@ -1167,7 +1332,17 @@ private:
             int column = 0;
             if constexpr (sizeof...(A) == 2) column = static_cast<int>(std::get<0>(std::forward_as_tuple(rest...)));
             note_tree(under->child(at, column), old);
-            replaced([under, at, column] { return under->child(at, column); }, std::move(old));
+            // Looked up again afterwards: a handler may have deleted `under`.
+            if (auto *model = under->model()) {
+                const bool root = under == model->invisibleRootItem();
+                replaced([q = watched(model), index = QPersistentModelIndex(under->index()), root, at, column] {
+                    I *now = !q ? nullptr : root ? q->invisibleRootItem() : q->itemFromIndex(index);
+                    if (!root && !index.isValid()) now = nullptr;
+                    return now == nullptr ? nullptr : now->child(at, column);
+                }, std::move(old));
+            } else {
+                replaced([under, at, column] { return under->child(at, column); }, std::move(old));
+            }
         } else if constexpr (rows || columns) {
             const int size = rows ? under->rowCount() : under->columnCount();
             int from = at;
@@ -1190,11 +1365,12 @@ private:
                 }
                 for (int i = 0; i < across; ++i) note_tree(rows ? under->child(line, i) : under->child(i, line), old);
             }
-            removed([under] { return rows ? under->rowCount() : under->columnCount(); }, std::move(old));
+            removed(std::move(old));
         }
     }
 
     O *owner_;
+    Deleting deleting_;
     std::function<void()> after_;
 };
 
@@ -1205,10 +1381,26 @@ template <class What, class O, class Call, class... A> decltype(auto) dropping(O
 }
 
 /// Around a `clear()`: what the object lent is gone after it.
+inline void left(const void *item);
+
 class Clearing {
 public:
-    explicit Clearing(const QObject *owner) : taken_(take(owner)) {}
+    /// A scene takes its items out one at a time, so a `deinit` may change it.
+    template <class T>
+    explicit Clearing(T *owner) : deleting_(owner->inherits("QGraphicsScene") ? nullptr : owner), taken_(take(owner)) {
+        // Qt's list keeps the pointers while it deletes, so the records of the
+        // program's items stay until it is done.
+        std::unordered_set<const void *> items;
+        held_items(const_cast<std::remove_const_t<T> *>(owner), items);
+        for (const void *item : items) {
+            if (item == nullptr) continue;
+            if (Token life = Registry::instance().hold(item)) held_.emplace_back(item, std::move(life));
+        }
+    }
     ~Clearing() {
+        for (const auto &[item, life] : held_) {
+            if (Registry::instance().unhold(item, life)) left(item);
+        }
         for (const Token &life : taken_) life->alive = false;
     }
     Clearing(const Clearing &) = delete;
@@ -1217,7 +1409,9 @@ public:
 private:
     static std::vector<Token> take(const QObject *owner);
 
+    Deleting deleting_;
     std::vector<Token> taken_;
+    std::vector<std::pair<const void *, Token>> held_;
 };
 
 // ----- function values -----
@@ -1304,6 +1498,7 @@ public:
         }
         return false;
     }
+    static bool any() { return top() != nullptr; }
     static bool painting() {
         for (const InItem *frame = top(); frame != nullptr; frame = frame->previous_) {
             if (frame->painting_) return true;
@@ -1388,6 +1583,7 @@ inline std::vector<Leaving> &leaving_items() {
     static thread_local std::vector<Leaving> stack;
     return stack;
 }
+inline bool in_deinit() { return !leaving_items().empty(); }
 inline void left(const void *item) {
     std::erase_if(leaving_items(), [item](const Leaving &l) { return l.item == item; });
 }
@@ -1524,7 +1720,8 @@ template <class T> class Owned {
 public:
     Owned() = default;
     Owned(std::nullptr_t) {}
-    explicit Owned(T *object, bool delete_later = false) : object_(object), whole_(object), later_(delete_later) {
+    explicit Owned(T *object, bool delete_later = false, bool handed_back = false)
+        : object_(object), whole_(object), later_(delete_later), handed_(handed_back) {
         owns_ = object != nullptr;
         if (owns_) {
             key_ = whole(object);
@@ -1535,11 +1732,12 @@ public:
         } else if (owns_) {
             // Ours now: the record no longer goes with whoever lent the object.
             Registry::instance().unbind(object);
+            Registry::instance().unkeep(object);
             // Recorded also for a layout: `drop_` marks the record dead.
             Token life = Registry::instance().find_or_add(object, sizeof(T));
             watch_ = qobject_side(object) != nullptr ? Watch(object) : Watch(std::move(life));
         }
-        drop_ = [](void *whole, bool later) {
+        drop_ = [](void *whole, bool later, bool handed_back) {
             T *object = static_cast<T *>(whole);
             QObject *side = nullptr;
             if constexpr (std::is_base_of_v<QObject, T>) {
@@ -1559,7 +1757,9 @@ public:
                 if (life->dying || life->held) return;
             }
             check_not_leaving(start);
-            if (InItem::covers(start)) {
+            // A method of an item is running, and Qt may go on to use what an
+            // event filter or `itemChange` has just removed.
+            if (InItem::covers(start) || (handed_back && InItem::any())) {
                 waiting().items.push_back(std::make_shared<Owned<T>>(object, later));
                 return;
             }
@@ -1574,12 +1774,14 @@ public:
         requires std::is_convertible_v<U *, T *>
     Owned(Owned<U> &&other)
         : object_(other.get()), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
-          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_) {
+          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_),
+          handed_(other.handed_) {
         other.object_ = nullptr;
     }
     Owned(Owned &&other) noexcept
         : object_(other.object_), whole_(other.whole_), drop_(other.drop_), watch_(other.watch_),
-          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_) {
+          key_(other.key_), born_(other.born_), owns_(std::exchange(other.owns_, false)), later_(other.later_),
+          handed_(other.handed_) {
         other.object_ = nullptr;
     }
     Owned &operator=(Owned &&other) noexcept {
@@ -1593,6 +1795,7 @@ public:
             born_ = other.born_;
             owns_ = std::exchange(other.owns_, false);
             later_ = other.later_;
+            handed_ = other.handed_;
         }
         return *this;
     }
@@ -1602,7 +1805,7 @@ public:
         // A takeover comes first: an object that Qt has since deleted may not
         // be looked at, and `get` does not notice that for every one.
         if (std::exchange(owns_, false) && !Takeovers::instance().since(key_, born_) && get() != nullptr) {
-            drop_(whole_, later_);
+            drop_(whole_, later_, handed_);
         }
     }
 
@@ -1640,7 +1843,7 @@ private:
     T *object_ = nullptr;
     /// The object as the type it was created with, for `drop_`.
     void *whole_ = nullptr;
-    void (*drop_)(void *, bool) = nullptr;
+    void (*drop_)(void *, bool, bool) = nullptr;
     Watch watch_;
     /// Where the object starts, and how many takeovers there were before this
     /// owner had it.
@@ -1648,6 +1851,7 @@ private:
     std::uint64_t born_ = 0;
     bool owns_ = false;
     bool later_ = false;
+    bool handed_ = false;
 };
 
 template <class T> Owned<T> own(T *object) { return Owned<T>(object); }
@@ -1668,7 +1872,7 @@ template <class T> Owned<T> handed(T *item) {
     check_not_leaving(start);
     // Whoever held it as an owner before the call no longer does.
     Takeovers::instance().add(whole(item));
-    return Owned<T>(item, side != nullptr);
+    return Owned<T>(item, side != nullptr, true);
 }
 
 /// Qt crashes when an item is put under an item of another scene while it is

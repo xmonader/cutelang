@@ -1,0 +1,18 @@
+// A command that a stack keeps, pushed onto another.
+import Qt.Widgets
+import Qt.Gui
+
+object Cmd: QUndoCommand {
+    deinit { print("gone") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let stack = QUndoStack()
+    let other = QUndoStack()
+    let c = Cmd()
+    let w: weak Cmd? = c
+    stack.push(c)
+    other.push(w!)
+    print("done")
+}

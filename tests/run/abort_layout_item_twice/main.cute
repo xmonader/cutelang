@@ -1,0 +1,22 @@
+// An item that a layout keeps, added to another.
+import Qt.Widgets
+
+object Gap: QSpacerItem {
+    init() { super.init(3, 4) }
+    deinit { print("gone gap") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let a = QWidget()
+    let b = QWidget()
+    let la = QVBoxLayout()
+    let lb = QVBoxLayout()
+    a.setLayout(la)
+    b.setLayout(lb)
+    let gap = Gap()
+    let w: weak Gap? = gap
+    la.addItem(gap)
+    lb.addItem(w!)
+    print("done")
+}
