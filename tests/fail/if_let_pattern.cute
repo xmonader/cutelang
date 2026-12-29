@@ -1,0 +1,6 @@
+// `if let` takes a name, not a pattern.
+
+fn main() {
+    let r: Result<Int, String> = Err("no")
+    if let Err(e) = r { print(e) } // error: `if let` takes a name for a value that is not null, as in `if let x = maybe`; use `match` to take a `Result` or an `enum` apart
+}

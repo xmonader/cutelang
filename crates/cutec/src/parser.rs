@@ -1058,7 +1058,7 @@ impl<'a> Parser<'a> {
                 body: self.block()?,
             });
         }
-        let name = self.name("a variable name")?;
+        let name = self.let_name("while let")?;
         self.expect("=")?;
         let value = self.binary(0)?;
         let span = value.span;
@@ -1423,10 +1423,22 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// The name after `if let`, which is not a pattern.
+    fn let_name(&mut self, form: &str) -> PResult<Name> {
+        let name = self.name("a variable name")?;
+        if self.at("(") || self.at(".") {
+            return Err(Diagnostic::new(
+                format!("`{form}` takes a name for a value that is not null, as in `{form} x = maybe`; use `match` to take a `Result` or an `enum` apart"),
+                name.span,
+            ));
+        }
+        Ok(name)
+    }
+
     fn if_expr(&mut self) -> PResult<ExprKind> {
         self.bump();
         let cond = if self.eat_word("let") {
-            let name = self.name("a variable name")?;
+            let name = self.let_name("if let")?;
             self.expect("=")?;
             Cond::Let(name, self.binary(0)?)
         } else {

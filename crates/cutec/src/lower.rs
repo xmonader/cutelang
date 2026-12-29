@@ -3666,7 +3666,7 @@ impl<'a> Lowerer<'a> {
             }
             let (code, ty, after) = self.place(inner)?;
             let Some(ty) = ty.non_null() else {
-                self.error(format!("`{}` is never null", expr_text(inner)), inner.span);
+                self.error(no_force(inner, &ty), inner.span);
                 return None;
             };
             return Some((format!("cute::unwrap({code}, {what})"), ty, after));
@@ -4263,7 +4263,8 @@ impl<'a> Lowerer<'a> {
                     if val.ty == Ty::Error {
                         return val;
                     }
-                    return self.fail(format!("`{}` is never null", expr_text(inner)), inner.span);
+                    let message = no_force(inner, &val.ty);
+                    return self.fail(message, inner.span);
                 };
                 let what = self.null_message(inner, e.span);
                 let root = if val.root.is_empty() { &val.code } else { &val.root };
@@ -8022,4 +8023,13 @@ fn in_scope(lines: &[String], name: &str) -> bool {
         depth += i32::from(line.ends_with('{'));
     }
     true
+}
+
+/// Why `inner!` does not apply to a value of type `ty`.
+fn no_force(inner: &Expr, ty: &Ty) -> String {
+    let what = expr_text(inner);
+    match ty {
+        Ty::Result(..) => format!("`!` does not unwrap a `Result`: take `{what}` apart with `match`, or pass it on with `?`"),
+        _ => format!("`{what}` is never null"),
+    }
 }

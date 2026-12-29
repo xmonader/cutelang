@@ -45,6 +45,9 @@ rules they follow so the parser and checker have one place to look.
   slot override owned child weak private as`) keep that meaning only where a
   member or `as` can stand, and are ordinary names elsewhere. So do `test`,
   `setup`, `cleanup` and `assert`, which mean something in test files (see Tests).
+- A type cannot take the name of a built-in type: `Int`, `Int32`, `Float`,
+  `Float32`, `Bool`, `String`, `Unit` (what a function without a result gives),
+  `Set` and `Result`.
 - A name cannot start with `cute_`, which the generated C++ uses. A type name
   cannot start with `Q` and another capital, which is Qt's own style, and a
   `prop` cannot be named after a C++ keyword.

@@ -1,0 +1,7 @@
+// `while let` takes a name, not a pattern.
+
+fn next() -> Result<Int, String> { Err("done") }
+
+fn main() {
+    while let Ok(n) = next() { print("{n}") } // error: `while let` takes a name for a value that is not null, as in `while let x = maybe`; use `match` to take a `Result` or an `enum` apart
+}
