@@ -179,13 +179,16 @@ checks that target and what it uses. The language server finds
 | `owned T`, `child T`, `weak T?`, `T` | see ownership in `DESIGN.md` |
 
 A `QSqlQuery` cannot be copied: Qt deprecates it, so Cute moves it. Naming a
-local one where its value is needed (`let b = a`, `return q`, `Ok(q)`, storing
-it in a field) gives it away, and the local cannot be read afterwards. A field
-or a parameter keeps its query: it can be used and passed to a parameter, which
-only refers to it, but not returned or stored elsewhere. A list, set, map,
-`struct`, `enum` case, `prop`, signal, constant, stored closure, function value,
-generic declaration and `async fn` cannot hold or take one, since each would
-copy it.
+local one where its value is needed (`let b = a`, `return q`, `Ok(q)`,
+`if let q = maybe`, storing it in a field) gives it away, and the local cannot
+be read afterwards. A local that a closure names, or that a `match` is looking
+into, cannot give it away. A field or a parameter keeps its query: it can be
+used and passed to a parameter, which only refers to it, but not returned or
+stored elsewhere. A field may be a `QSqlQuery?`, used with `?.` or `!`, but
+what `!` gives from it cannot be passed on, and a field cannot be a `Result`
+that holds one. A list, set, map, `struct`, `enum` case, `prop`, signal,
+constant, stored closure, function value, generic declaration and `async fn`
+cannot hold or take one, since each would copy it.
 
 `Int` is 64-bit because Qt 6 container sizes are `qsizetype`. Qt APIs taking
 or returning `int` convert implicitly at the call boundary; `--checked` builds
@@ -413,8 +416,11 @@ reassignable.
 - An object without `init` takes a parent, of each type that a constructor of
   its Qt base takes alone. A highlighter takes a `QTextDocument`, which it then
   highlights, or any other `QObject`, which only owns it. Where no constructor
-  of the base takes the parent alone, as for `QItemSelectionModel`, the parent
-  is set after the base is built.
+  of the base takes the parent alone, as for `QItemSelectionModel` or
+  `QTimeLine`, the parent is set after the base is built. Nothing derives from a
+  class that only Qt makes, such as `QClipboard`.
+- `setUserData` of a `QTextBlock`, and `setCurrentBlockUserData`, take a new
+  object: the block deletes what it keeps, so two cannot share one.
 
 ### What QML can use
 

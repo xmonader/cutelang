@@ -8044,7 +8044,7 @@ extern struct QRandomGenerator64: QRandomGenerator {
     @static fn securelySeeded() -> QRandomGenerator64
 }
 
-@cpp(header: "QtCore/QRangeModel") @abstract
+@cpp(header: "QtCore/QRangeModel") @abstract @sealed
 extern object QRangeModel: QAbstractItemModel {
     @notify(roleNamesChanged) prop roleNames: [Int32: QByteArray]
     signal roleNamesChanged()
@@ -8708,7 +8708,7 @@ extern object QSortFilterProxyModel: QAbstractProxyModel {
     @const @virtual fn supportedDropActions() -> Qt.DropActions
 }
 
-@cpp(header: "QtCore/QStandardPaths") @abstract
+@cpp(header: "QtCore/QStandardPaths") @abstract @sealed
 extern object QStandardPaths {
     @static fn writableLocation(type: QStandardPaths.StandardLocation) -> String
     @static fn standardLocations(type: QStandardPaths.StandardLocation) -> [String]

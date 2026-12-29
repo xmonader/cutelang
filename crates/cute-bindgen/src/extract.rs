@@ -896,6 +896,8 @@ impl Extractor<'_> {
             }
         }
         let (mut declares_init, mut public_init) = (false, false);
+        // A constructor that a subclass can call.
+        let mut reachable_init = false;
         let mut members: Vec<Cursor> = Vec::new();
         let mut inherits_inits = false;
         for m in children {
@@ -926,6 +928,7 @@ impl Extractor<'_> {
             match m.kind() {
                 CXCursor_Constructor => {
                     declares_init = true;
+                    reachable_init |= !m.is_copy_or_move() && !m.is_deleted();
                     public_init |= m.is_public() && !m.is_copy_or_move();
                     if let Some(init) = self.constructor(m, c, is_qobject) {
                         if !out.inits.iter().any(|i| i.key() == init.key()) {
@@ -991,6 +994,10 @@ impl Extractor<'_> {
         }
         if kind == Kind::Object && (bits.has(16) || !public_init || !bits.has(8)) {
             out.attrs.push("abstract".into());
+        }
+        // Only Qt makes a `QClipboard`, and nothing derives from it.
+        if kind == Kind::Object && declares_init && !reachable_init && !inherits_inits {
+            out.attrs.push("sealed".into());
         }
         pass_text_whole(&mut out.methods);
         self.api.classes.insert(name, out);

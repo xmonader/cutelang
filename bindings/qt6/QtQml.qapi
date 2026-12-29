@@ -596,7 +596,7 @@ extern object QQmlFileSelector: QObject {
     fn setExtraSelectors(@ref strings: [String])
 }
 
-@cpp(header: "QtQml/QQmlImageProviderBase") @abstract
+@cpp(header: "QtQml/QQmlImageProviderBase") @abstract @sealed
 extern object QQmlImageProviderBase: QObject {
     @const @virtual @pure fn imageType() -> QQmlImageProviderBase.ImageType
     @const @virtual @pure fn flags() -> QQmlImageProviderBase.Flags

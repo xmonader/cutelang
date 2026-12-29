@@ -3608,7 +3608,7 @@ extern object QGestureRecognizer {
     @static fn unregisterRecognizer(type: Qt.GestureType)
 }
 
-@cpp(header: "QtWidgets/QGraphicsAnchor") @abstract
+@cpp(header: "QtWidgets/QGraphicsAnchor") @abstract @sealed
 extern object QGraphicsAnchor: QObject {
     prop spacing: Float
     prop sizePolicy: QSizePolicy.Policy
@@ -6424,7 +6424,7 @@ extern object QScrollBar: QAbstractSlider {
     @const @protected fn initStyleOption(@out option: QStyleOptionSlider)
 }
 
-@cpp(header: "QtWidgets/QScroller") @abstract
+@cpp(header: "QtWidgets/QScroller") @abstract @sealed
 extern object QScroller: QObject {
     @readonly @notify(stateChanged) prop state: QScroller.State
     signal stateChanged(newstate: QScroller.State)

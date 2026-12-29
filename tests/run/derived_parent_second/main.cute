@@ -1,0 +1,14 @@
+// The parent of a derived object is not the first argument of these bases.
+
+import Qt.Gui
+
+object Fade: QTimeLine {}
+object Surface: QOffscreenSurface {}
+
+fn main(args: [String]) {
+    let app = QGuiApplication(args)
+    let owner = QObject()
+    let fade = Fade(owner)
+    let surface = Surface(owner)
+    print("{fade.parent() == owner} {fade.duration} {surface.parent() == owner}")
+}

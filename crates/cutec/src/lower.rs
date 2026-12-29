@@ -7650,7 +7650,9 @@ impl<'a> Lowerer<'a> {
             if !init.params.iter().all(|p| p.optional || p.parent) {
                 continue;
             }
-            if let Some(p) = init.params.iter().find(|p| p.parent) {
+            // First, since the base gets it as its only argument: in
+            // `QTimeLine(duration, parent)` it would be the duration.
+            if let Some(p) = init.params.first().filter(|p| p.parent) {
                 if !out.contains(&p.ty) {
                     out.push(p.ty.clone());
                 }

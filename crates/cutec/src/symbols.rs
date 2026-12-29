@@ -272,6 +272,8 @@ pub struct TypeInfo {
     pub also: Vec<String>,
     /// Bindings only: cannot be created directly.
     pub is_abstract: bool,
+    /// `@sealed`: no constructor that a subclass could call.
+    pub is_sealed: bool,
     /// Bindings: a job may create it and call its non-static methods.
     pub background: bool,
     /// Bindings: a copy may be handed to another thread.
@@ -297,6 +299,7 @@ impl TypeInfo {
         self.background |= attr(&t.attrs, "background").is_some();
         self.sendable |= attr(&t.attrs, "sendable").is_some();
         self.is_abstract |= attr(&t.attrs, "abstract").is_some();
+        self.is_sealed |= attr(&t.attrs, "sealed").is_some();
         self.ops.eq |= attr(&t.attrs, "eq").is_some();
         self.ops.hash |= attr(&t.attrs, "hash").is_some();
         self.ops.ordered |= attr(&t.attrs, "ordered").is_some();
@@ -1113,6 +1116,7 @@ impl Symbols {
                             interfaces: Vec::new(),
                             also: attr_values(&t.attrs, "also"),
                             is_abstract: attr(&t.attrs, "abstract").is_some(),
+                            is_sealed: attr(&t.attrs, "sealed").is_some(),
                             background: t.is_extern && attr(&t.attrs, "background").is_some(),
                             sendable: t.is_extern && attr(&t.attrs, "sendable").is_some(),
                             unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),

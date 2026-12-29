@@ -3242,6 +3242,12 @@ impl<'a> Emitter<'a> {
             base_args = p.rsplit(' ').next().unwrap_or_default().to_string();
             *p = p.trim_start_matches("[[maybe_unused]] ").to_string();
         }
+        if let Some(base) = t.base.as_ref() {
+            if self.sym.types.get(&base.text).is_some_and(|b| b.is_sealed) {
+                let message = format!("nothing can derive from `{}`: only Qt makes one", base.text);
+                self.lw.errors.push(Diagnostic::new(message, base.span));
+            }
+        }
         let base_inits = info.base.as_deref().map(|b| self.lw.inits_of(b)).unwrap_or_default();
         let parent_unused = !base_inits.iter().flat_map(|i| &i.params).any(|p| p.parent);
         let base_is_qt = info
@@ -3254,7 +3260,7 @@ impl<'a> Emitter<'a> {
             && parent_type.is_some_and(|ty| {
                 !base_inits.iter().any(|i| {
                     i.params.iter().all(|p| p.optional || p.parent)
-                        && i.params.iter().any(|p| {
+                        && i.params.first().is_some_and(|p| {
                             let takes = p.parent.then(|| p.ty.object()).flatten();
                             takes.is_some_and(|to| self.sym.upcast_distance(&ty, to).is_some())
                         })

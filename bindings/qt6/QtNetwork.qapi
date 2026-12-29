@@ -1552,7 +1552,7 @@ extern object QNetworkDiskCache: QAbstractNetworkCache {
     @virtual @protected fn expire() -> Int
 }
 
-@cpp(header: "QtNetwork/QNetworkInformation") @abstract
+@cpp(header: "QtNetwork/QNetworkInformation") @abstract @sealed
 extern object QNetworkInformation: QObject {
     @readonly @notify(reachabilityChanged) prop reachability: QNetworkInformation.Reachability
     @readonly @notify(isBehindCaptivePortalChanged) prop isBehindCaptivePortal: Bool
