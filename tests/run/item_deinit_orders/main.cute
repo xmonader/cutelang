@@ -1,0 +1,67 @@
+// A `deinit` that reaches back into what is being deleted.
+import Qt.Widgets
+
+object Dot: QGraphicsItem {
+    var n: Int = 1
+    var on_gone: (fn())? = null
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {}
+    deinit {
+        print("gone {n}")
+        if let f = on_gone { f() }
+    }
+}
+
+fn remove_parent() {
+    let scene = QGraphicsScene()
+    let parent = Dot(n: 1)
+    let child = Dot(n: 2, parent: parent)
+    scene.addItem(parent)
+    let w: weak Dot? = parent
+    child.on_gone = || print("parent reads null {w == null}")
+    scene.removeItem(parent)
+    print("done 1")
+}
+
+fn clear_in_deinit() {
+    let scene = QGraphicsScene()
+    let a = Dot(n: 3)
+    let b = Dot(n: 4)
+    scene.addItem(a)
+    scene.addItem(b)
+    a.on_gone = || scene.clear()
+    scene.removeItem(a)
+    print("done 2")
+}
+
+fn destroy_scene() {
+    var later: (fn())? = null
+    if true {
+        let scene = QGraphicsScene()
+        let a = Dot(n: 5)
+        let b = Dot(n: 6)
+        scene.addItem(a)
+        scene.addItem(b)
+        a.on_gone = || {
+            if let s = b.scene() { s.removeItem(b) }
+        }
+    }
+    print("done 3")
+}
+
+fn twice() {
+    let parent = Dot(n: 7)
+    let child = Dot(n: 8, parent: parent)
+    let scene = QGraphicsScene()
+    scene.addItem(parent)
+    scene.removeItem(child)
+    print("done 4 {parent.childItems().size()}")
+}
+
+fn main() {
+    let app = QApplication([])
+    remove_parent()
+    clear_in_deinit()
+    destroy_scene()
+    twice()
+}

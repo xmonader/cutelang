@@ -1,0 +1,32 @@
+// `itemChange` removes the item that Qt is about to put the item under. It is
+// deleted when the event loop runs next.
+import Qt.Widgets
+import Qt.Gui
+
+object Dot: QGraphicsItem {
+    var n: Int = 0
+    var mate: weak Dot? = null
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {}
+    override fn itemChange(change: QGraphicsItem.GraphicsItemChange, value: QVariant) -> QVariant {
+        if change == QGraphicsItem.GraphicsItemChange.ItemParentChange {
+            if let m = mate { m.scene()?.removeItem(m) }
+        }
+        value
+    }
+    deinit { print("gone {n}") }
+}
+
+async fn main(args: [String]) {
+    let app = QApplication(args)
+    let scene = QGraphicsScene()
+    let a = Dot(n: 3)
+    let b = Dot(n: 4)
+    scene.addItem(a)
+    scene.addItem(b)
+    a.mate = b
+    a.setParentItem(b)
+    print("moved {a.parentItem() == null}")
+    await sleep(1)
+    print("end")
+}

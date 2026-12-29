@@ -679,6 +679,26 @@ test "a drag whose release is lost is dropped at the next move" {
     inStep(w)
 }
 
+test "an element has one item, which follows it and goes with it" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    let built = w.mirror.built
+    let first = w.editor.doc.shapes[ids[0]]!
+    w.editor.resizeShape(ids[0], QRectF(first.x, first.y, 200.0, 90.0))
+    inStep(w)
+    assert w.mirror.built == built, "a changed element is drawn again, not made again"
+    assert w.mirror.boundsOf(ids[0])!.width() > 199.0
+    assert w.mirror.scene.items().size() == 2
+    for round in 0..1000 {
+        let id = w.editor.addShape(ShapeKind.Note, QRectF(0.0, 0.0, 50.0, 50.0))
+        w.editor.select([id])
+        w.editor.deleteSelection()
+    }
+    assert w.mirror.scene.items().size() == 2
+    inStep(w)
+}
+
 test "recovered work does not silently replace a newer file" {
     let r = rig()
     let w = r.open()

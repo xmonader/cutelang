@@ -548,25 +548,28 @@ connection is looking at. The QML signal therefore has a last argument,
 `cute::Origin`, which names the object when its Cute code emits. It has a
 default, so QML emits without it.
 
-### What subclassing a Qt class that is not a QObject would need
+### Classes over Qt classes that are not QObjects
 
-A program cannot derive from `QUndoCommand`, `QRunnable`, `QListWidgetItem`,
-`QStandardItem`, `QTreeWidgetItem` or `QGraphicsItem`: an `object` is a QObject,
-and a `class` has no base class. The bindings already mark their virtual
-methods. Supporting it means:
+An `object` may derive from a Qt class that the bindings mark `@subclass`:
+graphics and layout items, list, tree, table and standard items, user data and
+undo commands. The design is in `docs/design/plain-qt-objects.md`, with what was
+built differently at its end.
 
-- a `class` with an extern base, emitted as a C++ class that derives from the Qt
-  class, with `init` forwarding to a base constructor;
-- `override` checked against the exact C++ signature (`const`, references), with
-  the generator recording pure virtuals it cannot spell (`@unmapped_pure`
-  already does) so that such a base is refused;
-- such an instance being an item: owned by the container that takes it
-  (`QUndoStack.push`, `QListWidget.addItem`, `QThreadPool.start` with
-  `autoDelete`), not reference counted like other `class` instances, and tracked
-  so that a reference dies with it;
-- a checked downcast from what `item(i)` returns to the program's class.
+Such an object is owned by whatever Qt gives it to, or by the program while
+nothing has it. Qt may delete it at any time, so its address is recorded.
+`cute::Enroll` is the first base and records the range of the object;
+`cute::Retire`, the first member, marks the record dead when the object is being
+destroyed. A reference looks its record up, and one of a Qt base type finds the
+same record. A graphics item that is also a QObject is watched through a
+`cute::Listed` member.
 
-The third point changes the ownership rules, so it is not a small change.
+Every call that takes an item from the program or hands one back goes through the
+same record (`cute::Owned`, `@owned`, `@hands_back`). The owner is asked of Qt
+when it matters (`parentItem`, `scene`, `listWidget` and so on) rather than
+remembered. An item is not deleted while one of its methods that Qt called is
+running (`cute::InItem`): the deletion waits until that method has returned.
+`paint` may not remove items, and deleting the item whose handler is running
+through `clear()` of its owner stops the program.
 
 ### Qt threads
 

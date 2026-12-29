@@ -313,9 +313,24 @@ parameter, a type argument, a set and a list inside a list cannot own objects.
 
 `w.item(0)`, `tree.topLevelItem(0)`, `table.item(r, c)`, `scene.addRect(..)`,
 `layout.itemAt(i)` and their like return an object that its receiver owns.
+
+A call that can leave an item with no owner gives the item back as `owned`:
+`scene.removeItem(i)`, `i.setParentItem(p)`, `i.setGroup(g)`,
+`group.removeFromGroup(i)`, `treeItem.removeChild(c)` and
+`layout.removeItem(i)`. The result is null when the item still has an owner, or
+had none to begin with (for `removeItem`, when it was not in this scene). A
+result that is not stored deletes the item at the end of the statement, so
+`a.removeItem(x)` followed by `b.addItem(x)` stops the program; write
+`b.addItem(x)`, which moves it, or `b.addItem(a.removeItem(x)!)`. Where the
+name itself was passed to `removeItem` or `removeChild`, using it afterwards is
+an error. These calls, `addToGroup` and `createItemGroup` cannot be used as
+function values. An item that is put under an item of another scene leaves its
+own scene first.
+
 Using it after the receiver is deleted, or after `clear()`, stops the program,
 and a nullable reference reads null. An item that is taken out or added
-elsewhere is no longer tied to the old receiver. `removeRow`, `removeColumn`,
+elsewhere goes with its new owner from then on, with the items under it: a
+`clear()` or the deletion of that owner is noticed in the same way. `removeRow`, `removeColumn`,
 `setRowCount`, `setColumnCount`, `setItem` over an item, `clearContents` and
 `removeWidget` delete items: using one of those stops the program, and the ones
 that stay work as before. `delete` in C++ and what Qt deletes on its own are
@@ -331,6 +346,55 @@ A function may pass an object that it only borrows to a Qt call that takes it
 over, such as `model.appendRow(item)` with `item: QStandardItem` as a
 parameter. Whoever held the object as `owned`, in a variable, a field or a
 list, then deletes nothing: Qt does.
+
+### Classes over items
+
+An `object` may derive from a Qt class that is not a QObject and whose owners
+are known: `QGraphicsItem` and its shape, pixmap, text and group classes,
+`QLayoutItem`, `QSpacerItem`, `QListWidgetItem`, `QTreeWidgetItem`,
+`QTableWidgetItem`, `QStandardItem`, `QTextBlockUserData` and `QUndoCommand`.
+
+```
+object Row: QListWidgetItem {
+    var id: Int = 0
+    init(label: String, id: Int) {
+        super.init(label)
+        self.id = id
+    }
+    deinit { print("gone {id}") }
+}
+```
+
+`deinit` runs whoever deletes the object: the program, a `clear()`, the deletion
+of the list, or `QUndoStack.push` dropping a command. `weak Row?` reads null
+afterwards, and using a `Row` reference then stops the program. `as?` casts to
+the class from a reference of the Qt type. Such a class is not a QObject: it has
+no `signal`, `prop`, `slot`, `on` handler, tree or `async fn` (use a
+function-typed field), and no member may have the name of one of the Qt base.
+`QRunnable` cannot be a base. `weak` stays refused for Qt's own item types. For
+signals and an item together, derive from `QGraphicsObject`; it gains the same
+ownership rules.
+
+```
+object Dot: QGraphicsItem {
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {
+        painter.drawEllipse(boundingRect())
+    }
+}
+```
+
+Where Qt passes `const T *`, an override takes `T` and gets a copy. An item
+that removes itself in its own event handler is deleted when the handler has
+returned. A `paint` method that removes an item, and a `clear()` from the
+handler of an item that it would delete, stop the program. In an item class a
+`child` field may hold an item made with `parent: self`.
+
+An item removed while any method of an item runs is deleted when the event loop
+runs next, because Qt may go on to use it. These stop the program too: giving
+a command, a layout item, a header item or a cell that already has a place to a
+second one, and a `deinit` that adds to or removes from the list, table, tree
+or stack that is deleting its item.
 
 ## Declarations
 

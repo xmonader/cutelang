@@ -1,0 +1,15 @@
+import Qt.Widgets
+
+object Dot: QGraphicsItem {
+    var radius: Float = 4.0
+    override fn boundingRect() -> QRectF { QRectF(-radius, -radius, radius * 2.0, radius * 2.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {
+        painter.drawEllipse(boundingRect())
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let scene = QGraphicsScene()
+    scene.addItem(Dot(radius: 2.0))
+}

@@ -1,0 +1,11 @@
+import Qt.Widgets
+
+object Box: QGraphicsRectItem {
+    signal moved()        // error: `Box` is not a QObject, so it cannot have a `signal`; derive from `QGraphicsObject` or use a function field
+}
+
+class Keep {
+    var item: weak QGraphicsRectItem? = null   // error: `QGraphicsRectItem` cannot be `weak`: Qt creates such objects and nothing notices their deletion; declare a subclass
+}
+
+fn main() {}

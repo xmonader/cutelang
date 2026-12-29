@@ -1,0 +1,5 @@
+import Qt.Widgets
+
+object Both: QObject, QGraphicsItem {}     // error: `QGraphicsItem` is not an interface; an object has one Qt base (`QGraphicsObject` is both)
+
+fn main() {}

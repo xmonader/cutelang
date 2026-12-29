@@ -300,8 +300,6 @@ QGraphicsScene.destroyItemGroup.group @nonnull
 QTreeWidgetItem.takeChildren @releases
 QTreeWidgetItem.takeChildren @owned
 QFormLayout.takeRow @releases_all
-QGraphicsItem.setParentItem @releases_self
-QGraphicsItem.setGroup @releases_self
 QListWidget.addItem.item @releases
 QListWidget.insertItem.item @releases
 QTreeWidget.addTopLevelItem.item @releases
@@ -332,6 +330,21 @@ QStackedLayout.addItem.item @releases
 QLayout.removeItem.arg1 @releases
 QGraphicsScene.removeItem.item @nonnull @releases
 
+# Calls that can leave an item with no owner: the item comes back as `owned`,
+# so that a result that is not kept deletes it. `hands_back` gives back the
+# argument, `hands_back_self` the receiver.
+QGraphicsScene.removeItem @hands_back
+QGraphicsItem.setParentItem @hands_back_self
+QGraphicsItem.setGroup @hands_back_self
+QGraphicsItemGroup.removeFromGroup @hands_back
+QTreeWidgetItem.removeChild @hands_back
+QLayout.removeItem @hands_back
+
+# Calls that move items between scenes: Qt crashes on some of them unless the
+# item leaves its scene first.
+QGraphicsItemGroup.addToGroup @moves
+QGraphicsScene.createItemGroup @moves
+
 # Calls that delete some of the items the receiver holds, which `@clears` does
 # not fit: the rest stay.
 QTableWidget.removeRow @drops
@@ -345,3 +358,32 @@ QTableWidget.setVerticalHeaderItem @drops
 QTreeWidget.setHeaderItem @drops
 QLayout.removeWidget @drops
 QFormLayout.removeRow @drops
+
+# The `parent` property would move an item without handing it back.
+QGraphicsObject.parent @skip
+# A program may derive from these: who deletes their objects is known.
+QListWidgetItem @subclass
+QTreeWidgetItem @subclass
+QTableWidgetItem @subclass
+QGraphicsItem @subclass
+QAbstractGraphicsShapeItem @subclass
+QGraphicsRectItem @subclass
+QGraphicsEllipseItem @subclass
+QGraphicsLineItem @subclass
+QGraphicsPathItem @subclass
+QGraphicsPolygonItem @subclass
+QGraphicsPixmapItem @subclass
+QGraphicsSimpleTextItem @subclass
+QGraphicsItemGroup @subclass
+QLayoutItem @subclass
+QSpacerItem @subclass
+QListWidget.addItem @drops
+QListWidget.addItems @drops
+QListWidget.insertItem @drops
+QListWidget.insertItems @drops
+QTreeWidget.addTopLevelItem @drops
+QTreeWidget.addTopLevelItems @drops
+QTreeWidget.insertTopLevelItem @drops
+QTreeWidget.insertTopLevelItems @drops
+QTableWidget.insertRow @drops
+QTableWidget.insertColumn @drops

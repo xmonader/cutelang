@@ -1,0 +1,13 @@
+gone 1
+gone 2
+parent reads null true
+done 1
+gone 3
+gone 4
+done 2
+gone 5
+gone 6
+done 3
+gone 8
+done 4 0
+gone 7

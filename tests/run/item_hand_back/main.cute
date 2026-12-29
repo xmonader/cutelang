@@ -1,0 +1,109 @@
+// A call that leaves an item with no owner gives it back: a result that is not
+// kept deletes the item, one that is kept owns it.
+import Qt.Widgets
+
+// Removed and dropped, by every call that can do it.
+fn ignored() {
+    let scene = QGraphicsScene()
+    let gone = QGraphicsRectItem(0.0, 0.0, 1.0, 1.0)
+    let seen: [QGraphicsRectItem?] = [gone]
+    scene.addItem(gone)
+    scene.removeItem(gone)
+    print("removeItem {seen[0] == null}")
+
+    // Out of a parent that is in no scene.
+    let parent = QGraphicsRectItem(0.0, 0.0, 9.0, 9.0)
+    let child = QGraphicsRectItem(parent)
+    let children: [QGraphicsItem?] = [child]
+    child.setParentItem(null)
+    print("setParentItem {children[0] == null} {parent.childItems().size()}")
+
+    let group = QGraphicsItemGroup()
+    let member = QGraphicsRectItem(0.0, 0.0, 2.0, 2.0)
+    let members: [QGraphicsItem?] = [member]
+    group.addToGroup(member)
+    group.removeFromGroup(member)
+    print("removeFromGroup {members[0] == null}")
+
+    let tree = QTreeWidget()
+    let top = QTreeWidgetItem(tree, ["top"])
+    top.addChild(QTreeWidgetItem(["under"]))
+    let under: [QTreeWidgetItem?] = [top.child(0)!]
+    top.removeChild(top.child(0)!)
+    print("removeChild {under[0] == null} {top.childCount()}")
+
+    let widget = QWidget()
+    QVBoxLayout(widget)
+    let layout = widget.layout()!
+    layout.addItem(QSpacerItem(3, 4))
+    let spacer: [QLayoutItem?] = [layout.itemAt(0)!]
+    layout.removeItem(layout.itemAt(0)!)
+    print("layout.removeItem {spacer[0] == null} {layout.count()}")
+}
+
+// Kept: the item lives, and moves where the program puts it.
+fn kept() {
+    let a = QGraphicsScene()
+    let b = QGraphicsScene()
+    a.addRect(0.0, 0.0, 5.0, 5.0)
+    let back = a.removeItem(a.items()[0])!
+    b.addItem(back)
+    print("kept {a.items().size()} {b.items().size()} {back.boundingRect().width() > 0.0}")
+
+    // Not in this scene: nothing is handed back, and nothing is deleted.
+    let other = QGraphicsRectItem(0.0, 0.0, 6.0, 6.0)
+    b.addItem(other)
+    let none = a.removeItem(other)
+    print("not here {none == null} {other.rect().width()}")
+
+    // A parent keeps what is taken out of the scene only as long as it does.
+    let item = QGraphicsRectItem(0.0, 0.0, 7.0, 7.0)
+    let holder = QGraphicsRectItem(0.0, 0.0, 8.0, 8.0)
+    item.setParentItem(holder)
+    print("parented {item.rect().width()} {holder.childItems().size()}")
+}
+
+// An item of another scene is moved, where Qt on its own would crash.
+fn across() {
+    let a = QGraphicsScene()
+    let b = QGraphicsScene()
+    let parent = a.addRect(0.0, 0.0, 1.0, 1.0)
+    let child = b.addRect(0.0, 0.0, 2.0, 2.0)
+    child.setParentItem(parent)
+    print("moved {a.items().size()} {b.items().size()} {child.rect().width()}")
+    let group = b.createItemGroup([])
+    group.addToGroup(child)
+    print("grouped {a.items().size()} {b.items().size()}")
+}
+
+// An item that is a QObject is deleted by the event loop.
+fn objects() {
+    let scene = QGraphicsScene()
+    let text = QGraphicsTextItem("t")
+    let seen: weak QGraphicsTextItem? = text
+    scene.addItem(text)
+    scene.removeItem(text)
+    print("object still there {seen != null}")
+    QCoreApplication.sendPostedEvents(null, 52)
+    print("object deleted {seen == null}")
+}
+
+// A thousand rounds leave nothing behind.
+fn rounds() {
+    let scene = QGraphicsScene()
+    for i in 0..1000 {
+        let rect = scene.addRect(0.0, 0.0, 1.0, 1.0)
+        QGraphicsRectItem(rect)
+        scene.removeItem(rect)
+    }
+    print("rounds {scene.items().size()}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    ignored()
+    kept()
+    across()
+    objects()
+    rounds()
+}

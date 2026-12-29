@@ -361,6 +361,9 @@ pub struct Lowerer<'a> {
     counter: usize,
     /// How many `await`s have been lowered.
     awaits: usize,
+    /// The last `removeItem` of a named item: where its method name is, the
+    /// item and the method. `discard` marks the name when nothing keeps it.
+    removes: Option<(Span, String, String)>,
     /// Calls lowered so far that may change something or be observed.
     effects: usize,
     /// What the expression being lowered depends on so far.
@@ -582,6 +585,7 @@ impl<'a> Lowerer<'a> {
             slots: Vec::new(),
             counter: 0,
             awaits: 0,
+            removes: None,
             effects: 0,
             borrow: Borrow::default(),
             given: Borrow::default(),
@@ -781,7 +785,8 @@ impl<'a> Lowerer<'a> {
                 let name = t.object().unwrap_or_default().to_string();
                 format!("cute::Owned<{}>", self.use_type(&name))
             }
-            Ty::Weak(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::Weak(n) if self.sym.is_qobject(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::Weak(n) => format!("cute::Weak<{}>", self.use_type(n)),
             Ty::WeakClass(t) => match &**t {
                 Ty::Class(n, args) => format!("std::weak_ptr<{}>", self.cpp_class(n, args)),
                 _ => "int".into(),
@@ -1672,6 +1677,11 @@ impl<'a> Lowerer<'a> {
             );
         } else if var.state.moved {
             self.error(format!("`{name}` was moved and can no longer be used"), span);
+        } else if let Some(call) = &var.state.removed {
+            self.error(
+                format!("`{name}` was deleted by `{call}`; keep the result to go on using it"),
+                span,
+            );
         } else if var.state.awaited {
             self.error(
                 format!(
@@ -2271,8 +2281,8 @@ impl<'a> Lowerer<'a> {
             self.emit(format!("{LINE_MARK}{}", stmt.span.start));
             let outer = std::mem::take(&mut self.borrow);
             diverges |= match &stmt.kind {
-                StmtKind::Expr(e) if last => self.into(e, sink),
-                StmtKind::Expr(e) => self.into(e, Sink::Discard),
+                StmtKind::Expr(e) if last && !matches!(sink, Sink::Discard) => self.into(e, sink),
+                StmtKind::Expr(e) => self.discard(e),
                 _ => self.stmt(stmt),
             };
             self.borrow = outer;
@@ -2308,6 +2318,25 @@ impl<'a> Lowerer<'a> {
 
     /// Lowers a statement. An object that only the statement keeps is deleted
     /// at its end, also where the C++ variable for it lives longer.
+    /// An expression whose value nothing keeps. An item that it took out of
+    /// its owner is deleted right there, which the name it went by shows.
+    fn discard(&mut self, e: &Expr) -> bool {
+        let outer = self.removes.take();
+        let diverges = self.into(e, Sink::Discard);
+        let removes = std::mem::replace(&mut self.removes, outer);
+        if let Some((at, name, call)) = removes {
+            // Only a call that is the statement, and not through `?.`.
+            if let ExprKind::Call(callee, _) = &e.kind {
+                if matches!(&callee.kind, ExprKind::Member { name, optional: false, .. } if name.span == at) {
+                    if let Some(var) = self.var_mut(&name) {
+                        var.state.removed = Some(call);
+                    }
+                }
+            }
+        }
+        diverges
+    }
+
     fn stmt(&mut self, stmt: &Stmt) -> bool {
         let start = self.buf.len();
         let outer = std::mem::take(&mut self.temporaries);
@@ -2324,7 +2353,7 @@ impl<'a> Lowerer<'a> {
 
     fn stmt_body(&mut self, stmt: &Stmt) -> bool {
         match &stmt.kind {
-            StmtKind::Expr(e) => return self.into(e, Sink::Discard),
+            StmtKind::Expr(e) => return self.discard(e),
             StmtKind::Let {
                 mutable,
                 name,
@@ -4128,7 +4157,7 @@ impl<'a> Lowerer<'a> {
     /// is not a QObject, which the run-time checks miss if Qt created it.
     fn unwaitable(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Object(n) => !self.sym.is_qobject(n),
+            Ty::Object(n) => !self.sym.is_qobject(n) && !self.sym.is_plain(n),
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.unwaitable(t),
             Ty::Map(k, v) | Ty::Result(k, v) => self.unwaitable(k) || self.unwaitable(v),
             Ty::Class(_, args) => args.iter().any(|t| self.unwaitable(t)),
@@ -4744,7 +4773,11 @@ impl<'a> Lowerer<'a> {
             return val;
         }
         let from = val.ty.object().map(str::to_string);
-        let Some(from) = from.filter(|name| self.sym.is_qobject(name)) else {
+        // A QObject by `qobject_cast`, another polymorphic class by `dynamic_cast`.
+        let polymorphic = |name: &String| {
+            self.sym.is_qobject(name) || self.sym.is_plain(name) || self.sym.ancestors(name).iter().any(|t| t.subclass)
+        };
+        let Some(from) = from.filter(polymorphic) else {
             let mut message = format!("`as?` casts a QObject to a subclass; `{}` is not one", val.ty);
             if let Ty::Interface(name) = val.ty.non_null().unwrap_or_else(|| val.ty.clone()) {
                 message = format!(
@@ -4774,13 +4807,19 @@ impl<'a> Lowerer<'a> {
         if let Some(t) = self.sym.types.get(&to) {
             self.refs.push((class.span, t.def));
         }
+        let from_class = from.clone();
         let pointer = self.coerce(val, &Ty::Object(from).optional(), obj.span);
         if pointer.ty == Ty::Error {
             return pointer;
         }
         let cpp = self.use_type(&to);
+        let cast = if self.sym.is_qobject(&to) && self.sym.is_qobject(&from_class) {
+            "qobject_cast"
+        } else {
+            "dynamic_cast"
+        };
         Val {
-            code: format!("qobject_cast<{cpp}*>(cute::pointer({}))", pointer.code),
+            code: format!("{cast}<{cpp}*>(cute::pointer({}))", pointer.code),
             ty: Ty::Object(to).optional(),
             atom: true,
             lvalue: false,
@@ -5893,7 +5932,7 @@ impl<'a> Lowerer<'a> {
                     val.code
                 }
             }
-            None if self.is_object_method() => {
+            None if self.self_is_qobject() => {
                 links = Some(format!("{}->cute_links", self.this()));
                 self.this().to_string()
             }
@@ -5903,7 +5942,7 @@ impl<'a> Lowerer<'a> {
         let types: Vec<Ty> = signal.params.iter().map(|p| p.ty.clone()).collect();
         self.raw_handler = self.raw_signal(signal);
         let other = |e: &Expr| !matches!(e.kind, ExprKind::SelfExpr);
-        let sends = self.is_object_method() && sender != "this" && sender != SELF;
+        let sends = self.self_is_qobject() && sender != "this" && sender != SELF;
         self.weak_handler = sends && context.is_some_and(other);
         let lambda = self.closure(params, body, Some(&types), Some(allowed), None);
         let connect = if self.sym.is_interface(&signal.owner) {
@@ -5923,6 +5962,11 @@ impl<'a> Lowerer<'a> {
             Some(links) => format!("{links}.add({connect})"),
             None => connect,
         })
+    }
+
+    /// Whether `self` is a QObject: what Qt's connections and watches need.
+    fn self_is_qobject(&self) -> bool {
+        self.ctx.self_ty.as_ref().is_some_and(|t| self.sym.is_qobject(t))
     }
 
     fn is_object_method(&self) -> bool {
@@ -6422,6 +6466,13 @@ impl<'a> Lowerer<'a> {
         if inits[index].argv {
             self.base_args = Some("cute::argc(), cute::argv()".into());
             return Val::new("", Ty::Unit);
+        }
+        if self.sym.is_command(base) {
+            for (val, param) in vals.iter_mut().zip(&inits[index].params) {
+                if param.parent {
+                    val.code = held_by_parent(&val.code);
+                }
+            }
         }
         let args = join_codes(&vals);
         if !setup.is_empty() || self.this_uses != this_uses {
@@ -7029,6 +7080,13 @@ impl<'a> Lowerer<'a> {
             self.acts.direct |= calls_back || !method.is_const && !value;
         }
         let takes = matches!(method.loan, Loan::Releases | Loan::ReleasesSelf | Loan::ReleasesAll);
+        if method.loan == Loan::HandsBack && matches!(name, "removeItem" | "removeChild") {
+            if let [Arg { value, .. }] = args {
+                if let ExprKind::Ident(item, _) = &value.kind {
+                    self.removes = Some((at, item.clone(), name.to_string()));
+                }
+            }
+        }
         if cute || takes || method.ret_ownership != Ownership::Borrowed {
             self.may_take(&self.borrow.clone());
         }
@@ -7154,10 +7212,32 @@ impl<'a> Lowerer<'a> {
         let Some(class) = ty.non_null().as_ref().unwrap_or(&ty).object().map(str::to_string) else {
             return;
         };
-        if borrowed || list {
+        // A command or a layout item cannot be asked who has it, so every call
+        // that takes one is recorded.
+        let kept = self
+            .sym
+            .ancestors(&class)
+            .iter()
+            .any(|a| a.name == "QUndoCommand" || a.name == "QLayoutItem")
+            && !self.sym.is_qobject(&class);
+        if borrowed || list || kept {
             let class = self.use_type(&class);
             *code = format!("cute::taken<{class}>({code})");
         }
+    }
+
+    /// Whether a Qt call that takes a value of this type moves items, which
+    /// another owner's `clear()` then deletes.
+    fn moves_items(&self, ty: &Ty) -> bool {
+        let ty = ty.non_null().unwrap_or_else(|| ty.clone());
+        let ty = match &ty {
+            Ty::List(element) => element,
+            _ => &ty,
+        };
+        let ty = ty.non_null().unwrap_or_else(|| ty.clone());
+        ty.object().is_some_and(|class| {
+            !self.sym.is_qobject(class) || self.sym.ancestors(class).iter().any(|a| a.name == "QGraphicsItem")
+        })
     }
 
     /// Records that the item or items in `code` leave their owner.
@@ -7190,11 +7270,51 @@ impl<'a> Lowerer<'a> {
                 format!("cute::release<{class}>(cute::pointer({receiver}))->{name}({args})")
             }
             Loan::ReleasesAll => around(format!(
-                "cute::Registry::instance().unbind_all(cute::pointer(cute_r)); return cute_r->{name}({args});"
+                "const cute::Releasing cute_releasing(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
-            Loan::Drops => around(format!(
-                "const cute::Dropping cute_dropping(cute::pointer(cute_r)); return cute_r->{name}({args});"
-            )),
+            Loan::Drops => {
+                let call = format!(
+                    "[](auto *cute_o, auto &&...cute_a) -> decltype(auto) {{ \
+                     return cute_o->{name}(std::forward<decltype(cute_a)>(cute_a)...); }}"
+                );
+                let comma = if args.is_empty() { "" } else { ", " };
+                around(format!(
+                    "return cute::dropping<cute::drops::{name}>(cute::pointer(cute_r), {call}{comma}{args});"
+                ))
+            }
+            Loan::HandsBack | Loan::HandsBackSelf => {
+                let helper = match (method.owner.as_str(), method.name.as_str()) {
+                    ("QGraphicsScene", _) => "remove_item",
+                    ("QLayout", _) => "remove_layout_item",
+                    ("QGraphicsItemGroup", _) => "remove_from_group",
+                    ("QTreeWidgetItem", _) => "remove_child",
+                    (_, "setGroup") => "set_group",
+                    _ => "set_parent_item",
+                };
+                let receiver = match method.loan {
+                    // The item moves, so the tie to whoever lent it goes.
+                    Loan::HandsBackSelf => {
+                        let class = self.use_type(&method.owner);
+                        format!("cute::release<{class}>(cute::pointer(cute_r))")
+                    }
+                    _ => "cute::pointer(cute_r)".to_string(),
+                };
+                around(format!("return cute::{helper}({receiver}, {args});"))
+            }
+            Loan::Moves => {
+                let helper = match method.name.as_str() {
+                    "addToGroup" => "add_to_group",
+                    _ => "create_item_group",
+                };
+                let call = format!("cute::{helper}(cute::pointer(cute_r), {args})");
+                match method.name.as_str() {
+                    "addToGroup" => around(format!("{call};")),
+                    _ => {
+                        let from = self.use_type(&method.owner);
+                        around(format!("return cute::lend<{from}>(cute::pointer(cute_r), {call});"))
+                    }
+                }
+            }
             Loan::Destroys => {
                 let item = method
                     .params
@@ -7206,16 +7326,24 @@ impl<'a> Lowerer<'a> {
                     .map(|c| self.use_type(c))
                     .unwrap_or_default();
                 around(format!(
-                    "auto *cute_item = cute::taken<{class}>({args}); cute_r->{name}(cute_item); \
+                    "cute::check_not_painting(true); auto *cute_item = cute::taken<{class}>({args}); \
+                     cute_r->{name}(cute_item); \
                      cute::Registry::instance().retire(cute_item);"
                 ))
             }
             Loan::Clears => around(format!(
                 "const cute::Clearing cute_clearing(cute::pointer(cute_r)); cute_r->{name}({args});"
             )),
+            _ if args.contains("cute::moving(")
+                && self.sym.ancestors(&method.owner).iter().any(|a| a.name == "QLayout") =>
+            {
+                let args = args.replace("cute::moving(", "cute::moving_into(cute::pointer(cute_r), ");
+                around(format!("return cute_r->{name}({args});"))
+            }
             _ => plain,
         };
-        if method.loan == Loan::Releases || method.ret_ownership != Ownership::Borrowed {
+        let handed = matches!(method.loan, Loan::HandsBack | Loan::HandsBackSelf);
+        if !handed && (method.loan == Loan::Releases || method.ret_ownership != Ownership::Borrowed) {
             self.release(&mut code, ret);
         }
         code
@@ -7581,6 +7709,9 @@ impl<'a> Lowerer<'a> {
             // learn that Qt deletes the object from now on.
             if is_extern && param.transfer && !matches!(arg.value.kind, ExprKind::Null) && val.ty != Ty::Error {
                 self.take_over(&mut val.code, &param.ty, borrowed);
+                if self.moves_items(&param.ty) {
+                    val.code = format!("cute::moving({})", val.code);
+                }
             }
             failed |= val.ty == Ty::Error;
             if param.pass.writes() && !val.lvalue && !refused {
@@ -8074,6 +8205,12 @@ fn show_case(name: &str, fields: &[String]) -> String {
         (_, []) => name.to_string(),
         _ => format!("{name}({})", fields.join(", ")),
     }
+}
+
+/// A command that is given a parent command belongs to it, which Qt has no
+/// way to say later: it is noted while the parent is passed to the base.
+pub fn held_by_parent(parent: &str) -> String {
+    format!("cute::held_by(static_cast<void *>(this), {parent})")
 }
 
 /// The C++ expression that creates an object. One that is not a QObject is

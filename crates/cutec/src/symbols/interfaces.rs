@@ -122,7 +122,15 @@ impl Symbols {
             let mut interfaces: Vec<String> = Vec::new();
             for name in names {
                 if !self.is_interface(&name.text) {
-                    let message = if is_object {
+                    let qt = self.types.get(&name.text).is_some_and(|t| t.is_extern);
+                    let message = if is_object && qt {
+                        let both = if name.text == "QGraphicsItem" {
+                            " (`QGraphicsObject` is both)"
+                        } else {
+                            ""
+                        };
+                        format!("`{}` is not an interface; an object has one Qt base{both}", name.text)
+                    } else if is_object {
                         format!("`{}` is not an interface", name.text)
                     } else {
                         format!(

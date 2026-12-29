@@ -1,0 +1,21 @@
+// A `deinit` that clears the stack during `clear()`.
+import Qt.Widgets
+import Qt.Gui
+
+object Cmd: QUndoCommand {
+    var n: Int = 0
+    weak var stack: QUndoStack? = null
+    deinit {
+        print("gone {n}")
+        if n == 2 { stack?.clear() }
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let stack = QUndoStack()
+    stack.push(Cmd(n: 1, stack: stack))
+    stack.push(Cmd(n: 2, stack: stack))
+    stack.clear()
+    print("done")
+}

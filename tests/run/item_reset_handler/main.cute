@@ -1,0 +1,25 @@
+// A handler of `modelReset`, run while `clear()` is ending, changes the model.
+import Qt.Widgets
+import Qt.Gui
+
+object Row: QStandardItem {}
+
+object Holder: QObject {
+    child var m: QStandardItemModel
+    init() {
+        super.init()
+        self.m = QStandardItemModel(parent: self)
+    }
+    on m.modelReset {
+        m.setRowCount(0)
+        print("reset handled")
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let h = Holder()
+    h.m.appendRow(Row())
+    h.m.clear()
+    print("done")
+}

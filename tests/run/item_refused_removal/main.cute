@@ -1,0 +1,19 @@
+// A model that refuses a removal keeps its items.
+import Qt.Widgets
+import Qt.Gui
+
+object Locked: QStandardItemModel {
+    override fn removeRows(row: Int32, count: Int32, parent: QModelIndex) -> Bool { false }
+}
+
+fn main() {
+    let app = QApplication([])
+    let m = Locked()
+    m.setHorizontalHeaderLabels(["col"])
+    m.setRowCount(1)
+    m.setData(m.index(0, 0), QVariant("keep me"))
+    let it = m.item(0)!
+    let ok = m.removeRow(0)
+    print("removed {ok} rows {m.rowCount()}")
+    print(it.text())
+}

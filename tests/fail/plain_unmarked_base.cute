@@ -1,0 +1,5 @@
+import Qt.Widgets
+
+object Hash: QCommandLineParser {}        // error: `QCommandLineParser` cannot be a base type: nothing says who deletes its objects
+
+fn main() {}

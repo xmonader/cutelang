@@ -1,0 +1,19 @@
+// A `paint` method that takes an item out of the scene it is being painted in.
+import Qt.Widgets
+import Qt.Gui
+
+object Dot: QGraphicsItem {
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {
+        scene()?.removeItem(self)
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let scene = QGraphicsScene(0.0, 0.0, 16.0, 16.0)
+    scene.addItem(Dot())
+    let image = QImage(16, 16, QImage.Format.Format_ARGB32)
+    var painter = QPainter(image)
+    scene.render(painter)
+}

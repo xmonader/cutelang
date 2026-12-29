@@ -1,0 +1,228 @@
+// Graphics and layout items of the program, deleted by every owner in every
+// order.
+import Qt.Widgets
+import Qt.Gui
+
+object Dot: QGraphicsItem {
+    var n: Int = 1
+    var on_gone: (fn())? = null
+    var mate: weak Dot? = null
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {
+        painter.drawRect(boundingRect())
+        if option.exposedRect.width() > 0.0 { print("paint {n}") }
+    }
+    deinit {
+        print("gone {n}")
+        if let f = on_gone { f() }
+    }
+}
+
+object Ring: Dot {
+    var kept: [owned Dot] = []
+    deinit { print("gone ring {n}") }
+}
+
+object Halo: Ring {
+    deinit { print("gone halo") }
+}
+
+object Square: QGraphicsRectItem {
+    var tag: String = ""
+    init(tag: String) {
+        super.init(0.0, 0.0, 4.0, 4.0)
+        if tag == "" { return }
+        self.tag = tag
+    }
+    deinit { print("gone square {tag}") }
+}
+
+object Card: QGraphicsObject {
+    prop title: String = ""
+    signal opened()
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 80.0, 40.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {
+        painter.drawRect(boundingRect())
+    }
+    deinit { print("gone card {title}") }
+}
+
+object Closer: QGraphicsItem {
+    var n: Int = 1
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {}
+    override fn sceneEvent(event: QEvent) -> Bool {
+        scene()?.removeItem(self)
+        print("still {n}")
+        true
+    }
+    deinit { print("gone closer") }
+}
+
+// An item class with items as its children.
+object Panel: QGraphicsItem {
+    let label: child Dot = Dot(parent: self, n: 12)
+    var parts: [child Dot] = []
+    var frame: child QGraphicsRectItem
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {}
+    init() {
+        frame = QGraphicsRectItem(parent: self)
+        parts.append(Dot(parent: self, n: 13))
+    }
+    deinit { print("gone panel {label.n} {parts.size()}") }
+}
+
+fn children() {
+    let scene = QGraphicsScene()
+    let panel = Panel()
+    scene.addItem(panel)
+    print("{panel.label.n} {panel.parts.size()} {panel.frame.rect().width()}")
+}
+
+fn gathered() {
+    var seen: [String: weak Dot?] = [:]
+    var later: (fn() -> Int)? = null
+    if true {
+        let scene = QGraphicsScene()
+        let dot = Dot(n: 14)
+        scene.addItem(dot)
+        seen["dot"] = dot
+        later = || dot.n
+        print("kept {later!()}")
+        scene.removeItem(seen["dot"]!)
+    }
+    print("collected {seen["dot"] == null}")
+}
+
+object Gap: QSpacerItem {
+    init() { super.init(3, 4) }
+    deinit { print("gone gap") }
+}
+
+fn scenes() {
+    let scene = QGraphicsScene()
+    let dot = Dot()
+    scene.addItem(dot)
+    scene.removeItem(dot)
+    print("after")
+
+    let second = Dot(n: 2)
+    let seen: weak Dot? = second
+    scene.addItem(second)
+    scene.clear()
+    print("{seen == null}")
+
+    let a = QGraphicsScene()
+    let b = QGraphicsScene()
+    let moved = Dot(n: 3)
+    a.addItem(moved)
+    let back = a.removeItem(moved)!
+    b.addItem(back)
+    print("{b.items().size()}")
+    a.addItem(back)
+    b.clear()
+    print("moved on {a.items().size()}")
+}
+
+fn families() {
+    var seen: [weak Dot?] = []
+    if true {
+        let scene = QGraphicsScene()
+        let top = Dot(n: 4)
+        let ring = Ring(n: 5)
+        let halo = Halo(n: 6)
+        ring.setParentItem(top)
+        halo.setParentItem(ring)
+        ring.kept.append(Dot(n: 7))
+        let rect = QGraphicsRectItem(halo)
+        scene.addItem(top)
+        seen = [top, ring, halo]
+        let by_type: QGraphicsItem? = halo
+        if let found = halo.parentItem() as? Ring { print("is a ring {found.n}") }
+        top.mate = ring
+        ring.mate = top
+        print("rect {rect.parentItem() != null}")
+        scene.clear()
+        print("both {seen[2] == null} {by_type == null}")
+    }
+    print("scene gone {seen[0] == null} {seen[2] == null}")
+}
+
+fn during_deinit() {
+    let scene = QGraphicsScene()
+    let parent = Dot(n: 8)
+    let child = Dot(n: 9)
+    child.setParentItem(parent)
+    scene.addItem(parent)
+    let other = Dot(n: 10)
+    scene.addItem(other)
+    child.on_gone = || {
+        scene.removeItem(other)
+        print("removed other")
+    }
+    scene.clear()
+    print("cleared")
+}
+
+fn squares_and_cards() {
+    var card: weak Card? = null
+    var square: weak Square? = null
+    if true {
+        let scene = QGraphicsScene()
+        let made = Card(title: "one")
+        scene.addItem(made)
+        card = made
+        let s = Square("s")
+        square = s
+        scene.addItem(s)
+        Square("")
+        let under = Card(title: "under", parent: made)
+        let taken = scene.removeItem(made)!
+        print("taken {card == null}")
+        scene.addItem(taken)
+    }
+    print("cards {card == null} {square == null}")
+}
+
+fn handlers() {
+    let scene = QGraphicsScene()
+    let item = Closer()
+    scene.addItem(item)
+    scene.sendEvent(item, QEvent(QEvent.User))
+    print("sent")
+    QCoreApplication.processEvents()
+}
+
+fn layouts() {
+    let widget = QWidget()
+    let layout = QVBoxLayout()
+    widget.setLayout(layout)
+    let gap = Gap()
+    layout.addItem(gap)
+    layout.removeItem(gap)
+    print("layout {layout.count()}")
+    layout.addItem(Gap())
+}
+
+fn painted() {
+    let scene = QGraphicsScene(0.0, 0.0, 16.0, 16.0)
+    scene.addItem(Dot(n: 11))
+    let image = QImage(16, 16, QImage.Format.Format_ARGB32)
+    var painter = QPainter(image)
+    scene.render(painter)
+}
+
+fn main() {
+    let app = QApplication([])
+    scenes()
+    families()
+    during_deinit()
+    squares_and_cards()
+    handlers()
+    layouts()
+    painted()
+    children()
+    gathered()
+    print("end")
+}

@@ -1,0 +1,19 @@
+// A `deinit` that clears the list during `clear()`.
+import Qt.Widgets
+
+object Row: QListWidgetItem {
+    weak var list: QListWidget? = null
+    var last: Bool = false
+    deinit {
+        if last { list?.clear() }
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let list = QListWidget()
+    list.addItem(Row(list: list))
+    list.addItem(Row(list: list, last: true))
+    list.clear()
+    print("done")
+}

@@ -1,0 +1,19 @@
+// Item classes that another module uses, derives from and deletes.
+import Qt.Widgets
+
+object Row: QListWidgetItem {
+    var id: Int = 0
+    init(label: String, id: Int) {
+        super.init(label)
+        self.id = id
+    }
+    deinit { print("gone {id}") }
+
+    @virtual fn name() -> String { "row {id}" }
+}
+
+fn add_row(list: QListWidget, id: Int) -> weak Row? {
+    let row = Row("a", id)
+    list.addItem(row)
+    row
+}

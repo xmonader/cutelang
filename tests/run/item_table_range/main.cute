@@ -1,0 +1,15 @@
+// An item given to a cell that the table does not have is deleted.
+import Qt.Widgets
+
+object Cell: QTableWidgetItem {
+    var n: Int = 0
+    deinit { print("gone cell {n}") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let table = QTableWidget(1, 1)
+    table.setItem(1, 0, Cell(n: 1))
+    table.setHorizontalHeaderItem(3, Cell(n: 2))
+    print("done")
+}

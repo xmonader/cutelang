@@ -3,8 +3,7 @@
 // An edit holds what each changed thing was and what it became, so one code
 // path applies and reverts every kind of change.
 //
-// Cute cannot derive from QUndoCommand (it is not a QObject), so QUndoStack
-// cannot hold these and `History` takes its place.
+// `History` holds them, as plain values that the tests read and compare.
 
 struct ShapeChange {
     before: Shape? = null

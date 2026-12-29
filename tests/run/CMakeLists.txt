@@ -18,7 +18,7 @@ foreach(_dir IN LISTS _dirs)
     # The runtime header used from C++.
     add_executable(run_${_dir} ${_dir}/main.cpp)
     target_include_directories(run_${_dir} PRIVATE "${CUTE_RUNTIME_DIR}")
-    target_link_libraries(run_${_dir} PRIVATE Qt6::Core QCoro::Core)
+    target_link_libraries(run_${_dir} PRIVATE Qt6::Core Qt6::Widgets QCoro::Core)
     target_compile_features(run_${_dir} PRIVATE cxx_std_20)
   endif()
 endforeach()

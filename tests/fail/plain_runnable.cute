@@ -1,0 +1,7 @@
+import Qt.Widgets
+
+object Work: QRunnable {                  // error: `QRunnable` cannot be a base type: a pool thread deletes it; use `await background`
+    override fn run() {}
+}
+
+fn main() {}

@@ -2253,7 +2253,7 @@ extern object QAbstractButton: QWidget {
     @virtual @protected fn timerEvent(e: QTimerEvent)
 }
 
-@cpp(header: "QtWidgets/QAbstractGraphicsShapeItem") @abstract @unmapped_pure("paint")
+@cpp(header: "QtWidgets/QAbstractGraphicsShapeItem") @abstract @subclass
 extern object QAbstractGraphicsShapeItem: QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
     @const fn pen() -> QPen
@@ -3009,7 +3009,7 @@ extern object QCommonStyle: QStyle {
     @const fn styleHint(sh: QStyle.StyleHint, @optional @cptr opt: QStyleOption, w: QWidget? = null, @optional @out shret: QStyleHintReturn) -> Int32
     @const fn standardIcon(standardIcon: QStyle.StandardPixmap, @optional @cptr opt: QStyleOption, widget: QWidget? = null) -> QIcon
     @const fn standardPixmap(sp: QStyle.StandardPixmap, @optional @cptr opt: QStyleOption, widget: QWidget? = null) -> QPixmap
-    @const fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
+    @const @virtual fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
     @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> Int32
     fn polish(@outref arg1: QPalette)
     @virtual fn polish(app: QApplication?)
@@ -3703,7 +3703,7 @@ extern object QGraphicsEffect: QObject {
     @const @protected fn sourcePixmap(@optional system: Qt.CoordinateSystem, @optional @out offset: QPoint, @optional mode: QGraphicsEffect.PixmapPadMode) -> QPixmap
 }
 
-@cpp(header: "QtWidgets/QGraphicsEllipseItem")
+@cpp(header: "QtWidgets/QGraphicsEllipseItem") @subclass
 extern object QGraphicsEllipseItem: QAbstractGraphicsShapeItem {
     init(@parent parent: QGraphicsItem? = null)
     init(@ref rect: QRectF, @parent parent: QGraphicsItem? = null)
@@ -3718,7 +3718,7 @@ extern object QGraphicsEllipseItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -3775,7 +3775,7 @@ extern object QGraphicsGridLayout: QGraphicsLayout {
     @const @virtual fn sizeHint(which: Qt.SizeHint, @optional @ref constraint: QSizeF) -> QSizeF
 }
 
-@cpp(header: "QtWidgets/QGraphicsItem") @abstract @unmapped_pure("paint")
+@cpp(header: "QtWidgets/QGraphicsItem") @abstract @subclass
 extern object QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
     @const fn scene() -> QGraphicsScene?
@@ -3786,14 +3786,14 @@ extern object QGraphicsItem {
     @const fn topLevelWidget() -> QGraphicsWidget?
     @const fn window() -> QGraphicsWidget?
     @const @lends fn panel() -> QGraphicsItem?
-    @transfer_self @releases_self fn setParentItem(parent: QGraphicsItem?)
+    @transfer_self @hands_back_self fn setParentItem(parent: QGraphicsItem?)
     @const @lends fn childItems() -> [QGraphicsItem]
     @const fn isWidget() -> Bool
     @const fn isWindow() -> Bool
     @const fn isPanel() -> Bool
     fn toGraphicsObject() -> QGraphicsObject?
     @const @lends fn group() -> QGraphicsItemGroup?
-    @releases_self fn setGroup(group: QGraphicsItemGroup?)
+    @hands_back_self fn setGroup(group: QGraphicsItemGroup?)
     @const fn flags() -> QGraphicsItem.GraphicsItemFlags
     fn setFlag(flag: QGraphicsItem.GraphicsItemFlag, enabled: Bool = true)
     fn setFlags(flags: QGraphicsItem.GraphicsItemFlags)
@@ -3894,7 +3894,7 @@ extern object QGraphicsItem {
     @const fn boundingRegion(@ref itemToDeviceTransform: QTransform) -> QRegion
     @const fn boundingRegionGranularity() -> Float
     fn setBoundingRegionGranularity(granularity: Float)
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual @pure fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     fn update(@optional @ref rect: QRectF)
     fn update(x: Float, y: Float, width: Float, height: Float)
     fn scroll(dx: Float, dy: Float, @optional @ref rect: QRectF)
@@ -4012,13 +4012,13 @@ extern object QGraphicsItemAnimation: QObject {
     @virtual @protected fn afterAnimationStep(step: Float)
 }
 
-@cpp(header: "QtWidgets/QGraphicsItemGroup")
+@cpp(header: "QtWidgets/QGraphicsItemGroup") @subclass
 extern object QGraphicsItemGroup: QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
-    fn addToGroup(@transfer @releases item: QGraphicsItem?)
-    fn removeFromGroup(item: QGraphicsItem?)
+    @moves fn addToGroup(@transfer @releases item: QGraphicsItem?)
+    @hands_back fn removeFromGroup(item: QGraphicsItem?)
     @const @virtual fn boundingRect() -> QRectF
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4086,7 +4086,7 @@ extern object QGraphicsLayoutItem {
     @const @virtual @pure @protected fn sizeHint(which: Qt.SizeHint, @optional @ref constraint: QSizeF) -> QSizeF
 }
 
-@cpp(header: "QtWidgets/QGraphicsLineItem")
+@cpp(header: "QtWidgets/QGraphicsLineItem") @subclass
 extern object QGraphicsLineItem: QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
     init(@ref line: QLineF, @parent parent: QGraphicsItem? = null)
@@ -4099,7 +4099,7 @@ extern object QGraphicsLineItem: QGraphicsItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4134,10 +4134,9 @@ extern object QGraphicsLinearLayout: QGraphicsLayout {
     @const fn dump(indent: Int32 = 0)
 }
 
-@cpp(header: "QtWidgets/QGraphicsObject") @also("QGraphicsItem") @abstract @unmapped_pure("paint")
+@cpp(header: "QtWidgets/QGraphicsObject") @also("QGraphicsItem") @abstract
 extern object QGraphicsObject: QObject {
     init(@parent parent: QGraphicsItem? = null)
-    @getter(parentObject) @setter(setParentItem) @notify(parentChanged) prop parent: QGraphicsObject?
     @notify(opacityChanged) prop opacity: Float
     @getter(isEnabled) @notify(enabledChanged) prop enabled: Bool
     @getter(isVisible) @notify(visibleChanged) prop visible: Bool
@@ -4180,7 +4179,7 @@ extern object QGraphicsOpacityEffect: QGraphicsEffect {
     @virtual @protected fn draw(painter: QPainter)
 }
 
-@cpp(header: "QtWidgets/QGraphicsPathItem")
+@cpp(header: "QtWidgets/QGraphicsPathItem") @subclass
 extern object QGraphicsPathItem: QAbstractGraphicsShapeItem {
     init(@parent parent: QGraphicsItem? = null)
     init(@ref path: QPainterPath, @parent parent: QGraphicsItem? = null)
@@ -4189,14 +4188,14 @@ extern object QGraphicsPathItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
     @const @virtual @protected fn extension(@ref variant: QVariant) -> QVariant
 }
 
-@cpp(header: "QtWidgets/QGraphicsPixmapItem")
+@cpp(header: "QtWidgets/QGraphicsPixmapItem") @subclass
 extern object QGraphicsPixmapItem: QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
     init(@ref pixmap: QPixmap, @parent parent: QGraphicsItem? = null)
@@ -4210,7 +4209,7 @@ extern object QGraphicsPixmapItem: QGraphicsItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4219,7 +4218,7 @@ extern object QGraphicsPixmapItem: QGraphicsItem {
     @const @virtual @protected fn extension(@ref variant: QVariant) -> QVariant
 }
 
-@cpp(header: "QtWidgets/QGraphicsPolygonItem")
+@cpp(header: "QtWidgets/QGraphicsPolygonItem") @subclass
 extern object QGraphicsPolygonItem: QAbstractGraphicsShapeItem {
     init(@parent parent: QGraphicsItem? = null)
     init(@ref polygon: QPolygonF, @parent parent: QGraphicsItem? = null)
@@ -4230,7 +4229,7 @@ extern object QGraphicsPolygonItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4244,7 +4243,7 @@ extern object QGraphicsProxyWidget: QGraphicsWidget {
     @const fn widget() -> QWidget?
     @const fn subWidgetRect(widget: QWidget?) -> QRectF
     @virtual fn setGeometry(@ref rect: QRectF)
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const @virtual fn type() -> Int32
     fn createProxyForChildWidget(child: QWidget?) -> QGraphicsProxyWidget?
     @virtual @protected fn itemChange(change: QGraphicsItem.GraphicsItemChange, @ref value: QVariant) -> QVariant
@@ -4279,7 +4278,7 @@ extern object QGraphicsProxyWidget: QGraphicsWidget {
     @protected fn newProxyWidget(arg1: QWidget?) -> QGraphicsProxyWidget?
 }
 
-@cpp(header: "QtWidgets/QGraphicsRectItem")
+@cpp(header: "QtWidgets/QGraphicsRectItem") @subclass
 extern object QGraphicsRectItem: QAbstractGraphicsShapeItem {
     init(@parent parent: QGraphicsItem? = null)
     init(@ref rect: QRectF, @parent parent: QGraphicsItem? = null)
@@ -4290,7 +4289,7 @@ extern object QGraphicsRectItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4372,7 +4371,7 @@ extern object QGraphicsScene: QObject {
     @const fn selectionArea() -> QPainterPath
     fn setSelectionArea(@ref path: QPainterPath, @ref deviceTransform: QTransform)
     fn setSelectionArea(@ref path: QPainterPath, @optional selectionOperation: Qt.ItemSelectionOperation, @optional mode: Qt.ItemSelectionMode, @optional @ref deviceTransform: QTransform)
-    @lends fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
+    @lends @moves fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
     @destroys fn destroyItemGroup(group: QGraphicsItemGroup)
     fn addItem(@transfer @releases item: QGraphicsItem?)
     @lends fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
@@ -4387,7 +4386,7 @@ extern object QGraphicsScene: QObject {
     @lends fn addEllipse(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
     @lends fn addLine(x1: Float, y1: Float, x2: Float, y2: Float, @optional @ref pen: QPen) -> QGraphicsLineItem
     @lends fn addRect(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
-    fn removeItem(@releases item: QGraphicsItem)
+    @hands_back fn removeItem(@releases item: QGraphicsItem)
     @const @lends fn focusItem() -> QGraphicsItem?
     fn setFocusItem(item: QGraphicsItem?, @optional focusReason: Qt.FocusReason)
     @const fn hasFocus() -> Bool
@@ -4594,7 +4593,7 @@ extern object QGraphicsSceneWheelEvent: QGraphicsSceneEvent {
     fn setInverted(inverted: Bool)
 }
 
-@cpp(header: "QtWidgets/QGraphicsSimpleTextItem")
+@cpp(header: "QtWidgets/QGraphicsSimpleTextItem") @subclass
 extern object QGraphicsSimpleTextItem: QAbstractGraphicsShapeItem {
     init(@parent parent: QGraphicsItem? = null)
     init(@ref text: String, @parent parent: QGraphicsItem? = null)
@@ -4605,7 +4604,7 @@ extern object QGraphicsSimpleTextItem: QAbstractGraphicsShapeItem {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4629,7 +4628,7 @@ extern object QGraphicsTextItem: QGraphicsObject {
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const @virtual fn contains(@ref point: QPointF) -> Bool
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget?)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
     @const @virtual fn opaqueArea() -> QPainterPath
     @const @virtual fn type() -> Int32
@@ -4848,8 +4847,8 @@ extern object QGraphicsWidget: QGraphicsObject {
     fn setAttribute(attribute: Qt.WidgetAttribute, on: Bool = true)
     @const fn testAttribute(attribute: Qt.WidgetAttribute) -> Bool
     @const @virtual fn type() -> Int32
-    fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
-    fn paintWindowFrame(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
+    @virtual fn paintWindowFrame(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const @virtual fn boundingRect() -> QRectF
     @const @virtual fn shape() -> QPainterPath
     @const fn children() -> [QObject]
@@ -5334,7 +5333,7 @@ extern object QLayout: QObject {
     fn addWidget(@transfer w: QWidget?)
     @virtual @pure fn addItem(@transfer @releases arg1: QLayoutItem?)
     @drops fn removeWidget(w: QWidget?)
-    fn removeItem(@releases arg1: QLayoutItem?)
+    @hands_back fn removeItem(@releases arg1: QLayoutItem?)
     @const @virtual fn expandingDirections() -> Qt.Orientations
     @const @virtual fn minimumSize() -> QSize
     @const @virtual fn maximumSize() -> QSize
@@ -5364,7 +5363,7 @@ extern object QLayout: QObject {
     @const @protected fn alignmentRect(@ref arg1: QRect) -> QRect
 }
 
-@cpp(header: "QtWidgets/QLayoutItem") @abstract
+@cpp(header: "QtWidgets/QLayoutItem") @abstract @subclass
 extern object QLayoutItem {
     init(@optional alignment: Qt.Alignment)
     @const @virtual @pure fn sizeHint() -> QSize
@@ -5592,12 +5591,12 @@ extern object QListWidget: QListView {
     @virtual fn setSelectionModel(selectionModel: QItemSelectionModel?)
     @const @lends fn item(row: Int32) -> QListWidgetItem?
     @const fn row(item: QListWidgetItem) -> Int32
-    fn insertItem(row: Int32, @transfer @releases item: QListWidgetItem?)
-    fn insertItem(row: Int32, @ref label: String)
-    fn insertItems(row: Int32, @ref labels: [String])
-    fn addItem(@ref label: String)
-    fn addItem(@transfer @releases item: QListWidgetItem?)
-    fn addItems(@ref labels: [String])
+    @drops fn insertItem(row: Int32, @transfer @releases item: QListWidgetItem?)
+    @drops fn insertItem(row: Int32, @ref label: String)
+    @drops fn insertItems(row: Int32, @ref labels: [String])
+    @drops fn addItem(@ref label: String)
+    @drops fn addItem(@transfer @releases item: QListWidgetItem?)
+    @drops fn addItems(@ref labels: [String])
     @owned fn takeItem(row: Int32) -> QListWidgetItem?
     @const @lends fn currentItem() -> QListWidgetItem?
     fn setCurrentItem(item: QListWidgetItem?)
@@ -5634,7 +5633,7 @@ extern object QListWidget: QListView {
     @const @virtual @protected fn supportedDropActions() -> Qt.DropActions
 }
 
-@cpp(header: "QtWidgets/QListWidgetItem")
+@cpp(header: "QtWidgets/QListWidgetItem") @subclass
 extern object QListWidgetItem {
     init(@parent listview: QListWidget? = null, @optional type: Int32)
     init(@ref text: String, @parent listview: QListWidget? = null, @optional type: Int32)
@@ -6284,7 +6283,7 @@ extern object QProxyStyle: QCommonStyle {
     @const fn layoutSpacing(control1: QSizePolicy.ControlType, control2: QSizePolicy.ControlType, orientation: Qt.Orientation, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> Int32
     @const fn standardIcon(standardIcon: QStyle.StandardPixmap, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> QIcon
     @const fn standardPixmap(standardPixmap: QStyle.StandardPixmap, @cptr opt: QStyleOption, widget: QWidget? = null) -> QPixmap
-    @const fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
+    @const @virtual fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
     @const @virtual fn standardPalette() -> QPalette
     @virtual fn polish(widget: QWidget?)
     fn polish(@outref pal: QPalette)
@@ -6518,7 +6517,7 @@ extern object QSlider: QAbstractSlider {
     @const @protected fn initStyleOption(@out option: QStyleOptionSlider)
 }
 
-@cpp(header: "QtWidgets/QSpacerItem")
+@cpp(header: "QtWidgets/QSpacerItem") @subclass
 extern object QSpacerItem: QLayoutItem {
     init(w: Int32, h: Int32, @optional hData: QSizePolicy.Policy, @optional vData: QSizePolicy.Policy)
     fn changeSize(w: Int32, h: Int32, @optional hData: QSizePolicy.Policy, @optional vData: QSizePolicy.Policy)
@@ -6710,7 +6709,7 @@ extern object QStatusBar: QWidget {
     @virtual @protected fn event(arg1: QEvent) -> Bool
 }
 
-@cpp(header: "QtWidgets/QStyle") @abstract @unmapped_pure("drawComplexControl") @unmapped_pure("drawControl") @unmapped_pure("drawPrimitive") @unmapped_pure("generatedIconPixmap") @unmapped_pure("hitTestComplexControl") @unmapped_pure("layoutSpacing") @unmapped_pure("pixelMetric") @unmapped_pure("sizeFromContents") @unmapped_pure("standardIcon") @unmapped_pure("standardPixmap") @unmapped_pure("styleHint") @unmapped_pure("subControlRect") @unmapped_pure("subElementRect")
+@cpp(header: "QtWidgets/QStyle") @abstract @unmapped_pure("drawComplexControl") @unmapped_pure("drawControl") @unmapped_pure("drawPrimitive") @unmapped_pure("hitTestComplexControl") @unmapped_pure("layoutSpacing") @unmapped_pure("pixelMetric") @unmapped_pure("sizeFromContents") @unmapped_pure("standardIcon") @unmapped_pure("standardPixmap") @unmapped_pure("styleHint") @unmapped_pure("subControlRect") @unmapped_pure("subElementRect")
 extern object QStyle: QObject {
     init()
     @const fn name() -> String
@@ -6735,7 +6734,7 @@ extern object QStyle: QObject {
     @const fn styleHint(stylehint: QStyle.StyleHint, @optional @cptr opt: QStyleOption, widget: QWidget? = null, @optional @out returnData: QStyleHintReturn) -> Int32
     @const fn standardPixmap(standardPixmap: QStyle.StandardPixmap, @optional @cptr opt: QStyleOption, widget: QWidget? = null) -> QPixmap
     @const fn standardIcon(standardIcon: QStyle.StandardPixmap, @optional @cptr option: QStyleOption, widget: QWidget? = null) -> QIcon
-    @const fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
+    @const @virtual @pure fn generatedIconPixmap(iconMode: QIcon.Mode, @ref pixmap: QPixmap, @cptr opt: QStyleOption) -> QPixmap
     @static fn visualRect(direction: Qt.LayoutDirection, @ref boundingRect: QRect, @ref logicalRect: QRect) -> QRect
     @static fn visualPos(direction: Qt.LayoutDirection, @ref boundingRect: QRect, @ref logicalPos: QPoint) -> QPoint
     @static fn sliderPositionFromValue(min: Int32, max: Int32, val: Int32, space: Int32, upsideDown: Bool = false) -> Int32
@@ -7450,8 +7449,8 @@ extern object QTableWidget: QTableView {
     fn setItemPrototype(@transfer item: QTableWidgetItem?)
     fn setSupportedDragActions(actions: Qt.DropActions)
     fn scrollToItem(item: QTableWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
-    fn insertRow(row: Int32)
-    fn insertColumn(column: Int32)
+    @drops fn insertRow(row: Int32)
+    @drops fn insertColumn(column: Int32)
     @drops fn removeRow(row: Int32)
     @drops fn removeColumn(column: Int32)
     @clears fn clear()
@@ -7464,7 +7463,7 @@ extern object QTableWidget: QTableView {
     @virtual @protected fn dropEvent(event: QDropEvent)
 }
 
-@cpp(header: "QtWidgets/QTableWidgetItem")
+@cpp(header: "QtWidgets/QTableWidgetItem") @subclass
 extern object QTableWidgetItem {
     init(@optional type: Int32)
     init(@ref text: String, @optional type: Int32)
@@ -7987,12 +7986,12 @@ extern object QTreeWidget: QTreeView {
     fn setColumnCount(columns: Int32)
     @const @lends_kept fn invisibleRootItem() -> QTreeWidgetItem
     @const @lends fn topLevelItem(index: Int32) -> QTreeWidgetItem?
-    fn insertTopLevelItem(index: Int32, @transfer @releases item: QTreeWidgetItem?)
-    fn addTopLevelItem(@transfer @releases item: QTreeWidgetItem?)
+    @drops fn insertTopLevelItem(index: Int32, @transfer @releases item: QTreeWidgetItem?)
+    @drops fn addTopLevelItem(@transfer @releases item: QTreeWidgetItem?)
     @owned fn takeTopLevelItem(index: Int32) -> QTreeWidgetItem?
     @const fn indexOfTopLevelItem(item: QTreeWidgetItem?) -> Int32
-    fn insertTopLevelItems(index: Int32, @ref @transfer @releases items: [QTreeWidgetItem])
-    fn addTopLevelItems(@ref @transfer @releases items: [QTreeWidgetItem])
+    @drops fn insertTopLevelItems(index: Int32, @ref @transfer @releases items: [QTreeWidgetItem])
+    @drops fn addTopLevelItems(@ref @transfer @releases items: [QTreeWidgetItem])
     @const @lends_kept fn headerItem() -> QTreeWidgetItem?
     @drops fn setHeaderItem(@transfer @releases item: QTreeWidgetItem?)
     fn setHeaderLabels(@ref labels: [String])
@@ -8035,7 +8034,7 @@ extern object QTreeWidget: QTreeView {
     @virtual @protected fn dropEvent(event: QDropEvent)
 }
 
-@cpp(header: "QtWidgets/QTreeWidgetItem")
+@cpp(header: "QtWidgets/QTreeWidgetItem") @subclass
 extern object QTreeWidgetItem {
     init(@optional type: Int32)
     init(@ref strings: [String], @optional type: Int32)
@@ -8093,7 +8092,7 @@ extern object QTreeWidgetItem {
     @const fn indexOfChild(child: QTreeWidgetItem?) -> Int32
     fn addChild(@transfer @releases child: QTreeWidgetItem?)
     fn insertChild(index: Int32, @transfer @releases child: QTreeWidgetItem?)
-    fn removeChild(@releases child: QTreeWidgetItem?)
+    @hands_back fn removeChild(@releases child: QTreeWidgetItem?)
     @owned fn takeChild(index: Int32) -> QTreeWidgetItem?
     fn addChildren(@ref @transfer @releases children: [QTreeWidgetItem])
     fn insertChildren(index: Int32, @ref @transfer @releases children: [QTreeWidgetItem])

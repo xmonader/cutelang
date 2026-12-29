@@ -1,0 +1,51 @@
+// The same for a tree, a model and a table.
+import Qt.Widgets
+
+object Node: QTreeWidgetItem {
+    var n: Int = 0
+    weak var tree: QTreeWidget? = null
+    deinit {
+        if let t = tree {
+            if let first = t.topLevelItem(0) as? Node { print("gone {n}, first {first.n}") }
+        }
+    }
+}
+
+object Entry: QStandardItem {
+    var n: Int = 0
+    weak var owner: QStandardItemModel? = null
+    deinit {
+        if let m = owner {
+            if let first = m.item(0) as? Entry { print("gone {n}, first {first.n}") }
+        }
+    }
+}
+
+object Cell: QTableWidgetItem {
+    var n: Int = 0
+    weak var table: QTableWidget? = null
+    deinit {
+        if let t = table {
+            if let first = t.item(0, 0) as? Cell { print("gone {n}, first {first.n}") }
+        }
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let tree = QTreeWidget()
+    tree.addTopLevelItem(Node(n: 1, tree: tree))
+    tree.addTopLevelItem(Node(n: 2, tree: tree))
+    tree.clear()
+    print("tree done")
+    let model = QStandardItemModel()
+    model.appendRow(Entry(n: 1, owner: model))
+    model.appendRow(Entry(n: 2, owner: model))
+    model.clear()
+    print("model done")
+    let table = QTableWidget(2, 1)
+    table.setItem(0, 0, Cell(n: 1, table: table))
+    table.setItem(1, 0, Cell(n: 2, table: table))
+    table.clear()
+    print("done")
+}

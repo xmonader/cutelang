@@ -1,0 +1,1 @@
+a `deinit` cannot change what is deleting its item

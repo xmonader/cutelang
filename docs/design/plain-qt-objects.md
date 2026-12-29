@@ -565,3 +565,52 @@ private fn updateShape(shape: Shape) {
 ```
 
 `boundsOf(id)` becomes `shapes[id]?.sceneBoundingRect()` for shapes. The empty text item, the child path items, `deleteLater()` and the comparison that decided between moving and rebuilding a shape all go. `built` then counts items created, so tests that count rebuilds need to be checked.
+
+## Differences from this design
+
+What was built differs from the text above in these places.
+
+- Programs 3 and 4 of step 2 use Qt's own items in its tests, because `Dot`
+  needs step 5.
+- Reparenting an item into another scene takes it out of its old scene first.
+  Qt 6.10 crashes on the direct reparenting.
+- The `parent` property of `QGraphicsObject` is not bound; `parentItem` is the
+  owner of an item.
+- A record stays until the destructor of the Qt base has run, marked as dying,
+  and a lookup of a child asks its ancestors too.
+- A QObject item is watched by a `cute::Listed` member and `destroyed`, not by
+  `cute::Enroll` as a first base.
+- An undo command made with a parent command is flagged as held, so nothing else
+  deletes it.
+- A method that hands back or moves an item cannot be taken as a function value.
+- An item that Qt made is tied to its new owner when it is moved, so `clear()`
+  of that owner ends the references to it.
+- The check before and after a call that can drop table items looks only at what
+  the call can delete, so filling a table takes linear time.
+- That a base has a virtual destructor is a `static_assert` in the generated C++
+  and not a fact of the bindings.
+- Only a class directly over a Qt class has `cute::Retire`.
+- `paint` takes its guard as `InItem(this, true)`. A parameter Qt passes as
+  `const T *` arrives as `cute_c_name` and the method works on a copy.
+- A list or map of `child` fields may hold items, so that an item class can keep
+  its child items.
+- Commands and layout items cannot be asked who has them, so each call that
+  takes one is recorded, and a second one stops the program.
+- An item handed back while any item method runs waits for the event loop, not
+  only one that holds the running item: `itemChange` may remove the new parent
+  that Qt is about to use.
+- A `deinit` may not change the list, tree, table, model or stack that is
+  deleting its item. While `clear()` runs, the records of the program's items
+  stay, so that a pointer Qt still hands out reads as null.
+- The calls that add to a list or a tree are marked `@drops` too, so that a
+  `deinit` cannot make them while the same container deletes. A removal that
+  returns false marks nothing as deleted.
+- An override of `QLayout.addItem` counts the item as taken when it returns, so
+  that it can pass the item on.
+- Two faults of Qt are not stopped. An event filter that removes the item it
+  is watching and returns `false` crashes Qt 6.10, as the same C++ does. A
+  `deinit` that runs while the widget holding it is destroyed still sees that
+  widget through a `weak` reference, which was so before for child objects.
+- The diagram turns on mouse tracking in its view. The group of items it had
+  before turned it on by accident.
+

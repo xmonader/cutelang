@@ -1,0 +1,16 @@
+// A command made with a parent, pushed onto a stack.
+import Qt.Widgets
+import Qt.Gui
+
+object Cmd: QUndoCommand {
+    deinit { print("gone") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let stack = QUndoStack()
+    let parent = Cmd()
+    let child = Cmd(parent)
+    stack.push(child)
+    print("done")
+}

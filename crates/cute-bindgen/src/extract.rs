@@ -794,15 +794,17 @@ impl Extractor<'_> {
         }
         let children = c.children();
         let is_final = children.iter().any(|k| k.kind() == CXCursor_CXXFinalAttr);
-        // `const T *` parameters cannot be spelled by an override.
-        let const_pointer = c.params().iter().any(|p| {
+        // A `const T *` to a value (`@cptr`) is spelled by an override as `T`;
+        // one to an object needs `@const_cast` in an override file.
+        let cptr = |i: usize| out.params.get(i).is_some_and(|p| p.attrs.iter().any(|a| a == "cptr"));
+        let const_pointer = c.params().iter().enumerate().any(|(i, p)| {
             let t = p.ty().canonical();
-            t.kind() == CXType_Pointer && t.pointee().is_const()
+            t.kind() == CXType_Pointer && t.pointee().is_const() && !cptr(i)
         });
         // An override has to repeat the C++ types exactly.
         let inexact = const_pointer
             || out.attrs.iter().any(|a| a == "view")
-            || out.params.iter().any(|p| !p.attrs.is_empty())
+            || out.params.iter().any(|p| p.attrs.iter().any(|a| a != "cptr"))
             || converted(c.result())
             || c.params().iter().any(|p| converted(p.ty()));
         for (name, on) in [

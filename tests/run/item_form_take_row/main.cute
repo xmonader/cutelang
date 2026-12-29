@@ -1,0 +1,11 @@
+// An item of a row that was taken is added again.
+import Qt.Widgets
+
+fn main() {
+    let app = QApplication([])
+    let a = QFormLayout()
+    a.addItem(QSpacerItem(1, 1))
+    let r = a.takeRow(0)
+    a.addItem(r.fieldItem!)
+    print("count {a.count()}")
+}

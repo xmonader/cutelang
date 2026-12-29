@@ -44,8 +44,7 @@ fn drawn(o: Owner) {
     // Removed, moved without removing, and reparented.
     let s = QGraphicsScene()
     s.addRect(0.0, 0.0, 1.0, 1.0)
-    let removed = s.items()[0]
-    s.removeItem(removed)
+    let removed = s.removeItem(s.items()[0])!
     o.r!.addItem(removed)
     let direct = s.addRect(0.0, 0.0, 2.0, 2.0)
     o.r!.addItem(direct)
@@ -100,8 +99,7 @@ fn main(args: [String]) {
     let several = o.t!.topLevelItem(1)!.takeChildren()
     o.u!.topLevelItem(0)!.addChildren(several)
     let cut_from = o.t!.topLevelItem(2)!
-    cut_from.removeChild(cut)
-    o.u!.addTopLevelItem(cut)
+    o.u!.addTopLevelItem(cut_from.removeChild(cut)!)
 
     // Table.
     o.g!.setItem(0, 0, QTableWidgetItem("x"))

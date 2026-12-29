@@ -1,0 +1,17 @@
+// A header item set as a second header.
+import Qt.Widgets
+
+object Cell: QTableWidgetItem {
+    var n: Int = 0
+    deinit { print("gone cell {n}") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let table = QTableWidget(2, 2)
+    let c = Cell(n: 1)
+    let w: weak Cell? = c
+    table.setHorizontalHeaderItem(0, c)
+    table.setHorizontalHeaderItem(1, w!)
+    print("done")
+}

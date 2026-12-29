@@ -5755,7 +5755,7 @@ extern object QSinglePointEvent: QPointerEvent {
     fn setExclusivePointGrabber(exclusiveGrabber: QObject?)
 }
 
-@cpp(header: "QtGui/QStandardItem")
+@cpp(header: "QtGui/QStandardItem") @subclass
 extern object QStandardItem {
     init()
     init(@ref text: String)
@@ -6164,7 +6164,7 @@ extern object QTextBlockGroup: QTextObject {
     @const @protected fn blockList() -> [QTextBlock]
 }
 
-@cpp(header: "QtGui/QTextBlockUserData")
+@cpp(header: "QtGui/QTextBlockUserData") @subclass
 extern object QTextBlockUserData {
     init()
 }
@@ -6989,7 +6989,7 @@ extern struct QTransform {
     @static fn fromScale(dx: Float, dy: Float) -> QTransform
 }
 
-@cpp(header: "QtGui/QUndoCommand")
+@cpp(header: "QtGui/QUndoCommand") @subclass
 extern object QUndoCommand {
     init(@parent parent: QUndoCommand? = null)
     init(@ref text: String, @parent parent: QUndoCommand? = null)
@@ -7001,7 +7001,7 @@ extern object QUndoCommand {
     @const fn isObsolete() -> Bool
     fn setObsolete(obsolete: Bool)
     @const @virtual fn id() -> Int32
-    fn mergeWith(other: QUndoCommand?) -> Bool
+    @virtual @const_cast fn mergeWith(other: QUndoCommand?) -> Bool
     @const fn childCount() -> Int32
 }
 
@@ -7047,8 +7047,8 @@ extern object QUndoStack: QObject {
     signal canRedoChanged(canRedo: Bool)
     signal undoTextChanged(@ref undoText: String)
     signal redoTextChanged(@ref redoText: String)
-    fn clear()
-    fn push(@transfer cmd: QUndoCommand?)
+    @drops fn clear()
+    @drops fn push(@transfer cmd: QUndoCommand?)
     @const fn count() -> Int32
     @const fn index() -> Int32
     @const fn text(idx: Int32) -> String

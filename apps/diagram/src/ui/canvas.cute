@@ -70,6 +70,9 @@ object Canvas: QGraphicsView {
         setResizeAnchor(QGraphicsView.NoAnchor)
         setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
         setFocusPolicy(Qt.StrongFocus)
+        // The cursor follows the grips and a lost release is noticed, so moves
+        // without a button have to arrive.
+        viewport().setMouseTracking(true)
         fitArea()
         on editor.replaced {
             drop()
