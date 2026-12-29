@@ -108,6 +108,7 @@ object EnvironmentDialog: QDialog {
         table.setEnabled(any)
         baseline = current()
         baseline.stamp = environment.stamp
+        baseline.unlisted = environment.unlisted
     }
 
     fn addRow(variable: Variable) {
@@ -129,7 +130,7 @@ object EnvironmentDialog: QDialog {
 
     /// The environment as the table holds it.
     fn current() -> Environment {
-        var out = Environment(shown, [], baseline.stamp)
+        var out = Environment(shown, [], baseline.stamp, baseline.unlisted)
         for row in 0..table.rowCount {
             var name = ""
             if let item = table.item(row, 0) { name = item.text().trimmed() }

@@ -79,6 +79,11 @@ class EnvironmentStore {
                 let value = if secret { own.value(variable).toString() } else { o.value("value").toString() }
                 environment.variables.append(Variable(variable, value, secret))
             }
+            for stored in own.keys() {
+                if environment.variables.filter(|v| v.secret && v.name == stored).isEmpty() {
+                    environment.unlisted.append(stored)
+                }
+            }
             out.list.append(environment)
         }
         out
@@ -98,6 +103,11 @@ class EnvironmentStore {
         }
         var secrets = readSecrets()?
         var own = QJsonObject()
+        // The user was not shown these, so has not taken them out either.
+        let stored = secrets.value(keyOf(before)).toObject()
+        for name in environment.unlisted {
+            if stored.contains(name) { own.insert(name, stored.value(name)) }
+        }
         var variables = QJsonArray()
         for v in environment.variables {
             var o = QJsonObject()

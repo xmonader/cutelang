@@ -60,7 +60,8 @@ Mark a variable as secret in the environment editor. Its value is then shown as
 dots, stored only in `secrets.json`, and replaced by `{{name}}` wherever it was
 typed in literally before something is saved (collection, history, open tabs).
 Saving a request to a collection asks first when it would be rewritten so.
-Messages and the "Sent" view hide it. "Copy as curl" asks before it puts values
+A stored value stays when a fetched version of the environment file no longer
+lists its variable. Messages and the "Sent" view hide it. "Copy as curl" asks before it puts values
 in.
 
 Limits of this:

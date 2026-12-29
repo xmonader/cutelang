@@ -96,6 +96,26 @@ test "a secret value goes to the private file and nowhere else" {
     assert !bytesOf(store.secretsPath()).contains("s3cr3t-token")
 }
 
+test "a secret survives when the shared file no longer lists its variable" {
+    let folder = Test.tempDir() + "/data"
+    let store = EnvironmentStore(Test.tempDir(), folder)
+    done(store.save(Environment("dev", [Variable("host", "h"), Variable("token", "s3cr3t-token", true), Variable("key", "k3y-value", true)]), ""))
+    // Somebody else's version of the file, as after `git pull`.
+    write(store.pathOf("dev"), "\{\"variables\": [\{\"name\": \"host\", \"value\": \"h\"\}, \{\"name\": \"key\", \"value\": \"public\"\}]\}")
+    var pulled = store.load().list[0]
+    pulled.variables[0].value = "other"
+    done(store.save(pulled, "dev"))
+    let kept = bytesOf(store.secretsPath())
+    assert kept.contains("s3cr3t-token") && kept.contains("k3y-value"), kept
+
+    // One that is listed and that the user takes out is gone.
+    done(store.save(Environment("two", [Variable("token", "an0ther-token", true)]), ""))
+    var two = store.load().list.filter(|e| e.name == "two")[0]
+    two.variables = []
+    done(store.save(two, "two"))
+    assert !bytesOf(store.secretsPath()).contains("an0ther-token")
+}
+
 test "a damaged secrets file is kept, and a damaged environment is left alone" {
     let workspace = Test.tempDir()
     let folder = Test.tempDir()

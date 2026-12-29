@@ -13,6 +13,9 @@ struct Environment {
     variables: [Variable] = []
     /// What its file held when it was read.
     stamp: String = ""
+    /// Names whose secret value is stored although the file does not list them
+    /// as secret, as when somebody else's version of it was fetched.
+    unlisted: [String] = []
 }
 
 /// A value shorter than this is not looked for in texts: replacing every "a"
