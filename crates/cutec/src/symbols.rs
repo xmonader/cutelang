@@ -190,6 +190,8 @@ pub struct Method {
     pub call: Option<String>,
     /// The result is a view or `const char *`, copied at once.
     pub view: bool,
+    /// The C++ result is a pointer to const.
+    pub unconst: bool,
     /// The header of a free function of Qt.
     pub header: Option<String>,
     pub def: Span,
@@ -2153,6 +2155,7 @@ impl Symbols {
             loan,
             call: attr_value(&f.attrs, "call", ""),
             view: has("view"),
+            unconst: has("unconst"),
             header: attr_value(&f.attrs, "cpp", "header"),
             def: f.name.span,
         })

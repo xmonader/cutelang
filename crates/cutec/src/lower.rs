@@ -6373,8 +6373,22 @@ impl<'a> Lowerer<'a> {
         if scope == "Test" && name.text == "spy" && self.sym.types.get(scope).is_some_and(|t| t.is_extern) {
             return self.spy_call(args, span);
         }
-        // `QTextEdit.ExtraSelection()` makes a value of a nested type.
+        // `QFileDevice.Permissions()` is the value with no flag set.
         let nested = format!("{scope}.{}", name.text);
+        let flags_of = |e: &&EnumInfo| e.flags.as_deref() == Some(nested.as_str());
+        if let Some((of, _)) = self.sym.enums.iter().find(|(_, e)| flags_of(e)) {
+            if !args.is_empty() {
+                return self.fail(
+                    format!("`{nested}()` takes no arguments; combine flags with `|`"),
+                    name.span,
+                );
+            }
+            let ty = Ty::Flags(of.clone());
+            self.mark_call(Mark::Safe);
+            let cpp = self.cpp_local(&ty);
+            return Val::new(format!("{cpp}()"), ty);
+        }
+        // `QTextEdit.ExtraSelection()` makes a value of a nested type.
         if self.sym.types.contains_key(&nested) {
             return self.construct(&nested, &[], args, None, name.span, span);
         }
@@ -6945,6 +6959,9 @@ impl<'a> Lowerer<'a> {
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
         if method.view {
             code = format!("cute::owned_text({code})");
+        }
+        if method.unconst {
+            code = format!("cute::unconst({code})");
         }
         // `main` may already be running the loop, where `exec` returns at once.
         let application = ["QCoreApplication", "QGuiApplication", "QApplication"];

@@ -542,6 +542,18 @@ impl Extractor<'_> {
         (self.kinds.get(&cpp) == Some(&Kind::Struct)).then(|| dotted(&cpp))
     }
 
+    /// A `const` pointer result that Cute hands out all the same, since there
+    /// is no other way to reach the object: what a drag carries.
+    fn read_through_const(&self, owner: Cursor, name: &str, result: Type) -> Option<(String, bool)> {
+        const LISTED: &[(&str, &str)] = &[("QDropEvent", "mimeData")];
+        let t = result.canonical();
+        if t.kind() != CXType_Pointer || !LISTED.contains(&(owner.name().as_str(), name)) {
+            return None;
+        }
+        let class = t.pointee().canonical().declaration().qualified();
+        Some((format!("{}?", dotted(&class)), false))
+    }
+
     /// A result, and whether it has to be copied: a view does not own what it
     /// shows, so it is turned into a `String` or `QByteArray` at once.
     fn map_result(&self, ty: Type) -> Option<(String, bool)> {
@@ -763,9 +775,13 @@ impl Extractor<'_> {
             && !result.pointee().is_const()
             && result.pointee().declaration().qualified() == owner.qualified();
         if result.kind() != CXType_Void && !returns_self {
-            match self.map_result(result) {
+            let unconst = self.read_through_const(owner, &name, result);
+            match unconst.clone().or_else(|| self.map_result(result)) {
                 Some((ty, view)) => {
                     out.ret = Some(ty);
+                    if unconst.is_some() {
+                        out.attrs.push("unconst".into());
+                    }
                     if view {
                         out.attrs.push("view".into());
                     }

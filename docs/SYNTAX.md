@@ -1255,7 +1255,13 @@ as a number from 0 to 255, and end the program outside it, as with a list.
 more. A `String` given to `append`, `prepend`, `insert`, `push_back` or
 `push_front` goes in whole, as its UTF-8, also past a zero byte. A function
 that takes a name as `const char *`, such as `setProperty`, reads it up to the
-first zero byte. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag.
+first zero byte. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag, and the
+name of a flags type called with nothing, `QFileDevice.Permissions()`, is the
+value with none set.
+
+**Dropped data.** `event.mimeData()` of a `QDropEvent`, and of the drag events,
+is what is being dragged. Qt declares it `const`; Cute has no such thing, so
+change nothing in it.
 
 **Nested types** are written with a dot: `QTextEdit.ExtraSelection()`.
 

@@ -3182,6 +3182,7 @@ extern object QDropEvent: QEvent {
     @const fn dropAction() -> Qt.DropAction
     fn setDropAction(action: Qt.DropAction)
     @const fn source() -> QObject?
+    @unconst @const fn mimeData() -> QMimeData?
 }
 
 @cpp(header: "QtGui/QEnterEvent")

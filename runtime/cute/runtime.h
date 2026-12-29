@@ -161,6 +161,9 @@ inline char number_format(const QString &format) {
     return letter;
 }
 
+/// A pointer to const that a binding hands out as an object.
+template <class T> T *unconst(const T *object) { return const_cast<T *>(object); }
+
 /// `Int(x)` for a `Float`; out-of-range casts are undefined in C++.
 inline qint64 truncate(double v) {
     if (!(v >= -9223372036854775808.0 && v < 9223372036854775808.0)) fail("`Int(...)` of a number outside the range of `Int`");
