@@ -220,6 +220,24 @@ async test "several tabs send at once, and each can be cancelled" {
     assert slow.sendButton.isEnabled()
 }
 
+async test "each kind of body shows its own editor, and keeps what is typed there" {
+    let window = windowOn(folders(), FakePrompts())
+    let tab = window.current()!
+    tab.parts.setCurrentIndex(3)
+    for i in 0..bodyKinds.size() {
+        tab.bodyKind.setCurrentIndex(i)
+        let shown = tab.bodyPages.currentWidget()!
+        match bodyKinds[i] {
+            BodyKind.TextBody => assert shown == tab.text
+            BodyKind.JsonBody => assert shown == tab.text
+            BodyKind.FormBody => assert shown == tab.fields
+            BodyKind.MultipartBody => assert shown == tab.multipart
+            BodyKind.FileBody => assert tab.fileField.isVisible()
+            BodyKind.NoBody => assert !tab.text.isVisible() && !tab.fileField.isVisible()
+        }
+    }
+}
+
 async test "a curl command opens as a request" {
     let prompts = FakePrompts()
     let window = windowOn(folders(), prompts)

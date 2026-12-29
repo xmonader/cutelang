@@ -281,6 +281,10 @@ object ResponsePanel: QWidget {
         }
         fill(cookies, jar)
         fill(redirects, answer.hops.map(|h| ["{h.status}", h.from, h.to, h.note]))
+        for column in [1, 2] {
+            redirects.resizeColumnToContents(column)
+            redirects.setColumnWidth(column, min(redirects.columnWidth(column), 340))
+        }
         fill(sent, answer.sent.map(|h| [h.name, h.value]))
         for result in results {
             let item = QListWidgetItem("{if result.passed { "passed" } else { "FAILED" }}: {result.text}")

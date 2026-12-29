@@ -84,7 +84,13 @@ object RunDialog: QDialog {
         let good = problems.isEmpty()
         if good { passed += 1 } else { failed += 1 }
         let text = if good {
-            if checks.isEmpty() { "no checks" } else { "{count} checks passed" }
+            if checks.isEmpty() {
+                "no checks"
+            } else if count == 1 {
+                "1 check passed"
+            } else {
+                "{count} checks passed"
+            }
         } else {
             problems.join("\n")
         }

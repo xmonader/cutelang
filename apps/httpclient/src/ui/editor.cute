@@ -28,6 +28,8 @@ object RequestTab: QWidget {
     child var showPassword: QCheckBox
     child var bodyKind: QComboBox
     child var bodyPages: QStackedWidget
+    child var noBody: QLabel
+    child var filePage: QWidget
     child var text: QPlainTextEdit
     child var fields: PairTable
     child var multipart: PairTable
@@ -102,7 +104,8 @@ object RequestTab: QWidget {
         bodyKind.addItems(["No body", "Text", "JSON", "Form", "Multipart", "One file"])
         bodyColumn.addWidget(bodyKind)
         bodyPages = QStackedWidget(parent: self)
-        bodyPages.addWidget(QLabel("This request has no body.", parent: bodyPages))
+        noBody = QLabel("This request has no body.", parent: self)
+        bodyPages.addWidget(noBody)
         text = QPlainTextEdit(parent: self)
         text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         text.setTabChangesFocus(true)
@@ -111,7 +114,7 @@ object RequestTab: QWidget {
         bodyPages.addWidget(fields)
         multipart = PairTable(true, parent: self)
         bodyPages.addWidget(multipart)
-        let filePage = QWidget(parent: bodyPages)
+        filePage = QWidget(parent: self)
         let fileRow = QHBoxLayout(filePage)
         fileField = QLineEdit(parent: self)
         fileField.setPlaceholderText("File to send as the body")
@@ -162,7 +165,7 @@ object RequestTab: QWidget {
     }
     on showPassword.toggled(on) { password.setEchoMode(if on { QLineEdit.Normal } else { QLineEdit.Password }) }
     on bodyKind.currentIndexChanged(index) {
-        bodyPages.setCurrentIndex(index)
+        showBodyPage()
         note()
     }
     on method.currentTextChanged(value) { note() }
@@ -181,6 +184,18 @@ object RequestTab: QWidget {
 
     private fn note() {
         if !loading { edited() }
+    }
+
+    /// Text and JSON share one editor.
+    private fn showBodyPage() {
+        bodyPages.setCurrentWidget(match bodyKinds[max(0, bodyKind.currentIndex)] {
+            BodyKind.NoBody => noBody
+            BodyKind.TextBody => text
+            BodyKind.JsonBody => text
+            BodyKind.FormBody => fields
+            BodyKind.MultipartBody => multipart
+            BodyKind.FileBody => filePage
+        })
     }
 
     private fn showAuth() {
@@ -208,7 +223,7 @@ object RequestTab: QWidget {
         user.text = request.user
         password.text = request.password
         bodyKind.setCurrentIndex(bodyKinds.indexOf(request.body))
-        bodyPages.setCurrentIndex(bodyKinds.indexOf(request.body))
+        showBodyPage()
         text.setPlainText(request.text)
         fields.setPairs(request.fields)
         multipart.setRows(request.parts)

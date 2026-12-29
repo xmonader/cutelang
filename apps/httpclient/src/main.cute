@@ -14,8 +14,13 @@ fn dataFolder() -> String {
 /// Why this folder cannot be the workspace, or null. Secret values must never
 /// land inside it, since it is made to be shared.
 fn folderProblem(workspace: String, data: String) -> String? {
-    let inside = QDir(workspace).absolutePath()
-    let private_ = QDir(data).absolutePath()
+    // Links are resolved, or one could hide that the two overlap.
+    let real = |path: String| {
+        let resolved = QFileInfo(path).canonicalFilePath()
+        if resolved.isEmpty() { QDir(path).absolutePath() } else { resolved }
+    }
+    let inside = real(workspace)
+    let private_ = real(data)
     let same = |a: String, b: String| a == b || a.startsWith(b + "/")
     if same(private_, inside) { return "the folder for private data is inside the workspace: {private_}" }
     null
