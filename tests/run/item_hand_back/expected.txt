@@ -1,0 +1,13 @@
+removeItem true
+setParentItem true 0
+removeFromGroup true
+removeChild true 0
+layout.removeItem true 0
+kept 0 1 true
+not here true 6
+parented 7 1
+moved 2 0 2
+grouped 1 2
+object still there true
+object deleted true
+rounds 0

@@ -1,0 +1,33 @@
+// A thousand rounds of making items and taking them out, with every call that
+// hands one back and nothing keeping the result.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let scene = QGraphicsScene()
+    let tree = QTreeWidget()
+    let widget = QWidget()
+    QVBoxLayout(widget)
+    let layout = widget.layout()!
+    for i in 0..1000 {
+        let rect = scene.addRect(0.0, 0.0, 1.0, 1.0)
+        QGraphicsRectItem(rect)
+        scene.removeItem(rect)
+
+        let parent = QGraphicsRectItem(0.0, 0.0, 9.0, 9.0)
+        QGraphicsRectItem(parent).setParentItem(null)
+
+        let group = QGraphicsItemGroup()
+        let member = QGraphicsRectItem(0.0, 0.0, 2.0, 2.0)
+        group.addToGroup(member)
+        group.removeFromGroup(member)
+
+        let top = QTreeWidgetItem(tree, ["top"])
+        top.addChild(QTreeWidgetItem(["under"]))
+        top.removeChild(top.child(0)!)
+
+        layout.addItem(QSpacerItem(3, 4))
+        layout.removeItem(layout.itemAt(0)!)
+    }
+    print("{scene.items().size()} {layout.count()}")
+}

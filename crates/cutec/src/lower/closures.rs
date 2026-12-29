@@ -653,6 +653,10 @@ impl Lowerer<'_> {
                 _ => job.mark_member(e.span, mark),
             }
         }
+        if matches!(method.loan, Loan::HandsBack | Loan::HandsBackSelf | Loan::Moves) {
+            let message = format!("`{name}` moves items, so it cannot be used as a value; call it in a closure");
+            self.error(message, e.span);
+        }
         if self.sym.starts_thread(method) {
             self.refuse_thread(e.span);
         }

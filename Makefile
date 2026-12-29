@@ -1,7 +1,7 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CUTEC := $(ROOT)/target/release/cutec
 
-.PHONY: background build test lint examples testing bindings check-bindings variants verify clean
+.PHONY: background leaks build test lint examples testing bindings check-bindings variants verify clean
 
 build: $(CUTEC)
 
@@ -25,6 +25,10 @@ examples: build
 	$(ROOT)/scripts/run_examples.sh
 	$(ROOT)/scripts/test_debug.sh
 
+# Programs under AddressSanitizer with the leak check on.
+leaks: build
+	$(ROOT)/scripts/test_leaks.sh
+
 # `cute_add_test` end to end, with tests that are meant to fail.
 testing: build
 	$(ROOT)/scripts/test_testing.sh
@@ -42,7 +46,7 @@ variants: build
 	CUTE_CXX=clang++ $(ROOT)/scripts/run_examples.sh
 	CUTE_CHECKED=1 $(ROOT)/scripts/run_examples.sh
 
-verify: test check-bindings examples testing variants background
+verify: test check-bindings examples testing variants background leaks
 
 clean:
 	cd $(ROOT) && cargo clean

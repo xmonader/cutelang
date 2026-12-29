@@ -137,6 +137,13 @@ pub enum Loan {
     Drops,
     /// `@destroys`: deletes the item given as its one argument.
     Destroys,
+    /// `@hands_back`: the argument is returned as `owned` when the call leaves
+    /// it without an owner.
+    HandsBack,
+    /// `@hands_back_self`: the same for the receiver.
+    HandsBackSelf,
+    /// `@moves`: takes items that may be in another scene.
+    Moves,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2142,11 +2149,24 @@ impl Symbols {
             ("clears", Loan::Clears),
             ("drops", Loan::Drops),
             ("destroys", Loan::Destroys),
+            ("hands_back", Loan::HandsBack),
+            ("hands_back_self", Loan::HandsBackSelf),
+            ("moves", Loan::Moves),
         ];
         let loan = loans
             .into_iter()
             .find(|(name, _)| has(name))
             .map_or(Loan::None, |(_, l)| l);
+        // Qt's `void` call gives the item back, for Cute to own.
+        let back = match loan {
+            Loan::HandsBack => params.first().and_then(|p| p.ty.object().map(str::to_string)),
+            Loan::HandsBackSelf => Some(owner.to_string()),
+            _ => None,
+        };
+        let (ret, ret_ownership) = match back {
+            Some(class) => (Ty::Object(class).optional(), Ownership::Owned),
+            None => (ret, ret_ownership),
+        };
         Some(Method {
             name: f.name.text.clone(),
             owner: owner.to_string(),

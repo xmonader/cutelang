@@ -361,6 +361,9 @@ pub struct Lowerer<'a> {
     counter: usize,
     /// How many `await`s have been lowered.
     awaits: usize,
+    /// The last `removeItem` of a named item: where its method name is, the
+    /// item and the method. `discard` marks the name when nothing keeps it.
+    removes: Option<(Span, String, String)>,
     /// Calls lowered so far that may change something or be observed.
     effects: usize,
     /// What the expression being lowered depends on so far.
@@ -582,6 +585,7 @@ impl<'a> Lowerer<'a> {
             slots: Vec::new(),
             counter: 0,
             awaits: 0,
+            removes: None,
             effects: 0,
             borrow: Borrow::default(),
             given: Borrow::default(),
@@ -1672,6 +1676,11 @@ impl<'a> Lowerer<'a> {
             );
         } else if var.state.moved {
             self.error(format!("`{name}` was moved and can no longer be used"), span);
+        } else if let Some(call) = &var.state.removed {
+            self.error(
+                format!("`{name}` was deleted by `{call}`; keep the result to go on using it"),
+                span,
+            );
         } else if var.state.awaited {
             self.error(
                 format!(
@@ -2271,8 +2280,8 @@ impl<'a> Lowerer<'a> {
             self.emit(format!("{LINE_MARK}{}", stmt.span.start));
             let outer = std::mem::take(&mut self.borrow);
             diverges |= match &stmt.kind {
-                StmtKind::Expr(e) if last => self.into(e, sink),
-                StmtKind::Expr(e) => self.into(e, Sink::Discard),
+                StmtKind::Expr(e) if last && !matches!(sink, Sink::Discard) => self.into(e, sink),
+                StmtKind::Expr(e) => self.discard(e),
                 _ => self.stmt(stmt),
             };
             self.borrow = outer;
@@ -2308,6 +2317,25 @@ impl<'a> Lowerer<'a> {
 
     /// Lowers a statement. An object that only the statement keeps is deleted
     /// at its end, also where the C++ variable for it lives longer.
+    /// An expression whose value nothing keeps. An item that it took out of
+    /// its owner is deleted right there, which the name it went by shows.
+    fn discard(&mut self, e: &Expr) -> bool {
+        let outer = self.removes.take();
+        let diverges = self.into(e, Sink::Discard);
+        let removes = std::mem::replace(&mut self.removes, outer);
+        if let Some((at, name, call)) = removes {
+            // Only a call that is the statement, and not through `?.`.
+            if let ExprKind::Call(callee, _) = &e.kind {
+                if matches!(&callee.kind, ExprKind::Member { name, optional: false, .. } if name.span == at) {
+                    if let Some(var) = self.var_mut(&name) {
+                        var.state.removed = Some(call);
+                    }
+                }
+            }
+        }
+        diverges
+    }
+
     fn stmt(&mut self, stmt: &Stmt) -> bool {
         let start = self.buf.len();
         let outer = std::mem::take(&mut self.temporaries);
@@ -2324,7 +2352,7 @@ impl<'a> Lowerer<'a> {
 
     fn stmt_body(&mut self, stmt: &Stmt) -> bool {
         match &stmt.kind {
-            StmtKind::Expr(e) => return self.into(e, Sink::Discard),
+            StmtKind::Expr(e) => return self.discard(e),
             StmtKind::Let {
                 mutable,
                 name,
@@ -7029,6 +7057,13 @@ impl<'a> Lowerer<'a> {
             self.acts.direct |= calls_back || !method.is_const && !value;
         }
         let takes = matches!(method.loan, Loan::Releases | Loan::ReleasesSelf | Loan::ReleasesAll);
+        if method.loan == Loan::HandsBack && matches!(name, "removeItem" | "removeChild") {
+            if let [Arg { value, .. }] = args {
+                if let ExprKind::Ident(item, _) = &value.kind {
+                    self.removes = Some((at, item.clone(), name.to_string()));
+                }
+            }
+        }
         if cute || takes || method.ret_ownership != Ownership::Borrowed {
             self.may_take(&self.borrow.clone());
         }
@@ -7195,6 +7230,39 @@ impl<'a> Lowerer<'a> {
             Loan::Drops => around(format!(
                 "const cute::Dropping cute_dropping(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
+            Loan::HandsBack | Loan::HandsBackSelf => {
+                let helper = match (method.owner.as_str(), method.name.as_str()) {
+                    ("QGraphicsScene", _) => "remove_item",
+                    ("QLayout", _) => "remove_layout_item",
+                    ("QGraphicsItemGroup", _) => "remove_from_group",
+                    ("QTreeWidgetItem", _) => "remove_child",
+                    (_, "setGroup") => "set_group",
+                    _ => "set_parent_item",
+                };
+                let receiver = match method.loan {
+                    // The item moves, so the tie to whoever lent it goes.
+                    Loan::HandsBackSelf => {
+                        let class = self.use_type(&method.owner);
+                        format!("cute::release<{class}>(cute::pointer(cute_r))")
+                    }
+                    _ => "cute::pointer(cute_r)".to_string(),
+                };
+                around(format!("return cute::{helper}({receiver}, {args});"))
+            }
+            Loan::Moves => {
+                let helper = match method.name.as_str() {
+                    "addToGroup" => "add_to_group",
+                    _ => "create_item_group",
+                };
+                let call = format!("cute::{helper}(cute::pointer(cute_r), {args})");
+                match method.name.as_str() {
+                    "addToGroup" => around(format!("{call};")),
+                    _ => {
+                        let from = self.use_type(&method.owner);
+                        around(format!("return cute::lend<{from}>(cute::pointer(cute_r), {call});"))
+                    }
+                }
+            }
             Loan::Destroys => {
                 let item = method
                     .params
@@ -7206,7 +7274,8 @@ impl<'a> Lowerer<'a> {
                     .map(|c| self.use_type(c))
                     .unwrap_or_default();
                 around(format!(
-                    "auto *cute_item = cute::taken<{class}>({args}); cute_r->{name}(cute_item); \
+                    "cute::check_not_painting(true); auto *cute_item = cute::taken<{class}>({args}); \
+                     cute_r->{name}(cute_item); \
                      cute::Registry::instance().retire(cute_item);"
                 ))
             }
@@ -7215,7 +7284,8 @@ impl<'a> Lowerer<'a> {
             )),
             _ => plain,
         };
-        if method.loan == Loan::Releases || method.ret_ownership != Ownership::Borrowed {
+        let handed = matches!(method.loan, Loan::HandsBack | Loan::HandsBackSelf);
+        if !handed && (method.loan == Loan::Releases || method.ret_ownership != Ownership::Borrowed) {
             self.release(&mut code, ret);
         }
         code

@@ -1,0 +1,14 @@
+import Qt.Widgets
+
+fn drop(tree: QTreeWidgetItem, flag: Bool) {
+    let child = QTreeWidgetItem(["a"])
+    tree.addChild(child)
+    if flag {
+        tree.removeChild(child)
+    }
+    print(child.text(0))   // error: `child` was deleted by `removeChild`; keep the result to go on using it
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+}

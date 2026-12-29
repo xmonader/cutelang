@@ -3786,14 +3786,14 @@ extern object QGraphicsItem {
     @const fn topLevelWidget() -> QGraphicsWidget?
     @const fn window() -> QGraphicsWidget?
     @const @lends fn panel() -> QGraphicsItem?
-    @transfer_self @releases_self fn setParentItem(parent: QGraphicsItem?)
+    @transfer_self @hands_back_self fn setParentItem(parent: QGraphicsItem?)
     @const @lends fn childItems() -> [QGraphicsItem]
     @const fn isWidget() -> Bool
     @const fn isWindow() -> Bool
     @const fn isPanel() -> Bool
     fn toGraphicsObject() -> QGraphicsObject?
     @const @lends fn group() -> QGraphicsItemGroup?
-    @releases_self fn setGroup(group: QGraphicsItemGroup?)
+    @hands_back_self fn setGroup(group: QGraphicsItemGroup?)
     @const fn flags() -> QGraphicsItem.GraphicsItemFlags
     fn setFlag(flag: QGraphicsItem.GraphicsItemFlag, enabled: Bool = true)
     fn setFlags(flags: QGraphicsItem.GraphicsItemFlags)
@@ -4015,8 +4015,8 @@ extern object QGraphicsItemAnimation: QObject {
 @cpp(header: "QtWidgets/QGraphicsItemGroup")
 extern object QGraphicsItemGroup: QGraphicsItem {
     init(@parent parent: QGraphicsItem? = null)
-    fn addToGroup(@transfer @releases item: QGraphicsItem?)
-    fn removeFromGroup(item: QGraphicsItem?)
+    @moves fn addToGroup(@transfer @releases item: QGraphicsItem?)
+    @hands_back fn removeFromGroup(item: QGraphicsItem?)
     @const @virtual fn boundingRect() -> QRectF
     fn paint(painter: QPainter, @cptr option: QStyleOptionGraphicsItem, widget: QWidget? = null)
     @const fn isObscuredBy(item: QGraphicsItem?) -> Bool
@@ -4137,7 +4137,6 @@ extern object QGraphicsLinearLayout: QGraphicsLayout {
 @cpp(header: "QtWidgets/QGraphicsObject") @also("QGraphicsItem") @abstract @unmapped_pure("paint")
 extern object QGraphicsObject: QObject {
     init(@parent parent: QGraphicsItem? = null)
-    @getter(parentObject) @setter(setParentItem) @notify(parentChanged) prop parent: QGraphicsObject?
     @notify(opacityChanged) prop opacity: Float
     @getter(isEnabled) @notify(enabledChanged) prop enabled: Bool
     @getter(isVisible) @notify(visibleChanged) prop visible: Bool
@@ -4372,7 +4371,7 @@ extern object QGraphicsScene: QObject {
     @const fn selectionArea() -> QPainterPath
     fn setSelectionArea(@ref path: QPainterPath, @ref deviceTransform: QTransform)
     fn setSelectionArea(@ref path: QPainterPath, @optional selectionOperation: Qt.ItemSelectionOperation, @optional mode: Qt.ItemSelectionMode, @optional @ref deviceTransform: QTransform)
-    @lends fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
+    @lends @moves fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
     @destroys fn destroyItemGroup(group: QGraphicsItemGroup)
     fn addItem(@transfer @releases item: QGraphicsItem?)
     @lends fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
@@ -4387,7 +4386,7 @@ extern object QGraphicsScene: QObject {
     @lends fn addEllipse(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
     @lends fn addLine(x1: Float, y1: Float, x2: Float, y2: Float, @optional @ref pen: QPen) -> QGraphicsLineItem
     @lends fn addRect(x: Float, y: Float, w: Float, h: Float, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsRectItem
-    fn removeItem(@releases item: QGraphicsItem)
+    @hands_back fn removeItem(@releases item: QGraphicsItem)
     @const @lends fn focusItem() -> QGraphicsItem?
     fn setFocusItem(item: QGraphicsItem?, @optional focusReason: Qt.FocusReason)
     @const fn hasFocus() -> Bool
@@ -5334,7 +5333,7 @@ extern object QLayout: QObject {
     fn addWidget(@transfer w: QWidget?)
     @virtual @pure fn addItem(@transfer @releases arg1: QLayoutItem?)
     @drops fn removeWidget(w: QWidget?)
-    fn removeItem(@releases arg1: QLayoutItem?)
+    @hands_back fn removeItem(@releases arg1: QLayoutItem?)
     @const @virtual fn expandingDirections() -> Qt.Orientations
     @const @virtual fn minimumSize() -> QSize
     @const @virtual fn maximumSize() -> QSize
@@ -8093,7 +8092,7 @@ extern object QTreeWidgetItem {
     @const fn indexOfChild(child: QTreeWidgetItem?) -> Int32
     fn addChild(@transfer @releases child: QTreeWidgetItem?)
     fn insertChild(index: Int32, @transfer @releases child: QTreeWidgetItem?)
-    fn removeChild(@releases child: QTreeWidgetItem?)
+    @hands_back fn removeChild(@releases child: QTreeWidgetItem?)
     @owned fn takeChild(index: Int32) -> QTreeWidgetItem?
     fn addChildren(@ref @transfer @releases children: [QTreeWidgetItem])
     fn insertChildren(index: Int32, @ref @transfer @releases children: [QTreeWidgetItem])

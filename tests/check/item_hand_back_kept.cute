@@ -1,0 +1,16 @@
+// What `removeItem` gave back may be used, and a name that is assigned again is
+// a new item.
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let scene = QGraphicsScene()
+    var dot = QGraphicsRectItem(0.0, 0.0, 4.0, 4.0)
+    scene.addItem(dot)
+    let back = scene.removeItem(dot)!
+    print("{dot.rect().width()} {back.boundingRect().width()}")
+    scene.addItem(back)
+    scene.removeItem(dot)
+    dot = QGraphicsRectItem(0.0, 0.0, 5.0, 5.0)
+    print("{dot.rect().width()}")
+}

@@ -71,6 +71,8 @@ impl Borrow {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub moved: bool,
+    /// A call took the item out and nothing kept it: that call.
+    pub removed: Option<String>,
     /// A field that `init` still has to set.
     pub unset: bool,
     /// The owner it referred to has been replaced or given away.
@@ -91,6 +93,9 @@ pub struct State {
 impl State {
     pub fn join(&mut self, other: &State) {
         self.moved |= other.moved;
+        if self.removed.is_none() {
+            self.removed.clone_from(&other.removed);
+        }
         self.kept &= other.kept;
         self.unset |= other.unset;
         self.awaited |= other.awaited;

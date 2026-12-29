@@ -313,6 +313,20 @@ parameter, a type argument, a set and a list inside a list cannot own objects.
 
 `w.item(0)`, `tree.topLevelItem(0)`, `table.item(r, c)`, `scene.addRect(..)`,
 `layout.itemAt(i)` and their like return an object that its receiver owns.
+
+A call that can leave an item with no owner gives the item back as `owned`:
+`scene.removeItem(i)`, `i.setParentItem(p)`, `i.setGroup(g)`,
+`group.removeFromGroup(i)`, `treeItem.removeChild(c)` and
+`layout.removeItem(i)`. The result is null when the item still has an owner, or
+had none to begin with (for `removeItem`, when it was not in this scene). A
+result that is not stored deletes the item at the end of the statement, so
+`a.removeItem(x)` followed by `b.addItem(x)` stops the program; write
+`b.addItem(x)`, which moves it, or `b.addItem(a.removeItem(x)!)`. Where the
+name itself was passed to `removeItem` or `removeChild`, using it afterwards is
+an error. These calls, `addToGroup` and `createItemGroup` cannot be used as
+function values. An item that is put under an item of another scene leaves its
+own scene first.
+
 Using it after the receiver is deleted, or after `clear()`, stops the program,
 and a nullable reference reads null. An item that is taken out or added
 elsewhere is no longer tied to the old receiver. `removeRow`, `removeColumn`,

@@ -1,0 +1,16 @@
+// Leaks on purpose, so that a clean run of the others means something: two
+// instances that keep each other.
+class Node {
+    var next: Node? = null
+    var name: String = ""
+}
+
+fn main() {
+    for i in 0..10 {
+        let a = Node()
+        let b = Node()
+        a.next = b
+        b.next = a
+    }
+    print("made")
+}
