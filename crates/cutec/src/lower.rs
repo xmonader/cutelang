@@ -5926,7 +5926,17 @@ impl<'a> Lowerer<'a> {
                 return self.call_value(val, args, &callee);
             }
         }
-        if let Some(f) = self.sym.functions.get(name).cloned() {
+        if let Some(mut f) = self.sym.functions.get(name).cloned() {
+            let mut chosen = None;
+            if let Some(others) = self.sym.other_versions.get(name).filter(|_| f.is_extern) {
+                let versions: Vec<_> = std::iter::once(f).chain(others.iter().cloned()).collect();
+                let candidates: Vec<_> = versions.iter().map(|v| v.params.clone()).collect();
+                let Some((index, vals)) = self.choose(&candidates, args, name, true, at) else {
+                    return Val::error();
+                };
+                f = versions[index].clone();
+                chosen = Some(vals);
+            }
             if f.is_test && !self.ctx.may_assert {
                 let why = if self.ctx.in_test {
                     "it cannot be called from a handler, because Qt cannot unwind through one"
@@ -5942,7 +5952,7 @@ impl<'a> Lowerer<'a> {
             }
             self.effects += 1;
             self.acts.calls.insert(name.to_string());
-            let Some(vals) = self.arguments(&f.params, args, name, f.is_extern, at) else {
+            let Some(vals) = chosen.or_else(|| self.arguments(&f.params, args, name, f.is_extern, at)) else {
                 return Val::error();
             };
             self.after_call(name, at);
@@ -7410,6 +7420,7 @@ impl<'a> Lowerer<'a> {
                 Pass::Value | Pass::OutRef => val.code,
                 Pass::CStr => format!("({}).toUtf8().constData()", val.code),
                 Pass::Utf8 => format!("({}).toUtf8()", val.code),
+                Pass::Format => format!("cute::number_format({})", val.code),
                 Pass::Pointer => format!("cute::address({})", val.code),
                 Pass::Out => format!("&{}", val.code),
             };

@@ -81,6 +81,8 @@ pub enum Pass {
     CStr,
     /// `@utf8`: a `String` as the whole `QByteArray` of its UTF-8.
     Utf8,
+    /// `@format`: a `String` of one letter as the `char` of a number format.
+    Format,
     /// `@cptr`: the address of a value that is only read.
     Pointer,
     /// `@out`: the address of a variable that the function fills in.
@@ -99,6 +101,7 @@ impl Pass {
         [
             ("cstr", Pass::CStr),
             ("utf8", Pass::Utf8),
+            ("format", Pass::Format),
             ("cptr", Pass::Pointer),
             ("out", Pass::Out),
             ("outref", Pass::OutRef),
@@ -354,6 +357,8 @@ pub struct Symbols {
     /// Every first half of a key in `constants`.
     scopes: HashSet<String>,
     pub functions: HashMap<String, Rc<Method>>,
+    /// The other versions of a function of Qt that takes several types.
+    pub other_versions: HashMap<String, Vec<Rc<Method>>>,
     /// The constants of the module, `let name: T = value`.
     pub consts: HashMap<String, Rc<ConstInfo>>,
     /// The names of the `const` methods of Qt that are overridden.
@@ -867,7 +872,11 @@ impl Symbols {
                         f: &FnDecl,
                         outer: &[Name],
                         meta: bool| {
-            let params: Vec<Name> = outer.iter().chain(f.type_params.iter().map(|p| &p.name)).cloned().collect();
+            let params: Vec<Name> = outer
+                .iter()
+                .chain(f.type_params.iter().map(|p| &p.name))
+                .cloned()
+                .collect();
             for p in &f.params {
                 if f.is_async {
                     refuse(sym, &p.ty, &params, "a parameter of an `async fn`");
@@ -1642,9 +1651,14 @@ impl Symbols {
                 // Only bindings say where a function without a body is.
                 Item::Fn(f) if f.body.is_none() && attr(&f.attrs, "cpp").is_some() => {
                     let name = &f.name.text;
-                    if !self.functions.contains_key(name) && !self.types.contains_key(name) {
+                    let version = self.functions.get(name).map(|old| old.is_extern);
+                    if version != Some(false) && !self.types.contains_key(name) {
                         if let Some(m) = self.method(f, "", &[], true) {
-                            self.functions.insert(name.clone(), Rc::new(m));
+                            if version.is_none() {
+                                self.functions.insert(name.clone(), Rc::new(m));
+                            } else {
+                                self.other_versions.entry(name.clone()).or_default().push(Rc::new(m));
+                            }
                         }
                     }
                 }

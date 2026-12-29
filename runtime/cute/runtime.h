@@ -154,6 +154,12 @@ inline std::optional<double> to_float(const QString &text) {
     return ok ? std::optional<double>(v) : std::nullopt;
 }
 inline qint64 count_text(const QString &text, const QString &part) { return text.count(part); }
+/// The format letter of `QString::number`, which reads any other as `g`.
+inline char number_format(const QString &format) {
+    const char letter = format.size() == 1 ? format.at(0).toLatin1() : 0;
+    if (!letter || !std::strchr("eEfFgG", letter)) fail("a number format is one of `e`, `E`, `f`, `F`, `g` and `G`");
+    return letter;
+}
 
 /// `Int(x)` for a `Float`; out-of-range casts are undefined in C++.
 inline qint64 truncate(double v) {

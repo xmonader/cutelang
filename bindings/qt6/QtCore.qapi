@@ -5017,13 +5017,13 @@ extern struct QByteArray {
     fn setNum(arg1: UInt32, base: Int32 = 10)
     fn setNum(arg1: Int, base: Int32 = 10)
     fn setNum(arg1: UInt64, base: Int32 = 10)
-    fn setNum(arg1: Float32)
-    fn setNum(arg1: Float)
+    fn setNum(arg1: Float32, @optional @format format: String, precision: Int32 = 6)
+    fn setNum(arg1: Float, @optional @format format: String, precision: Int32 = 6)
     @static fn number(arg1: Int32, base: Int32 = 10) -> QByteArray
     @static fn number(arg1: UInt32, base: Int32 = 10) -> QByteArray
     @static fn number(arg1: Int, base: Int32 = 10) -> QByteArray
     @static fn number(arg1: UInt64, base: Int32 = 10) -> QByteArray
-    @static fn number(arg1: Float) -> QByteArray
+    @static fn number(arg1: Float, @optional @format format: String, precision: Int32 = 6) -> QByteArray
     @static fn fromBase64(@ref base64: QByteArray, @optional options: QByteArray.Base64Options) -> QByteArray
     @static fn fromHex(@ref hexEncoded: QByteArray) -> QByteArray
     @static fn fromPercentEncoding(@ref pctEncoded: QByteArray) -> QByteArray
@@ -9922,13 +9922,13 @@ extern struct String {
     fn setNum(arg1: UInt32, base: Int32 = 10)
     fn setNum(arg1: Int, base: Int32 = 10)
     fn setNum(arg1: UInt64, base: Int32 = 10)
-    fn setNum(arg1: Float32)
-    fn setNum(arg1: Float)
+    fn setNum(arg1: Float32, @optional @format format: String, precision: Int32 = 6)
+    fn setNum(arg1: Float, @optional @format format: String, precision: Int32 = 6)
     @static @background fn number(arg1: Int32, base: Int32 = 10) -> String
     @static @background fn number(arg1: UInt32, base: Int32 = 10) -> String
     @static @background fn number(arg1: Int, base: Int32 = 10) -> String
     @static @background fn number(arg1: UInt64, base: Int32 = 10) -> String
-    @static @background fn number(arg1: Float) -> String
+    @static @background fn number(arg1: Float, @optional @format format: String, precision: Int32 = 6) -> String
     fn prepend(@ref s: QByteArray)
     fn append(@ref s: QByteArray)
     fn insert(i: Int, @ref s: QByteArray)
@@ -9952,8 +9952,6 @@ extern struct String {
 @cpp(header: "QtCore/qalgorithms.h") extern fn qCountLeadingZeroBits(v: UInt32) -> UInt32
 
 @cpp(header: "QtCore/qalgorithms.h") extern fn qCountTrailingZeroBits(v: UInt32) -> UInt32
-
-@cpp(header: "QtCore/qmath.h") extern fn qDegreesToRadians(degrees: Float32) -> Float32
 
 @cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qEnvironmentVariable(@cstr varName: String, @optional @ref defaultValue: String) -> String
 
@@ -9999,8 +9997,6 @@ extern struct String {
 
 @cpp(header: "QtCore/qnumeric.h") extern fn qQNaN() -> Float
 
-@cpp(header: "QtCore/qmath.h") extern fn qRadiansToDegrees(radians: Float32) -> Float32
-
 @cpp(header: "QtCore/qnumeric.h") extern fn qRound(d: Float) -> Int32
 
 @cpp(header: "QtCore/qnumeric.h") extern fn qRound64(d: Float) -> Int
@@ -10030,3 +10026,57 @@ extern struct String {
 @cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qputenv(@cstr varName: String, value: QByteArray) -> Bool
 
 @cpp(header: "QtCore/qtenvironmentvariables.h") extern fn qunsetenv(@cstr varName: String) -> Bool
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qAbs(v: Int) -> Int
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qAbs(v: Float) -> Float
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qMin(a: Int, b: Int) -> Int
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qMin(a: Float, b: Float) -> Float
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qMax(a: Int, b: Int) -> Int
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qMax(a: Float, b: Float) -> Float
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qBound(min: Int, val: Int, max: Int) -> Int
+
+@cpp(header: "QtCore/qglobal.h") @background extern fn qBound(min: Float, val: Float, max: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qSqrt(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qPow(x: Float, y: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qExp(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qLn(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qSin(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qCos(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qTan(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qAsin(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qAcos(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qAtan(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qAtan2(y: Float, x: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qHypot(x: Float, y: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qFabs(v: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qFloor(v: Float) -> Int32
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qCeil(v: Float) -> Int32
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qDegreesToRadians(degrees: Float32) -> Float32
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qDegreesToRadians(degrees: Float) -> Float
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qRadiansToDegrees(radians: Float32) -> Float32
+
+@cpp(header: "QtCore/qmath.h") @background extern fn qRadiansToDegrees(radians: Float) -> Float

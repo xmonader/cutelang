@@ -1255,8 +1255,19 @@ first zero byte. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one 
 
 **Free functions** of Qt whose names start with `q` are called as in C++:
 `qEnvironmentVariable`, `qgetenv`, `qputenv`, `qVersion`, `qRgb`. A function of
-the program with the same name wins. `char16_t` and `char32_t` are `UInt16` and
-`UInt32`, so `c.unicode()` is a number.
+the program with the same name wins. A function that C++ declares as a template
+has no signature to read, so only these are bound, and a job may call them:
+`qAbs`, `qMin`, `qMax` and `qBound` for `Int` and for `Float`; `qSqrt`, `qPow`,
+`qExp`, `qLn`, `qSin`, `qCos`, `qTan`, `qAsin`, `qAcos`, `qAtan`, `qAtan2`,
+`qHypot` and `qFabs` of `Float`; `qFloor` and `qCeil`, which give an `Int32`;
+and `qDegreesToRadians` and `qRadiansToDegrees`. `qRound`, `qRound64`,
+`qFuzzyCompare`, `qFuzzyIsNull`, `qIsNaN`, `qIsInf` and `qIsFinite` are there as
+well. `char16_t` and `char32_t` are `UInt16` and `UInt32`, so `c.unicode()` is a
+number.
+
+**Numbers as text.** `String.number(255, 16)` is `ff`. A `Float` takes a format
+letter and a precision, `String.number(x, "f", 2)`, as in Qt; a format other
+than `e`, `E`, `f`, `F`, `g` or `G` ends the program with a message.
 
 **Properties by name.** Every QObject has `property(name)` and
 `setProperty(name, value)`, which use `QVariant`.

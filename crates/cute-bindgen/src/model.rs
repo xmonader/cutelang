@@ -80,6 +80,9 @@ pub struct Api {
     pub enums: BTreeMap<String, Enum>,
     /// Free functions by name; each with its module and header.
     pub functions: BTreeMap<String, (String, String, Func)>,
+    /// Qt Core's math functions, as `(header, function)`, a name once per type
+    /// it takes.
+    pub math: Vec<(String, Func)>,
     /// Classes outside Qt Core that convert to `QVariant`, with their module.
     pub variants: BTreeMap<String, String>,
     /// Public functions without a binding: `(module, signature)` to the reason.

@@ -57,7 +57,11 @@ fn pass_text_whole(methods: &mut [Func]) {
 /// A value type that Qt deprecated copying, or forbids it: Cute only moves it.
 fn copy_is_refused(class: Cursor) -> bool {
     let copies = |m: &Cursor| m.kind() == CXCursor_Constructor && m.is_copy_constructor();
-    class.children().iter().filter(|m| copies(m)).any(|m| m.is_deprecated() || m.is_deleted())
+    class
+        .children()
+        .iter()
+        .filter(|m| copies(m))
+        .any(|m| m.is_deprecated() || m.is_deleted())
 }
 
 struct Bits(i64);
@@ -107,6 +111,8 @@ struct Extractor<'a> {
     enums: BTreeMap<String, Cursor>,
     /// Functions of the global namespace, overloads in header order.
     functions: Vec<Cursor>,
+    /// Names of Qt's public function templates.
+    templates: BTreeSet<String>,
     /// C++ enum name to its `QFlags` typedef.
     flags: HashMap<String, String>,
     kinds: HashMap<String, Kind>,
@@ -138,6 +144,7 @@ pub fn extract(cfg: &Config, properties: &Properties) -> Result<Api, String> {
         classes: BTreeMap::new(),
         enums: BTreeMap::new(),
         functions: Vec::new(),
+        templates: BTreeSet::new(),
         flags: HashMap::new(),
         kinds: HashMap::new(),
         hashable: BTreeSet::new(),
@@ -159,6 +166,13 @@ pub fn extract(cfg: &Config, properties: &Properties) -> Result<Api, String> {
         ex.class(&cpp, cursor, &traits[&cpp]);
     }
     ex.free_functions();
+    let mut declared = std::mem::take(&mut ex.templates);
+    declared.extend(ex.functions.iter().map(|f| f.name()));
+    ex.api.math = crate::math::functions(&declared)?;
+    for (_, f) in &ex.api.math {
+        // The list takes the place of the one overload that is not a template.
+        ex.api.functions.remove(&f.name);
+    }
     ex.properties(properties);
     ex.unmapped_pure_methods();
     ex.api.skipped = ex.skipped.take();
@@ -234,6 +248,10 @@ impl Extractor<'_> {
                 continue;
             }
             let name = c.name();
+            if kind == CXCursor_FunctionTemplate {
+                self.templates.insert(name);
+                continue;
+            }
             // Unnamed declarations are spelled like "(unnamed enum at ...)".
             let named = name.starts_with(|c: char| c.is_ascii_alphabetic()) && !name.contains(' ');
             let at_top = scope.kind() == CXCursor_TranslationUnit || scope.kind() == CXCursor_LinkageSpec;
@@ -551,6 +569,10 @@ impl Extractor<'_> {
             Use::Signal | Use::Constructor => return None,
         };
         let t = c.ty().canonical();
+        // The `'f'` of `QString::number(x, 'f', 2)`.
+        if t.kind() == CXType_Char_S && c.name() == "format" && ["number", "setNum"].contains(&name) {
+            return Some(("String".into(), "format"));
+        }
         if t.kind() != CXType_Pointer && t.kind() != CXType_LValueReference {
             return None;
         }

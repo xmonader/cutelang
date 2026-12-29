@@ -1,0 +1,17 @@
+// Qt's math functions, and numbers as text with a base or a format.
+
+import Qt.Core
+
+fn half(x: Float) -> Float { x / 2 }
+
+fn main() {
+    let n = -3
+    let x = 2.0
+    print("{qAbs(n)} {qAbs(-2.5)} {qMin(n, 7)} {qMax(x, 1)} {qBound(0, n, 10)} {qBound(0.0, x, 1.5)}")
+    print("{qSqrt(16)} {qPow(2, 10)} {qExp(0)} {qLn(1)} {qHypot(3, 4)} {qFabs(-x)}")
+    print("{qSin(0)} {qCos(0)} {qTan(0)} {qAsin(0)} {qAcos(1)} {qAtan(0)} {qAtan2(0, 1)}")
+    print("{qFloor(2.5)} {qCeil(2.5)} {qRound(2.5)} {qRound64(-2.5)}")
+    print("{qFuzzyCompare(qDegreesToRadians(180.0), 3.141592653589793)} {qRadiansToDegrees(0.0)} {qFuzzyIsNull(qSin(0))}")
+    print("{half(qSqrt(x * 8))}")
+    print("{String.number(255, 16)} {String.number(n, 2)} {String.number(x / 3, "f", 2)} {String.number(1234567.0, "e", 3)} {String.number(0.5)}")
+}
