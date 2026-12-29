@@ -5591,12 +5591,12 @@ extern object QListWidget: QListView {
     @virtual fn setSelectionModel(selectionModel: QItemSelectionModel?)
     @const @lends fn item(row: Int32) -> QListWidgetItem?
     @const fn row(item: QListWidgetItem) -> Int32
-    fn insertItem(row: Int32, @transfer @releases item: QListWidgetItem?)
-    fn insertItem(row: Int32, @ref label: String)
-    fn insertItems(row: Int32, @ref labels: [String])
-    fn addItem(@ref label: String)
-    fn addItem(@transfer @releases item: QListWidgetItem?)
-    fn addItems(@ref labels: [String])
+    @drops fn insertItem(row: Int32, @transfer @releases item: QListWidgetItem?)
+    @drops fn insertItem(row: Int32, @ref label: String)
+    @drops fn insertItems(row: Int32, @ref labels: [String])
+    @drops fn addItem(@ref label: String)
+    @drops fn addItem(@transfer @releases item: QListWidgetItem?)
+    @drops fn addItems(@ref labels: [String])
     @owned fn takeItem(row: Int32) -> QListWidgetItem?
     @const @lends fn currentItem() -> QListWidgetItem?
     fn setCurrentItem(item: QListWidgetItem?)
@@ -7449,8 +7449,8 @@ extern object QTableWidget: QTableView {
     fn setItemPrototype(@transfer item: QTableWidgetItem?)
     fn setSupportedDragActions(actions: Qt.DropActions)
     fn scrollToItem(item: QTableWidgetItem?, @optional hint: QAbstractItemView.ScrollHint)
-    fn insertRow(row: Int32)
-    fn insertColumn(column: Int32)
+    @drops fn insertRow(row: Int32)
+    @drops fn insertColumn(column: Int32)
     @drops fn removeRow(row: Int32)
     @drops fn removeColumn(column: Int32)
     @clears fn clear()
@@ -7986,12 +7986,12 @@ extern object QTreeWidget: QTreeView {
     fn setColumnCount(columns: Int32)
     @const @lends_kept fn invisibleRootItem() -> QTreeWidgetItem
     @const @lends fn topLevelItem(index: Int32) -> QTreeWidgetItem?
-    fn insertTopLevelItem(index: Int32, @transfer @releases item: QTreeWidgetItem?)
-    fn addTopLevelItem(@transfer @releases item: QTreeWidgetItem?)
+    @drops fn insertTopLevelItem(index: Int32, @transfer @releases item: QTreeWidgetItem?)
+    @drops fn addTopLevelItem(@transfer @releases item: QTreeWidgetItem?)
     @owned fn takeTopLevelItem(index: Int32) -> QTreeWidgetItem?
     @const fn indexOfTopLevelItem(item: QTreeWidgetItem?) -> Int32
-    fn insertTopLevelItems(index: Int32, @ref @transfer @releases items: [QTreeWidgetItem])
-    fn addTopLevelItems(@ref @transfer @releases items: [QTreeWidgetItem])
+    @drops fn insertTopLevelItems(index: Int32, @ref @transfer @releases items: [QTreeWidgetItem])
+    @drops fn addTopLevelItems(@ref @transfer @releases items: [QTreeWidgetItem])
     @const @lends_kept fn headerItem() -> QTreeWidgetItem?
     @drops fn setHeaderItem(@transfer @releases item: QTreeWidgetItem?)
     fn setHeaderLabels(@ref labels: [String])

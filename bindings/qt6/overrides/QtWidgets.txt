@@ -377,3 +377,13 @@ QGraphicsSimpleTextItem @subclass
 QGraphicsItemGroup @subclass
 QLayoutItem @subclass
 QSpacerItem @subclass
+QListWidget.addItem @drops
+QListWidget.addItems @drops
+QListWidget.insertItem @drops
+QListWidget.insertItems @drops
+QTreeWidget.addTopLevelItem @drops
+QTreeWidget.addTopLevelItems @drops
+QTreeWidget.insertTopLevelItem @drops
+QTreeWidget.insertTopLevelItems @drops
+QTableWidget.insertRow @drops
+QTableWidget.insertColumn @drops

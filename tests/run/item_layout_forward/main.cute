@@ -1,0 +1,40 @@
+// A layout whose `addItem` passes the item on, called through the base type.
+import Qt.Widgets
+
+object Gap: QSpacerItem {
+    init() { super.init(1, 1) }
+    deinit { print("gone gap") }
+}
+
+object Box: QVBoxLayout {
+    override fn addItem(item: QLayoutItem) {
+        print("adding")
+        super.addItem(item)
+    }
+}
+
+object Outer: QVBoxLayout {
+    weak var inner: QHBoxLayout? = null
+    override fn addItem(item: QLayoutItem) {
+        print("adding")
+        inner?.addItem(item)
+    }
+}
+
+fn add(l: QLayout, item: owned QLayoutItem) { l.addItem(item) }
+
+fn scoped() {
+    let w = Box()
+    add(w, QSpacerItem(1, 1))
+    print("count {w.count()}")
+    let inner = QHBoxLayout()
+    let outer = Outer()
+    outer.inner = inner
+    add(outer, Gap())
+    print("{inner.count()}")
+}
+
+fn main() {
+    let app = QApplication([])
+    scoped()
+}

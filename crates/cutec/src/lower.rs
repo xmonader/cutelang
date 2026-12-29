@@ -7270,7 +7270,7 @@ impl<'a> Lowerer<'a> {
                 format!("cute::release<{class}>(cute::pointer({receiver}))->{name}({args})")
             }
             Loan::ReleasesAll => around(format!(
-                "cute::Registry::instance().unbind_all(cute::pointer(cute_r)); return cute_r->{name}({args});"
+                "const cute::Releasing cute_releasing(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
             Loan::Drops => {
                 let call = format!(

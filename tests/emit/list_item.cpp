@@ -27,7 +27,7 @@ static void cute_main() {
 #line 15 "list_item.cute"
         auto cute_t5 = cute::own(static_cast<Row *>(new cute::tracked_t<Row>(QStringLiteral("a"), 7LL)));
 #line 15 "list_item.cute"
-        list->addItem(cute::release<QListWidgetItem>(cute::moving(std::move(cute_t5).release())));
+        [&](auto &&cute_r) { return cute::dropping<cute::drops::addItem>(cute::pointer(cute_r), [](auto *cute_o, auto &&...cute_a) -> decltype(auto) { return cute_o->addItem(std::forward<decltype(cute_a)>(cute_a)...); }, cute::release<QListWidgetItem>(cute::moving(std::move(cute_t5).release()))); }(list);
 #line 15 "list_item.cute"
     }
     {

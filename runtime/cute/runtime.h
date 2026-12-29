@@ -387,6 +387,8 @@ struct Life {
     /// A call took over this command or layout item, which Qt cannot be asked
     /// about, and nothing has handed it back.
     bool kept = false;
+    /// How many of `enrolled` are a `clear()` that holds the record.
+    unsigned holds = 0;
     /// Records of objects that Qt deletes with this one, forgotten with it.
     std::vector<std::uintptr_t> with;
     QPointer<const QObject> owner;
@@ -578,6 +580,15 @@ public:
         life.kept = true;
         return true;
     }
+    /// Whether the destructors of `object` have run and only `hold` keeps its
+    /// record.
+    bool only_held(const void *object) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = entries_.find(address(object));
+        if (it == entries_.end()) return false;
+        const Life &life = *it->second.life;
+        return life.holds != 0 && life.enrolled == life.holds;
+    }
     /// Keeps the record of an object with a destructor of ours until `unhold`,
     /// so that a pointer to it that Qt still hands out reads as deleted.
     Token hold(const void *object) {
@@ -585,6 +596,7 @@ public:
         const auto it = entry(address(object));
         if (it == entries_.end() || it->second.life->enrolled == 0 || !it->second.life->alive) return {};
         ++it->second.life->enrolled;
+        ++it->second.life->holds;
         return it->second.life;
     }
     /// The start of the record `life` is, if it is still the one at `object`
@@ -592,7 +604,9 @@ public:
     bool unhold(const void *object, const Token &life) {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto it = entry(address(object));
-        if (it == entries_.end() || it->second.life != life || --life->enrolled != 0) return false;
+        if (it == entries_.end() || it->second.life != life) return false;
+        --life->holds;
+        if (--life->enrolled != 0) return false;
         drop(it);
         count_ = entries_.size();
         return true;
@@ -1062,6 +1076,17 @@ struct clearContents {};
 struct removeWidget {};
 struct push {};
 struct clear {};
+/// These delete nothing, but a `deinit` may not add to what is deleting either.
+struct addItem {};
+struct addItems {};
+struct insertItem {};
+struct insertItems {};
+struct addTopLevelItem {};
+struct addTopLevelItems {};
+struct insertTopLevelItem {};
+struct insertTopLevelItems {};
+struct insertRow {};
+struct insertColumn {};
 }  // namespace drops
 
 /// How many items such calls have looked at. A test reads it: a call may look
@@ -1110,12 +1135,16 @@ private:
 template <class What, class O> class Dropping {
 public:
     template <class... A> explicit Dropping(O *owner, const A &...args) : owner_(owner), deleting_(owner) {
-        if (!Registry::instance().empty()) before(args...);
+        if constexpr (!adds) {
+            if (!Registry::instance().empty()) before(args...);
+        }
     }
     ~Dropping() {
         if (!after_) return;
         after_();
     }
+    /// The call said that it did nothing.
+    void refused() { after_ = nullptr; }
     Dropping(const Dropping &) = delete;
     Dropping &operator=(const Dropping &) = delete;
 
@@ -1201,6 +1230,12 @@ private:
         };
     }
 
+    static constexpr bool adds =
+        std::is_same_v<What, drops::addItem> || std::is_same_v<What, drops::addItems> ||
+        std::is_same_v<What, drops::insertItem> || std::is_same_v<What, drops::insertItems> ||
+        std::is_same_v<What, drops::addTopLevelItem> || std::is_same_v<What, drops::addTopLevelItems> ||
+        std::is_same_v<What, drops::insertTopLevelItem> || std::is_same_v<What, drops::insertTopLevelItems> ||
+        std::is_same_v<What, drops::insertRow> || std::is_same_v<What, drops::insertColumn>;
     static constexpr bool row_count = std::is_same_v<What, drops::setRowCount>;
     static constexpr bool column_count = std::is_same_v<What, drops::setColumnCount>;
     static constexpr bool rows = row_count || std::is_same_v<What, drops::removeRow> ||
@@ -1376,9 +1411,60 @@ private:
 
 /// `call(owner, args...)`, with what it deletes noticed.
 template <class What, class O, class Call, class... A> decltype(auto) dropping(O *owner, Call call, A &&...args) {
-    const Dropping<What, O> guard(owner, args...);
-    return call(owner, std::forward<A>(args)...);
+    Dropping<What, O> guard(owner, args...);
+    if constexpr (std::is_same_v<decltype(call(owner, std::forward<A>(args)...)), bool>) {
+        const bool done = call(owner, std::forward<A>(args)...);
+        if (!done) guard.refused();
+        return done;
+    } else {
+        return call(owner, std::forward<A>(args)...);
+    }
 }
+
+/// Around a call that lets go of items without saying which, such as
+/// `QFormLayout.takeRow`: what left the layout may be added again.
+template <class L> class Releasing {
+public:
+    explicit Releasing(L *layout) : layout_(layout) {
+        if constexpr (std::is_base_of_v<QObject, L>) Registry::instance().unbind_all(layout);
+        if constexpr (requires { layout->itemAt(0)->layout(); }) {
+            if (!Registry::instance().empty()) held_in_layout(layout, held_);
+        }
+    }
+    ~Releasing() {
+        if constexpr (requires { layout_->itemAt(0)->layout(); }) {
+            if (held_.empty()) return;
+            std::unordered_set<const void *> now;
+            held_in_layout(layout_, now);
+            for (const void *item : held_) {
+                if (!now.contains(item)) Registry::instance().unkeep(item);
+            }
+        }
+    }
+    Releasing(const Releasing &) = delete;
+    Releasing &operator=(const Releasing &) = delete;
+
+private:
+    L *layout_;
+    std::unordered_set<const void *> held_;
+};
+
+/// In an override of a method that takes an item over, as `QLayout.addItem`:
+/// the item is the method's to pass on, and counts as taken when it returns.
+template <class T> class Handover {
+public:
+    explicit Handover(T *item) : item_(item) {
+        if (item_ != nullptr) Registry::instance().unkeep(start_of(item_));
+    }
+    ~Handover() {
+        if (item_ != nullptr && !Registry::instance().gone(start_of(item_))) Registry::instance().keep(start_of(item_));
+    }
+    Handover(const Handover &) = delete;
+    Handover &operator=(const Handover &) = delete;
+
+private:
+    T *item_;
+};
 
 /// Around a `clear()`: what the object lent is gone after it.
 inline void left(const void *item);
@@ -1588,7 +1674,7 @@ inline void left(const void *item) {
     std::erase_if(leaving_items(), [item](const Leaving &l) { return l.item == item; });
 }
 template <class T> Enroll<T>::~Enroll() {
-    if (Registry::instance().unenroll(cute_at_)) left(cute_at_);
+    if (Registry::instance().unenroll(cute_at_) || Registry::instance().only_held(cute_at_)) left(cute_at_);
 }
 
 /// First in the destructor of an item class, before `deinit`.
@@ -1648,7 +1734,7 @@ public:
         const void *start = start_of(item);
         Registry::instance().enroll(start, sizeof(T));
         QObject::connect(static_cast<QObject *>(item), &QObject::destroyed, [start] {
-            if (Registry::instance().unenroll(start)) left(start);
+            if (Registry::instance().unenroll(start) || Registry::instance().only_held(start)) left(start);
         });
     }
     Listed(const Listed &) = delete;

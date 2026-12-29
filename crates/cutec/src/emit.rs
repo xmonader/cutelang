@@ -1969,6 +1969,8 @@ impl<'a> Emitter<'a> {
         let mut forwarded = false;
         // Parameters that Qt passes through a pointer to const.
         let mut consts = Vec::new();
+        // Parameters that Qt's method takes over.
+        let mut taken_over = Vec::new();
         if m.is_override {
             for (i, (own, written)) in params.iter_mut().zip(&m.params).enumerate() {
                 if own.transfer && written.ty.kind == RefKind::Owned {
@@ -1981,6 +1983,7 @@ impl<'a> Emitter<'a> {
             // The declaration already reported any mismatch.
             self.lw.errors.truncate(errors);
             if let Some((base, _)) = target {
+                taken_over = (0..base.params.len()).filter(|i| base.params[*i].transfer).collect();
                 consts = (0..base.params.len())
                     .filter(|i| through_const_pointer(&base.params[*i], base.const_cast))
                     .map(|i| (i, base.params[i].pass == Pass::Pointer))
@@ -2040,6 +2043,8 @@ impl<'a> Emitter<'a> {
                 *text = text.replacen(&format!("{ty} "), &format!("const {ty} &"), 1);
             }
         }
+        let handovers = self.handovers(&plist, &params, &taken_over);
+        body.splice(0..0, handovers);
         let unpacked = self.const_params(&mut plist, &params, &info, &consts);
         body.splice(0..0, unpacked);
         // Slots of a type that QML cannot reach are only called from C++.
@@ -2086,6 +2091,33 @@ impl<'a> Emitter<'a> {
             self.define(t, head, a.body);
         }
         self.lw.ctx.unchecked = of_type;
+    }
+
+    /// An override of a method that takes a layout item over, borrowing it: the
+    /// method passes it on, which must not count as a second owner.
+    fn handovers(&mut self, plist: &[String], params: &[ParamInfo], taken_over: &[usize]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for i in taken_over {
+            let (Some(text), Some(param)) = (plist.get(*i), params.get(*i)) else {
+                continue;
+            };
+            let layout_item = param
+                .ty
+                .non_null()
+                .unwrap_or_else(|| param.ty.clone())
+                .object()
+                .is_some_and(|class| {
+                    !self.sym.is_qobject(class) && self.sym.ancestors(class).iter().any(|a| a.name == "QLayoutItem")
+                });
+            // An `owned` parameter is a new owner, which may give it on.
+            if matches!(param.ty, Ty::Owned(_)) || !layout_item {
+                continue;
+            }
+            if let Some((_, name)) = text.rsplit_once(' ') {
+                lines.push(format!("const cute::Handover cute_handover{i}({name});"));
+            }
+        }
+        lines
     }
 
     /// The parameters that arrive as pointers to const: the signature takes

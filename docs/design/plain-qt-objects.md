@@ -602,6 +602,11 @@ What was built differs from the text above in these places.
 - A `deinit` may not change the list, tree, table, model or stack that is
   deleting its item. While `clear()` runs, the records of the program's items
   stay, so that a pointer Qt still hands out reads as null.
+- The calls that add to a list or a tree are marked `@drops` too, so that a
+  `deinit` cannot make them while the same container deletes. A removal that
+  returns false marks nothing as deleted.
+- An override of `QLayout.addItem` counts the item as taken when it returns, so
+  that it can pass the item on.
 - Two faults of Qt are not stopped. An event filter that removes the item it
   is watching and returns `false` crashes Qt 6.10, as the same C++ does. A
   `deinit` that runs while the widget holding it is destroyed still sees that

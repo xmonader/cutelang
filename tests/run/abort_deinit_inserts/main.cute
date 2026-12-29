@@ -1,0 +1,23 @@
+// A `deinit` that inserts into the list during `clear()`.
+import Qt.Widgets
+
+object Row: QListWidgetItem {
+    weak var list: QListWidget? = null
+    init(list: QListWidget) {
+        super.init("r")
+        self.list = list
+    }
+    deinit {
+        if let w = list {
+            if w.count < 40 { for i in 0..40 { w.insertItem(0, "n") } }
+        }
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let w = QListWidget()
+    for i in 0..4 { w.addItem(Row(w)) }
+    w.clear()
+    print("done {w.count}")
+}
