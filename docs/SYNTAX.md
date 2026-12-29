@@ -1515,6 +1515,28 @@ signals between objects that the job made; `print`, `abs`, `min`, `max`, `Int`,
 of `String` that only read it, and most that change it; and what the bindings
 mark.
 
+`QDirIterator` is not safe there, because Qt's documentation says nothing about
+it. A job walks a tree of directories with `QDir.entryInfoList`, and does not
+follow links to directories:
+
+```
+fn files(root: String) -> [String] {
+    var found: [String] = []
+    var waiting = [root]
+    while !waiting.isEmpty() && !cancelled() {
+        let dir = QDir(waiting.takeLast()!)
+        for entry in dir.entryInfoList(QDir.Files | QDir.Dirs | QDir.NoDotAndDotDot, QDir.Name) {
+            if !entry.isDir() {
+                found.append(entry.fileName())
+            } else if !entry.isSymLink() {
+                waiting.append(entry.absoluteFilePath())
+            }
+        }
+    }
+    found
+}
+```
+
 The bindings mark a type `@background` when a job may create it and call its
 non-static methods, `@sendable` when a copy may also go to another thread, a
 single member `@background` (statics need this), and take one out with `@main`.
