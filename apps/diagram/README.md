@@ -80,12 +80,13 @@ and what it became, so undo is the same code for every kind of change, and a
 drag is one edit because the changes made during it are gathered until the
 button is released. `Editor` tells the scene which elements changed.
 
-## Graphics items and Cute
+## Graphics items
 
-Cute cannot derive from `QGraphicsItem`, so an element is a few plain path items
-under a `QGraphicsTextItem` that has no text. That parent is the only kind of
-item a field can refer to, and `deleteLater()` on it is how one element is
-removed from the scene.
+Each element is one item: `ShapeItem` or `ConnectorItem` in `ui/mirror.cute`,
+both derived from `QGraphicsItem`. A change to an element reaches its item, which
+moves or draws itself again. `removeItem` with the result ignored deletes it.
+The view turns mouse tracking on, because the cursor over a resize grip and a
+drag whose release went elsewhere both need moves with no button held.
 
 ## Size of 10,000 elements
 
@@ -95,15 +96,15 @@ and 5,000 connectors in a Release build (offscreen platform, window of 1200 by
 
 | Step | Time |
 |---|---|
-| open the file (5.5 MB) | 0.65 s |
-| first paint | 0.26 s |
-| select all | 85 ms |
-| drag all, each step | 60 to 80 ms |
-| undo or redo of that drag | 65 to 85 ms |
-| zoom | 10 to 90 ms |
-| save | 75 ms |
-| export SVG | 0.65 s |
-| delete all, and undo it | 0.11 s, 0.3 s |
+| open the file (5.5 MB) | 0.7 to 0.9 s |
+| first paint | 0.25 s |
+| select all | 100 to 120 ms |
+| drag all, each step | 50 to 70 ms |
+| undo or redo of that drag | 50 to 60 ms |
+| zoom | 10 to 100 ms |
+| save | 200 to 240 ms |
+| export SVG | 0.8 to 0.9 s |
+| delete all, and undo it | 0.1 s, 0.3 to 0.4 s |
 
-The process holds 44 MB before opening, 325 MB with the diagram shown and about
-370 MB at most.
+The process holds 44 MB before opening, 196 MB with the diagram shown and about
+236 MB at most.
