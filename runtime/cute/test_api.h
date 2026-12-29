@@ -14,7 +14,7 @@ struct SignalSpy {
     std::shared_ptr<QSignalSpy> spy;
 
     qint64 count() const { return spy->count(); }
-    bool wait(qint64 ms) { return spy->wait(static_cast<int>(std::clamp<qint64>(ms, 0, INT_MAX))); }
+    bool wait(qint64 ms) const { return spy->wait(static_cast<int>(std::clamp<qint64>(ms, 0, INT_MAX))); }
     /// Argument `index` of emission `emission`, both counted from 0.
     /// The last two parameters are the caller's `.cute` line.
     QVariant arg(qint64 emission, qint64 index, const char *file = __builtin_FILE(),
@@ -30,7 +30,7 @@ struct SignalSpy {
         }
         return spy->at(emission).at(index);
     }
-    void clear() { spy->clear(); }
+    void clear() const { spy->clear(); }
 };
 
 class QmlTest;
