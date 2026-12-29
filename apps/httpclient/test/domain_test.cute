@@ -336,7 +336,7 @@ test "a line of millions is found without copying the list of starts" {
     var total = 0
     for i in 0..500 { total += lineBytes(data, starts, 2000000 + i).size() + lineAt(starts, 4000000 + 2 * i) }
     assert total > 0
-    assert clock.elapsed() < 1500, "{clock.elapsed()} ms for 500 lines"
+    assert clock.elapsed() < 200, "{clock.elapsed()} ms for 500 lines"
 }
 
 test "checks" {
