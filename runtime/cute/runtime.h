@@ -1338,6 +1338,20 @@ const T read_only(T &&value) {
 /// it is assigned to changes and takes the referred one with it.
 template <class T> T value_of(T value) { return value; }
 
+/// `target += value` where computing `value` could change `target`: the result
+/// starts from `before`, what `target` was until then. While nothing changed it,
+/// `target` and `before` share a buffer, which `before` gives up so that
+/// `target` can grow in place.
+template <class T> void append_to(T &target, T &&before, const std::type_identity_t<T> &value) {
+    if (target.constData() == before.constData() && target.size() == before.size()) {
+        before = T();
+        target += value;
+    } else {
+        before += value;
+        target = std::move(before);
+    }
+}
+
 /// The pieces between the separators, as `split` of a `String` gives them.
 inline QList<QByteArray> split_bytes(const QByteArray &bytes, const QByteArray &separator) {
     if (separator.isEmpty()) fail("`split` needs a separator that is not empty");

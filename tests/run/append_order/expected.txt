@@ -1,0 +1,11 @@
+af
+p101 101
+2 2 101
+vm
+lt
+2
+abababab- 4 3 4 2
+2 leaf green 0
+a|a!|1|p|p?
+102 1 1
+p?mine p?

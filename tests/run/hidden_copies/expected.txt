@@ -16,3 +16,11 @@ match same
 bytes 97 abc 98
 a byte array same
 fields of a class same
+`+=` on a String field same
+`+=` on a list field same
+`+=` on a QByteArray field same
+`+=` on an element same
+`+=` in a struct same
+`+=` on a nested list same
+`+=` on a map entry same
+a0na2na4n 5 bnbn

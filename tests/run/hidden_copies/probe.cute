@@ -71,9 +71,34 @@ fn bytes(b: QByteArray) -> QByteArray {
 
 class Store {
     var xs: [Int] = []
+    var rows: [String] = []
     var table: Table = Table()
+    var text: String = ""
+    var numbers: [Int] = []
+    var raw: QByteArray = "".toUtf8()
+    var named: [String: String] = [:]
+    var count: Int = 0
 
     fn peek() -> Int {
         xs[0] + self.xs.first()! + xs.last()! + table.rows[0][0]
+    }
+
+    fn next() -> String {
+        count += 1
+        "n"
+    }
+
+    // Every one of these grows in place.
+    fn grow() {
+        text += "a"
+        self.text += "{count}"
+        text += next()
+        numbers += [1]
+        raw += "r".toUtf8()
+        rows[0] += "b"
+        rows[0] += next()
+        table.names[0] += "c"
+        table.rows[0] += [2]
+        named["k"] += "d"
     }
 }

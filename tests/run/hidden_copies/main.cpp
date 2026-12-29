@@ -1,5 +1,5 @@
 // The generated code, called from C++: a value that is only read stays in the
-// buffer it was in.
+// buffer it was in, and `+=` grows the buffer it has.
 #include "probe.cute.h"
 
 #include <cstdio>
@@ -42,5 +42,38 @@ int main() {
     check(store.xs.constData() == xs.constData() && store.table.rows.constData() == table.rows.constData(),
           "fields of a class");
 
+    store.rows = {QString()};
+    store.table = Table{{QList<qint64>()}, {QString()}};
+    store.named.insert(QStringLiteral("k"), QString());
+    store.text.reserve(100);
+    store.numbers.reserve(100);
+    store.raw.reserve(100);
+    store.rows[0].reserve(100);
+    store.table.names[0].reserve(100);
+    store.table.rows[0].reserve(100);
+    store.named[QStringLiteral("k")].reserve(100);
+    // The room that was reserved stays when the buffer is grown where it is.
+    const auto grown = [](const auto &value, const void *before) {
+        return value.constData() == before && value.capacity() >= 100;
+    };
+    const void *before[] = {store.text.constData(),
+                            store.numbers.constData(),
+                            store.raw.constData(),
+                            store.rows.at(0).constData(),
+                            store.table.names.at(0).constData(),
+                            store.table.rows.at(0).constData(),
+                            store.named.value(QStringLiteral("k")).constData()};
+    for (int i = 0; i < 5; ++i) store.grow();
+    check(grown(store.text, before[0]), "`+=` on a String field");
+    check(grown(store.numbers, before[1]), "`+=` on a list field");
+    check(grown(store.raw, before[2]), "`+=` on a QByteArray field");
+    check(grown(store.rows.at(0), before[3]), "`+=` on an element");
+    check(grown(store.table.names.at(0), before[4]), "`+=` in a struct");
+    check(grown(store.table.rows.at(0), before[5]), "`+=` on a nested list");
+    check(store.named.value(QStringLiteral("k")).constData() == before[6] &&
+              store.named.value(QStringLiteral("k")).capacity() >= 100,
+          "`+=` on a map entry");
+    std::printf("%s %lld %s\n", qPrintable(store.text.left(9)), static_cast<long long>(store.numbers.size()),
+                qPrintable(store.rows.at(0).left(4)));
     return failures;
 }

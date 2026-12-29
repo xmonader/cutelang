@@ -495,6 +495,11 @@ fn is_value(ty: &Ty) -> bool {
     matches!(ty, Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_))
 }
 
+/// The types whose `+=` adds to the buffer they have.
+fn grows_in_place(ty: &Ty) -> bool {
+    matches!(ty, Ty::String | Ty::List(_)) && !ty.owns_elements() || matches!(ty, Ty::Struct(n) if n == "QByteArray")
+}
+
 /// Whether `code` reads out of a value through a reference.
 fn reads_reference(code: &str) -> bool {
     [
@@ -3861,6 +3866,12 @@ impl<'a> Lowerer<'a> {
             self.buf.extend(setup);
             return true;
         }
+        // `+=` on a text or a list grows the buffer that is there, where `+`
+        // would copy it first. A property is set to a new value either way.
+        let grows = op == "+=" && matches!(place, Target::Place { .. }) && grows_in_place(&ty);
+        // For `grows`: what is added, and what the target was before computing
+        // that ran code which may have changed it.
+        let (mut added, mut before) = (String::new(), None);
         if op == "=" {
             self.buf.extend(setup);
         } else {
@@ -3880,6 +3891,13 @@ impl<'a> Lowerer<'a> {
                 self.spill(&mut current);
             }
             self.buf.extend(setup);
+            if grows {
+                if runs_code {
+                    self.spill(&mut val);
+                    before = Some(current.code.clone());
+                }
+                added = val.code.clone();
+            }
             let span = target.span.to(value.span);
             val = self.arithmetic(&op[..1], current, val, span);
         }
@@ -3907,7 +3925,7 @@ impl<'a> Lowerer<'a> {
             self.acts.direct = true;
         }
         // The receiver of a setter is read before its argument is.
-        if runs_code && self.ctx.running {
+        if runs_code && self.ctx.running && !grows {
             self.spill(&mut val);
         }
         let is_part = |v: &Var, code: &str| v.part_of.as_deref() == Some(code);
@@ -3952,6 +3970,16 @@ impl<'a> Lowerer<'a> {
             val.code = format!("cute::value_of({})", val.code);
         }
         match place {
+            Target::Place { code, after, .. } if grows && val.ty != Ty::Error => {
+                if let Some(before) = before {
+                    self.emit(format!("cute::append_to({code}, std::move({before}), {added});"));
+                } else if reads_reference(&added) {
+                    self.emit(format!("{code} += cute::value_of({added});"));
+                } else {
+                    self.emit(format!("{code} += {};", plain_literal(&added)));
+                }
+                self.buf.extend(after);
+            }
             Target::Place { code, after, .. } => {
                 // Clang warns about `x = x`.
                 if val.code == code {
