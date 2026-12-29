@@ -65,6 +65,10 @@ object Step: QUndoCommand {
     }
     override fn redo() { print("redo {name}") }
     override fn id() -> Int32 { if merges { 7 } else { -1 } }
+    override fn mergeWith(other: QUndoCommand?) -> Bool {
+        if let step = other as? Step { print("merge {name} {step.name}") }
+        true
+    }
     deinit { print("gone step {name}") }
 }
 

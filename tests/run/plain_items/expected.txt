@@ -35,13 +35,14 @@ gone nothing
 obsolete true
 redo one
 redo merged
+merge one merged
+gone step merged
 redo two
 redo three
 gone step two
 child false
 redo macro
 gone step one
-gone step merged
 gone step three
 gone step macro
 gone step child

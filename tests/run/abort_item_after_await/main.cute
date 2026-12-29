@@ -1,0 +1,33 @@
+// Items of the program kept across `await`, in closures and in collections
+// while their owner deletes them.
+import Qt.Widgets
+
+object Row: QListWidgetItem {
+    var id: Int = 0
+    deinit { print("gone {id}") }
+}
+
+async fn clear_later(list: QListWidget) {
+    await sleep(1)
+    list.clear()
+}
+
+async fn kept(list: QListWidget) {
+    let row = Row(id: 1)
+    list.addItem(row)
+    let seen: weak Row? = row
+    let rows: [weak Row?] = [row]
+    let read = || "{seen?.id ?? 0}"
+    await sleep(1)
+    print("there {read()}")
+    await clear_later(list)
+    print("gone {seen == null} {rows[0] == null} {read()}")
+    print("{row.id}")
+}
+
+async fn main(args: [String]) {
+    let app = QApplication(args)
+    let list = QListWidget()
+    await kept(list)
+    print("not reached")
+}
