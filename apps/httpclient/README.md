@@ -121,9 +121,9 @@ Release build, offscreen, one run on a shared machine, server on 127.0.0.1:
 
 | Case | Result |
 |------|--------|
-| 50 MB of JSON: answer complete, first view, formatted | 0.21 s, 0.22 s, 2.0 s |
-| Longest hold of the event loop while doing so | 30 ms |
-| Memory (resident) before, after | 53 MB, 287 MB |
-| Search in it | 0.13 s, held 3 ms |
-| 100 requests at once, each answered after 0.5 s | all in 0.75 s, longest hold 107 ms |
-| Start with 2,000 saved requests (window, files cached) | 52 ms |
+| 50 MB of JSON: answer complete, first view, formatted | 0.16 s, 0.18 s, 1.6 s |
+| Longest hold of the event loop while doing so | 21 ms |
+| Memory (resident) before, after | 52 MB, 281 MB |
+| Search in it | 0.14 s, held 5 ms |
+| 100 requests at once, each answered after 0.5 s | all in 0.62 s, longest hold 93 ms |
+| Start with 2,000 saved requests (window, files cached) | 184 ms |
