@@ -6730,6 +6730,9 @@ impl<'a> Lowerer<'a> {
         // A copy refers to the same object, or keeps the same instance alive.
         let refers = inner.is_some_and(|t| matches!(t, Ty::Object(_) | Ty::Class(..) | Ty::Interface(_)))
             || matches!(&recv.ty, Ty::Owned(_));
+        // For a nullable object: what reads it at the call, and stops there
+        // if the arguments deleted it.
+        let mut checked = None;
         if acts && refers {
             if let Ty::Owned(t) = recv.ty.clone() {
                 recv = self.coerce(recv, &t, obj.span);
@@ -6738,8 +6741,9 @@ impl<'a> Lowerer<'a> {
                 // Checked at the call: a nullable object would be read as a
                 // pointer before the arguments run.
                 Some(object @ Ty::Object(_)) if self.is_guarded(&recv.ty) => {
-                    let (tmp, cpp) = (self.fresh(), self.cpp_local(&object));
+                    let (tmp, cpp) = (self.fresh(), self.cpp_local(&object.optional()));
                     self.emit(format!("{cpp} {tmp} = {};", recv.code));
+                    checked = Some(format!("{tmp}.value()"));
                     recv.code = tmp;
                 }
                 _ => self.spill(&mut recv),
@@ -6753,10 +6757,10 @@ impl<'a> Lowerer<'a> {
         }
         // A value may be changed by the method, so it is reached again after
         // the arguments, and checked.
-        let again = (acts && !refers && (recv.lvalue || changed)).then(|| {
+        let again = checked.or((acts && !refers && (recv.lvalue || changed)).then(|| {
             let what = self.null_message(obj, obj.span);
             format!("cute::unwrap({}, {what})", recv.code)
-        });
+        }));
         let out = self.optional_chain(recv, obj, |s, mut inner| {
             if let Some(again) = again {
                 inner.code = again;
