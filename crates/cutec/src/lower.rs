@@ -7108,7 +7108,7 @@ impl<'a> Lowerer<'a> {
 
     /// `recv.` for a call of `method`, made `const` for a `const` method of a
     /// Qt value: see `cute::read` in the runtime.
-    fn read_receiver(&self, recv: String, method: &Method) -> String {
+    fn read_receiver(&self, recv: String, method: &Method, ret: &Ty) -> String {
         // The methods of the built-in types go through functions that take
         // them `const`, or have no other overload.
         let value = !["String", "List", "Set", "Map", "Range"].contains(&&*method.owner)
@@ -7118,7 +7118,14 @@ impl<'a> Lowerer<'a> {
                 .get(&method.owner)
                 .is_some_and(|t| t.kind == TypeKind::Struct);
         let called = method.is_extern && method.is_const && !method.is_static && method.call.is_none();
+        // An iterator that Qt hands out for changing: the binding spells the
+        // type that only the non-`const` overload returns.
+        let iterates = matches!(ret, Ty::Struct(name) if name.ends_with("terator"));
         match recv.strip_suffix('.') {
+            Some(object) if called && value && iterates => match reads_reference(object) {
+                true => format!("cute::writable({object})."),
+                false => recv,
+            },
             Some(object) if called && value => {
                 let read = if method.view { "read_only" } else { "read" };
                 format!("cute::{read}({object}).")
@@ -7206,7 +7213,7 @@ impl<'a> Lowerer<'a> {
             member_name(name, method.is_extern)
         };
         let ret = map(&method.ret);
-        let recv = self.read_receiver(recv, &method);
+        let recv = self.read_receiver(recv, &method, &ret);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
         if method.view {
             code = format!("cute::owned_text({code})");

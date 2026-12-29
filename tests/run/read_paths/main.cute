@@ -64,4 +64,16 @@ fn main() {
     lists["k"]!.append(2)
     lists["k"]![0] += 10
     print("{lists["k"]![0]} {lists["k"]!.size()}")
+
+    // Iterators of JSON values, which Qt declares on the changing overload.
+    var json = QJsonObject()
+    json.insert("k", QJsonValue(7))
+    var found = json.find("k")
+    if found != json.end() { print("{found.value().toInt()}") }
+    var objects = [json]
+    var inside = objects[0].find("k")
+    if inside != objects[0].end() { print("{inside.value().toInt()} {objects[0].begin().key()}") }
+    var array = QJsonArray()
+    array.append(QJsonValue(3))
+    print("{array.begin() != array.end()}")
 }

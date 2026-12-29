@@ -1334,6 +1334,15 @@ const T read_only(T &&value) {
     return std::move(value);
 }
 
+/// An element that a method of Qt may reorganise, as `find` of a map of JSON
+/// does, without changing what it holds.
+template <class T> T &writable(const T &value) { return const_cast<T &>(value); }
+template <class T>
+    requires(!std::is_lvalue_reference_v<T>)
+T &&writable(T &&value) {
+    return std::move(value);
+}
+
 /// A copy of a value that was read through a reference, taken before the value
 /// it is assigned to changes and takes the referred one with it.
 template <class T> T value_of(T value) { return value; }
