@@ -18,9 +18,11 @@ cute_target_sources(httpclient
     src/domain/json.cute
     src/domain/body.cute
     src/domain/checks.cute
+    src/net/exchange.cute
     src/main.cute)
 target_link_libraries(httpclient PRIVATE Qt6::Widgets Qt6::Network QCoro::Core)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
-cute_add_test(httpclient TARGET httpclient FILES
-    test/domain_test.cute)
+cute_add_test(httpclient TARGET httpclient HELPERS test/server.cute FILES
+    test/domain_test.cute
+    test/network_test.cute)

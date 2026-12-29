@@ -1,0 +1,163 @@
+// An HTTP server inside the test program, on 127.0.0.1. It records what it was
+// asked and answers what a test says: also late, never, broken, without end or
+// with a redirect.
+
+import Qt.Network
+
+struct Asked {
+    method: String = ""
+    path: String = ""
+    headers: [Pair] = []
+    body: QByteArray = QByteArray()
+
+    fn header(name: String) -> String? {
+        for h in headers {
+            if h.name.toLower() == name.toLower() { return h.value }
+        }
+        null
+    }
+}
+
+struct Say {
+    status: Int = 200
+    headers: [Pair] = []
+    body: QByteArray = QByteArray()
+    /// Sent as it is, in place of status, headers and body.
+    raw: QByteArray = QByteArray()
+    delayMs: Int = 0
+    /// Never answer.
+    hang: Bool = false
+    /// Send `body` again and again, with no length and no end.
+    endless: Bool = false
+    /// Hang up after this many bytes of the body.
+    cutAfter: Int = -1
+}
+
+fn say(text: String, status: Int = 200, type: String = "text/plain") -> Say {
+    Say(status, [Pair("Content-Type", type)], text.toUtf8())
+}
+
+fn redirectTo(location: String, status: Int = 302) -> Say {
+    Say(status, [Pair("Location", location)])
+}
+
+object Peer: QObject {
+    weak var socket: QTcpSocket? = null
+    weak var server: Server? = null
+    var buffer: QByteArray = QByteArray()
+    var answered: Bool = false
+
+    init(socket: QTcpSocket, server: Server, @parent parent: QObject? = null) {
+        super.init(parent)
+        self.socket = socket
+        self.server = server
+        on socket.readyRead in self { read() }
+    }
+
+    fn read() {
+        if let s = socket {
+            buffer.append(s.readAll())
+            if answered { return }
+            let end = buffer.indexOf("\r\n\r\n".toUtf8())
+            if end < 0 { return }
+            let head = String.fromUtf8(buffer.left(end)).split("\r\n")
+            var headers: [Pair] = []
+            var length = 0
+            for i in 1..head.size() {
+                let colon = head[i].indexOf(":")
+                let name = head[i].left(colon)
+                let value = head[i].mid(colon + 1).trimmed()
+                headers.append(Pair(name, value))
+                if name.toLower() == "content-length" { length = value.toInt() ?? 0 }
+            }
+            if buffer.size() < end + 4 + length { return }
+            answered = true
+            let first = head[0].split(" ")
+            let asked = Asked(first[0], first[1], headers, buffer.mid(end + 4, length))
+            if let owner = server { owner.answer(asked, self) }
+        }
+    }
+
+    fn write(bytes: QByteArray) {
+        if let s = socket {
+            s.write(bytes)
+            s.flush()
+        }
+    }
+
+    fn send(reply: Say) {
+        if !reply.raw.isEmpty() {
+            write(reply.raw)
+            close()
+            return
+        }
+        var head = "HTTP/1.1 {reply.status} Said\r\n"
+        for h in reply.headers { head += "{h.name}: {h.value}\r\n" }
+        if reply.endless {
+            write((head + "Connection: close\r\n\r\n").toUtf8())
+            pour(reply.body)
+            return
+        }
+        head += "Content-Length: {reply.body.size()}\r\nConnection: close\r\n\r\n"
+        write(head.toUtf8())
+        if reply.cutAfter >= 0 {
+            write(reply.body.left(reply.cutAfter))
+        } else {
+            write(reply.body)
+        }
+        close()
+    }
+
+    fn pour(piece: QByteArray) {
+        if let s = socket {
+            if s.state() != QAbstractSocket.ConnectedState { return }
+            if s.bytesToWrite() < 4194304 { write(piece) }
+            QTimer.singleShot(1, self, || pour(piece))
+        }
+    }
+
+    fn close() {
+        if let s = socket { s.disconnectFromHost() }
+    }
+}
+
+object Server: QObject {
+    child var tcp: QTcpServer
+    var asked: [Asked] = []
+    /// What to say, by path without the query; `other` when there is none.
+    var replies: [String: Say] = [:]
+    var other: Say = Say(404)
+    var held: Int = 0
+
+    init(@parent parent: QObject? = null) {
+        super.init(parent)
+        tcp = QTcpServer(parent: self)
+        on tcp.newConnection { accept() }
+        tcp.listen(QHostAddress("127.0.0.1"))
+    }
+
+    fn url(path: String = "/") -> String { "http://127.0.0.1:{tcp.serverPort()}{path}" }
+
+    fn port() -> Int { tcp.serverPort() }
+
+    fn accept() {
+        while let socket = tcp.nextPendingConnection() {
+            Peer(socket, self, parent: socket)
+        }
+    }
+
+    fn answer(request: Asked, peer: Peer) {
+        asked.append(request)
+        let path = request.path.split("?")[0]
+        let reply = replies[path] ?? other
+        if reply.hang {
+            held += 1
+            return
+        }
+        if reply.delayMs > 0 {
+            QTimer.singleShot(reply.delayMs, peer, || peer.send(reply))
+        } else {
+            peer.send(reply)
+        }
+    }
+}

@@ -1,0 +1,329 @@
+// One request on its way: redirects followed by hand, the answer cut at a
+// limit, a time limit for all of it, and cancel. Each exchange has a connection
+// manager of its own, so no cookie or password of one reaches another.
+
+import Qt.Network
+
+struct Hop {
+    status: Int = 0
+    from: String = ""
+    to: String = ""
+    /// Headers that were not sent on, or why the redirect was not followed.
+    note: String = ""
+}
+
+/// What came back. Texts in it that may hold a secret are already hidden.
+struct Answer {
+    /// Why there is no whole answer; empty when there is one.
+    failure: String = ""
+    status: Int = 0
+    reason: String = ""
+    headers: [Pair] = []
+    body: QByteArray = QByteArray()
+    /// The body was cut at the limit.
+    truncated: Bool = false
+    ms: Int = 0
+    /// Where the last request went.
+    url: String = ""
+    method: String = ""
+    hops: [Hop] = []
+    /// What is wrong with the server's certificate.
+    certificate: [String] = []
+    /// The certificate was accepted for this one send.
+    accepted: Bool = false
+    /// The headers of the last request, with credentials hidden.
+    sent: [Pair] = []
+
+    fn header(name: String) -> String {
+        for h in headers {
+            if h.name.toLower() == name.toLower() { return h.value }
+        }
+        ""
+    }
+
+    fn headerBytes() -> Int {
+        var total = 0
+        for h in headers { total += h.name.size() + h.value.size() + 4 }
+        total
+    }
+}
+
+/// The largest body that is kept.
+let bodyLimit: Int = 104857600
+let redirectLimit: Int = 10
+
+/// The part of an address that decides who receives what is sent.
+fn originOf(url: QUrl) -> String {
+    let scheme = url.scheme().toLower()
+    let port = url.port(if scheme == "https" { 443 } else { 80 })
+    "{scheme}://{url.host().toLower()}:{port}"
+}
+
+/// The headers that may follow a redirect to another server. Anything else
+/// could be a credential under a name of its own.
+private let harmlessHeaders: [String] = ["accept", "accept-language", "user-agent", "content-type"]
+
+private fn isRedirect(status: Int) -> Bool {
+    status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+fn describeCertificate(certificate: QSslCertificate) -> [String] {
+    if certificate.isNull() { return [] }
+    let names = |list: [String]| list.join(", ")
+    ["subject: {names(certificate.subjectInfo(QSslCertificate.CommonName))}",
+        "issuer: {names(certificate.issuerInfo(QSslCertificate.CommonName))}",
+        "valid from {certificate.effectiveDate().toString(Qt.ISODate)} to {certificate.expiryDate().toString(Qt.ISODate)}",
+        "SHA-256: {String.fromLatin1(certificate.digest(QCryptographicHash.Sha256).toHex())}"]
+}
+
+object Exchange: QObject {
+    var wire: Wire
+    var answer: Answer = Answer()
+    var finished: Bool = false
+    var limit: Int = bodyLimit
+    child var manager: QNetworkAccessManager
+    child var deadline: QTimer
+    owned var reply: QNetworkReply? = null
+    private var clock: QElapsedTimer = QElapsedTimer()
+    /// Which request of the chain the running reply is; older replies are
+    /// ignored.
+    private var turn: Int = 0
+    private var method: String = ""
+    private var address: QUrl = QUrl()
+    private var headers: [Pair] = []
+    private var body: QByteArray = QByteArray()
+
+    signal done()
+    /// The number of bytes of the body so far.
+    signal progressed(bytes: Int)
+
+    init(wire: Wire, @parent parent: QObject? = null) {
+        super.init(parent)
+        self.wire = wire
+        manager = QNetworkAccessManager(parent: self)
+        manager.setRedirectPolicy(QNetworkRequest.ManualRedirectPolicy)
+        deadline = QTimer(parent: self)
+        deadline.setSingleShot(true)
+    }
+
+    on deadline.timeout { stop("no complete answer within {wire.timeoutMs / 1000} seconds") }
+
+    fn start() {
+        clock.start()
+        method = wire.method
+        address = QUrl.fromEncoded(wire.url.toUtf8())
+        headers = wire.headers
+        body = wire.body
+        deadline.start(wire.timeoutMs)
+        send()
+    }
+
+    fn cancel() { stop("cancelled") }
+
+    private fn shown(text: String) -> String { wire.secrets.hide(text) }
+
+    private fn send() {
+        turn += 1
+        let mine = turn
+        var request = QNetworkRequest(address)
+        // No cookie jar and no remembered passwords: only what is written in the
+        // request is sent.
+        request.setAttribute(QNetworkRequest.CookieLoadControlAttribute, QVariant(QNetworkRequest.Manual))
+        request.setAttribute(QNetworkRequest.CookieSaveControlAttribute, QVariant(QNetworkRequest.Manual))
+        request.setAttribute(QNetworkRequest.AuthenticationReuseAttribute, QVariant(QNetworkRequest.Manual))
+        // Qt's own guard against bodies that grow when unpacked starts at the
+        // same size as ours, so that ours cuts first.
+        request.setDecompressedSafetyCheckThreshold(limit)
+        // A header given twice goes out as one with both values.
+        var names: [String] = []
+        var values: [String: String] = [:]
+        for h in headers {
+            let key = h.name.toLower()
+            if values.contains(key) {
+                let joint = if key == "cookie" { "; " } else { ", " }
+                values[key] = (values[key] ?? "") + joint + h.value
+            } else {
+                names.append(h.name)
+                values[key] = h.value
+            }
+        }
+        for name in names {
+            request.setRawHeader(name.toUtf8(), (values[name.toLower()] ?? "").toUtf8())
+        }
+        let host = address.host()
+        if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+            manager.setProxy(QNetworkProxy(QNetworkProxy.NoProxy))
+        }
+        answer.url = shown(address.toString())
+        answer.method = method
+        answer.sent = headers.map(|h| {
+            let key = h.name.toLower()
+            let hidden = key == "authorization" || key == "cookie" || key == "proxy-authorization"
+            Pair(h.name, if hidden { mask } else { shown(h.value) })
+        })
+        let started = if method == "HEAD" {
+            manager.head(request)
+        } else if method == "GET" && body.isEmpty() {
+            manager.get(request)
+        } else {
+            manager.sendCustomRequest(request, method.toUtf8(), body)
+        }
+        started.setReadBufferSize(1048576)
+        started.metaDataChanged.connect(|| self.headed(mine))
+        started.readyRead.connect(|| self.drain(mine))
+        started.finished.connect(|| self.ended(mine))
+        started.sslErrors.connect(|errors| self.certificateProblems(mine, errors))
+        reply = started
+    }
+
+    private fn certificateProblems(mine: Int, errors: [QSslError]) {
+        if mine != turn || finished { return }
+        answer.certificate = errors.map(|e| e.errorString())
+        if let r = reply {
+            answer.certificate.append(describeCertificate(r.sslConfiguration().peerCertificate()))
+            if wire.acceptBadCertificate {
+                answer.accepted = true
+                r.ignoreSslErrors(errors)
+            }
+        }
+    }
+
+    private fn readHead(r: QNetworkReply) {
+        answer.status = r.attribute(QNetworkRequest.HttpStatusCodeAttribute).toInt()
+        answer.reason = r.attribute(QNetworkRequest.HttpReasonPhraseAttribute).toString()
+        var found: [Pair] = []
+        for name in r.rawHeaderList() {
+            let key = String.fromLatin1(name)
+            let value = String.fromUtf8(r.rawHeader(key))
+            // Qt joins repeated cookies with line breaks.
+            for one in value.split("\n") { found.append(Pair(key, one)) }
+        }
+        answer.headers = found
+    }
+
+    private fn headed(mine: Int) {
+        if mine != turn || finished { return }
+        if let r = reply {
+            readHead(r)
+            // A redirect is followed as soon as it is known: its body, which may
+            // have no end, is not waited for.
+            if wire.follow && isRedirect(answer.status) && r.hasRawHeader("Location") { redirect(r) }
+        }
+    }
+
+    private fn drain(mine: Int) {
+        if mine != turn || finished { return }
+        if let r = reply {
+            while r.bytesAvailable() > 0 {
+                let room = limit - answer.body.size()
+                if room <= 0 {
+                    answer.truncated = true
+                    stop("")
+                    return
+                }
+                let piece = r.read(min(room, 1048576))
+                if piece.isEmpty() { break }
+                answer.body.append(piece)
+            }
+            progressed(answer.body.size())
+        }
+    }
+
+    private fn ended(mine: Int) {
+        if mine != turn || finished { return }
+        drain(mine)
+        if mine != turn || finished { return }
+        if let r = reply {
+            readHead(r)
+            if wire.follow && isRedirect(answer.status) && r.hasRawHeader("Location") {
+                redirect(r)
+                return
+            }
+            let error = r.error()
+            var why = ""
+            if error != QNetworkReply.NoError && answer.status < 400 {
+                why = "{address.toString()}: {r.errorString()}"
+                if error == QNetworkReply.SslHandshakeFailedError && !answer.certificate.isEmpty() {
+                    why = "{address.toString()}: the certificate was not accepted: {answer.certificate[0]}"
+                }
+            }
+            finish(why)
+        }
+    }
+
+    /// Follows the redirect of `r`, or finishes with it when that would hand
+    /// something to a server it was not meant for.
+    private fn redirect(r: QNetworkReply) {
+        let status = answer.status
+        let location = String.fromUtf8(r.rawHeader("Location"))
+        var next = address.resolved(QUrl(location))
+        next.setUserInfo("")
+        var hop = Hop(status, shown(address.toString()), shown(next.toString()))
+        let scheme = next.scheme().toLower()
+        if location.isEmpty() || !next.isValid() || next.host().isEmpty() || (scheme != "http" && scheme != "https") {
+            hop.note = "not an address that can be requested"
+            answer.hops.append(hop)
+            finish("{address.toString()}: redirected to an address that cannot be requested")
+            return
+        }
+        if answer.hops.size() >= redirectLimit {
+            finish("more than {redirectLimit} redirects")
+            return
+        }
+        var verb = method
+        var content = body
+        if (status == 303 && method != "HEAD") || ((status == 301 || status == 302) && method == "POST") {
+            verb = "GET"
+            content = QByteArray()
+        }
+        var kept = headers
+        if content.isEmpty() { kept = kept.filter(|h| h.name.toLower() != "content-type" || verb != "GET") }
+        if originOf(next) != originOf(address) {
+            if !content.isEmpty() {
+                hop.note = "not followed: it would send the body to another server"
+                answer.hops.append(hop)
+                finish("")
+                return
+            }
+            let secrets = wire.secrets
+            let left = kept.filter(|h| harmlessHeaders.contains(h.name.toLower()) && !secrets.occursIn(h.value))
+            let dropped = kept.filter(|h| !left.map(|k| k.name).contains(h.name)).map(|h| h.name)
+            if !dropped.isEmpty() { hop.note = "another server: not sent on: {dropped.join(", ")}" }
+            kept = left
+        }
+        answer.hops.append(hop)
+        method = verb
+        body = content
+        headers = kept
+        address = next
+        answer.body = QByteArray()
+        answer.status = 0
+        answer.headers = []
+        turn += 1
+        r.abort()
+        send()
+    }
+
+    /// Ends the exchange early. With no reason the answer counts as whole.
+    private fn stop(why: String) {
+        if finished { return }
+        turn += 1
+        if let r = reply {
+            // The part that arrived is kept, to be looked at.
+            if answer.status == 0 { readHead(r) }
+            r.abort()
+        }
+        finish(why)
+    }
+
+    private fn finish(why: String) {
+        if finished { return }
+        finished = true
+        turn += 1
+        deadline.stop()
+        answer.ms = clock.elapsed()
+        answer.failure = shown(why)
+        // From the event loop, so that who started it can still connect.
+        QTimer.singleShot(0, self, || done())
+    }
+}

@@ -1,0 +1,341 @@
+// Sending against a server in the test: what arrives, redirects, limits,
+// cancel, broken and endless answers, certificates.
+
+import Qt.Network
+
+test fn wireTo(url: String, request: Request = Request()) -> Wire {
+    var r = request
+    r.url = url
+    var secrets = Secrets()
+    secrets.add("token", "s3cr3t-token")
+    match prepare(r, Environment("t", [Variable("token", "s3cr3t-token", true)]), secrets, "") {
+        Ok(w) => w
+        Err(why) => {
+            assert false, why
+            Wire()
+        }
+    }
+}
+
+test async fn sent(wire: Wire, limit: Int = bodyLimit) -> Answer {
+    let exchange = Exchange(wire)
+    exchange.limit = limit
+    let spy = Test.spy(exchange.done)
+    exchange.start()
+    for i in 0..3000 {
+        if spy.count > 0 { return exchange.answer }
+        await sleep(5)
+    }
+    assert false, "no end"
+    Answer()
+}
+
+private fn withToken() -> Request {
+    var r = Request()
+    r.auth = AuthKind.Bearer
+    r.password = "\{\{token\}\}"
+    r.headers = [Pair("X-Api-Key", "k-12345"), Pair("Cookie", "session=abc"), Pair("Accept", "text/plain")]
+    r
+}
+
+// A certificate and key made for this test only; they protect nothing.
+private let testCertificate: String = r"""
+    -----BEGIN CERTIFICATE-----
+    MIIDQzCCAiugAwIBAgIUIKbsah61c3GRUjQtL2zHi/v6wkswDQYJKoZIhvcNAQEL
+    BQAwIjEgMB4GA1UEAwwXaHR0cGNsaWVudC10ZXN0LmludmFsaWQwIBcNMjYxMjI5
+    MDkzNDAwWhgPMjEyNjEyMDUwOTM0MDBaMCIxIDAeBgNVBAMMF2h0dHBjbGllbnQt
+    dGVzdC5pbnZhbGlkMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs9Uw
+    MuKweRy4Wwen9qDe1/N+BWQ//ByUh1PU4M8sxhvJaiGu57NUMK3m5DxQir/GjkBb
+    KOsv8tBAEurwmYyK1faP/zOxyun2gGvVr9vQHrCOzvs+ql6lPiRIpdn1LTLYByfW
+    qfUdsOt9dEDHQQ7KMVGshKij6cL0P0ALZywPo32fV9wZiurtQmBBCDbato4WHcOm
+    yOGyeMCvJVtS5WCW4idwzi/LhIJyQFpUjNDIvjc8fXrmC3PZQXThuG6TDOfC4hDN
+    NUZcWQanOOelPZhJb6tqvb3jirz5FZDcisKeYRgfV6Kj4zA/meqmnY5jcVHScg/3
+    F4ZzcP8iBhRGtbWE8wIDAQABo28wbTAdBgNVHQ4EFgQUnfoyJp7DZwgktNRq5eN2
+    rx0EgkswHwYDVR0jBBgwFoAUnfoyJp7DZwgktNRq5eN2rx0EgkswDwYDVR0TAQH/
+    BAUwAwEB/zAaBgNVHREEEzARgglsb2NhbGhvc3SHBH8AAAEwDQYJKoZIhvcNAQEL
+    BQADggEBAB1+PqBOEnsAfH9h9E6vgbkD8Cbn3dYd1qGFLo1tLYAuTVMWgGcxl7d/
+    EFXViNlcSSLKaNli7iElqUh/K1vnAVE//pBXqHMtdL/PzRUHXZIkw2YvYrDaY05x
+    SZSKEak0f+GT63a7T/99e6LiSiwr4/eayGfoU0mWwkRjBBW5IDMQbYKcBbq3r9ra
+    UwpidFok7Rw7pR1vlcggEKMS4RQoZcr2+eOVhN5nafs+0BjVs+1flkeC0jnfqIwq
+    oDt1F2WQTJwyUtj7s5HiMf4U9HkMKLsV+MZWciI8IDPOZ95nt9aHpJEgFyvV6muj
+    QmN83kUfk8uYhOT1vFOfrXLcfEoO43M=
+    -----END CERTIFICATE-----
+    """
+private let testKey: String = r"""
+    -----BEGIN PRIVATE KEY-----
+    MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCz1TAy4rB5HLhb
+    B6f2oN7X834FZD/8HJSHU9TgzyzGG8lqIa7ns1QwrebkPFCKv8aOQFso6y/y0EAS
+    6vCZjIrV9o//M7HK6faAa9Wv29AesI7O+z6qXqU+JEil2fUtMtgHJ9ap9R2w6310
+    QMdBDsoxUayEqKPpwvQ/QAtnLA+jfZ9X3BmK6u1CYEEINtq2jhYdw6bI4bJ4wK8l
+    W1LlYJbiJ3DOL8uEgnJAWlSM0Mi+Nzx9euYLc9lBdOG4bpMM58LiEM01RlxZBqc4
+    56U9mElvq2q9veOKvPkVkNyKwp5hGB9XoqPjMD+Z6qadjmNxUdJyD/cXhnNw/yIG
+    FEa1tYTzAgMBAAECggEAMxHad8D309Urp7JTaU9DKbm88qQHJb4qEgplHJjJQtN2
+    Th0VsjgzswVX2j4ks1qF9TTijorH2aF5aMXuoPSQIvY764IPPixWNB8rlp8KigSi
+    8bXZFIH/VFfyh6MPpQ/Y2KNgK3DwRyOBQ6f3zgp4sivbHetUbVjPizzRYDHbmRZk
+    cZofJrr6f2uc2jSnF8ArQI0nLoItqVlirYibXiIftBpQ9kvGXLHl0HeuHSMWwLA9
+    ept3P6UgDH7TkOYIV357+xgAaruuUSbnbetWwo9XXJOjIobuT3eK4daAZWcD82NK
+    F60d4aMp+oTbRp4JRQno+E3cSEkChJ4fbs07O17SrQKBgQDWvyw0i8YKUipIlkGs
+    fXjnG7Phv1mrbQ0e/80uipfAeP0rriSNicgsEeTRtS7/O0N1oM43+LXihq7zF4Ma
+    Ad6nYz47HLsnHv6SVCv0/v+avzylNa1PPzn58Vsb/ZYM8Wsh8ZGsCHgfYJfH/oNV
+    vNNxlx9X1eOBLrIxP6h58sU8jQKBgQDWYQNZX1Ea/3ovMToYdsimr80vihuIerI8
+    P+Rb+7CcR4GrAaYs7/0DUhIVGd96xIBiZCQKWL/hQ2qa+1KhrME3suYjDlDNw6yW
+    69yE3qXAKny1lldrYBybYqp1pnh7ztQ/J5am0Eyb247+yZxEFYvIS9mDOox3cj+R
+    7dAe+u8nfwKBgQDB4JboWcjSSJwkLIPeVulwvXIJvdgXDL1r30Y/XqDjBFiNtwsJ
+    Pfuazgznx8xGYhrld+i2X7TWbwJENlYGhOmf9dmZRLcy+qibM6L77byW2VDHV07A
+    3TRak6zN+IQf61Xtr0r1JjBNI8fkp8OrBG9hfi6t/k0HtEDsdayFbMjlgQKBgQCa
+    Y9ejn6+rf94g6pTqVXGACg/9crsNeT+vgFwXmpXAlwbdfxyMNHHE2HBJXg7CPY4w
+    TepewTe/JWw7HVCPOvkUAfUXvhGXfppnPonb7vT0BiU2KYXfwKIZjd8xR6hxkazt
+    prcqf80MWf0LpWqy5cl7gJSvm5TZ2R/LGrfN9+4QRQKBgC6pPlsNGtQtJJSiTbF6
+    XRzZQP2uTI8vvY7x38pavhj1XviSO7Na3j6Y48o5kZCcBdUB36JgACyUBMM/Q5dn
+    ujY7CsNJ0L4fLEYapwnOubxBoQjHxB+Oh49QCy+2zSbjvic/OBR0rbx6CsfWGlmt
+    FyA1i30zwB8xC2O72CVAtU9V
+    -----END PRIVATE KEY-----
+    """
+
+object TlsSite: QObject {
+    child var tls: QSslServer
+    var requests: Int = 0
+
+    init(@parent parent: QObject? = null) {
+        super.init(parent)
+        tls = QSslServer(parent: self)
+        var configuration = QSslConfiguration.defaultConfiguration()
+        configuration.setLocalCertificate(QSslCertificate(testCertificate.toUtf8()))
+        configuration.setPrivateKey(QSslKey(testKey.toUtf8(), QSsl.Rsa))
+        configuration.setPeerVerifyMode(QSslSocket.VerifyNone)
+        tls.setSslConfiguration(configuration)
+        on tls.pendingConnectionAvailable { accept() }
+        tls.listen(QHostAddress("127.0.0.1"))
+    }
+
+    fn accept() {
+        while let socket = tls.nextPendingConnection() {
+            on socket.readyRead in self {
+                if socket.readAll().contains("\r\n\r\n".toUtf8()) {
+                    requests += 1
+                    socket.write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecure".toUtf8())
+                    socket.disconnectFromHost()
+                }
+            }
+        }
+    }
+
+    fn url() -> String { "https://127.0.0.1:{tls.serverPort()}/" }
+}
+
+async test "a bad certificate is shown and nothing is sent unless accepted" {
+    let site = TlsSite()
+    let refused = await sent(wireTo(site.url(), withToken()))
+    assert refused.status == 0, "{refused.status}"
+    assert refused.failure.contains("certificate"), refused.failure
+    assert refused.certificate.join("\n").contains("httpclient-test.invalid"), refused.certificate.join("; ")
+    assert site.requests == 0
+
+    var wire = wireTo(site.url())
+    wire.acceptBadCertificate = true
+    let accepted = await sent(wire)
+    assert accepted.status == 200 && String.fromUtf8(accepted.body) == "secure", accepted.failure
+    assert accepted.accepted && !accepted.certificate.isEmpty()
+}
+
+async test "what is sent arrives, and the answer is read" {
+    let server = Server()
+    server.other = Say(201, [Pair("Content-Type", "application/json"), Pair("Set-Cookie", "a=1; Path=/"),
+        Pair("Set-Cookie", "b=2")], "\{\"ok\":true\}".toUtf8())
+    var r = withToken()
+    r.method = "POST"
+    r.params = [Pair("q", "a b")]
+    r.body = BodyKind.JsonBody
+    r.text = "[1]"
+    let answer = await sent(wireTo(server.url("/things"), r))
+    assert answer.failure == ""
+    assert answer.status == 201 && answer.reason == "Said"
+    assert String.fromUtf8(answer.body) == "\{\"ok\":true\}"
+    assert answer.headers.filter(|h| h.name.toLower() == "set-cookie").map(|h| h.value) == ["a=1; Path=/", "b=2"]
+    let asked = server.asked[0]
+    assert asked.method == "POST" && asked.path == "/things?q=a%20b"
+    assert asked.header("authorization") == "Bearer s3cr3t-token"
+    assert asked.header("cookie") == "session=abc"
+    assert asked.header("x-api-key") == "k-12345"
+    assert String.fromUtf8(asked.body) == "[1]"
+    assert answer.sent.filter(|h| h.name == "Authorization")[0].value == mask
+}
+
+async test "every method goes out as written" {
+    let server = Server()
+    server.other = say("fine")
+    for method in ["GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "PURGE"] {
+        var r = Request()
+        r.method = method
+        let answer = await sent(wireTo(server.url("/"), r))
+        assert answer.status == 200 && answer.failure == "", "{method}: {answer.failure}"
+        assert server.asked[server.asked.size() - 1].method == method
+    }
+}
+
+async test "cookies of an answer are not sent with the next request" {
+    let server = Server()
+    server.other = Say(200, [Pair("Set-Cookie", "kept=1; Path=/")])
+    await sent(wireTo(server.url("/a")))
+    await sent(wireTo(server.url("/b")))
+    assert server.asked[1].header("cookie") == null
+}
+
+async test "a redirect on the same server keeps the credentials and is listed" {
+    let server = Server()
+    server.replies["/a"] = redirectTo("/b", 307)
+    server.replies["/b"] = say("there")
+    var r = withToken()
+    r.method = "POST"
+    r.body = BodyKind.TextBody
+    r.text = "hello"
+    let answer = await sent(wireTo(server.url("/a"), r))
+    assert answer.status == 200
+    assert answer.hops.size() == 1 && answer.hops[0].status == 307
+    assert answer.url == server.url("/b")
+    let second = server.asked[1]
+    assert second.header("authorization") == "Bearer s3cr3t-token"
+    assert second.method == "POST" && String.fromUtf8(second.body) == "hello"
+}
+
+async test "a redirect to another server takes no credential along" {
+    let server = Server()
+    let other = Server()
+    server.replies["/a"] = redirectTo(other.url("/b"))
+    other.replies["/b"] = redirectTo(server.url("/back"))
+    server.replies["/back"] = say("home")
+    var r = withToken()
+    r.headers.append(Pair("User-Agent", "agent s3cr3t-token"))
+    let answer = await sent(wireTo(server.url("/a"), r))
+    assert answer.status == 200 && answer.hops.size() == 2
+    let abroad = other.asked[0]
+    assert abroad.header("authorization") == null
+    assert abroad.header("x-api-key") == null
+    assert abroad.header("cookie") == null
+    assert abroad.header("user-agent") != "agent s3cr3t-token"
+    assert abroad.header("accept") == "text/plain"
+    assert answer.hops[0].note.contains("Authorization"), answer.hops[0].note
+    // Once left out, they do not come back.
+    assert server.asked[1].header("authorization") == null
+}
+
+async test "the other port of the same host is another server, and gets no body" {
+    let server = Server()
+    let other = Server()
+    server.replies["/a"] = redirectTo(other.url("/b"), 307)
+    var r = withToken()
+    r.method = "POST"
+    r.body = BodyKind.JsonBody
+    r.text = "\{\"password\": \"x\"\}"
+    let answer = await sent(wireTo(server.url("/a"), r))
+    assert answer.status == 307
+    assert answer.hops[0].note.contains("another server")
+    assert other.asked.size() == 0
+}
+
+async test "a password in a redirect address is not used, and redirects end" {
+    let server = Server()
+    server.replies["/a"] = redirectTo("http://eve:pw@127.0.0.1:{server.port()}/b")
+    server.replies["/b"] = say("b")
+    let first = await sent(wireTo(server.url("/a")))
+    assert first.status == 200
+    assert server.asked[1].header("authorization") == null
+    server.replies["/loop"] = redirectTo("/loop")
+    let loop = await sent(wireTo(server.url("/loop")))
+    assert loop.failure.contains("redirects"), loop.failure
+    assert loop.hops.size() == redirectLimit
+}
+
+async test "a redirect is only listed when following is off" {
+    let server = Server()
+    server.replies["/a"] = redirectTo("/b", 301)
+    var r = Request()
+    r.follow = false
+    let answer = await sent(wireTo(server.url("/a"), r))
+    assert answer.status == 301 && answer.header("location") == "/b"
+    assert server.asked.size() == 1
+}
+
+async test "an endless body is cut at the limit" {
+    let server = Server()
+    server.other = Say(200, [], "x".repeated(65536).toUtf8(), endless: true)
+    let answer = await sent(wireTo(server.url("/")), 1000000)
+    assert answer.truncated && answer.failure == "", answer.failure
+    assert answer.body.size() == 1000000
+}
+
+async test "a body that unpacks to far more is cut at the limit" {
+    let server = Server()
+    // A zlib stream, which `deflate` is. Qt's form has its length in front.
+    let packed = qCompress(QByteArray.fromHex("00".repeated(4000000).toUtf8()), 9).mid(4)
+    assert packed.size() < 10000
+    server.other = Say(200, [Pair("Content-Encoding", "deflate")], packed)
+    let answer = await sent(wireTo(server.url("/")), 100000)
+    assert answer.body.size() <= 100000, "{answer.body.size()}"
+    assert answer.truncated || !answer.failure.isEmpty()
+}
+
+async test "an endless redirect body does not hold up the redirect" {
+    let server = Server()
+    server.replies["/a"] = Say(302, [Pair("Location", "/b")], "x".repeated(1000).toUtf8(), endless: true)
+    server.replies["/b"] = say("b")
+    let answer = await sent(wireTo(server.url("/a")))
+    assert answer.status == 200 && String.fromUtf8(answer.body) == "b", answer.failure
+}
+
+async test "no answer within the time limit, and endless drip too" {
+    let server = Server()
+    server.replies["/hang"] = Say(hang: true)
+    var r = Request()
+    r.timeout = 1
+    let answer = await sent(wireTo(server.url("/hang"), r))
+    assert answer.status == 0 && answer.failure.contains("within 1 seconds"), answer.failure
+    server.replies["/drip"] = Say(200, [], "d".toUtf8(), endless: true)
+    let drip = await sent(wireTo(server.url("/drip"), r))
+    assert drip.status == 200 && drip.failure.contains("within 1 seconds"), drip.failure
+    assert drip.body.size() > 0
+}
+
+async test "cancel ends it at once, and only once" {
+    let server = Server()
+    server.other = Say(hang: true)
+    let exchange = Exchange(wireTo(server.url("/")))
+    let spy = Test.spy(exchange.done)
+    exchange.start()
+    await sleep(50)
+    exchange.cancel()
+    exchange.cancel()
+    await sleep(50)
+    assert spy.count == 1
+    assert exchange.answer.failure == "cancelled"
+}
+
+async test "broken and wrong answers say what is wrong" {
+    let server = Server()
+    server.replies["/short"] = Say(200, [], "0123456789".toUtf8(), cutAfter: 3)
+    server.replies["/garbage"] = Say(raw: "this is not HTTP\r\n\r\n".toUtf8())
+    server.replies["/nothing"] = Say(raw: "\r\n".toUtf8())
+    server.replies["/bad-gzip"] = Say(200, [Pair("Content-Encoding", "gzip")], "not packed at all".toUtf8())
+    for path in ["/short", "/garbage", "/nothing", "/bad-gzip"] {
+        var r = Request()
+        r.timeout = 2
+        let answer = await sent(wireTo(server.url(path), r))
+        assert !answer.failure.isEmpty(), path
+    }
+    let endlessHead = "HTTP/1.1 200 OK\r\n" + "X: {"y".repeated(1000)}\r\n".repeated(2000)
+    server.replies["/head"] = Say(raw: endlessHead.toUtf8())
+    var r = Request()
+    r.timeout = 3
+    let answer = await sent(wireTo(server.url("/head"), r))
+    assert !answer.failure.isEmpty()
+}
+
+async test "no server, and the address in the message hides the secret" {
+    let server = Server()
+    let gone = server.url("/x?t=\{\{token\}\}")
+    server.tcp.close()
+    let answer = await sent(wireTo(gone))
+    assert answer.status == 0 && !answer.failure.isEmpty()
+    assert !answer.failure.contains("s3cr3t-token"), answer.failure
+    assert !answer.url.contains("s3cr3t-token")
+}
