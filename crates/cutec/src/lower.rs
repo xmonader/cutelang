@@ -403,6 +403,9 @@ pub struct Lowerer<'a> {
     pub frames: Vec<Framed>,
     /// Spill the arguments too when one of them has effects.
     hold_args: bool,
+    /// The span of the call that is a whole statement, whose result nothing
+    /// reads.
+    discarded: Option<Span>,
     /// What keeps the elements alive that the next closure is given.
     elements: Option<Borrow>,
     /// The one place where `super.init` may stand, and what it was given.
@@ -636,6 +639,7 @@ impl<'a> Lowerer<'a> {
             bodies: Vec::new(),
             frames: Vec::new(),
             hold_args: false,
+            discarded: None,
             elements: None,
             member_of_self: false,
             this_uses: 0,
@@ -2349,7 +2353,9 @@ impl<'a> Lowerer<'a> {
     /// its owner is deleted right there, which the name it went by shows.
     fn discard(&mut self, e: &Expr) -> bool {
         let outer = self.removes.take();
+        self.discarded = matches!(e.kind, ExprKind::Call(..)).then_some(e.span);
         let diverges = self.into(e, Sink::Discard);
+        self.discarded = None;
         let removes = std::mem::replace(&mut self.removes, outer);
         if let Some((at, name, call)) = removes {
             // Only a call that is the statement, and not through `?.`.

@@ -1,0 +1,25 @@
+import Qt.Widgets
+import Qt.Gui
+
+struct Counter {
+    var n: Int = 0
+
+    fn bump() -> Int {
+        n += 1
+        return n
+    }
+}
+
+class C {
+    var xs: [Int] = [1, 2]
+    fn items() -> [Int] { xs }
+    fn counter() -> Counter { Counter() }
+}
+
+fn main() {
+    let c = C()
+    c.items().removeOne(1)          // error: this changes a temporary copy
+    c.counter().bump()              // error: this changes a temporary copy
+    let item = QTableWidgetItem("x")
+    item.font().setBold(true)       // error: this changes a temporary copy
+}

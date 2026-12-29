@@ -9,6 +9,11 @@
 
 use super::*;
 
+const TEMPORARY_COPY: &str = "this changes a temporary copy; keep it in a `var` first";
+
+/// The types of Qt that are passed like values but change what they stand for.
+const HANDLES: [&str; 5] = ["QTextCursor", "QTextBlock", "QSqlDatabase", "QSqlQuery", "QPainter"];
+
 impl<'a> Lowerer<'a> {
     /// The local value that the storage named by `e` is part of: `self` of a
     /// struct, a variable or a parameter. `None` if the path goes through a
@@ -138,13 +143,10 @@ impl<'a> Lowerer<'a> {
         let Some((code, ty, after)) = place else {
             return Val::error();
         };
-        let is_own = match &ty {
-            Ty::Struct(_) => self.is_own_value(&ty),
-            _ => true,
-        };
+        let kind = ty.clone();
         let result = self.call_changing((code, ty), !after.is_empty(), obj, name, args, span);
-        if is_own && !is_place(obj) && result.ty == Ty::Unit {
-            return self.fail("this changes a temporary copy; keep it in a `var` first", obj.span);
+        if !is_place(obj) && self.change_is_lost(&result.ty, &kind, &name.text, span) {
+            return self.fail(TEMPORARY_COPY, obj.span);
         }
         if after.is_empty() || result.ty == Ty::Error {
             return result;
@@ -160,6 +162,21 @@ impl<'a> Lowerer<'a> {
         };
         self.buf.extend(after);
         result
+    }
+
+    /// Whether a change to a temporary of type `ty`, by a call at `span` that
+    /// gives `result`, is all the call did. Qt's values are copies too, but a
+    /// few stand for something else, so only their setters are sure to be lost.
+    fn change_is_lost(&self, result: &Ty, ty: &Ty, method: &str, span: Span) -> bool {
+        let unused = *result == Ty::Unit || self.discarded == Some(span);
+        if !matches!(ty, Ty::Struct(_)) || self.is_own_value(ty) {
+            return unused;
+        }
+        let handle = matches!(ty, Ty::Struct(n) if HANDLES.contains(&n.as_str()));
+        let setter = method
+            .strip_prefix("set")
+            .is_some_and(|rest| rest.starts_with(char::is_uppercase));
+        setter && unused && !handle
     }
 
     /// Whether the value that `e` names is in a temporary, so that changing it
@@ -264,13 +281,10 @@ impl<'a> Lowerer<'a> {
             let place = s.found_place(obj, &mut opens);
             s.hold_index = held;
             let (code, ty, after) = place?;
-            let is_own = !matches!(ty, Ty::Struct(_)) || s.is_own_value(&ty);
+            let kind = ty.clone();
             let result = s.call_changing((code, ty), !after.is_empty(), obj, name, args, span);
-            if temporary && is_own && result.ty == Ty::Unit {
-                return Some((
-                    s.fail("this changes a temporary copy; keep it in a `var` first", obj.span),
-                    after,
-                ));
+            if temporary && s.change_is_lost(&result.ty, &kind, &name.text, span) {
+                return Some((s.fail(TEMPORARY_COPY, obj.span), after));
             }
             Some((result, after))
         });
