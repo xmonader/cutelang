@@ -1,0 +1,172 @@
+import Qt.Widgets
+import Qt.Gui
+
+fn graphics(s: QGraphicsScene) {
+    let t = QGraphicsScene()
+    var a: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    let k = s.removeItem(a!)!
+    t.addItem(k)
+    s.clear()
+    print("scene old cleared {a == null}")
+    t.clear()
+    print("scene {a == null}")
+
+    var b: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    t.addItem(b!)
+    s.clear()
+    print("added old cleared {b == null}")
+    t.clear()
+    print("added {b == null}")
+
+    var parent: QGraphicsRectItem? = t.addRect(0.0, 0.0, 9.0, 9.0)
+    var child: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    child !.setParentItem(parent)
+    s.clear()
+    print("parented old cleared {child == null}")
+    t.clear()
+    print("parented {child == null} {parent == null}")
+
+    var free: QGraphicsRectItem? = t.addRect(0.0, 0.0, 9.0, 9.0)
+    var under: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    free!.setParentItem(null)
+    var top: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    under!.setParentItem(top)
+    s.removeItem(top!)
+    print("parent dropped {top == null} {under == null}")
+
+    var grouped: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    let group = t.createItemGroup([])
+    group.addToGroup(grouped!)
+    s.clear()
+    print("grouped old cleared {grouped == null}")
+    t.clear()
+    print("grouped {grouped == null}")
+
+    var listed: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    t.createItemGroup([listed!])
+    s.clear()
+    print("new group old cleared {listed == null}")
+    t.clear()
+    print("new group {listed == null}")
+}
+
+fn scene_deleted(s: QGraphicsScene) {
+    var a: QGraphicsRectItem? = s.addRect(0.0, 0.0, 9.0, 9.0)
+    if true {
+        let t = QGraphicsScene()
+        t.addItem(s.removeItem(a!)!)
+        print("in scene {a == null}")
+    }
+    print("scene deleted {a == null}")
+}
+
+fn lists() {
+    let s = QListWidget()
+    let t = QListWidget()
+    s.addItem("a")
+    var a = s.item(0)
+    t.addItem(s.takeItem(0)!)
+    s.clear()
+    print("list old cleared {a == null}")
+    t.clear()
+    print("list {a == null}")
+    s.addItem("b")
+    var b = s.item(0)
+    t.insertItem(0, s.takeItem(0)!)
+    t.takeItem(0)
+    print("list taken {b == null}")
+}
+
+fn trees() {
+    let s = QTreeWidget()
+    let t = QTreeWidget()
+    s.addTopLevelItem(QTreeWidgetItem(["a"]))
+    var a = s.topLevelItem(0)
+    a!.addChild(QTreeWidgetItem(["under"]))
+    var under = a!.child(0)
+    t.addTopLevelItem(s.takeTopLevelItem(0)!)
+    s.clear()
+    print("tree old cleared {a == null} {under == null}")
+    t.clear()
+    print("tree {a == null} {under == null}")
+
+    s.addTopLevelItem(QTreeWidgetItem(["b"]))
+    var b = s.topLevelItem(0)
+    t.insertTopLevelItem(0, s.takeTopLevelItem(0)!)
+    t.clear()
+    print("tree insert {b == null}")
+
+    s.addTopLevelItem(QTreeWidgetItem(["c"]))
+    var c = s.topLevelItem(0)
+    t.addTopLevelItem(QTreeWidgetItem(["parent"]))
+    t.topLevelItem(0)!.addChild(s.takeTopLevelItem(0)!)
+    s.clear()
+    print("tree child old cleared {c == null}")
+    t.takeTopLevelItem(0)
+    print("tree child {c == null}")
+}
+
+fn tables() {
+    let s = QTableWidget(1, 1)
+    let t = QTableWidget(1, 1)
+    s.setItem(0, 0, QTableWidgetItem("a"))
+    var a = s.item(0, 0)
+    t.setItem(0, 0, s.takeItem(0, 0)!)
+    s.clear()
+    print("table old cleared {a == null}")
+    t.clear()
+    print("table {a == null}")
+}
+
+fn models() {
+    let s = QStandardItemModel()
+    let t = QStandardItemModel()
+    s.appendRow(QStandardItem("a"))
+    var a = s.item(0)
+    a!.appendRow(QStandardItem("under"))
+    var under = a!.child(0)
+    t.appendRow(s.takeItem(0)!)
+    s.clear()
+    print("model old cleared {a == null} {under == null}")
+    t.clear()
+    print("model {a == null} {under == null}")
+}
+
+fn layouts() {
+    let s = QVBoxLayout()
+    var a: QLayoutItem? = null
+    if true {
+        let t = QVBoxLayout()
+        s.addSpacing(3)
+        a = s.itemAt(0)
+        t.addItem(s.takeAt(0)!)
+        print("layout moved {a == null}")
+    }
+    print("layout deleted {a == null}")
+}
+
+fn method_values() {
+    let s = QListWidget()
+    let t = QListWidget()
+    s.addItem("a")
+    var a = s.item(0)
+    let add: fn(QListWidgetItem?) = t.addItem
+    add(s.takeItem(0)!)
+    s.clear()
+    print("value old cleared {a == null}")
+    t.clear()
+    print("value {a == null}")
+}
+
+fn main() {
+    let app = QApplication([])
+    let s = QGraphicsScene()
+    graphics(s)
+    scene_deleted(s)
+    lists()
+    trees()
+    tables()
+    models()
+    layouts()
+    method_values()
+}

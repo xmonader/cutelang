@@ -329,7 +329,8 @@ own scene first.
 
 Using it after the receiver is deleted, or after `clear()`, stops the program,
 and a nullable reference reads null. An item that is taken out or added
-elsewhere is no longer tied to the old receiver. `removeRow`, `removeColumn`,
+elsewhere goes with its new owner from then on, with the items under it: a
+`clear()` or the deletion of that owner is noticed in the same way. `removeRow`, `removeColumn`,
 `setRowCount`, `setColumnCount`, `setItem` over an item, `clearContents` and
 `removeWidget` delete items: using one of those stops the program, and the ones
 that stay work as before. `delete` in C++ and what Qt deletes on its own are

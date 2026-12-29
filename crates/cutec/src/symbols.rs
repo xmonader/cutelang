@@ -2141,6 +2141,8 @@ impl Symbols {
             Some(_) => Ownership::Owned,
         };
         let loans = [
+            // Before `lends`: `createItemGroup` does both.
+            ("moves", Loan::Moves),
             ("lends", Loan::Lends),
             ("lends_kept", Loan::LendsKept),
             ("releases", Loan::Releases),
@@ -2151,7 +2153,6 @@ impl Symbols {
             ("destroys", Loan::Destroys),
             ("hands_back", Loan::HandsBack),
             ("hands_back_self", Loan::HandsBackSelf),
-            ("moves", Loan::Moves),
         ];
         let loan = loans
             .into_iter()

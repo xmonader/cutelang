@@ -1,0 +1,29 @@
+scene old cleared false
+scene true
+added old cleared false
+added true
+parented old cleared false
+parented true true
+parent dropped true true
+grouped old cleared false
+grouped true
+new group old cleared false
+new group true
+in scene false
+scene deleted true
+list old cleared false
+list true
+list taken true
+tree old cleared false false
+tree true true
+tree insert true
+tree child old cleared false
+tree child true
+table old cleared false
+table true
+model old cleared false false
+model true true
+layout moved false
+layout deleted true
+value old cleared false
+value true

@@ -7195,6 +7195,20 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Whether a Qt call that takes a value of this type moves items, which
+    /// another owner's `clear()` then deletes.
+    fn moves_items(&self, ty: &Ty) -> bool {
+        let ty = ty.non_null().unwrap_or_else(|| ty.clone());
+        let ty = match &ty {
+            Ty::List(element) => element,
+            _ => &ty,
+        };
+        let ty = ty.non_null().unwrap_or_else(|| ty.clone());
+        ty.object().is_some_and(|class| {
+            !self.sym.is_qobject(class) || self.sym.ancestors(class).iter().any(|a| a.name == "QGraphicsItem")
+        })
+    }
+
     /// Records that the item or items in `code` leave their owner.
     fn release(&mut self, code: &mut String, ty: &Ty) {
         if let Some(class) = self.item_class(ty) {
@@ -7282,6 +7296,12 @@ impl<'a> Lowerer<'a> {
             Loan::Clears => around(format!(
                 "const cute::Clearing cute_clearing(cute::pointer(cute_r)); cute_r->{name}({args});"
             )),
+            _ if args.contains("cute::moving(")
+                && self.sym.ancestors(&method.owner).iter().any(|a| a.name == "QLayout") =>
+            {
+                let args = args.replace("cute::moving(", "cute::moving_into(cute::pointer(cute_r), ");
+                around(format!("return cute_r->{name}({args});"))
+            }
             _ => plain,
         };
         let handed = matches!(method.loan, Loan::HandsBack | Loan::HandsBackSelf);
@@ -7651,6 +7671,9 @@ impl<'a> Lowerer<'a> {
             // learn that Qt deletes the object from now on.
             if is_extern && param.transfer && !matches!(arg.value.kind, ExprKind::Null) && val.ty != Ty::Error {
                 self.take_over(&mut val.code, &param.ty, borrowed);
+                if self.moves_items(&param.ty) {
+                    val.code = format!("cute::moving({})", val.code);
+                }
             }
             failed |= val.ty == Ty::Error;
             if param.pass.writes() && !val.lvalue && !refused {

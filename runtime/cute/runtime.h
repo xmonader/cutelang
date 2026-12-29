@@ -2,6 +2,9 @@
 #pragma once
 
 #include <QtCore/QCoreApplication>
+#ifdef QT_WIDGETS_LIB
+#include <QtWidgets/QGraphicsScene>  // an item's `scene()` is only declared by its header
+#endif
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QLocale>
@@ -519,6 +522,18 @@ public:
         const Token life = it->second.life;
         bind(object, life->owner.data(), life->cleared);
     }
+    /// The object has a new owner, or none that is known. Only a record that
+    /// there is changes.
+    void rebind(const void *object, const QObject *owner, bool cleared) {
+        if (count_ == 0) return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = current(address(object));
+        if (it == entries_.end() || it->second.life->tracked) return;
+        Life &life = *it->second.life;
+        life.owner = owner;
+        life.bound = owner != nullptr;
+        life.cleared = cleared;
+    }
     /// The object has left its owner; who has it now is not known.
     void unbind(const void *object) {
         if (count_ == 0) return;
@@ -655,6 +670,83 @@ template <class T> void die_tree(const void *record, T *item) {
     Registry::instance().die(record);
     each_under(item, [record](auto *child) { Registry::instance().doom(record, start_of(child)); });
 }
+
+/// Where Qt says one item is now, noted in its record: a `clear()` or the
+/// deletion of that owner deletes it. `into` is for a layout item, which cannot
+/// be asked.
+template <class T> void settle_one(T *item, const QObject *into) {
+    const QObject *owner = nullptr;
+    bool cleared = true;
+    if constexpr (requires { item->scene(); item->parentItem(); }) {
+        owner = item->scene();
+    } else if constexpr (requires { item->listWidget(); }) {
+        owner = item->listWidget();
+    } else if constexpr (requires { item->treeWidget(); item->parent(); }) {
+        owner = item->treeWidget();
+        // `clear()` leaves the header.
+        if (item->treeWidget() != nullptr) cleared = item->treeWidget()->headerItem() != item;
+    } else if constexpr (requires { item->tableWidget(); }) {
+        owner = item->tableWidget();
+    } else if constexpr (requires { item->model(); item->parent(); item->setRowCount(0); }) {
+        owner = item->model();
+    } else if constexpr (requires { item->spacerItem(); }) {
+        owner = into;
+    } else {
+        return;
+    }
+    Registry::instance().rebind(start_of(item), owner, cleared);
+}
+/// An item moved, with everything under it.
+template <class T> void settle(T *item, const QObject *into = nullptr) {
+    if (item == nullptr || Registry::instance().empty()) return;
+    settle_one(item, into);
+    each_under(item, [into](auto *child) { settle_one(child, into); });
+}
+
+/// An argument that a Qt call moves. It is a temporary of the call, so it is
+/// destroyed, and looks where the item went, when the call is over.
+template <class T> class Moving {
+public:
+    explicit Moving(T *item, const QObject *into = nullptr)
+        : item_(item), into_(into), life_(item == nullptr ? Token() : Registry::instance().find(start_of(item))) {}
+    ~Moving() {
+        // What the call deleted is not looked at.
+        if (life_ == nullptr || !life_->gone()) settle(item_, into_);
+    }
+    Moving(const Moving &) = delete;
+    Moving &operator=(const Moving &) = delete;
+    operator T *() const { return item_; }
+
+private:
+    T *item_;
+    const QObject *into_;
+    Token life_;
+};
+/// The same for a list, of pointers or of references.
+template <class E> class MovingList {
+public:
+    explicit MovingList(QList<E> items) : items_(std::move(items)) {}
+    ~MovingList() {
+        for (const E &item : std::as_const(items_)) {
+            if constexpr (std::is_pointer_v<E>) {
+                settle(item);
+            } else {
+                settle(item.get());
+            }
+        }
+    }
+    MovingList(const MovingList &) = delete;
+    MovingList &operator=(const MovingList &) = delete;
+    const QList<E> &items() const { return items_; }
+    operator const QList<E> &() const { return items_; }
+
+private:
+    QList<E> items_;
+};
+template <class T> Moving<T> moving(T *item) { return Moving<T>(item); }
+/// Into a layout, which cannot be asked for afterwards.
+template <class T> Moving<T> moving_into(const QObject *into, T *item) { return Moving<T>(item, into); }
+template <class E> MovingList<E> moving(QList<E> items) { return MovingList<E>(std::move(items)); }
 
 /// Erases the record of a `Tracked` object after its Qt base class is gone: a
 /// first base class is destroyed last.
@@ -1353,6 +1445,7 @@ template <class T> Owned<T> own(T *object) { return Owned<T>(object); }
 
 /// The item, if it had an owner before the call and has none now.
 template <class T> Owned<T> handed(T *item) {
+    settle(item);
     if (has_owner(item)) return {};
     QObject *side = qobject_side(item);
     if (side != nullptr && side->parent() != nullptr) return {};
@@ -1386,19 +1479,24 @@ template <class T> Owned<T> set_parent_item(T *item, item_of<T> parent) {
     check_not_painting(had);
     leave_other_scene(item, parent);
     item->setParentItem(parent);
-    return had ? handed(item) : Owned<T>();
+    if (had) return handed(item);
+    settle(item);
+    return {};
 }
 template <class T> Owned<T> set_group(T *item, decltype(std::declval<T &>().group()) group) {
     const bool had = has_owner(item);
     check_not_painting(had);
     leave_other_scene(item, group);
     item->setGroup(group);
-    return had ? handed(item) : Owned<T>();
+    if (had) return handed(item);
+    settle(item);
+    return {};
 }
 template <class G> void add_to_group(G *group, item_of<G> item) {
     check_not_painting(item != nullptr && has_owner(item));
     if (item != nullptr) leave_other_scene(item, group);
     group->addToGroup(item);
+    settle(item);
 }
 template <class G> auto remove_from_group(G *group, item_of<G> item)
     -> Owned<std::remove_pointer_t<item_of<G>>> {
@@ -1414,7 +1512,9 @@ template <class S, class L> auto create_item_group(S *scene, const L &items) {
         if (item != nullptr && item->scene() != nullptr && item->scene() != scene) item->scene()->removeItem(item);
     }
     check_not_painting(std::ranges::any_of(items, [](auto *item) { return item != nullptr && has_owner(item); }));
-    return scene->createItemGroup(items);
+    auto *group = scene->createItemGroup(items);
+    for (auto *item : items) settle(item);
+    return group;
 }
 template <class P> auto remove_child(P *tree, decltype(std::declval<P &>().parent()) child)
     -> Owned<std::remove_pointer_t<decltype(tree->parent())>> {
@@ -1985,6 +2085,7 @@ template <class T> struct Cast<T, T> {
     static const T &from(const T &value) { return value; }
 };
 template <class To, class From> decltype(auto) cast(const From &value) { return Cast<To, From>::from(value); }
+template <class To, class E> decltype(auto) cast(const MovingList<E> &value) { return cast<To>(value.items()); }
 template <class A, class B>
     requires(!std::is_same_v<A, B>)
 struct Cast<QList<A>, QList<B>> {
