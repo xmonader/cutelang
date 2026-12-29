@@ -1,0 +1,88 @@
+// What may be written to the history: the request as typed, without the
+// passwords and tokens that were typed into it directly.
+
+/// Headers and parameters whose values are credentials.
+private fn isCredentialName(name: String) -> Bool {
+    let n = name.toLower()
+    n == "authorization" || n == "proxy-authorization" || n == "cookie" || n.contains("token") ||
+        n.contains("api-key") || n.contains("api_key") || n.contains("apikey") || n.contains("secret") ||
+        n.contains("password") || n == "passwd" || n == "key" || n == "sig" || n == "signature"
+}
+
+/// A value that only names variables holds no secret of its own.
+private fn onlyVariables(value: String) -> Bool {
+    var rest = value
+    rest.remove(QRegularExpression(r"\{\{[^{}]*\}\}"))
+    let left = rest.trimmed().toLower()
+    left.isEmpty() || left == "bearer" || left == "basic" || left == "token"
+}
+
+private fn blanked(pairs: [Pair]) -> [Pair] {
+    pairs.map(|p| if isCredentialName(p.name) && !onlyVariables(p.value) { Pair(p.name, "", p.enabled) } else { p })
+}
+
+/// The credentials in the query of an address, and a password before the host.
+private fn cleanedAddress(address: String) -> String {
+    var out = address
+    out.replace(QRegularExpression(r"^([A-Za-z][A-Za-z0-9+.\-]*://)[^/?#@]*@"), "\\1")
+    let question = out.indexOf("?")
+    if question < 0 { return out }
+    var query = out.mid(question + 1)
+    var fragment = ""
+    let hash = query.indexOf("#")
+    if hash >= 0 {
+        fragment = query.mid(hash)
+        query = query.left(hash)
+    }
+    let pieces = query.split("&").map(|piece| {
+        let equals = piece.indexOf("=")
+        if equals < 0 { return piece }
+        let name = piece.left(equals)
+        if isCredentialName(name) && !onlyVariables(piece.mid(equals + 1)) { name + "=" } else { piece }
+    })
+    out.left(question + 1) + pieces.join("&") + fragment
+}
+
+/// The values of a body that are credentials by their name, in JSON or a form.
+private fn cleanedText(text: String) -> String {
+    var out = text
+    out.replace(QRegularExpression(
+        r"""("[^"]*(?:password|passwd|secret|token|api_?key)[^"]*"\s*:\s*)"(?!\{\{)(?:[^"\\]|\\.)*""" + "\"",
+        QRegularExpression.CaseInsensitiveOption), "\\1\"\"")
+    out
+}
+
+fn withoutCredentials(request: Request, secrets: Secrets) -> Request {
+    var r = scrubbed(request, secrets)
+    r.url = cleanedAddress(r.url)
+    r.params = blanked(r.params)
+    r.headers = blanked(r.headers)
+    r.fields = blanked(r.fields)
+    r.parts = r.parts.map(|p| {
+        if !p.isFile && isCredentialName(p.name) && !onlyVariables(p.value) {
+            Part(p.name, "", false, p.enabled)
+        } else {
+            p
+        }
+    })
+    if !onlyVariables(r.password) { r.password = "" }
+    r.text = cleanedText(r.text)
+    r
+}
+
+/// Every secret value that was typed in literally is written as its variable.
+fn scrubbed(request: Request, secrets: Secrets) -> Request {
+    var r = request
+    r.name = secrets.scrub(r.name)
+    r.url = secrets.scrub(r.url)
+    r.params = r.params.map(|p| Pair(secrets.scrub(p.name), secrets.scrub(p.value), p.enabled))
+    r.headers = r.headers.map(|p| Pair(secrets.scrub(p.name), secrets.scrub(p.value), p.enabled))
+    r.user = secrets.scrub(r.user)
+    r.password = secrets.scrub(r.password)
+    r.text = secrets.scrub(r.text)
+    r.fields = r.fields.map(|p| Pair(secrets.scrub(p.name), secrets.scrub(p.value), p.enabled))
+    r.parts = r.parts.map(|p| Part(secrets.scrub(p.name), secrets.scrub(p.value), p.isFile, p.enabled))
+    r.file = secrets.scrub(r.file)
+    r.checks = r.checks.map(|c| Check(c.kind, secrets.scrub(c.target), c.op, secrets.scrub(c.expected)))
+    r
+}

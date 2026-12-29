@@ -1,0 +1,213 @@
+// Requests as JSON: readable, with sorted keys, and with a body as a list of
+// lines so that git shows what changed.
+
+fn authName(kind: AuthKind) -> String {
+    match kind {
+        AuthKind.NoAuth => "none"
+        AuthKind.Basic => "basic"
+        AuthKind.Bearer => "bearer"
+    }
+}
+
+fn bodyName(kind: BodyKind) -> String {
+    match kind {
+        BodyKind.NoBody => "none"
+        BodyKind.TextBody => "text"
+        BodyKind.JsonBody => "json"
+        BodyKind.FormBody => "form"
+        BodyKind.MultipartBody => "multipart"
+        BodyKind.FileBody => "file"
+    }
+}
+
+fn checkName(kind: CheckKind) -> String {
+    match kind {
+        CheckKind.StatusCheck => "status"
+        CheckKind.HeaderCheck => "header"
+        CheckKind.JsonCheck => "json"
+    }
+}
+
+fn opName(op: CheckOp) -> String {
+    match op {
+        CheckOp.Equals => "equals"
+        CheckOp.Contains => "contains"
+        CheckOp.Exists => "exists"
+    }
+}
+
+fn authNamed(name: String) -> AuthKind? {
+    for kind in [AuthKind.NoAuth, AuthKind.Basic, AuthKind.Bearer] {
+        if authName(kind) == name { return kind }
+    }
+    null
+}
+
+let bodyKinds: [BodyKind] = [BodyKind.NoBody, BodyKind.TextBody, BodyKind.JsonBody, BodyKind.FormBody,
+    BodyKind.MultipartBody, BodyKind.FileBody]
+
+fn bodyNamed(name: String) -> BodyKind? {
+    for kind in bodyKinds {
+        if bodyName(kind) == name { return kind }
+    }
+    null
+}
+
+fn checkNamed(name: String) -> CheckKind? {
+    for kind in [CheckKind.StatusCheck, CheckKind.HeaderCheck, CheckKind.JsonCheck] {
+        if checkName(kind) == name { return kind }
+    }
+    null
+}
+
+fn opNamed(name: String) -> CheckOp? {
+    for op in [CheckOp.Equals, CheckOp.Contains, CheckOp.Exists] {
+        if opName(op) == name { return op }
+    }
+    null
+}
+
+private fn pairsJson(pairs: [Pair]) -> QJsonArray {
+    var out = QJsonArray()
+    for p in pairs {
+        var o = QJsonObject()
+        o.insert("name", QJsonValue(p.name))
+        o.insert("value", QJsonValue(p.value))
+        if !p.enabled { o.insert("enabled", QJsonValue(false)) }
+        out.append(QJsonValue(o))
+    }
+    out
+}
+
+private fn pairsFrom(value: QJsonValue) -> [Pair] {
+    var out: [Pair] = []
+    for item in value.toArray() {
+        let o = item.toObject()
+        out.append(Pair(o.value("name").toString(), o.value("value").toString(), o.value("enabled").toBool(true)))
+    }
+    out
+}
+
+fn linesJson(text: String) -> QJsonArray {
+    var lines = QJsonArray()
+    for line in text.split("\n") { lines.append(QJsonValue(line)) }
+    lines
+}
+
+fn linesFrom(value: QJsonValue) -> String {
+    if value.isString() { return value.toString() }
+    var lines: [String] = []
+    for line in value.toArray() { lines.append(line.toString()) }
+    lines.join("\n")
+}
+
+/// Only what differs from a new request is written.
+fn requestObject(r: Request) -> QJsonObject {
+    var o = QJsonObject()
+    o.insert("name", QJsonValue(r.name))
+    o.insert("method", QJsonValue(r.method))
+    o.insert("url", QJsonValue(r.url))
+    if !r.params.isEmpty() { o.insert("params", QJsonValue(pairsJson(r.params))) }
+    if !r.headers.isEmpty() { o.insert("headers", QJsonValue(pairsJson(r.headers))) }
+    if r.auth != AuthKind.NoAuth {
+        var auth = QJsonObject()
+        auth.insert("kind", QJsonValue(authName(r.auth)))
+        if r.auth == AuthKind.Basic { auth.insert("user", QJsonValue(r.user)) }
+        auth.insert("password", QJsonValue(r.password))
+        o.insert("auth", QJsonValue(auth))
+    }
+    if r.body != BodyKind.NoBody {
+        var body = QJsonObject()
+        body.insert("kind", QJsonValue(bodyName(r.body)))
+        match r.body {
+            BodyKind.TextBody => body.insert("text", QJsonValue(linesJson(r.text)))
+            BodyKind.JsonBody => body.insert("text", QJsonValue(linesJson(r.text)))
+            BodyKind.FormBody => body.insert("fields", QJsonValue(pairsJson(r.fields)))
+            BodyKind.MultipartBody => {
+                var parts = QJsonArray()
+                for part in r.parts {
+                    var p = QJsonObject()
+                    p.insert("name", QJsonValue(part.name))
+                    p.insert(if part.isFile { "file" } else { "value" }, QJsonValue(part.value))
+                    if !part.enabled { p.insert("enabled", QJsonValue(false)) }
+                    parts.append(QJsonValue(p))
+                }
+                body.insert("parts", QJsonValue(parts))
+            }
+            BodyKind.FileBody => body.insert("file", QJsonValue(r.file))
+            BodyKind.NoBody => {}
+        }
+        o.insert("body", QJsonValue(body))
+    }
+    if !r.checks.isEmpty() {
+        var checks = QJsonArray()
+        for check in r.checks {
+            var c = QJsonObject()
+            c.insert("kind", QJsonValue(checkName(check.kind)))
+            if check.kind != CheckKind.StatusCheck { c.insert("target", QJsonValue(check.target)) }
+            c.insert("op", QJsonValue(opName(check.op)))
+            if check.op != CheckOp.Exists { c.insert("expected", QJsonValue(check.expected)) }
+            checks.append(QJsonValue(c))
+        }
+        o.insert("checks", QJsonValue(checks))
+    }
+    if r.timeout != defaultTimeout { o.insert("timeout", QJsonValue(r.timeout)) }
+    if !r.follow { o.insert("follow", QJsonValue(false)) }
+    o
+}
+
+fn requestJson(r: Request) -> QByteArray { QJsonDocument(requestObject(r)).toJson() }
+
+/// A word that this version does not know is an error, so that saving the
+/// request again cannot throw away what it did not understand.
+fn requestFrom(o: QJsonObject) -> Result<Request, String> {
+    var r = Request()
+    if !o.value("url").isString() { return Err("it has no \"url\"") }
+    r.name = o.value("name").toString()
+    r.method = o.value("method").toString("GET")
+    r.url = o.value("url").toString()
+    r.params = pairsFrom(o.value("params"))
+    r.headers = pairsFrom(o.value("headers"))
+    if o.contains("auth") {
+        let auth = o.value("auth").toObject()
+        let kind = authNamed(auth.value("kind").toString())
+        if kind == null { return Err("unknown authentication \"{auth.value("kind").toString()}\"") }
+        r.auth = kind!
+        r.user = auth.value("user").toString()
+        r.password = auth.value("password").toString()
+    }
+    if o.contains("body") {
+        let body = o.value("body").toObject()
+        let kind = bodyNamed(body.value("kind").toString())
+        if kind == null { return Err("unknown body kind \"{body.value("kind").toString()}\"") }
+        r.body = kind!
+        r.text = linesFrom(body.value("text"))
+        r.fields = pairsFrom(body.value("fields"))
+        for item in body.value("parts").toArray() {
+            let p = item.toObject()
+            let isFile = p.contains("file")
+            r.parts.append(Part(p.value("name").toString(),
+                p.value(if isFile { "file" } else { "value" }).toString(), isFile, p.value("enabled").toBool(true)))
+        }
+        r.file = body.value("file").toString()
+    }
+    for item in o.value("checks").toArray() {
+        let c = item.toObject()
+        let kind = checkNamed(c.value("kind").toString())
+        let op = opNamed(c.value("op").toString())
+        if kind == null || op == null { return Err("a check of an unknown kind") }
+        r.checks.append(Check(kind!, c.value("target").toString(), op!, c.value("expected").toString()))
+    }
+    r.timeout = o.value("timeout").toInteger(defaultTimeout)
+    if r.timeout < 1 { r.timeout = defaultTimeout }
+    r.follow = o.value("follow").toBool(true)
+    Ok(r)
+}
+
+fn parseRequest(bytes: QByteArray) -> Result<Request, String> {
+    var error = QJsonParseError()
+    let document = QJsonDocument.fromJson(bytes, error)
+    if document.isNull() { return Err("{error.errorString()} at byte {error.offset}") }
+    if !document.isObject() { return Err("it is not a request") }
+    requestFrom(document.object())
+}

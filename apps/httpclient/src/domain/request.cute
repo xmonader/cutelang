@@ -1,0 +1,80 @@
+// What the user writes: one request with its parameters, headers, authentication,
+// body and checks. Plain values, so that they can be copied, compared and stored.
+
+struct Pair {
+    name: String = ""
+    value: String = ""
+    enabled: Bool = true
+}
+
+/// One field of a multipart body. With `isFile` the value is the path of a file.
+struct Part {
+    name: String = ""
+    value: String = ""
+    isFile: Bool = false
+    enabled: Bool = true
+}
+
+enum AuthKind { NoAuth, Basic, Bearer }
+
+enum BodyKind { NoBody, TextBody, JsonBody, FormBody, MultipartBody, FileBody }
+
+enum CheckKind { StatusCheck, HeaderCheck, JsonCheck }
+
+enum CheckOp { Equals, Contains, Exists }
+
+struct Check {
+    kind: CheckKind = CheckKind.StatusCheck
+    /// The header name or the JSON path; unused for the status.
+    target: String = ""
+    op: CheckOp = CheckOp.Equals
+    expected: String = "200"
+}
+
+/// The seconds a request may take when nothing else is said.
+let defaultTimeout: Int = 30
+
+struct Request {
+    name: String = ""
+    method: String = "GET"
+    url: String = ""
+    params: [Pair] = []
+    headers: [Pair] = []
+    auth: AuthKind = AuthKind.NoAuth
+    user: String = ""
+    /// The password of basic authentication, or the bearer token.
+    password: String = ""
+    body: BodyKind = BodyKind.NoBody
+    /// The text of a text or JSON body.
+    text: String = ""
+    fields: [Pair] = []
+    parts: [Part] = []
+    /// The file of a file body.
+    file: String = ""
+    checks: [Check] = []
+    timeout: Int = 30
+    follow: Bool = true
+}
+
+let methods: [String] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+
+/// The name of a request that was not given one.
+fn titleOf(request: Request) -> String {
+    if !request.name.isEmpty() { return request.name }
+    if request.url.isEmpty() { return "New request" }
+    var text = request.url
+    let scheme = text.indexOf("://")
+    if scheme >= 0 { text = text.mid(scheme + 3) }
+    let question = text.indexOf("?")
+    if question >= 0 { text = text.left(question) }
+    if text.size() > 30 { text = "..." + text.right(30) }
+    "{request.method} {text}"
+}
+
+/// A new tab with nothing typed in it is not worth keeping.
+fn isBlank(request: Request) -> Bool {
+    request.url.isEmpty() && request.name.isEmpty() && request.params.isEmpty() &&
+        request.headers.isEmpty() && request.text.isEmpty() && request.fields.isEmpty() &&
+        request.parts.isEmpty() && request.password.isEmpty() && request.user.isEmpty() &&
+        request.file.isEmpty()
+}

@@ -1,0 +1,219 @@
+// From what was typed to what is sent: variables filled in, headers checked,
+// and the body as bytes.
+
+/// What goes on the wire. It holds secret values, so it is never stored.
+struct Wire {
+    method: String = "GET"
+    url: String = ""
+    headers: [Pair] = []
+    body: QByteArray = QByteArray()
+    timeoutMs: Int = 30000
+    follow: Bool = true
+    /// Set by the user for one send, never stored.
+    acceptBadCertificate: Bool = false
+    /// The secret values, to keep them out of messages.
+    secrets: Secrets = Secrets()
+
+    fn header(name: String) -> String? {
+        for h in headers {
+            if h.name.toLower() == name.toLower() { return h.value }
+        }
+        null
+    }
+}
+
+/// The largest file that is read into a body.
+let largestUpload: Int = 104857600
+
+private fn isToken(text: String) -> Bool {
+    QRegularExpression(r"\A[A-Za-z0-9!#$%&'*+\-.^_`|~]+\z").match(text).hasMatch()
+}
+
+/// Why a header cannot be sent, or null.
+fn headerProblem(name: String, value: String) -> String? {
+    if name.contains("\n") || name.contains("\r") { return "a header name has a line break" }
+    if value.contains("\n") || value.contains("\r") { return "the value of header {name} has a line break" }
+    if value.contains("\u{0}") { return "the value of header {name} has a zero byte" }
+    if !isToken(name) { return "\"{name}\" is not a header name" }
+    null
+}
+
+private fn encoded(text: String) -> String { String.fromUtf8(QUrl.toPercentEncoding(text)) }
+
+fn formEncoded(fields: [Pair]) -> String {
+    var pieces: [String] = []
+    for f in fields {
+        if f.enabled && !f.name.isEmpty() { pieces.append("{encoded(f.name)}={encoded(f.value)}") }
+    }
+    pieces.join("&")
+}
+
+/// The address with the parameters added to its query.
+fn addressWith(url: String, params: [Pair]) -> String {
+    let query = formEncoded(params)
+    if query.isEmpty() { return url }
+    var base = url
+    var fragment = ""
+    let hash = base.indexOf("#")
+    if hash >= 0 {
+        fragment = base.mid(hash)
+        base = base.left(hash)
+    }
+    let joint = if !base.contains("?") { "?" } else if base.endsWith("?") || base.endsWith("&") { "" } else { "&" }
+    base + joint + query + fragment
+}
+
+fn resolvedPath(path: String, folder: String) -> String {
+    if QDir.isAbsolutePath(path) || folder.isEmpty() { path } else { folder + "/" + path }
+}
+
+fn readUpload(path: String) -> Result<QByteArray, String> {
+    if path.isEmpty() { return Err("no file is chosen") }
+    let info = QFileInfo(path)
+    if !info.exists() { return Err("{path}: no such file") }
+    if !info.isFile() { return Err("{path}: it is not a file") }
+    if info.size() > largestUpload { return Err("{path}: larger than {largestUpload / 1048576} MB") }
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) { return Err("{path}: {file.errorString()}") }
+    let bytes = file.read(largestUpload + 1)
+    if bytes.size() > largestUpload { return Err("{path}: larger than {largestUpload / 1048576} MB") }
+    Ok(bytes)
+}
+
+private fn quotedName(text: String) -> String {
+    var out = text
+    out.replace("\r", "%0D")
+    out.replace("\n", "%0A")
+    out.replace("\"", "%22")
+    out
+}
+
+fn multipartBody(parts: [Part], boundary: String, folder: String) -> Result<QByteArray, String> {
+    var out = QByteArray()
+    for part in parts {
+        if !part.enabled || part.name.isEmpty() { continue }
+        out.append("--{boundary}\r\n".toUtf8())
+        var disposition = "Content-Disposition: form-data; name=\"{quotedName(part.name)}\""
+        var content = QByteArray()
+        if part.isFile {
+            let path = resolvedPath(part.value, folder)
+            content = readUpload(path)?
+            disposition += "; filename=\"{quotedName(QFileInfo(path).fileName())}\"\r\nContent-Type: application/octet-stream"
+        } else {
+            content = part.value.toUtf8()
+        }
+        out.append("{disposition}\r\n\r\n".toUtf8())
+        out.append(content)
+        out.append("\r\n".toUtf8())
+        if out.size() > largestUpload { return Err("the body is larger than {largestUpload / 1048576} MB") }
+    }
+    out.append("--{boundary}--\r\n".toUtf8())
+    Ok(out)
+}
+
+/// The request with the variables of `environment` put in. `folder` is where
+/// relative file names start. Every unknown variable is named in the error.
+fn prepare(request: Request, environment: Environment, secrets: Secrets, folder: String) -> Result<Wire, String> {
+    let vars = Expander(environment)
+    let method = vars.expand(request.method).trimmed()
+    var url = vars.expand(request.url).trimmed()
+    let filled = |pairs: [Pair]| pairs.filter(|p| p.enabled && !p.name.isEmpty()).map(
+        |p| Pair(vars.expand(p.name), vars.expand(p.value), true))
+    let params = filled(request.params)
+    var headers = filled(request.headers)
+    let user = vars.expand(request.user)
+    let password = vars.expand(request.password)
+    var text = ""
+    var fields: [Pair] = []
+    var parts: [Part] = []
+    var file = ""
+    match request.body {
+        BodyKind.TextBody => text = vars.expand(request.text)
+        BodyKind.JsonBody => text = vars.expand(request.text)
+        BodyKind.FormBody => fields = filled(request.fields)
+        BodyKind.MultipartBody => parts = request.parts.filter(|p| p.enabled).map(
+            |p| Part(vars.expand(p.name), vars.expand(p.value), p.isFile, true))
+        BodyKind.FileBody => file = vars.expand(request.file)
+        BodyKind.NoBody => {}
+    }
+    if !vars.unknown.isEmpty() {
+        let names = vars.unknown.map(|n| "\{\{{n}\}\}").join(", ")
+        let env = if environment.name.isEmpty() { "no environment is chosen" } else { "they are not in \"{environment.name}\"" }
+        return Err("unknown variables: {names} ({env})")
+    }
+
+    if !isToken(method) { return Err("\"{secrets.hide(method)}\" is not a method") }
+    if url.isEmpty() { return Err("the address is empty") }
+    if !url.contains("://") { url = "http://" + url }
+    var target = QUrl(addressWith(url, params))
+    let scheme = target.scheme().toLower()
+    if scheme != "http" && scheme != "https" { return Err("only http and https addresses can be sent: {secrets.hide(url)}") }
+    if !target.isValid() || target.host().isEmpty() { return Err("{secrets.hide(url)}: not a valid address") }
+
+    // A user and password written into the address become a header, so that
+    // they are not repeated in every message about the address.
+    var basicUser = ""
+    var basicPassword = ""
+    if !target.userInfo().isEmpty() {
+        basicUser = target.userName(QUrl.FullyDecoded)
+        basicPassword = target.password(QUrl.FullyDecoded)
+        target.setUserInfo("")
+    }
+
+    let has = |name: String| {
+        for h in headers {
+            if h.name.toLower() == name { return true }
+        }
+        false
+    }
+    match request.auth {
+        AuthKind.Basic => {
+            basicUser = user
+            basicPassword = password
+        }
+        AuthKind.Bearer => {
+            if !password.isEmpty() && !has("authorization") { headers.append(Pair("Authorization", "Bearer " + password)) }
+        }
+        AuthKind.NoAuth => {}
+    }
+    if (request.auth == AuthKind.Basic || !basicUser.isEmpty()) && !has("authorization") {
+        let pair = "{basicUser}:{basicPassword}".toUtf8().toBase64()
+        headers.append(Pair("Authorization", "Basic " + String.fromLatin1(pair)))
+    }
+
+    var body = QByteArray()
+    var kind = ""
+    match request.body {
+        BodyKind.TextBody => {
+            body = text.toUtf8()
+            kind = "text/plain; charset=utf-8"
+        }
+        BodyKind.JsonBody => {
+            body = text.toUtf8()
+            kind = "application/json"
+        }
+        BodyKind.FormBody => {
+            body = formEncoded(fields).toUtf8()
+            kind = "application/x-www-form-urlencoded"
+        }
+        BodyKind.MultipartBody => {
+            var random = QUuid.createUuid().toString(QUuid.Id128)
+            let boundary = "httpclient-" + random
+            body = multipartBody(parts, boundary, folder)?
+            kind = "multipart/form-data; boundary=" + boundary
+        }
+        BodyKind.FileBody => {
+            body = readUpload(resolvedPath(file, folder))?
+            kind = "application/octet-stream"
+        }
+        BodyKind.NoBody => {}
+    }
+    if !kind.isEmpty() && !has("content-type") { headers.append(Pair("Content-Type", kind)) }
+    if !has("user-agent") { headers.append(Pair("User-Agent", "CuteHttpClient/1.0")) }
+    if !has("accept") { headers.append(Pair("Accept", "*/*")) }
+    for h in headers {
+        if let why = headerProblem(h.name, h.value) { return Err(secrets.hide(why)) }
+    }
+    Ok(Wire(method: method, url: String.fromUtf8(target.toEncoded()), headers: headers, body: body,
+        timeoutMs: max(1, request.timeout) * 1000, follow: request.follow, secrets: secrets))
+}

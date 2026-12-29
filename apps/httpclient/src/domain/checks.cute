@@ -1,0 +1,89 @@
+// Checks of a response, saved with the request.
+
+struct CheckResult {
+    passed: Bool = false
+    /// The check in words, and when it failed, what was there instead.
+    text: String = ""
+}
+
+/// What checks look at.
+struct Seen {
+    status: Int = 0
+    headers: [Pair] = []
+    body: QByteArray = QByteArray()
+    /// The body was cut at the limit.
+    truncated: Bool = false
+}
+
+fn describeCheck(check: Check) -> String {
+    let what = match check.kind {
+        CheckKind.StatusCheck => "status"
+        CheckKind.HeaderCheck => "header {check.target}"
+        CheckKind.JsonCheck => "body {check.target}"
+    }
+    match check.op {
+        CheckOp.Equals => "{what} is {check.expected}"
+        CheckOp.Contains => "{what} contains {check.expected}"
+        CheckOp.Exists => "{what} exists"
+    }
+}
+
+private fn clipped(text: String) -> String {
+    if text.size() <= 80 { text } else { text.left(80) + "..." }
+}
+
+private fn judge(check: Check, actual: String?) -> CheckResult {
+    let text = describeCheck(check)
+    if let value = actual {
+        let passed = match check.op {
+            CheckOp.Equals => value == check.expected
+            CheckOp.Contains => value.contains(check.expected)
+            CheckOp.Exists => true
+        }
+        if passed { return CheckResult(true, text) }
+        return CheckResult(false, "{text}: it is {clipped(value)}")
+    }
+    CheckResult(false, "{text}: it is not there")
+}
+
+fn runChecks(checks: [Check], seen: Seen) -> [CheckResult] {
+    var out: [CheckResult] = []
+    var laid: Bool = false
+    var problem = ""
+    var index = JsonIndex()
+    for check in checks {
+        match check.kind {
+            CheckKind.StatusCheck => out.append(judge(check, "{seen.status}"))
+            CheckKind.HeaderCheck => {
+                var values: [String] = []
+                for h in seen.headers {
+                    if h.name.toLower() == check.target.toLower() { values.append(h.value) }
+                }
+                out.append(judge(check, if values.isEmpty() { null } else { values.join(", ") }))
+            }
+            CheckKind.JsonCheck => {
+                if !laid {
+                    laid = true
+                    problem = layJson(seen.body).problem
+                    if problem.isEmpty() { index = indexJson(seen.body) }
+                }
+                if !problem.isEmpty() {
+                    let why = if seen.truncated { "the body was cut at the limit" } else { "the body is not JSON" }
+                    out.append(CheckResult(false, "{describeCheck(check)}: {why}"))
+                    continue
+                }
+                match pathSteps(check.target) {
+                    Err(why) => out.append(CheckResult(false, why))
+                    Ok(steps) => {
+                        if let node = jsonAt(seen.body, index, steps) {
+                            out.append(judge(check, jsonText(seen.body, node, 65536)))
+                        } else {
+                            out.append(judge(check, null))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
