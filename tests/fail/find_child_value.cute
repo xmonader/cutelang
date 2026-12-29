@@ -1,0 +1,9 @@
+// A child is a QObject.
+
+import Qt.Gui
+
+fn f(o: QObject) {
+    let child = o.findChild<QColor>("x") // error: `findChild` finds a QObject, not a `QColor`
+}
+
+fn main() {}

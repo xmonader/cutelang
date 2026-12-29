@@ -397,6 +397,10 @@ pub enum Node<'a> {
     Declare(&'a str),
 }
 
+/// The member of the call that `x.findChild<T>(..)` is parsed into, which no
+/// program can write.
+pub const FIND_CHILD: &str = "findChild<>";
+
 /// Calls `f` for every expression and assignment in a block, outermost first.
 pub fn walk_block<'a>(block: &'a Block, f: &mut dyn FnMut(Node<'a>)) {
     f(Node::Open);

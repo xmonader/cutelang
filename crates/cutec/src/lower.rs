@@ -4637,7 +4637,60 @@ impl<'a> Lowerer<'a> {
 
     /// `obj as? Class`, which is `qobject_cast`. The result is the object it
     /// was given, or `null`, so it is borrowed from the same owner.
+    fn find_child(&mut self, parent: &Expr, args: &[Arg], class: &TypeRef) -> Val {
+        let val = self.expr(parent, None);
+        let val = self.require_non_null(val, parent);
+        if val.ty == Ty::Error {
+            return val;
+        }
+        let from = val.ty.object().map(str::to_string);
+        let Some(from) = from.filter(|name| self.sym.is_qobject(name)) else {
+            let message = format!(
+                "`findChild` looks among the children of a QObject; `{}` is not one",
+                val.ty
+            );
+            return self.fail(message, parent.span);
+        };
+        let to = match self.sym.resolve(class, &self.ctx.type_params) {
+            Ok(Ty::Object(name)) if self.sym.is_qobject(&name) => name,
+            Ok(other) => {
+                return self.fail(format!("`findChild` finds a QObject, not a `{other}`"), class.span);
+            }
+            Err(d) => {
+                self.errors.push(d);
+                return Val::error();
+            }
+        };
+        if let Some(t) = self.sym.types.get(&to) {
+            self.refs.push((class.span, t.def));
+        }
+        let object = self.coerce(val, &Ty::Object(from).optional(), parent.span);
+        let named: Vec<Val> = args.iter().map(|a| self.expr_as(&a.value, &Ty::String)).collect();
+        if args.len() > 1 || args.iter().any(|a| a.name.is_some()) {
+            let span = args.last().map_or(class.span, |a| a.value.span);
+            return self.fail("`findChild` takes at most the object name", span);
+        }
+        let cpp = self.use_type(&to);
+        let name = named.first().map_or_else(String::new, |v| v.code.clone());
+        self.effects += 1;
+        Val {
+            code: format!("cute::pointer({})->findChild<{cpp}*>({name})", object.code),
+            ty: Ty::Object(to).optional(),
+            atom: true,
+            lvalue: false,
+            ..object
+        }
+    }
+
     fn checked_cast(&mut self, obj: &Expr, class: &TypeRef, span: Span) -> Val {
+        if let ExprKind::Call(callee, args) = &obj.kind {
+            match &callee.kind {
+                ExprKind::Member { obj: parent, name, .. } if name.text == FIND_CHILD => {
+                    return self.find_child(parent, args, class);
+                }
+                _ => {}
+            }
+        }
         let val = self.expr(obj, None);
         if val.ty == Ty::Error {
             return val;
@@ -6659,7 +6712,9 @@ impl<'a> Lowerer<'a> {
                 let val = self.member_of(recv, obj, name, callee.span);
                 return self.call_value(val, args, &callee);
             }
-            let message = if self.sym.field_of(&class, &name.text).is_some() {
+            let message = if name.text == "findChild" && self.sym.is_qobject(&class) {
+                "`findChild` needs the class: `x.findChild<QPushButton>(\"name\")`".to_string()
+            } else if self.sym.field_of(&class, &name.text).is_some() {
                 format!("`{}` is a property, not a method", name.text)
             } else if let (Ty::Float | Ty::Float32, "toInt") = (&recv.ty, name.text.as_str()) {
                 format!("`{}` has no method `toInt`; write `Int(x)`", recv.ty)

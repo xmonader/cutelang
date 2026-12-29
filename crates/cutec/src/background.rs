@@ -649,7 +649,12 @@ impl<'a> Walk<'a> {
                 }
             }
             ExprKind::Neg(e) | ExprKind::Not(e) | ExprKind::Try(e) | ExprKind::Force(e) => self.expr(e),
-            ExprKind::Cast(..) => self.refuse("uses `as?`, which is not analysed in a job yet"),
+            ExprKind::Cast(inner, _) => {
+                let found = matches!(&inner.kind, ExprKind::Call(f, _)
+                    if matches!(&f.kind, ExprKind::Member { name, .. } if name.text == crate::ast::FIND_CHILD));
+                let what = if found { "`findChild`" } else { "`as?`" };
+                self.refuse(format!("uses {what}, which is not analysed in a job yet"))
+            }
             ExprKind::Await(inner) if matches!(inner.kind, ExprKind::Background(_)) => {
                 self.refuse("starts a job of its own")
             }

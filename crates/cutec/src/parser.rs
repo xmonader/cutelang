@@ -1294,6 +1294,14 @@ impl<'a> Parser<'a> {
                     }
                     _ => None,
                 };
+                // `w.findChild<QPushButton>("ok")` is the call, cast to the class.
+                if name.text == "findChild" && !optional {
+                    let types = self.call_type_args(&name.text);
+                    if !types.is_empty() {
+                        expr = self.find_child(expr, name, types, start)?;
+                        continue;
+                    }
+                }
                 let type_args = module
                     .as_ref()
                     .filter(|_| !optional)
@@ -1341,6 +1349,36 @@ impl<'a> Parser<'a> {
             };
         }
         Ok(expr)
+    }
+
+    fn find_child(&mut self, parent: Expr, name: Name, mut types: Vec<TypeRef>, start: Span) -> PResult<Expr> {
+        let ty = types.remove(0);
+        if !types.is_empty() || matches!(ty.base, TypeBase::Optional(_)) || ty.kind != RefKind::Plain {
+            let message = "`findChild` takes the class alone, and gives `T?`";
+            return Err(Diagnostic::new(message, ty.span));
+        }
+        let at = name.span;
+        self.expect("(")?;
+        let args = self.list(")", Self::argument)?;
+        let callee = Expr {
+            kind: ExprKind::Member {
+                obj: Box::new(parent),
+                name: Name {
+                    text: FIND_CHILD.into(),
+                    span: at,
+                },
+                optional: false,
+            },
+            span: start.to(at),
+        };
+        let call = Expr {
+            kind: ExprKind::Call(Box::new(callee), args),
+            span: start.to(self.prev_span()),
+        };
+        Ok(Expr {
+            kind: ExprKind::Cast(Box::new(call), ty),
+            span: start.to(self.prev_span()),
+        })
     }
 
     /// `Stack<Int>(...)`: only a type argument list directly followed by `(`.
