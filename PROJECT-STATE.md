@@ -11,8 +11,8 @@ collections, function values, test framework, generic functions, interfaces, mod
 tracker found are fixed. `background` jobs are done
 (docs/design/background.md; gap: no directory walk in a job). The compiler findings of the
 last four apps are fixed. Now: plain Qt objects, HTTP client.
-Open gap: Qt classes that are not QObjects (graphics items) cannot be subclassed or kept, and `removeItem` leaks:
-design in docs/design/plain-qt-objects.md, in work; its related faults (user data, item group, highlighter constructor) are fixed.
+Classes over Qt classes that are not QObjects (graphics, list, tree, table and standard items, undo commands) are done:
+docs/design/plain-qt-objects.md, with the differences at its end. `make leaks` runs the leak check.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
