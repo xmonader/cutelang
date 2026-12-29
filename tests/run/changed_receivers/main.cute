@@ -1,0 +1,51 @@
+// A method of a struct goes on seeing the value it was called on, also when
+// what it does replaces the element or field it was called in, and a list may
+// grow while one of its elements is read.
+
+struct Item {
+    name: String
+
+    fn replaced(shelf: Shelf) -> String {
+        shelf.replace()
+        name
+    }
+    fn after(change: fn()) -> String {
+        change()
+        name
+    }
+}
+
+class Shelf {
+    var items: [Item] = [Item("element")]
+    var current: Item = Item("field")
+
+    fn replace() {
+        items[0] = Item("changed")
+        current = Item("changed")
+    }
+}
+
+class Box {
+    var rows: [[Int]?] = [[7]]
+
+    fn grow() -> Int {
+        for i in 0..1000 { rows.append([i]) }
+        7
+    }
+}
+
+fn main() {
+    let shelf = Shelf()
+    print(shelf.items[0].replaced(shelf))
+    let other = Shelf()
+    print(other.current.replaced(other))
+
+    var local = [Item("local")]
+    print(local[0].after(|| local[0] = Item("changed")))
+    var one = Item("variable")
+    print(one.after(|| one = Item("changed")))
+    print("{local[0].name} {one.name}")
+
+    let box = Box()
+    print("{box.rows[0]?.indexOf(box.grow()) ?? -1} {box.rows.size()}")
+}

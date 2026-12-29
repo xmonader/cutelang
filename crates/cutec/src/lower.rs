@@ -6714,6 +6714,11 @@ impl<'a> Lowerer<'a> {
                 _ => self.spill(&mut recv),
             }
         }
+        // An element is read through a reference, which the arguments may
+        // leave dangling by growing the list: the method gets a copy.
+        if acts && !refers && !recv.lvalue && reads_reference(&recv.code) {
+            self.spill(&mut recv);
+        }
         // A value may be changed by the method, so it is reached again after
         // the arguments, and checked.
         let again = (acts && !refers && recv.lvalue).then(|| {
@@ -6909,7 +6914,8 @@ impl<'a> Lowerer<'a> {
             }
             return self.read(Val::new(code, ret));
         }
-        let val = self.invoke(recv.dot(), &methods, &name.text, args, &*map, name.span, span);
+        let receiver = self.own_receiver(&recv, &methods);
+        let val = self.invoke(receiver.dot(), &methods, &name.text, args, &*map, name.span, span);
         if self.sym.owns(&recv.ty) {
             // The result may be something the receiver owns.
             let anchor = self.anchor(obj);
@@ -6924,6 +6930,46 @@ impl<'a> Lowerer<'a> {
             }
         }
         val
+    }
+
+    /// The value a `const` method of a struct works on. The method may change
+    /// the list or the field it is called in, through an object or a function
+    /// that it can reach, and must go on seeing the value it was called on.
+    fn own_receiver(&self, recv: &Val, methods: &[Rc<Method>]) -> Val {
+        let mut out = recv.clone();
+        let reads = methods.iter().all(|m| !m.is_extern && m.is_const && !m.is_static);
+        if !matches!(recv.ty, Ty::Struct(_)) || !reads || self.is_fixed(recv) {
+            return out;
+        }
+        let mut params = methods.iter().flat_map(|m| &m.params);
+        let mut seen = HashSet::new();
+        if self.reaches_shared(&recv.ty, &mut seen) || params.any(|p| self.reaches_shared(&p.ty, &mut seen)) {
+            out.code = format!("cute::value_of({})", recv.code);
+            out.atom = true;
+        }
+        out
+    }
+
+    /// Whether through a value of this type something can be changed that
+    /// others see.
+    fn reaches_shared(&self, ty: &Ty, seen: &mut HashSet<String>) -> bool {
+        match ty {
+            Ty::Object(_) | Ty::Weak(_) | Ty::WeakClass(_) | Ty::Owned(_) => true,
+            Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::LocalFn(_) | Ty::Param(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.reaches_shared(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.reaches_shared(a, seen) || self.reaches_shared(b, seen),
+            Ty::Struct(name) => {
+                let own = self.sym.types.get(name).filter(|t| !t.is_extern);
+                seen.insert(name.clone())
+                    && own.is_some_and(|t| t.fields.iter().any(|f| self.reaches_shared(&f.ty, seen)))
+            }
+            Ty::Enum(name) => {
+                let own = self.sym.enums.get(name).filter(|e| !e.is_extern);
+                let mut fields = own.into_iter().flat_map(|e| &e.cases).flat_map(|c| &c.fields);
+                seen.insert(name.clone()) && fields.any(|(_, t)| self.reaches_shared(t, seen))
+            }
+            _ => false,
+        }
     }
 
     /// A container or generic class may hold on to the objects it was given.

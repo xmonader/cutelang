@@ -177,6 +177,36 @@ type: operands keep their order, and the caller checks that it still exists.
 Not covered: an override written by an unknown importer of a library, and one
 that Qt calls from inside another of its own methods (`index` calls `rowCount`).
 
+### How generated code reads a value without copying it
+
+Qt containers share their buffer between copies and copy it (detach) when a
+non-const member is used while it is shared. Every parameter, field and second
+name shares it, so a read through a non-const path copies the whole container.
+The rule: generated code reads through `const` only.
+
+- `cute::at` takes a `const` list. `cute::item` and `cute::entry` give something
+  to change, and are emitted only for the place of an assignment, for the
+  receiver of a method that changes it, and for a value whose address Qt takes.
+  A change that used the reading form by mistake does not compile.
+- A `const` method of a Qt value is called on `cute::read(x)`, because C++ picks
+  the detaching overload of `first`, `data` or `find` for a non-const object.
+- A value assigned out of a container is copied (`cute::value_of`) before the
+  assignment changes the container.
+- `+=` on a `String`, a list or a `QByteArray` appends to the target. The target
+  is read before the value is computed, as with `x = x + y`: when computing the
+  value runs code, `cute::append_to` appends in place only if that code left the
+  target alone. A `prop` is still set to a new value, which copies the old one.
+
+A `const` method of a struct is called on a copy of an element or field when the
+method can reach something that others see (an object, a class, a function
+value), since it may then replace what it was called on. An element read by `?.`
+is copied when the arguments run code.
+
+Parameters stay values (`QList<T> xs`), not `const T &`. A copy of a Qt
+container is a pointer and a reference count, and the function keeps what it was
+given while the caller's variable or field changes, also across `await` and in a
+job.
+
 ## Ownership model
 
 GObject-style reference counting does not apply here: QObject is not
@@ -885,6 +915,7 @@ C++ passes some values in ways Cute has no types for, so the binding says how:
 | `@out` | `T *` that is written | a `var` of type `T` |
 | `@outref` | `T &` | a `var` of type `T` |
 | `@view` | a view or `const char *` result | a `String` or `QByteArray`, copied at once |
+| `@nullable` | a text whose null differs from empty | a `String?` or `QByteArray?` |
 
 A `T *` followed by a length is a buffer and stays unbound. `QVariant`
 conversions are declared by the module of the converted class, as more
