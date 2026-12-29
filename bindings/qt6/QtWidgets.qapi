@@ -5633,7 +5633,7 @@ extern object QListWidget: QListView {
     @const @virtual @protected fn supportedDropActions() -> Qt.DropActions
 }
 
-@cpp(header: "QtWidgets/QListWidgetItem")
+@cpp(header: "QtWidgets/QListWidgetItem") @subclass
 extern object QListWidgetItem {
     init(@parent listview: QListWidget? = null, @optional type: Int32)
     init(@ref text: String, @parent listview: QListWidget? = null, @optional type: Int32)
@@ -7463,7 +7463,7 @@ extern object QTableWidget: QTableView {
     @virtual @protected fn dropEvent(event: QDropEvent)
 }
 
-@cpp(header: "QtWidgets/QTableWidgetItem")
+@cpp(header: "QtWidgets/QTableWidgetItem") @subclass
 extern object QTableWidgetItem {
     init(@optional type: Int32)
     init(@ref text: String, @optional type: Int32)
@@ -8034,7 +8034,7 @@ extern object QTreeWidget: QTreeView {
     @virtual @protected fn dropEvent(event: QDropEvent)
 }
 
-@cpp(header: "QtWidgets/QTreeWidgetItem")
+@cpp(header: "QtWidgets/QTreeWidgetItem") @subclass
 extern object QTreeWidgetItem {
     init(@optional type: Int32)
     init(@ref strings: [String], @optional type: Int32)

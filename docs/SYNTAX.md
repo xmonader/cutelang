@@ -347,6 +347,31 @@ over, such as `model.appendRow(item)` with `item: QStandardItem` as a
 parameter. Whoever held the object as `owned`, in a variable, a field or a
 list, then deletes nothing: Qt does.
 
+### Classes over items
+
+An `object` may derive from a Qt class that is not a QObject and whose owners
+are known: `QListWidgetItem`, `QTreeWidgetItem`, `QTableWidgetItem`,
+`QStandardItem`, `QTextBlockUserData` and `QUndoCommand`.
+
+```
+object Row: QListWidgetItem {
+    var id: Int = 0
+    init(label: String, id: Int) {
+        super.init(label)
+        self.id = id
+    }
+    deinit { print("gone {id}") }
+}
+```
+
+`deinit` runs whoever deletes the object: the program, a `clear()`, the deletion
+of the list, or `QUndoStack.push` dropping a command. `weak Row?` reads null
+afterwards, and using a `Row` reference then stops the program. `as?` casts to
+the class from a reference of the Qt type. Such a class is not a QObject: it has
+no `signal`, `prop`, `slot`, `on` handler, tree or `async fn` (use a
+function-typed field), and no member may have the name of one of the Qt base.
+`QRunnable` cannot be a base. `weak` stays refused for Qt's own item types.
+
 ## Declarations
 
 ```

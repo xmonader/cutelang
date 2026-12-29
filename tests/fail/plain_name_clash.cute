@@ -1,0 +1,9 @@
+import Qt.Widgets
+
+object Box: QListWidgetItem {
+    var text: String = ""                 // error: `text` is already a method of `QListWidgetItem`
+
+    fn data() -> Int { 1 }                // error: `data` is already a method of `QListWidgetItem`
+}
+
+fn main() {}

@@ -102,3 +102,7 @@ QImageReader.supportedImageFormats @background
 QImageReader.setDecideFormatFromContent @main
 # Left unmarked: QPixmap, QBitmap, QIcon, QCursor belong to the GUI thread;
 # QFont, QPainterPath and QTextDocument fill caches or hold GUI resources.
+# A program may derive from these: who deletes their objects is known.
+QUndoCommand @subclass
+QStandardItem @subclass
+QTextBlockUserData @subclass

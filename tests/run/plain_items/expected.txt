@@ -1,0 +1,51 @@
+as 7
+gone row 7
+taken true
+gone row 8
+cleared true
+spare 9
+gone row 9
+gone node 
+removed false
+gone node top
+gone folder under
+gone cell 1
+gone node under
+gone node second
+taken true
+tree true
+gone cell 2
+replaced true
+gone cell 3
+gone cell 4
+gone entry a true
+gone entry b true
+cleared true true
+gone entry f true
+unkept true
+gone entry d true
+still false
+gone entry c true
+gone entry e true
+note 1
+gone note 1
+gone note 2
+document cleared
+gone nothing
+obsolete true
+redo one
+redo merged
+redo two
+redo three
+gone step two
+child false
+redo macro
+gone step one
+gone step merged
+gone step three
+gone step macro
+gone step child
+stack cleared true
+captured 10
+gone row 10
+after true

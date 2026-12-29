@@ -1,0 +1,10 @@
+import Qt.Widgets
+
+object Box: QListWidgetItem {
+    signal moved()                        // error: `Box` is not a QObject, so it cannot have a `signal`; use a function field
+    prop title: String = ""               // error: `Box` is not a QObject, so it cannot have a `prop`; use a function field
+
+    async fn load() {}                    // error: an `async fn` needs a QObject, and `Box` is not one
+}
+
+fn main() {}

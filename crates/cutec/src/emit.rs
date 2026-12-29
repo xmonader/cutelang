@@ -8,7 +8,9 @@ use crate::ast::*;
 use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
-use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT, FUNCTIONS, LINE_MARK};
+use crate::lower::{
+    case_name, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT, FUNCTIONS, LINE_MARK,
+};
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
 use crate::resolve;
@@ -43,6 +45,8 @@ const LINE_RESET: &str = "\u{2}";
 
 /// The mark of code that uses Qt threads, which nothing checks.
 const UNCHECKED: &str = "unchecked";
+/// In what Qt calls of an item class: the item is not deleted while it runs.
+const IN_ITEM: &str = "const cute::InItem cute_in(this);";
 
 struct Emitter<'a> {
     lw: Lowerer<'a>,
@@ -2045,6 +2049,9 @@ impl<'a> Emitter<'a> {
         };
         let name = if forwarded { const_body_name(&name) } else { name };
         let head = format!("{cpp_ret} {class}::{name}({}){suffix} {{", plist.join(", "));
+        if m.is_override && self.sym.is_plain(&t.name.text) {
+            body.insert(0, IN_ITEM.into());
+        }
         self.define(t, head, body);
         if let Some(a) = self.adapter(t, m) {
             let head = format!("{} {class}::{}({}){} {{", a.ret, a.name, a.params, a.suffix);
@@ -2825,7 +2832,7 @@ impl<'a> Emitter<'a> {
             self.lw.ctx.in_deinit = true;
             (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
-        } else if drops.is_empty() && !ends_early {
+        } else if drops.is_empty() && !ends_early && !self.sym.is_plain(&t.name.text) {
             return;
         }
         let base = self.sym.types.get(&t.name.text).and_then(|i| i.base.clone());
@@ -2837,7 +2844,7 @@ impl<'a> Emitter<'a> {
                 lines.push(LINE_RESET.into());
                 lines.push("}();".into());
             }
-            if object {
+            if object && !self.sym.is_plain(&t.name.text) {
                 lines.push("this->cute_links.clear();".into());
             }
             let mut empty: Vec<String> = drops.lists.iter().map(|n| format!("this->{n}.isEmpty()")).collect();
@@ -2862,6 +2869,9 @@ impl<'a> Emitter<'a> {
             self.define(t, format!("void {class}::cute_end() {{"), lines);
             lines = vec!["if (!this->cute_ended) this->cute_end();".into()];
         }
+        if self.sym.is_plain(&t.name.text) {
+            lines.insert(0, "cute::leaving(this);".into());
+        }
         self.define(t, format!("{class}::~{name}() {{"), lines);
     }
 
@@ -2875,13 +2885,27 @@ impl<'a> Emitter<'a> {
         }
         let name = decl_name(&t.name.text);
         let base = self.lw.use_type(info.base.as_deref().unwrap_or("QObject"));
+        let plain = self.sym.is_plain(&t.name.text);
         let mut bases = vec![format!("public {base}")];
+        if plain {
+            self.check_plain(t);
+            // First, so that the object is recorded before its Qt base is made.
+            bases.insert(0, format!("private cute::Enroll<{name}>"));
+        }
         bases.extend(self.interface_bases(info));
         let api = self.api();
-        let mut lines = vec![
-            format!("class {api}{name} : {} {{", bases.join(", ")),
-            "Q_OBJECT".into(),
-        ];
+        let mut lines = vec![format!("class {api}{name} : {} {{", bases.join(", "))];
+        if !plain {
+            lines.push("Q_OBJECT".into());
+        } else if info.base.as_deref().is_some_and(|b| self.sym.types[b].is_extern) {
+            // Declared first, so it goes last: when the other members are gone.
+            lines.push(format!(
+                "static_assert(std::has_virtual_destructor_v<{base}>, \"`{}` cannot be a base type: Qt could \
+                 delete it without running `deinit`\");",
+                info.base.as_deref().unwrap_or_default()
+            ));
+            lines.push(format!("cute::Retire<{name}> cute_retire_{{this}};"));
+        }
         let is_element = attr(&t.attrs, "qml").is_some();
         let creation = if is_element {
             lines.push("QML_ELEMENT".into());
@@ -2944,7 +2968,7 @@ impl<'a> Emitter<'a> {
             lines.push("void cute_end();".into());
             lines.push("public:".into());
         }
-        if t.deinit.is_some() || ends_early {
+        if t.deinit.is_some() || ends_early || plain {
             lines.push(format!("~{name}() override;"));
         }
         let mut private = Vec::new();
@@ -3041,11 +3065,80 @@ impl<'a> Emitter<'a> {
         // Last, so it goes first.
         lines.push("public:".into());
         lines.push("cute::Selves cute_selves;".into());
-        lines.push("cute::Links cute_links;".into());
+        if !plain {
+            lines.push("cute::Links cute_links;".into());
+        }
         lines.push("};".into());
         lines.push(String::new());
         self.decls.extend(lines);
         self.leave();
+    }
+
+    /// What needs moc, and what would hide a method of the Qt base.
+    fn check_plain(&mut self, t: &TypeDecl) {
+        let class = &t.name.text;
+        let item = self.sym.ancestors(class).iter().any(|a| a.name == "QGraphicsItem");
+        let advice = if item {
+            "; derive from `QGraphicsObject` or use a function field"
+        } else {
+            "; use a function field"
+        };
+        let mut refused: Vec<(String, Span)> = Vec::new();
+        let mut cannot = |what: &str, at: Span| {
+            refused.push((
+                format!("`{class}` is not a QObject, so it cannot have {what}{advice}"),
+                at,
+            ));
+        };
+        t.signals.iter().for_each(|s| cannot("a `signal`", s.name.span));
+        t.handlers.iter().for_each(|h| cannot("an `on` handler", h.span));
+        for f in t.fields.iter().filter(|f| f.kind == FieldKind::Prop) {
+            cannot("a `prop`", f.name.span);
+        }
+        if let Some(tree) = &t.tree {
+            cannot("a tree of children", tree.ty.span);
+        }
+        for m in &t.methods {
+            for (attr_name, what) in [("invokable", "`@invokable`"), ("qml", "`@qml`"), ("slot", "a `slot`")] {
+                if attr(&m.attrs, attr_name).is_some() {
+                    cannot(what, m.name.span);
+                }
+            }
+            if m.is_slot {
+                cannot("a `slot`", m.name.span);
+            }
+        }
+        if attr(&t.attrs, "qml").is_some() {
+            cannot("`@qml`", t.name.span);
+        }
+        for m in t.methods.iter().filter(|m| m.is_async) {
+            let message = format!("an `async fn` needs a QObject, and `{class}` is not one");
+            refused.push((message, m.name.span));
+        }
+        // A member with the name of an inherited one would hide it.
+        let inherited: Vec<(String, Span)> = t
+            .fields
+            .iter()
+            .map(|f| (f.name.text.clone(), f.name.span))
+            .chain(
+                t.methods
+                    .iter()
+                    .filter(|m| !m.is_override)
+                    .map(|m| (m.name.text.clone(), m.name.span)),
+            )
+            .collect();
+        for (member, at) in inherited {
+            let owner = self.sym.ancestors(class).iter().skip(1).find_map(|a| {
+                let has = a.is_extern && (a.methods.contains_key(&member) || a.fields.iter().any(|f| f.name == member));
+                has.then(|| a.name.clone())
+            });
+            if let Some(owner) = owner {
+                refused.push((format!("`{member}` is already a method of `{owner}`"), at));
+            }
+        }
+        for (message, at) in refused {
+            self.lw.error(message, at);
+        }
     }
 
     fn adapted_signal(&self, t: &TypeDecl, signal: &str) -> bool {
@@ -3266,14 +3359,38 @@ impl<'a> Emitter<'a> {
                         })
                 })
             });
-        if !base_args.is_empty() && (parent_unused || not_taken) {
+        let plain = self.sym.is_plain(&t.name.text);
+        if plain
+            && !base_args.is_empty()
+            && (parent_unused || not_taken)
+            && t.inits.first().and_then(super_init).is_none()
+        {
+            let message = format!(
+                "`{}` cannot pass `{base_args}` on: no constructor of its base takes it alone; start `init` with \
+                 `super.init(...)`",
+                t.name.text
+            );
+            self.lw.error(message, t.inits.first().map_or(t.name.span, |i| i.span));
+        }
+        if !plain && !base_args.is_empty() && (parent_unused || not_taken) {
             lines.insert(0, format!("this->setParent({base_args});"));
         }
-        if not_taken {
+        if not_taken || plain && parent_unused {
             base_args = String::new();
+        }
+        // Implied, not written with `super.init`.
+        let held = self.sym.is_command(&t.name.text) && t.inits.first().and_then(super_init).is_none();
+        if held && !base_args.is_empty() {
+            base_args = held_by_parent(&base_args);
         }
         if let Some(args) = self.base_arguments(t, info, &base_args) {
             base_args = args;
+        }
+        // Records itself before the Qt base is made.
+        let enroll = plain.then(|| format!("cute::Enroll<{name}>(static_cast<void *>(this), sizeof({name})), "));
+        let enroll = enroll.unwrap_or_default();
+        if plain {
+            lines.insert(0, IN_ITEM.into());
         }
         // Before anything that can emit.
         lines.splice(0..0, self.signal_bodies(t, info));
@@ -3282,7 +3399,7 @@ impl<'a> Emitter<'a> {
             let first = self.lw.cpp(&inits[0].params[0].ty);
             for init in &inits[1..] {
                 let ty = self.lw.cpp(&init.params[0].ty);
-                let head = format!("{name}::{name}({ty} parent) : {base}({base_args}) {{");
+                let head = format!("{name}::{name}({ty} parent) : {enroll}{base}({base_args}) {{");
                 self.define(t, head, lines.clone());
             }
             let none = format!("{name}::{name}(std::nullptr_t) : {name}(static_cast<{first}>(nullptr)) {{");
@@ -3290,7 +3407,7 @@ impl<'a> Emitter<'a> {
         }
         self.define(
             t,
-            format!("{name}::{name}({}) : {base}({base_args}) {{", params.join(", ")),
+            format!("{name}::{name}({}) : {enroll}{base}({base_args}) {{", params.join(", ")),
             lines,
         );
         if attr(&t.attrs, "qml").is_some() {

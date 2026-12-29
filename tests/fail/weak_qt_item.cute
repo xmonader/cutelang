@@ -1,0 +1,7 @@
+import Qt.Widgets
+
+class Keep {
+    var item: weak QListWidgetItem? = null   // error: `QListWidgetItem` cannot be `weak`: Qt creates such objects and nothing notices their deletion; declare a subclass
+}
+
+fn main() {}

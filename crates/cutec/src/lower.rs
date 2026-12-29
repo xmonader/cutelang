@@ -785,7 +785,8 @@ impl<'a> Lowerer<'a> {
                 let name = t.object().unwrap_or_default().to_string();
                 format!("cute::Owned<{}>", self.use_type(&name))
             }
-            Ty::Weak(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::Weak(n) if self.sym.is_qobject(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::Weak(n) => format!("cute::Weak<{}>", self.use_type(n)),
             Ty::WeakClass(t) => match &**t {
                 Ty::Class(n, args) => format!("std::weak_ptr<{}>", self.cpp_class(n, args)),
                 _ => "int".into(),
@@ -4156,7 +4157,7 @@ impl<'a> Lowerer<'a> {
     /// is not a QObject, which the run-time checks miss if Qt created it.
     fn unwaitable(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Object(n) => !self.sym.is_qobject(n),
+            Ty::Object(n) => !self.sym.is_qobject(n) && !self.sym.is_plain(n),
             Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.unwaitable(t),
             Ty::Map(k, v) | Ty::Result(k, v) => self.unwaitable(k) || self.unwaitable(v),
             Ty::Class(_, args) => args.iter().any(|t| self.unwaitable(t)),
@@ -4772,7 +4773,11 @@ impl<'a> Lowerer<'a> {
             return val;
         }
         let from = val.ty.object().map(str::to_string);
-        let Some(from) = from.filter(|name| self.sym.is_qobject(name)) else {
+        // A QObject by `qobject_cast`, another polymorphic class by `dynamic_cast`.
+        let polymorphic = |name: &String| {
+            self.sym.is_qobject(name) || self.sym.is_plain(name) || self.sym.ancestors(name).iter().any(|t| t.subclass)
+        };
+        let Some(from) = from.filter(polymorphic) else {
             let mut message = format!("`as?` casts a QObject to a subclass; `{}` is not one", val.ty);
             if let Ty::Interface(name) = val.ty.non_null().unwrap_or_else(|| val.ty.clone()) {
                 message = format!(
@@ -4802,13 +4807,19 @@ impl<'a> Lowerer<'a> {
         if let Some(t) = self.sym.types.get(&to) {
             self.refs.push((class.span, t.def));
         }
+        let from_class = from.clone();
         let pointer = self.coerce(val, &Ty::Object(from).optional(), obj.span);
         if pointer.ty == Ty::Error {
             return pointer;
         }
         let cpp = self.use_type(&to);
+        let cast = if self.sym.is_qobject(&to) && self.sym.is_qobject(&from_class) {
+            "qobject_cast"
+        } else {
+            "dynamic_cast"
+        };
         Val {
-            code: format!("qobject_cast<{cpp}*>(cute::pointer({}))", pointer.code),
+            code: format!("{cast}<{cpp}*>(cute::pointer({}))", pointer.code),
             ty: Ty::Object(to).optional(),
             atom: true,
             lvalue: false,
@@ -5921,7 +5932,7 @@ impl<'a> Lowerer<'a> {
                     val.code
                 }
             }
-            None if self.is_object_method() => {
+            None if self.self_is_qobject() => {
                 links = Some(format!("{}->cute_links", self.this()));
                 self.this().to_string()
             }
@@ -5931,7 +5942,7 @@ impl<'a> Lowerer<'a> {
         let types: Vec<Ty> = signal.params.iter().map(|p| p.ty.clone()).collect();
         self.raw_handler = self.raw_signal(signal);
         let other = |e: &Expr| !matches!(e.kind, ExprKind::SelfExpr);
-        let sends = self.is_object_method() && sender != "this" && sender != SELF;
+        let sends = self.self_is_qobject() && sender != "this" && sender != SELF;
         self.weak_handler = sends && context.is_some_and(other);
         let lambda = self.closure(params, body, Some(&types), Some(allowed), None);
         let connect = if self.sym.is_interface(&signal.owner) {
@@ -5951,6 +5962,11 @@ impl<'a> Lowerer<'a> {
             Some(links) => format!("{links}.add({connect})"),
             None => connect,
         })
+    }
+
+    /// Whether `self` is a QObject: what Qt's connections and watches need.
+    fn self_is_qobject(&self) -> bool {
+        self.ctx.self_ty.as_ref().is_some_and(|t| self.sym.is_qobject(t))
     }
 
     fn is_object_method(&self) -> bool {
@@ -6450,6 +6466,13 @@ impl<'a> Lowerer<'a> {
         if inits[index].argv {
             self.base_args = Some("cute::argc(), cute::argv()".into());
             return Val::new("", Ty::Unit);
+        }
+        if self.sym.is_command(base) {
+            for (val, param) in vals.iter_mut().zip(&inits[index].params) {
+                if param.parent {
+                    val.code = held_by_parent(&val.code);
+                }
+            }
         }
         let args = join_codes(&vals);
         if !setup.is_empty() || self.this_uses != this_uses {
@@ -8174,6 +8197,12 @@ fn show_case(name: &str, fields: &[String]) -> String {
         (_, []) => name.to_string(),
         _ => format!("{name}({})", fields.join(", ")),
     }
+}
+
+/// A command that is given a parent command belongs to it, which Qt has no
+/// way to say later: it is noted while the parent is passed to the base.
+pub fn held_by_parent(parent: &str) -> String {
+    format!("cute::held_by(static_cast<void *>(this), {parent})")
 }
 
 /// The C++ expression that creates an object. One that is not a QObject is

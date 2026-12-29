@@ -1,0 +1,17 @@
+import Qt.Widgets
+
+object Row: QListWidgetItem {
+    var id: Int = 0
+    init(label: String, id: Int) {
+        super.init(label)
+        self.id = id
+    }
+    deinit { print("gone {id}") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let list = QListWidget()
+    list.addItem(Row("a", 7))
+    if let row = list.item(0)! as? Row { print("{row.id}") }
+}

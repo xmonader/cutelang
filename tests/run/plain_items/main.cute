@@ -1,0 +1,200 @@
+// Classes of the program over items that are not QObjects, deleted by every
+// owner in every order.
+import Qt.Widgets
+import Qt.Gui
+
+object Row: QListWidgetItem {
+    var id: Int = 0
+    init(label: String, id: Int) {
+        super.init(label)
+        self.id = id
+    }
+    deinit { print("gone row {id}") }
+}
+
+object Node: QTreeWidgetItem {
+    var tag: String = ""
+    init(tag: String) {
+        super.init()
+        if tag == "" { return }
+        self.tag = tag
+        setText(0, tag)
+    }
+    deinit { print("gone node {tag}") }
+}
+
+// A class derived from a derived class, with its own fields and a list that
+// owns items.
+object Folder: Node {
+    var kept: [owned Cell] = []
+    init(tag: String) { super.init(tag) }
+    deinit { print("gone folder {tag}") }
+}
+
+object Cell: QTableWidgetItem {
+    var n: Int = 0
+    deinit { print("gone cell {n}") }
+}
+
+object Entry: QStandardItem {
+    var name: String = "?"
+    var buddy: weak Entry? = null
+    var on_drop: (fn())? = null
+    deinit {
+        print("gone entry {name} {buddy == null}")
+        if let f = on_drop { f() }
+    }
+}
+
+object Note: QTextBlockUserData {
+    var line: Int = 0
+    deinit { print("gone note {line}") }
+}
+
+object Nothing: QUndoCommand {
+    override fn redo() { setObsolete(true) }
+    deinit { print("gone nothing") }
+}
+
+object Step: QUndoCommand {
+    var name: String
+    var merges: Bool = false
+    init(name: String, parent: QUndoCommand? = null) {
+        super.init(name, parent)
+        self.name = name
+    }
+    override fn redo() { print("redo {name}") }
+    override fn id() -> Int32 { if merges { 7 } else { -1 } }
+    deinit { print("gone step {name}") }
+}
+
+fn entry(name: String) -> owned Entry { Entry(name: name) }
+
+fn lists() {
+    let list = QListWidget()
+    list.addItem(Row("a", 7))
+    if let row = list.item(0)! as? Row { print("as {row.id}") }
+    var seen: weak Row? = list.item(0)! as? Row
+    list.takeItem(0)
+    print("taken {seen == null}")
+
+    let kept = Row("b", 8)
+    list.addItem(kept)
+    seen = kept
+    list.clear()
+    print("cleared {seen == null}")
+
+    let spare = Row("c", 9)
+    seen = spare
+    if let s = seen { print("spare {s.id}") }
+}
+
+fn trees() {
+    var seen: weak Node? = null
+    if true {
+        let tree = QTreeWidget()
+        let top = Node("top")
+        tree.addTopLevelItem(top)
+        let under = Folder("under")
+        top.addChild(under)
+        under.kept.append(Cell(n: 1))
+        seen = under
+        Node("")
+        let back = top.removeChild(under)!
+        print("removed {seen == null}")
+        top.addChild(back)
+        top.addChild(Node("second"))
+        tree.takeTopLevelItem(0)
+        print("taken {seen == null}")
+    }
+    print("tree {seen == null}")
+}
+
+fn tables() {
+    let table = QTableWidget(1, 1)
+    let first = Cell(n: 2)
+    table.setItem(0, 0, first)
+    let seen: weak Cell? = first
+    table.setItem(0, 0, Cell(n: 3))
+    print("replaced {seen == null}")
+    table.takeItem(0, 0)
+    table.setItem(0, 0, Cell(n: 4))
+}
+
+fn models() {
+    var seen: [weak Entry?] = []
+    var by_name: [String: weak Entry?] = [:]
+    if true {
+        let model = QStandardItemModel()
+        let a = Entry(name: "a")
+        let b = Entry(name: "b", buddy: a)
+        model.appendRow(a)
+        a.appendRow(b)
+        seen = [a, b]
+        by_name["b"] = b
+        model.clear()
+        print("cleared {seen[0] == null} {by_name["b"] == null}")
+    }
+    var mine: [owned Entry] = [entry("c"), entry("d")]
+    mine[0].appendRow(entry("e"))
+    let dropped: weak Entry? = entry("f")
+    print("unkept {dropped == null}")
+    let both = QStandardItemModel()
+    both.appendRow(mine.takeAt(0))
+    mine = []
+    print("still {both.item(0) == null}")
+}
+
+fn documents() {
+    let document = QTextDocument()
+    document.setPlainText("one\ntwo")
+    var block = document.firstBlock()
+    block.setUserData(Note(line: 1))
+    if let note = block.userData() as? Note { print("note {note.line}") }
+    block.setUserData(Note(line: 2))
+    document.clear()
+    print("document cleared")
+}
+
+fn commands() {
+    let stack = QUndoStack()
+    let command = Nothing()
+    let seen: weak Nothing? = command
+    stack.push(command)
+    print("obsolete {seen == null}")
+    stack.push(Step("one", merges: true))
+    stack.push(Step("merged", merges: true))
+    stack.push(Step("two"))
+    stack.undo()
+    stack.push(Step("three"))
+    let macro = Step("macro")
+    let child = Step("child", parent: macro)
+    let inner: weak Step? = child
+    print("child {inner == null}")
+    stack.push(macro)
+    stack.clear()
+    print("stack cleared {inner == null}")
+}
+
+fn captured() {
+    var later: (fn() -> Int)? = null
+    var seen: weak Row? = null
+    if true {
+        let row = Row("g", 10)
+        seen = row
+        later = || row.id
+        print("captured {later!()}")
+    }
+    print("after {seen == null}")
+}
+
+fn main() {
+    let app = QApplication([])
+    lists()
+    trees()
+    tables()
+    models()
+    documents()
+    commands()
+    captured()
+}

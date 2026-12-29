@@ -361,3 +361,7 @@ QFormLayout.removeRow @drops
 
 # The `parent` property would move an item without handing it back.
 QGraphicsObject.parent @skip
+# A program may derive from these: who deletes their objects is known.
+QListWidgetItem @subclass
+QTreeWidgetItem @subclass
+QTableWidgetItem @subclass

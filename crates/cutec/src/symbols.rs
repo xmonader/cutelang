@@ -285,6 +285,9 @@ pub struct TypeInfo {
     pub is_abstract: bool,
     /// `@sealed`: no constructor that a subclass could call.
     pub is_sealed: bool,
+    /// `@subclass`: a program may derive from it although it is not a QObject,
+    /// because who deletes its objects is written down.
+    pub subclass: bool,
     /// Bindings: a job may create it and call its non-static methods.
     pub background: bool,
     /// Bindings: a copy may be handed to another thread.
@@ -311,6 +314,7 @@ impl TypeInfo {
         self.sendable |= attr(&t.attrs, "sendable").is_some();
         self.is_abstract |= attr(&t.attrs, "abstract").is_some();
         self.is_sealed |= attr(&t.attrs, "sealed").is_some();
+        self.subclass |= attr(&t.attrs, "subclass").is_some();
         self.ops.eq |= attr(&t.attrs, "eq").is_some();
         self.ops.hash |= attr(&t.attrs, "hash").is_some();
         self.ops.ordered |= attr(&t.attrs, "ordered").is_some();
@@ -1142,6 +1146,7 @@ impl Symbols {
                             also: attr_values(&t.attrs, "also"),
                             is_abstract: attr(&t.attrs, "abstract").is_some(),
                             is_sealed: attr(&t.attrs, "sealed").is_some(),
+                            subclass: attr(&t.attrs, "subclass").is_some(),
                             background: t.is_extern && attr(&t.attrs, "background").is_some(),
                             sendable: t.is_extern && attr(&t.attrs, "sendable").is_some(),
                             unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),
@@ -1970,10 +1975,10 @@ impl Symbols {
                         fail("a `weak` reference can become null, so its type needs `?`");
                     }
                     if let Some(object) = ty.object().map(str::to_string) {
-                        if self.is_qobject(&object) {
+                        if self.is_qobject(&object) || self.is_plain(&object) {
                             ty = Ty::Weak(object);
                         } else {
-                            let message = format!("`{object}` is not a QObject, so it cannot be `weak`");
+                            let message = self.weak_refusal(&object);
                             self.errors.push(Diagnostic::new(message, f.name.span));
                         }
                     }
@@ -2671,8 +2676,14 @@ impl Symbols {
                 Some(_) if self.is_cyclic(&t.name) => {
                     errors.push(Diagnostic::new(format!("`{}` inherits from itself", t.name), t.def));
                 }
-                Some(_) if !self.is_qobject(&t.name) => {
-                    errors.push(Diagnostic::new(format!("`{base}` is not a QObject"), t.def));
+                Some(b) if b.is_extern && !b.subclass && !self.is_qobject(&t.name) => {
+                    let message = if base == "QRunnable" {
+                        "`QRunnable` cannot be a base type: a pool thread deletes it; use `await background`"
+                            .to_string()
+                    } else {
+                        format!("`{base}` cannot be a base type: nothing says who deletes its objects")
+                    };
+                    errors.push(Diagnostic::new(message, t.def));
                 }
                 Some(_) => {}
             }
@@ -2783,8 +2794,8 @@ impl Symbols {
             RefKind::Owned if base.object().is_some() => Ok(Ty::Owned(Box::new(base))),
             RefKind::Weak => match &base {
                 Ty::Optional(t) => match &**t {
-                    Ty::Object(n) if self.is_qobject(n) => Ok(Ty::Weak(n.clone())),
-                    Ty::Object(n) => fail(format!("`{n}` is not a QObject, so it cannot be `weak`")),
+                    Ty::Object(n) if self.is_qobject(n) || self.is_plain(n) => Ok(Ty::Weak(n.clone())),
+                    Ty::Object(n) => fail(self.weak_refusal(n)),
                     Ty::Class(..) => Ok(Ty::WeakClass(t.clone())),
                     _ => fail("only object and class types can be `weak`".into()),
                 },
@@ -3170,7 +3181,7 @@ impl Symbols {
     fn weak_elements(&self, ty: &Ty) -> Ty {
         let element = |t: &Ty| match t {
             Ty::Optional(o) => match &**o {
-                Ty::Object(n) if self.is_qobject(n) => Ty::Weak(n.clone()),
+                Ty::Object(n) if self.is_qobject(n) || self.is_plain(n) => Ty::Weak(n.clone()),
                 _ => t.clone(),
             },
             _ => self.weak_elements(t),
@@ -3256,6 +3267,30 @@ impl Symbols {
                     | ("QThreadPool", "start" | "tryStart" | "startOnReservedThread")
                     | ("QQuickWindow", "scheduleRenderJob")
             )
+    }
+
+    /// An object type of the program without a QObject among its bases.
+    pub fn is_plain(&self, name: &str) -> bool {
+        self.types
+            .get(name)
+            .is_some_and(|t| t.kind == TypeKind::Object && !t.is_extern)
+            && !self.is_qobject(name)
+    }
+
+    /// Why no reference to `name`, which is not a QObject, can be `weak`.
+    fn weak_refusal(&self, name: &str) -> String {
+        if self.ancestors(name).iter().any(|t| t.subclass) {
+            format!(
+                "`{name}` cannot be `weak`: Qt creates such objects and nothing notices their deletion; \
+                 declare a subclass"
+            )
+        } else {
+            format!("`{name}` is not a QObject, so it cannot be `weak`")
+        }
+    }
+
+    pub fn is_command(&self, name: &str) -> bool {
+        self.ancestors(name).iter().any(|t| t.name == "QUndoCommand")
     }
 
     pub fn is_qobject(&self, name: &str) -> bool {

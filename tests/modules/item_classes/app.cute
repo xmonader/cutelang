@@ -1,0 +1,19 @@
+import Qt.Widgets
+import Rows
+
+object Special: Row {
+    init(id: Int) { super.init("special", id) }
+    override fn name() -> String { "special {id}" }
+    deinit { print("gone special") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let list = QListWidget()
+    let first = add_row(list, 1)
+    list.addItem(Special(2))
+    let second = list.item(1)! as? Row
+    if let row = second { print(row.name()) }
+    list.clear()
+    print("{first == null}")
+}

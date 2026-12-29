@@ -145,14 +145,8 @@ impl Lowerer<'_> {
         self.ctx.in_closure = true;
         // A handler is a method of its own; a stored closure checks `self`
         // at every use already.
-        let kind = self
-            .ctx
-            .self_ty
-            .as_ref()
-            .and_then(|t| self.sym.types.get(t))
-            .map(|t| t.kind);
         if connection {
-            self.ctx.running = kind == Some(TypeKind::Object);
+            self.ctx.running = self.is_object_method();
             self.ctx.self_checked |= weak_handler;
         }
         // A local closure runs as part of this body; the others do not.
@@ -276,13 +270,7 @@ impl Lowerer<'_> {
         self.set_flow(Some(before));
         let Some(f) = frame else { return Val::error() };
         borrow.add(&f.returned);
-        let kind = self
-            .ctx
-            .self_ty
-            .as_ref()
-            .and_then(|t| self.sym.types.get(t))
-            .map(|t| t.kind);
-        if connection && f.uses_this && kind != Some(TypeKind::Object) {
+        if connection && f.uses_this && !self.self_is_qobject() {
             // Nothing disconnects it when `self` goes away.
             self.error(
                 "closure captures `self`, which is not an `object`; copy what it needs into a `let` first",
@@ -370,12 +358,7 @@ impl Lowerer<'_> {
     /// while the parameters are still in scope.
     fn async_guards(&mut self, params: &[(Name, Option<TypeRef>)], types: &[Ty], frame: Option<&Frame>) -> Vec<String> {
         let mut watched = Vec::new();
-        let object_self = self
-            .ctx
-            .self_ty
-            .as_ref()
-            .and_then(|t| self.sym.types.get(t))
-            .is_some_and(|t| t.kind == TypeKind::Object);
+        let object_self = self.self_is_qobject();
         if let Some(frame) = frame {
             if frame.uses_this && object_self {
                 watched.push("cute_self.get()".to_string());
@@ -386,6 +369,8 @@ impl Lowerer<'_> {
             match ty.object() {
                 _ if ty.is_owner() => {}
                 Some(object) if self.sym.is_qobject(object) => watched.push(self.use_var(&name.text)),
+                // A checked reference, which stops the program when used late.
+                Some(object) if self.sym.is_plain(object) => {}
                 None if !ty.holds_object() => {}
                 _ => {
                     let message = format!(
@@ -1010,7 +995,7 @@ impl Lowerer<'_> {
             self.error("`destroyed` is emitted after the fields are gone; use `deinit`", span);
         }
         let interface = self.sym.is_interface(&signal.owner);
-        let (receiver, links) = if self.is_object_method() {
+        let (receiver, links) = if self.self_is_qobject() {
             let this = self.this();
             (this.to_string(), Some(format!("{this}->cute_links")))
         } else if interface {
