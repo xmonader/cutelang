@@ -1479,8 +1479,9 @@ program. A stream is kept in a handle: `await background numbers(1)` is refused.
 A `Sink` is only a parameter: it can be passed on and captured by a local
 closure, never stored, returned or kept in a variable.
 
-A function that waits for a signal of an object that is deleted stops there, as
-it does when one of the objects it works on goes, and what it holds is freed.
+A function that waits for a signal stops there when the sender is deleted, and
+when one of the objects it works on is, also if the signal would never come.
+What it holds is freed then.
 
 `Job<R>` is the type of a handle, for a field or a parameter. A program that
 declares a type of this name has its own instead. Handles stay on the main

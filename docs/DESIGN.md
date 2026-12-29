@@ -651,8 +651,15 @@ A coroutine whose object was deleted while it waited is ended by an exception,
 caller that awaits, so the whole chain unwinds and its frames are freed. Until
 this existed the frames stayed suspended and were never freed (measured: 1,000
 stopped pairs kept 2,000 locals and 8.8 MB). No code of the program catches it;
-destructors run, and with them `deinit`. A coroutine that waits for a signal of
-a deleted object is still never resumed, and keeps its frame.
+destructors run, and with them `deinit`.
+
+A wait for a signal would not end when its sender is deleted, or when an object
+of the function is deleted and the signal never comes. `cute::UntilDeleted`
+connects to `destroyed` of the sender and of each object in the function's
+`Guard`, and ends the coroutine from there. What stays: a function whose object
+went while it awaits another `async` function keeps its frame until that one
+ends, because a QCoro task cannot be cancelled. A callee that works on the same
+object stops itself, and the caller with it.
 
 `async fn main` runs on the application that `cute::run_async` creates, and a
 construction of an application class lowers to `cute::application<T>()`, which

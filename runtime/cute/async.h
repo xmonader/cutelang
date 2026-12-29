@@ -125,11 +125,13 @@ template <class T> const QObject *watched_self(T *object) {
 }
 
 /// A wait for a signal that also ends when the sender is deleted, which would
-/// never emit: the function stops there and its frame is freed.
+/// never emit, or one of the objects the function works on, after which it must
+/// not go on anyway: the function stops there and its frame is freed.
 template <class Awaiter> struct UntilDeleted {
     Awaiter signal;
     QPointer<QObject> sender;
-    bool deleted = false;
+    Guard guard{};
+    bool stopped = false;
     std::unique_ptr<QObject> receiver{};
 
     bool await_ready() { return signal.await_ready(); }
@@ -138,16 +140,24 @@ template <class Awaiter> struct UntilDeleted {
         // already arrives first, also of `destroyed` itself.
         signal.await_suspend(waiting);
         receiver = std::make_unique<QObject>();
-        QObject::connect(
-            sender.data(), &QObject::destroyed, receiver.get(),
-            [this, waiting] {
-                deleted = true;
-                waiting.resume();
-            },
-            Qt::QueuedConnection);
+        const auto stop = [this, waiting] {
+            if (std::exchange(stopped, true)) return;
+            waiting.resume();
+        };
+        const auto watch = [&](const QObject *object) {
+            QObject::connect(object, &QObject::destroyed, receiver.get(), stop, Qt::QueuedConnection);
+        };
+        watch(sender.data());
+        for (const QPointer<const QObject> &object : guard.objects()) {
+            if (object.isNull()) {
+                QMetaObject::invokeMethod(receiver.get(), stop, Qt::QueuedConnection);
+            } else if (object.data() != sender.data()) {
+                watch(object.data());
+            }
+        }
     }
     decltype(auto) await_resume() {
-        if (deleted) throw Stopped{};
+        if (stopped) throw Stopped{};
         return signal.await_resume();
     }
 };
@@ -157,11 +167,20 @@ template <class Awaiter> struct UntilDeleted {
 template <class T, class Connect> struct Emission {
     Connect connect;
     std::optional<std::conditional_t<std::is_void_v<T>, std::monostate, T>> value{};
+    std::shared_ptr<QMetaObject::Connection> link{};
+
+    Emission(Connect connect) : connect(std::move(connect)) {}
+    Emission(Emission &&) = default;
+    Emission(const Emission &) = delete;
+    /// The wait can end without the signal, which must not reach it then.
+    ~Emission() {
+        if (link) QObject::disconnect(*link);
+    }
 
     bool await_ready() const noexcept { return false; }
     void await_suspend(std::coroutine_handle<> waiting) {
-        const auto link = std::make_shared<QMetaObject::Connection>();
-        *link = connect([this, waiting, link](auto &&...args) {
+        link = std::make_shared<QMetaObject::Connection>();
+        *link = connect([this, waiting, link = link](auto &&...args) {
             static_cast<void>(this); // unused when `T` is void
             QObject::disconnect(*link);
             if constexpr (!std::is_void_v<T>) value.emplace(std::forward<decltype(args)>(args)...);
@@ -172,8 +191,9 @@ template <class T, class Connect> struct Emission {
         if constexpr (!std::is_void_v<T>) return std::move(*value);
     }
 };
-template <class T, class Connect> UntilDeleted<Emission<T, Connect>> emission(QObject *sender, Connect connect) {
-    return {{std::move(connect)}, sender};
+template <class T, class Connect>
+UntilDeleted<Emission<T, Connect>> emission(QObject *sender, Connect connect, Guard guard = {}) {
+    return {Emission<T, Connect>(std::move(connect)), sender, std::move(guard)};
 }
 
 /// Awaits one emission of a signal.
@@ -187,13 +207,13 @@ template <class T, class Signal> struct SignalValue {
     auto await_resume() { return std::move(*inner.await_resume()); }
 };
 
-template <class T, class Signal> auto wait(T *sender, Signal signal) {
+template <class T, class Signal> auto wait(T *sender, Signal signal, Guard guard = {}) {
     using Inner = QCoro::detail::QCoroSignal<T, Signal>;
     return UntilDeleted<SignalValue<T, Signal>>{
-        {Inner(sender, std::move(signal), std::chrono::milliseconds{-1})}, sender};
+        {Inner(sender, std::move(signal), std::chrono::milliseconds{-1})}, sender, std::move(guard)};
 }
-template <class T, class Signal> auto wait(const Checked<T> &sender, Signal signal) {
-    return wait(static_cast<T *>(sender), signal);
+template <class T, class Signal> auto wait(const Checked<T> &sender, Signal signal, Guard guard = {}) {
+    return wait(static_cast<T *>(sender), signal, std::move(guard));
 }
 
 inline QCoro::Task<void> sleep(qint64 ms) {

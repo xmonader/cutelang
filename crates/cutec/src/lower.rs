@@ -5745,10 +5745,12 @@ impl<'a> Lowerer<'a> {
 
     /// What `co_await` is given for one emission of a signal of `sender`.
     fn wait_for(&mut self, sender: &str, signal: &Signal, ty: &Ty) -> String {
+        // The wait ends when one of the objects the function works on goes.
+        let guard = if self.ctx.guarded { ", cute_guard" } else { "" };
         if !self.sym.is_interface(&signal.owner) {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
-            return format!("cute::wait({sender}, {reference})");
+            return format!("cute::wait({sender}, {reference}{guard})");
         }
         // Through an interface the object connects the slot itself. The copy
         // keeps an object that the value took over until it has emitted.
@@ -5759,7 +5761,7 @@ impl<'a> Lowerer<'a> {
         let name = &signal.name;
         format!(
             "cute::emission<{cpp}>({sender}->cute_object(), [cute_s = {sender}](auto cute_slot) \
-             {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }})"
+             {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }}{guard})"
         )
     }
 
