@@ -89,6 +89,19 @@ QStandardItem.removeColumns @drops
 QStandardItem.setRowCount @drops
 QStandardItem.setColumnCount @drops
 QStandardItem.setChild @drops
+QStandardItemModel.appendRow @drops
+QStandardItemModel.appendColumn @drops
+QStandardItemModel.insertRow @drops
+QStandardItemModel.insertColumn @drops
+QStandardItemModel.insertRows @drops
+QStandardItemModel.insertColumns @drops
+QStandardItem.appendRow @drops
+QStandardItem.appendRows @drops
+QStandardItem.appendColumn @drops
+QStandardItem.insertRow @drops
+QStandardItem.insertColumn @drops
+QStandardItem.insertRows @drops
+QStandardItem.insertColumns @drops
 
 # What a job may use; see QtCore.txt. Reentrant by Qt's documentation.
 QImage @sendable @background

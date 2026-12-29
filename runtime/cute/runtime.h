@@ -1147,6 +1147,11 @@ struct insertTopLevelItem {};
 struct insertTopLevelItems {};
 struct insertRow {};
 struct insertColumn {};
+struct appendRow {};
+struct appendRows {};
+struct appendColumn {};
+struct insertRows {};
+struct insertColumns {};
 }  // namespace drops
 
 /// How many items such calls have looked at. A test reads it: a call may look
@@ -1295,7 +1300,10 @@ private:
         std::is_same_v<What, drops::insertItem> || std::is_same_v<What, drops::insertItems> ||
         std::is_same_v<What, drops::addTopLevelItem> || std::is_same_v<What, drops::addTopLevelItems> ||
         std::is_same_v<What, drops::insertTopLevelItem> || std::is_same_v<What, drops::insertTopLevelItems> ||
-        std::is_same_v<What, drops::insertRow> || std::is_same_v<What, drops::insertColumn>;
+        std::is_same_v<What, drops::insertRow> || std::is_same_v<What, drops::insertColumn> ||
+        std::is_same_v<What, drops::appendRow> || std::is_same_v<What, drops::appendRows> ||
+        std::is_same_v<What, drops::appendColumn> || std::is_same_v<What, drops::insertRows> ||
+        std::is_same_v<What, drops::insertColumns>;
     static constexpr bool row_count = std::is_same_v<What, drops::setRowCount>;
     static constexpr bool column_count = std::is_same_v<What, drops::setColumnCount>;
     static constexpr bool rows = row_count || std::is_same_v<What, drops::removeRow> ||
