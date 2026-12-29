@@ -269,7 +269,7 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Changing a list that was moved away is a use of it like any other.
+    /// Changing a value that was moved away is a use of it like any other.
     pub(super) fn moved_away(&mut self, obj: &Expr) -> bool {
         let ExprKind::Ident(name, _) = &obj.kind else {
             return false;
@@ -283,9 +283,6 @@ impl Lowerer<'_> {
 
     /// The list or map that `obj` names, to be changed in place.
     fn changed_place(&mut self, obj: &Expr) -> Option<String> {
-        if self.moved_away(obj) {
-            return None;
-        }
         let (code, _, after) = self.place(obj)?;
         debug_assert!(after.is_empty(), "an owned list is not a property");
         Some(code)

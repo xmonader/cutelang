@@ -1,0 +1,7 @@
+import Qt.Sql
+fn main() {
+    var q = QSqlQuery()
+    let p = q
+    q.exec("SELECT 1") // error: `q` was moved and can no longer be used
+    print("{p.isActive()}")
+}
