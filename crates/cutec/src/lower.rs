@@ -3448,8 +3448,9 @@ impl<'a> Lowerer<'a> {
                     let var = self.var_mut(name)?;
                     let (ty, mutable, cname) = (var.ty.clone(), var.mutable, var.cname.clone());
                     if !mutable {
+                        // Goes on as if it were: what uses the place then says
+                        // nothing more about the same mistake.
                         self.error(format!("cannot change `{name}`: it is not declared with `var`"), e.span);
-                        return None;
                     }
                     return Some(Target::Place {
                         code: cname,
@@ -3625,22 +3626,22 @@ impl<'a> Lowerer<'a> {
                 );
                 None
             }
-            FieldKind::Let if !(own && self.ctx.in_init) => {
-                self.error(
-                    format!("cannot change `{}`: it is not declared with `var`", field.name),
-                    span,
-                );
-                None
+            kind => {
+                // As for a local: said once, and lowering goes on.
+                if kind == FieldKind::Let && !(own && self.ctx.in_init) {
+                    let message = format!("cannot change `{}`: it is not declared with `var`", field.name);
+                    self.error(message, span);
+                }
+                Some(Target::Place {
+                    code: format!("{recv}{}", field.getter),
+                    ty: if field.ref_kind == RefKind::Owned {
+                        Ty::Owned(Box::new(field.ty.clone()))
+                    } else {
+                        field.ty.clone()
+                    },
+                    after: Vec::new(),
+                })
             }
-            _ => Some(Target::Place {
-                code: format!("{recv}{}", field.getter),
-                ty: if field.ref_kind == RefKind::Owned {
-                    Ty::Owned(Box::new(field.ty.clone()))
-                } else {
-                    field.ty.clone()
-                },
-                after: Vec::new(),
-            }),
         }
     }
 
