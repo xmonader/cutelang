@@ -57,3 +57,14 @@ test "one component with its required properties can be grabbed" {
     assert image.pixelColor(3, 3).name() == "#336699"
     assert ui.grab().width() == 120
 }
+
+test "a drag over an item, with buttons and keys" {
+    let ui = Test.qml()
+    let pad = ui.load("Panel", "Drag")
+    ui.mousePress(pad, at: QPoint(10, 20))
+    ui.mouseMove(pad, at: QPoint(30, 40), modifiers: Qt.ShiftModifier)
+    ui.mouseRelease(pad, at: QPoint(30, 40))
+    ui.mousePress(pad, button: Qt.RightButton)
+    ui.mouseRelease(pad, button: Qt.RightButton)
+    assert pad.property("log").toString() == "press 10,20 shift=false held=1;move 30,40 shift=true held=1;release 30,40 shift=false held=0;press 50,40 shift=false held=2;release 50,40 shift=false held=0;"
+}

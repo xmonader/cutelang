@@ -1145,12 +1145,19 @@ Test files can use these without an import. The widget functions need
 |------|------|
 | `Test.click(w)`, `Test.click(w, at: QPoint(x, y))` | a left click |
 | `Test.doubleClick(w)`, `Test.doubleClick(w, at: p)` | a left double click |
+| `Test.mousePress(w)`, `Test.mouseRelease(w)`, with `at:`, `button:`, `modifiers:` | half a click; `button` is `Qt.LeftButton` unless given |
+| `Test.mouseMove(w, at: p)`, with `modifiers:` | a move, with the buttons pressed and not yet released held |
 | `Test.type(w, "text")` | one key press per character |
 | `Test.key(w, Qt.Key_Return)`, `Test.key(w, key, modifiers)` | one key |
 | `Test.spy(object.signal) -> SignalSpy` | records the emissions of the signal |
 | `spy.count`, `spy.arg(i, n) -> QVariant` | how often; argument `n` of emission `i` |
 | `spy.wait(ms) -> Bool`, `spy.clear()` | wait for the next emission; forget the recorded ones |
 | `Test.tempDir() -> String` | a new directory, removed after the test |
+
+A drag is a press, one move or more, and a release. Without a button held a
+widget hears a move only after `setMouseTracking(true)`. A point is in the
+widget's own coordinates, and `QPoint()`, the default of a press and a release,
+is its middle.
 
 `await object.signal` misses a signal emitted before it, which every synchronous
 `emit` is. Create a spy first, act, then read `count` or call `wait`.
@@ -1203,6 +1210,7 @@ test "adding a habit shows it" {
 | `ui.load("Module", "Type")`, `ui.load(m, t, ["p": QVariant(1)])` | creates the window or component, with initial properties |
 | `ui.find("objectName")`, `ui.findAll(name)`, `ui.exists(name)` | the one object of that name; all of them; whether there is one |
 | `ui.click(item)`, `ui.doubleClick(item)` | a click in the middle of the item |
+| `ui.mousePress(item)`, `ui.mouseMove(item, at: p)`, `ui.mouseRelease(item)` | as for widgets, with `at:`, `button:` and `modifiers:`; `at` is in the item |
 | `ui.type("text")`, `ui.key(Qt.Key_Return)`, `ui.key(key, modifiers)` | keys to the item with the focus |
 | `ui.waitUntil(ms, \|\| cond) -> Bool`, `ui.wait(ms)` | runs the event loop |
 | `ui.quitRequested() -> Bool` | whether QML called `Qt.quit()` or `Qt.exit()` |

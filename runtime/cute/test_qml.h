@@ -113,6 +113,29 @@ public:
         settle(file, line);
     }
 
+    void mousePress(QObject *object, const QPoint &at = QPoint(), Qt::MouseButton button = Qt::LeftButton,
+                    Qt::KeyboardModifiers modifiers = {}, const char *file = __builtin_FILE(),
+                    int line = __builtin_LINE()) const {
+        const auto [window, point] = pointIn(object, at, at.isNull(), file, line);
+        QTest::mousePress(window, button, modifiers, point);
+        settle(file, line);
+    }
+
+    void mouseMove(QObject *object, const QPoint &at, Qt::KeyboardModifiers modifiers = {},
+                   const char *file = __builtin_FILE(), int line = __builtin_LINE()) const {
+        const auto [window, point] = pointIn(object, at, false, file, line);
+        QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, modifiers, point);
+        settle(file, line);
+    }
+
+    void mouseRelease(QObject *object, const QPoint &at = QPoint(), Qt::MouseButton button = Qt::LeftButton,
+                      Qt::KeyboardModifiers modifiers = {}, const char *file = __builtin_FILE(),
+                      int line = __builtin_LINE()) const {
+        const auto [window, point] = pointIn(object, at, at.isNull(), file, line);
+        QTest::mouseRelease(window, button, modifiers, point);
+        settle(file, line);
+    }
+
     /// Types into the item that has the focus.
     void type(const QString &text, const char *file = __builtin_FILE(), int line = __builtin_LINE()) const {
         QQuickWindow *window = active(file, line);
@@ -234,7 +257,7 @@ private:
     std::pair<QQuickWindow *, QPoint> middle(QObject *object, const char *file, int line) const {
         settle(file, line);
         auto *item = qobject_cast<QQuickItem *>(object);
-        const QString what = QStringLiteral("cannot click ") + repr(object) + QStringLiteral(": ");
+        const QString what = QStringLiteral("cannot use the mouse on ") + repr(object) + QStringLiteral(": ");
         if (item == nullptr) report(what + QStringLiteral("it is not an item"), file, line);
         if (item->window() == nullptr || !item->window()->isVisible()) {
             report(what + QStringLiteral("it is in no open window"), file, line);
@@ -247,6 +270,16 @@ private:
             report(what + QStringLiteral("it is outside the window"), file, line);
         }
         return {item->window(), at};
+    }
+
+    /// The window of `object` and the point `at` of it there, or its middle.
+    /// A drag may leave the item and the window, so only `middle` checks that.
+    std::pair<QQuickWindow *, QPoint> pointIn(QObject *object, const QPoint &at, bool centred, const char *file,
+                                              int line) const {
+        const auto [window, centre] = middle(object, file, line);
+        if (centred) return {window, centre};
+        auto *item = static_cast<QQuickItem *>(object);
+        return {window, item->mapToScene(at).toPoint()};
     }
 };
 

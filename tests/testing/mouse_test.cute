@@ -1,0 +1,54 @@
+// Press, move and release, each with the button and the keys that are held.
+
+import Qt.Widgets
+
+object Pad: QWidget {
+    var log: [String] = []
+
+    fn note(what: String, event: QMouseEvent) {
+        let at = event.position().toPoint()
+        let shift = event.modifiers().testFlag(Qt.ShiftModifier)
+        let left = event.buttons().testFlag(Qt.LeftButton)
+        let right = event.buttons().testFlag(Qt.RightButton)
+        log.append("{what} {at.x()},{at.y()} shift={shift} left={left} right={right}")
+    }
+
+    override fn mousePressEvent(event: QMouseEvent) { note("press", event) }
+    override fn mouseMoveEvent(event: QMouseEvent) { note("move", event) }
+    override fn mouseReleaseEvent(event: QMouseEvent) { note("release", event) }
+}
+
+test "a drag is a press, a move and a release" {
+    let pad = Pad()
+    pad.resize(100, 80)
+    pad.show()
+
+    // Without a button held, a widget that does not track hears nothing.
+    Test.mouseMove(pad, at: QPoint(5, 5))
+    assert pad.log.isEmpty()
+
+    Test.mousePress(pad, at: QPoint(10, 20))
+    Test.mouseMove(pad, at: QPoint(30, 40), modifiers: Qt.ShiftModifier)
+    Test.mouseRelease(pad, at: QPoint(30, 40))
+    assert pad.log == [
+        "press 10,20 shift=false left=true right=false",
+        "move 30,40 shift=true left=true right=false",
+        "release 30,40 shift=false left=false right=false",
+    ]
+}
+
+test "another button, in the middle when no point is given" {
+    let pad = Pad()
+    pad.resize(100, 80)
+    pad.show()
+    pad.setMouseTracking(true)
+
+    Test.mousePress(pad, button: Qt.RightButton, modifiers: Qt.ShiftModifier)
+    Test.mouseRelease(pad, button: Qt.RightButton)
+    Test.mouseMove(pad, at: QPoint(0, 0))
+    assert pad.log == [
+        "press 49,39 shift=true left=false right=true",
+        "release 49,39 shift=false left=false right=false",
+        "move 0,0 shift=false left=false right=false",
+    ]
+}
