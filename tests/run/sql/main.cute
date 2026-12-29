@@ -2,9 +2,7 @@
 // back, transactions, errors with their reason, a model, and a connection that
 // is removed once nothing uses it.
 
-/// An empty string that is not null. `""` is a null QString, and the driver
-/// stores a null QString as NULL.
-fn emptyText() -> String { "-".left(0) }
+import Qt.Sql
 
 fn describe(v: QVariant) -> String {
     if v.isNull() {
@@ -32,7 +30,7 @@ fn work() {
     var query = QSqlQuery(db)
     query.exec("create table item(id integer primary key, value)")
     query.prepare("insert into item(value) values(?)")
-    let values: [QVariant] = [QVariant(), QVariant(emptyText()), QVariant(9223372036854775807), QVariant(1.5),
+    let values: [QVariant] = [QVariant(), QVariant(""), QVariant(9223372036854775807), QVariant(1.5),
         QVariant("12"), QVariant("two\nlines"), QVariant(QByteArray.fromHex("00ff".toUtf8()))]
     for v in values {
         query.addBindValue(v)

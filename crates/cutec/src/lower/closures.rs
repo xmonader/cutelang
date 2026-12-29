@@ -507,6 +507,11 @@ impl Lowerer<'_> {
             );
             return None;
         }
+        if self.sym.is_move_only(ty) {
+            let message = format!("a stored closure cannot capture `{name}`: a `{ty}` cannot be copied");
+            self.error(message, span);
+            return None;
+        }
         if matches!(ty, Ty::Task(_)) || matches!(ty, Ty::Result(..)) && ty.is_unique() {
             self.error(
                 format!("a stored closure cannot capture `{name}`, which can only be used once"),

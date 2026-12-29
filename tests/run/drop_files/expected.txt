@@ -1,0 +1,3 @@
+dropped notes.txt
+false true
+true false

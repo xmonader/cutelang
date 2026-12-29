@@ -34,6 +34,36 @@ template <class T> constexpr long cute_traits =
     (std::is_base_of_v<QPaintDevice, T> ? 1024 : 0) | (std::is_copy_assignable_v<T> ? 2048 : 0);
 "#;
 
+/// `const char *` ends at the first zero byte. Where the method also takes a
+/// `QByteArray` in that place, Cute passes the whole text as one.
+fn pass_text_whole(methods: &mut [Func]) {
+    let takes_bytes = |m: &Func, other: &Func, at: usize| {
+        m.name == other.name
+            && m.params.len() == other.params.len()
+            && other.params[at].ty == "QByteArray"
+            && !other.params[at].attrs.iter().any(|a| a == "cstr")
+    };
+    for i in 0..methods.len() {
+        for at in 0..methods[i].params.len() {
+            let cstr = methods[i].params[at].attrs.iter().position(|a| a == "cstr");
+            let Some(attr) = cstr else { continue };
+            if methods.iter().any(|other| takes_bytes(&methods[i], other, at)) {
+                methods[i].params[at].attrs[attr] = "utf8".into();
+            }
+        }
+    }
+}
+
+/// A value type that Qt deprecated copying, or forbids it: Cute only moves it.
+fn copy_is_refused(class: Cursor) -> bool {
+    let copies = |m: &Cursor| m.kind() == CXCursor_Constructor && m.is_copy_constructor();
+    class
+        .children()
+        .iter()
+        .filter(|m| copies(m))
+        .any(|m| m.is_deprecated() || m.is_deleted())
+}
+
 struct Bits(i64);
 
 impl Bits {
@@ -81,6 +111,8 @@ struct Extractor<'a> {
     enums: BTreeMap<String, Cursor>,
     /// Functions of the global namespace, overloads in header order.
     functions: Vec<Cursor>,
+    /// Names of Qt's public function templates.
+    templates: BTreeSet<String>,
     /// C++ enum name to its `QFlags` typedef.
     flags: HashMap<String, String>,
     kinds: HashMap<String, Kind>,
@@ -112,6 +144,7 @@ pub fn extract(cfg: &Config, properties: &Properties) -> Result<Api, String> {
         classes: BTreeMap::new(),
         enums: BTreeMap::new(),
         functions: Vec::new(),
+        templates: BTreeSet::new(),
         flags: HashMap::new(),
         kinds: HashMap::new(),
         hashable: BTreeSet::new(),
@@ -133,6 +166,13 @@ pub fn extract(cfg: &Config, properties: &Properties) -> Result<Api, String> {
         ex.class(&cpp, cursor, &traits[&cpp]);
     }
     ex.free_functions();
+    let mut declared = std::mem::take(&mut ex.templates);
+    declared.extend(ex.functions.iter().map(|f| f.name()));
+    ex.api.math = crate::math::functions(&declared)?;
+    for (_, f) in &ex.api.math {
+        // The list takes the place of the one overload that is not a template.
+        ex.api.functions.remove(&f.name);
+    }
     ex.properties(properties);
     ex.unmapped_pure_methods();
     ex.api.skipped = ex.skipped.take();
@@ -208,6 +248,10 @@ impl Extractor<'_> {
                 continue;
             }
             let name = c.name();
+            if kind == CXCursor_FunctionTemplate {
+                self.templates.insert(name);
+                continue;
+            }
             // Unnamed declarations are spelled like "(unnamed enum at ...)".
             let named = name.starts_with(|c: char| c.is_ascii_alphabetic()) && !name.contains(' ');
             let at_top = scope.kind() == CXCursor_TranslationUnit || scope.kind() == CXCursor_LinkageSpec;
@@ -498,6 +542,18 @@ impl Extractor<'_> {
         (self.kinds.get(&cpp) == Some(&Kind::Struct)).then(|| dotted(&cpp))
     }
 
+    /// A `const` pointer result that Cute hands out all the same, since there
+    /// is no other way to reach the object: what a drag carries.
+    fn read_through_const(&self, owner: Cursor, name: &str, result: Type) -> Option<(String, bool)> {
+        const LISTED: &[(&str, &str)] = &[("QDropEvent", "mimeData")];
+        let t = result.canonical();
+        if t.kind() != CXType_Pointer || !LISTED.contains(&(owner.name().as_str(), name)) {
+            return None;
+        }
+        let class = t.pointee().canonical().declaration().qualified();
+        Some((format!("{}?", dotted(&class)), false))
+    }
+
     /// A result, and whether it has to be copied: a view does not own what it
     /// shows, so it is turned into a `String` or `QByteArray` at once.
     fn map_result(&self, ty: Type) -> Option<(String, bool)> {
@@ -525,6 +581,10 @@ impl Extractor<'_> {
             Use::Signal | Use::Constructor => return None,
         };
         let t = c.ty().canonical();
+        // The `'f'` of `QString::number(x, 'f', 2)`.
+        if t.kind() == CXType_Char_S && c.name() == "format" && ["number", "setNum"].contains(&name) {
+            return Some(("String".into(), "format"));
+        }
         if t.kind() != CXType_Pointer && t.kind() != CXType_LValueReference {
             return None;
         }
@@ -550,7 +610,7 @@ impl Extractor<'_> {
             "v",
             "constData",
         ];
-        if counted || array.contains(&c.name().as_str()) || name == "copyDataTo" {
+        if counted || array.contains(&c.name().as_str()) || ["copyDataTo", "writeData"].contains(&name) {
             return None;
         }
         let target = t.pointee();
@@ -706,13 +766,22 @@ impl Extractor<'_> {
         }
         out.attrs.clear();
         let result = c.result().canonical();
+        // Cute holds what a call returns by value, which would copy it.
+        if result.kind() == CXType_LValueReference && self.is_move_only(result.pointee()) {
+            self.skip(c, "returns a reference to a value that cannot be copied");
+            return None;
+        }
         let returns_self = result.kind() == CXType_LValueReference
             && !result.pointee().is_const()
             && result.pointee().declaration().qualified() == owner.qualified();
         if result.kind() != CXType_Void && !returns_self {
-            match self.map_result(result) {
+            let unconst = self.read_through_const(owner, &name, result);
+            match unconst.clone().or_else(|| self.map_result(result)) {
                 Some((ty, view)) => {
                     out.ret = Some(ty);
+                    if unconst.is_some() {
+                        out.attrs.push("unconst".into());
+                    }
                     if view {
                         out.attrs.push("view".into());
                     }
@@ -814,6 +883,9 @@ impl Extractor<'_> {
             name: name.clone(),
         };
         if kind == Kind::Struct {
+            if copy_is_refused(c) {
+                out.attrs.push("move_only".into());
+            }
             for (attr, bit) in [("eq", 32), ("ordered", 128), ("add", 256), ("sub", 512)] {
                 if bits.has(bit) {
                     out.attrs.push(attr.into());
@@ -824,6 +896,8 @@ impl Extractor<'_> {
             }
         }
         let (mut declares_init, mut public_init) = (false, false);
+        // A constructor that a subclass can call.
+        let mut reachable_init = false;
         let mut members: Vec<Cursor> = Vec::new();
         let mut inherits_inits = false;
         for m in children {
@@ -854,6 +928,7 @@ impl Extractor<'_> {
             match m.kind() {
                 CXCursor_Constructor => {
                     declares_init = true;
+                    reachable_init |= !m.is_copy_or_move() && !m.is_deleted();
                     public_init |= m.is_public() && !m.is_copy_or_move();
                     if let Some(init) = self.constructor(m, c, is_qobject) {
                         if !out.inits.iter().any(|i| i.key() == init.key()) {
@@ -920,7 +995,17 @@ impl Extractor<'_> {
         if kind == Kind::Object && (bits.has(16) || !public_init || !bits.has(8)) {
             out.attrs.push("abstract".into());
         }
+        // Only Qt makes a `QClipboard`, and nothing derives from it.
+        if kind == Kind::Object && declares_init && !reachable_init && !inherits_inits {
+            out.attrs.push("sealed".into());
+        }
+        pass_text_whole(&mut out.methods);
         self.api.classes.insert(name, out);
+    }
+
+    fn is_move_only(&self, t: Type) -> bool {
+        let class = t.canonical().declaration().qualified();
+        self.classes.get(&class).is_some_and(|c| copy_is_refused(*c))
     }
 
     fn derives_from(&self, c: Cursor, base: &str) -> bool {

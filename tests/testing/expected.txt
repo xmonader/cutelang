@@ -176,6 +176,8 @@ shop.dropped_items_test.a_row_of_a_form Passed
 shop.client_test.a_store_creates_a_page_once Passed
 shop.client_test.a_spy_on_a_signal_through_an_interface Passed
 shop.client_test.a_spy_in_a_generic_function Passed
+shop.mouse_test.a_drag_is_a_press__a_move_and_a_release Passed
+shop.mouse_test.another_button__in_the_middle_when_no_point_is_given Passed
 shop_stock.price_test.the_shared_stock_has_a_total Passed
 shop_stock.scale_test.the_shared_stock_can_be_scaled Passed
 panel.panel_test.a_click_reaches_the_object_given_from_Cute Passed
@@ -183,6 +185,7 @@ panel.panel_test.typing_goes_to_the_field_with_the_focus Passed
 panel.panel_test.waiting_for_a_condition Passed
 panel.panel_test.delegates_are_found_and_the_shortcut_asks_to_quit Passed
 panel.panel_test.one_component_with_its_required_properties_can_be_grabbed Passed
+panel.panel_test.a_drag_over_an_item__with_buttons_and_keys Passed
 panel.warnings_test.an_error_in_a_handler ***Failed
 FAIL!  : CuteTests::an_error_in_a_handler() QML reported:
   qrc:/qt/qml/Panel/Main.qml:40: TypeError: Property 'nothing' of object Model(0x0) is not a function
@@ -203,7 +206,7 @@ FAIL!  : CuteTests::a_name_nothing_has() no object is called "nothing"
    Loc: [qml/test/warnings_test.cute(31)]
 
 panel.warnings_test.a_click_on_a_hidden_item ***Failed
-FAIL!  : CuteTests::a_click_on_a_hidden_item() cannot click Label "hidden": it is not visible
+FAIL!  : CuteTests::a_click_on_a_hidden_item() cannot use the mouse on Label "hidden": it is not visible
    Loc: [qml/test/warnings_test.cute(37)]
 
 counters.counter_test.a_click_counts__through_the_library_s_own_QML Passed
@@ -255,7 +258,7 @@ kiosk.kiosk_test.a_morning_is_cheaper__by_a_clock_of_a_library_the_program_does_
 meter.meter_test.a_library_for_tests_drives_the_tested_one Passed
 gas_meter.gas_meter_test.a_program_s_test_uses_a_library_that_the_program_does_not Passed
 
-64% tests passed, 34 tests failed out of 94
+65% tests passed, 34 tests failed out of 97
 
 
 The following tests FAILED:

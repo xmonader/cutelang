@@ -722,7 +722,7 @@ extern struct QQuickItem.UpdatePaintNodeData {
     var transformNode: QSGTransformNode?
 }
 
-@cpp(header: "QtQuick/QQuickItemGrabResult") @abstract
+@cpp(header: "QtQuick/QQuickItemGrabResult") @abstract @sealed
 extern object QQuickItemGrabResult: QObject {
     @readonly prop image: QImage
     @readonly prop url: QUrl

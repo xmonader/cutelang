@@ -268,7 +268,7 @@ test "a new database gets a table and imported rows, and they are exported" {
     r.answers.importInto = "people"
     w.importCsv()
     assert w.data.model.rowCount() == 3, r.answers.errors.join("; ")
-    assert r.cell(1, 1) == Value.Text(emptyText()) && r.cell(2, 1) == Value.Null
+    assert r.cell(1, 1) == Value.Text("") && r.cell(2, 1) == Value.Null
     r.answers.csv = r.folder + "/out.csv"
     w.exportTable()
     var out = QFile(r.folder + "/out.csv")
@@ -290,7 +290,7 @@ test "a cancelled file question does nothing" {
 
 test "the cell editor keeps a value that was not touched" {
     for value in [Value.Text("a\r\nb"), Value.Text("a\u{A0}b"), Value.Text("a\rb"), Value.Text("x\u{2028}y"),
-        Value.Text(emptyText()), Value.Null, Value.Integer(5), Value.Real(0.1),
+        Value.Text(""), Value.Null, Value.Integer(5), Value.Real(0.1),
         Value.Blob(QByteArray.fromHex("00ff".toUtf8()))] {
             let dialog = CellDialog("c", value)
             assert dialog.current() == Ok(value), cellText(value)

@@ -23,7 +23,7 @@ fn withEndings(text: String, before: String) -> String {
             out.append(if line.endsWith("\r") { "\r\n" } else { "\n" })
         }
     }
-    out.join(emptyText())
+    out.join("")
 }
 
 object CellDialog: QDialog {

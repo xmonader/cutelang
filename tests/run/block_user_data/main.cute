@@ -1,0 +1,23 @@
+// A block owns the data a highlighter gives it, and deletes it with itself.
+
+import Qt.Widgets
+
+object Marks: QSyntaxHighlighter {
+    override fn highlightBlock(text: String) {
+        setCurrentBlockUserData(QTextBlockUserData())
+        print("{text}: {currentBlockUserData() == null}")
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let edit = QPlainTextEdit()
+    let marks = Marks(edit.document())
+    edit.setPlainText("one\ntwo")
+    marks.rehighlight()
+    // Replaces the data, then the blocks that hold it go.
+    marks.rehighlight()
+    edit.setPlainText("three")
+    marks.rehighlight()
+    print("end")
+}

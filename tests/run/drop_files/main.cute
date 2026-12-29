@@ -1,0 +1,27 @@
+// A widget reads what was dropped on it, and flags start with none set.
+
+import Qt.Widgets
+
+object Target: QWidget {
+    // Without a drag under way Qt delivers no drop, so the test hands it over.
+    fn take(drop: QDropEvent) { self.dropEvent(drop) }
+
+    override fn dropEvent(event: QDropEvent) {
+        if let data = event.mimeData() {
+            for url in data.urls() { print("dropped {url.fileName()}") }
+        }
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile("/tmp/notes.txt")])
+    let target = Target()
+    let drop = QDropEvent(QPointF(1.0, 2.0), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
+    target.take(drop)
+    var permissions = QFileDevice.Permissions()
+    print("{permissions.testFlag(QFileDevice.ReadOwner)} {permissions == QFileDevice.Permissions()}")
+    permissions = permissions | QFileDevice.ReadOwner
+    print("{permissions.testFlag(QFileDevice.ReadOwner)} {Qt.Alignment().testFlag(Qt.AlignLeft)}")
+}

@@ -1,0 +1,9 @@
+// The caller keeps what it passes.
+
+import Qt.Sql
+
+fn wrap(q: QSqlQuery) -> Result<QSqlQuery, String> {
+    Ok(q) // error: a `QSqlQuery` cannot be copied, and only a local variable can give its own away
+}
+
+fn main() {}

@@ -1,0 +1,94 @@
+// Qt deprecates copying a `QSqlQuery`, so a local one is moved where it is
+// returned, wrapped or stored, and everything else only refers to it.
+
+import Qt.Sql
+
+fn opened() -> QSqlQuery {
+    let q = QSqlQuery()
+    q
+}
+
+fn returned() -> QSqlQuery {
+    var q = QSqlQuery()
+    return q
+}
+
+fn wrapped() -> Result<QSqlQuery, String> {
+    let q = QSqlQuery()
+    Ok(q)
+}
+
+fn passed(q: QSqlQuery) -> Bool { q.isActive() }
+
+fn maybe(give: Bool) -> QSqlQuery? {
+    let q = QSqlQuery()
+    if give {
+        return q
+    }
+    null
+}
+
+fn chosen(first: Bool) -> QSqlQuery {
+    let a = QSqlQuery()
+    let b = QSqlQuery()
+    let picked = if first { a } else { b }
+    picked
+}
+
+fn unwrapped() -> Result<Bool, String> {
+    let r = wrapped()
+    var q = r?
+    q = returned()
+    Ok(passed(q))
+}
+
+object Keeper: QObject {
+    var query: QSqlQuery
+    var spare: QSqlQuery? = null
+
+    init() {
+        let q = QSqlQuery()
+        query = q
+    }
+
+    fn keep() {
+        let next = QSqlQuery()
+        query = next
+        spare = opened()
+    }
+
+    fn look() -> Bool { spare?.isActive() ?? false }
+}
+
+fn main() {
+    let app = QCoreApplication([])
+    let a = opened()
+    var b = a
+    print("{passed(b)} {passed(b)}")
+    b = returned()
+    print("{passed(b)} {maybe(true) == null} {maybe(false) == null} {passed(chosen(true))}")
+    match wrapped() {
+        Ok(q) => {
+            let own = q
+            print("ok {passed(own)}")
+        }
+        Err(e) => print(e),
+    }
+    let r = wrapped()
+    match r {
+        Ok(q) => print("seen {passed(q)}"),
+        Err(e) => print(e),
+    }
+    match unwrapped() {
+        Ok(active) => print("unwrapped {active}"),
+        Err(e) => print(e),
+    }
+    let k = Keeper()
+    k.keep()
+    print("{k.query.isActive()} {passed(k.query)} {k.look()}")
+    let o = maybe(true)
+    let q = o ?? QSqlQuery()
+    let forced = maybe(true)!
+    let last = || passed(forced)
+    print("{passed(q)} {last()}")
+}

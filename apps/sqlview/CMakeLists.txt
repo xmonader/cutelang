@@ -5,9 +5,6 @@ find_package(Cute REQUIRED)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql)
 qt_standard_project_setup()
 enable_testing()
-# Qt SQL for Cute; see the file for why this is not an `import`.
-include("${CUTE_BINDINGS_DIR}/sql.cmake")
-
 qt_add_executable(sqlview)
 cute_target_sources(sqlview
     src/domain/value.cute

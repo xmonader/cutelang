@@ -299,6 +299,8 @@ through C++ keep the check, and all references to one item share the record:
   `invisibleRootItem` of a tree stay (`@lends_kept`), and so does, as far as the
   check knows, an item reached through one of them.
 - `QFormLayout.takeRow` returns a struct, so it drops all ties of that layout.
+- `destroyItemGroup` deletes the group it is given (`@destroys`), so the group
+  is marked as deleted after the call. Its items move to what held the group.
 - A call that deletes some of the items (`@drops`: `removeRow`, `removeColumn`,
   `setRowCount`, `setColumnCount`, `setItem` over an item, `clearContents`, the
   header setters, `removeWidget`) is wrapped in a `cute::Dropping`. It lists the

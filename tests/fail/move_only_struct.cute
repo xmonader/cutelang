@@ -1,0 +1,9 @@
+// A struct is copied with its fields.
+
+import Qt.Sql
+
+struct Row {
+    query: QSqlQuery // error: a field of a `struct` cannot be a `QSqlQuery`, which cannot be copied
+}
+
+fn main() {}

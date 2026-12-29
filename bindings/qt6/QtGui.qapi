@@ -2864,7 +2864,7 @@ extern object QChildWindowEvent: QEvent {
     @const fn child() -> QWindow?
 }
 
-@cpp(header: "QtGui/QClipboard") @abstract
+@cpp(header: "QtGui/QClipboard") @abstract @sealed
 extern object QClipboard: QObject {
     signal changed(mode: QClipboard.Mode)
     signal selectionChanged()
@@ -3182,6 +3182,7 @@ extern object QDropEvent: QEvent {
     @const fn dropAction() -> Qt.DropAction
     fn setDropAction(action: Qt.DropAction)
     @const fn source() -> QObject?
+    @unconst @const fn mimeData() -> QMimeData?
 }
 
 @cpp(header: "QtGui/QEnterEvent")
@@ -4035,7 +4036,7 @@ extern object QInputEvent: QEvent {
     @virtual fn setTimestamp(timestamp: UInt64)
 }
 
-@cpp(header: "QtGui/QInputMethod") @abstract
+@cpp(header: "QtGui/QInputMethod") @abstract @sealed
 extern object QInputMethod: QObject {
     @readonly @notify(cursorRectangleChanged) prop cursorRectangle: QRectF
     @readonly @notify(anchorRectangleChanged) prop anchorRectangle: QRectF
@@ -4360,7 +4361,7 @@ extern object QOpenGLContext: QObject {
     @static fn globalShareContext() -> QOpenGLContext?
 }
 
-@cpp(header: "QtGui/QOpenGLContextGroup") @abstract
+@cpp(header: "QtGui/QOpenGLContextGroup") @abstract @sealed
 extern object QOpenGLContextGroup: QObject {
     @const fn shares() -> [QOpenGLContext]
     @static fn currentContextGroup() -> QOpenGLContextGroup?
@@ -5601,7 +5602,7 @@ extern struct QRgba64 {
     @const fn unpremultiplied() -> QRgba64
 }
 
-@cpp(header: "QtGui/QScreen") @abstract
+@cpp(header: "QtGui/QScreen") @abstract @sealed
 extern object QScreen: QObject {
     @readonly prop name: String
     @readonly prop manufacturer: String
@@ -5677,7 +5678,7 @@ extern object QScrollPrepareEvent: QEvent {
     fn setContentPos(@ref pos: QPointF)
 }
 
-@cpp(header: "QtGui/QSessionManager") @abstract
+@cpp(header: "QtGui/QSessionManager") @abstract @sealed
 extern object QSessionManager: QObject {
     @const fn sessionId() -> String
     @const fn sessionKey() -> String
@@ -5932,7 +5933,7 @@ extern object QStatusTipEvent: QEvent {
     @const fn tip() -> String
 }
 
-@cpp(header: "QtGui/QStyleHints") @abstract
+@cpp(header: "QtGui/QStyleHints") @abstract @sealed
 extern object QStyleHints: QObject {
     @readonly @notify(cursorFlashTimeChanged) prop cursorFlashTime: Int32
     @readonly prop fontSmoothingGamma: Float
@@ -6059,7 +6060,7 @@ extern object QSyntaxHighlighter: QObject {
     @const @protected fn previousBlockState() -> Int32
     @const @protected fn currentBlockState() -> Int32
     @protected fn setCurrentBlockState(newState: Int32)
-    @protected fn setCurrentBlockUserData(data: QTextBlockUserData?)
+    @protected fn setCurrentBlockUserData(@transfer @new data: QTextBlockUserData?)
     @const @protected fn currentBlockUserData() -> QTextBlockUserData?
     @const @protected fn currentBlock() -> QTextBlock
 }
@@ -6094,7 +6095,7 @@ extern struct QTextBlock {
     @const fn textFormats() -> [QTextLayout.FormatRange]
     @const fn textList() -> QTextList?
     @const fn userData() -> QTextBlockUserData?
-    fn setUserData(@transfer data: QTextBlockUserData?)
+    fn setUserData(@transfer @new data: QTextBlockUserData?)
     @const fn userState() -> Int32
     fn setUserState(state: Int32)
     @const fn revision() -> Int32

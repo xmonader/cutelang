@@ -234,6 +234,10 @@ impl Cursor {
         }
     }
 
+    pub fn is_copy_constructor(self) -> bool {
+        unsafe { clang_CXXConstructor_isCopyConstructor(self.0) != 0 }
+    }
+
     pub fn is_variadic(self) -> bool {
         unsafe { clang_Cursor_isVariadic(self.0) != 0 }
     }

@@ -25,7 +25,16 @@ const MODULES: &[(&str, &str, &[&str])] = &[
     ("Qt.Network", "QtNetwork", &["Qt.Core"]),
     ("Qt.Qml", "QtQml", &["Qt.Network"]),
     ("Qt.Quick", "QtQuick", &["Qt.Qml", "Qt.Gui"]),
+    ("Qt.Sql", "QtSql", &["Qt.Core"]),
 ];
+
+fn unknown_module(name: &str) -> String {
+    if name == "Qt" || name.starts_with("Qt.") {
+        let modules: Vec<String> = MODULES.iter().map(|(m, ..)| format!("`{m}`")).collect();
+        return format!("unknown Qt module `{name}`: the modules are {}", modules.join(", "));
+    }
+    format!("unknown module `{name}`; if it is one of yours, add its target to `USES`. Modules cannot import each other in a cycle")
+}
 
 /// Stands for "calls a function value" among the functions a body calls.
 const VALUE_CALL: &str = "()";
@@ -70,6 +79,13 @@ pub enum Pass {
     Value,
     /// `@cstr`: a `String` as `const char *`.
     CStr,
+    /// `@utf8`: a `String` as the whole `QByteArray` of its UTF-8.
+    Utf8,
+    /// `@new`: a new object, not a borrowed one, since two that hold it would
+    /// both delete it.
+    New,
+    /// `@format`: a `String` of one letter as the `char` of a number format.
+    Format,
     /// `@cptr`: the address of a value that is only read.
     Pointer,
     /// `@out`: the address of a variable that the function fills in.
@@ -87,6 +103,9 @@ impl Pass {
     fn of(attrs: &[Attr]) -> Pass {
         [
             ("cstr", Pass::CStr),
+            ("utf8", Pass::Utf8),
+            ("format", Pass::Format),
+            ("new", Pass::New),
             ("cptr", Pass::Pointer),
             ("out", Pass::Out),
             ("outref", Pass::OutRef),
@@ -116,6 +135,8 @@ pub enum Loan {
     Clears,
     /// `@drops`: deletes some of the items the receiver holds, such as a row.
     Drops,
+    /// `@destroys`: deletes the item given as its one argument.
+    Destroys,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +194,8 @@ pub struct Method {
     pub call: Option<String>,
     /// The result is a view or `const char *`, copied at once.
     pub view: bool,
+    /// The C++ result is a pointer to const.
+    pub unconst: bool,
     /// The header of a free function of Qt.
     pub header: Option<String>,
     pub def: Span,
@@ -234,6 +257,8 @@ pub struct Ops {
     pub ordered: bool,
     pub add: bool,
     pub sub: bool,
+    /// `@move_only`: Qt deprecates or forbids copying it.
+    pub move_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -251,6 +276,8 @@ pub struct TypeInfo {
     pub also: Vec<String>,
     /// Bindings only: cannot be created directly.
     pub is_abstract: bool,
+    /// `@sealed`: no constructor that a subclass could call.
+    pub is_sealed: bool,
     /// Bindings: a job may create it and call its non-static methods.
     pub background: bool,
     /// Bindings: a copy may be handed to another thread.
@@ -276,11 +303,13 @@ impl TypeInfo {
         self.background |= attr(&t.attrs, "background").is_some();
         self.sendable |= attr(&t.attrs, "sendable").is_some();
         self.is_abstract |= attr(&t.attrs, "abstract").is_some();
+        self.is_sealed |= attr(&t.attrs, "sealed").is_some();
         self.ops.eq |= attr(&t.attrs, "eq").is_some();
         self.ops.hash |= attr(&t.attrs, "hash").is_some();
         self.ops.ordered |= attr(&t.attrs, "ordered").is_some();
         self.ops.add |= attr(&t.attrs, "add").is_some();
         self.ops.sub |= attr(&t.attrs, "sub").is_some();
+        self.ops.move_only |= attr(&t.attrs, "move_only").is_some();
         self.also.extend(attr_values(&t.attrs, "also"));
     }
 }
@@ -318,6 +347,10 @@ impl EnumInfo {
     }
 }
 
+/// What `check_copies` does with a type written in a declaration: the
+/// parameters it may name, and what would hold the value.
+type Refuse<'a> = dyn FnMut(&Symbols, &TypeRef, &[Name], &str) + 'a;
+
 #[derive(Default)]
 pub struct Symbols {
     pub files: Vec<SourceFile>,
@@ -337,6 +370,8 @@ pub struct Symbols {
     /// Every first half of a key in `constants`.
     scopes: HashSet<String>,
     pub functions: HashMap<String, Rc<Method>>,
+    /// The other versions of a function of Qt that takes several types.
+    pub other_versions: HashMap<String, Vec<Rc<Method>>>,
     /// The constants of the module, `let name: T = value`.
     pub consts: HashMap<String, Rc<ConstInfo>>,
     /// The names of the `const` methods of Qt that are overridden.
@@ -609,14 +644,8 @@ impl Symbols {
             if MODULES.iter().any(|(name, ..)| *name == import.text) {
                 wanted.push(import.text.clone());
             } else if !sym.ctx.direct.contains(&import.text) && sym.ctx.test_of.as_ref() != Some(&import.text) {
-                sym.errors.push(Diagnostic::new(
-                    format!(
-                        "unknown module `{}`; if it is one of yours, add its target to `USES`. \
-                         Modules cannot import each other in a cycle",
-                        import.text
-                    ),
-                    import.span,
-                ));
+                sym.errors
+                    .push(Diagnostic::new(unknown_module(&import.text), import.span));
             }
         }
         let tests = sym.files.iter().any(|f| f.is_test);
@@ -679,6 +708,7 @@ impl Symbols {
         sym.find_replaced(&all);
         sym.check_public(programs);
         sym.check_marks(programs);
+        sym.check_copies(programs);
         Ok(sym)
     }
 
@@ -837,6 +867,83 @@ impl Symbols {
         let message = "`@unchecked` goes on an `object`, a method or a function";
         self.errors
             .extend(wrong.into_iter().map(|at| Diagnostic::new(message, at)));
+    }
+
+    /// Where a declaration would make the program copy a value that cannot be.
+    fn check_copies(&mut self, programs: &[Program]) {
+        let mut wrong = Vec::new();
+        // Fields, which may hold such a value but not in a `Result`.
+        let mut results = Vec::new();
+        let mut refuse = |sym: &Symbols, tr: &TypeRef, params: &[Name], what: &str| {
+            let params: Vec<String> = params.iter().map(|p| p.text.clone()).collect();
+            let Ok(ty) = sym.resolve(tr, &params) else { return };
+            if sym.is_move_only(&ty) {
+                let message = format!("{what} cannot be a `{ty}`, which cannot be copied");
+                wrong.push(Diagnostic::new(message, tr.span));
+            }
+        };
+        let function = |sym: &Symbols, refuse: &mut Refuse, f: &FnDecl, outer: &[Name], meta: bool| {
+            let params: Vec<Name> = outer
+                .iter()
+                .chain(f.type_params.iter().map(|p| &p.name))
+                .cloned()
+                .collect();
+            for p in &f.params {
+                if f.is_async {
+                    refuse(sym, &p.ty, &params, "a parameter of an `async fn`");
+                } else if meta {
+                    refuse(sym, &p.ty, &params, "a parameter of a slot or invokable method");
+                }
+            }
+            if let Some(ret) = &f.ret {
+                if f.is_async {
+                    refuse(sym, ret, &params, "the result of an `async fn`");
+                } else if meta {
+                    refuse(sym, ret, &params, "the result of a slot or invokable method");
+                }
+            }
+        };
+        for item in programs.iter().flat_map(|p| &p.items) {
+            match item {
+                Item::Type(t) if !t.is_extern => {
+                    for f in &t.fields {
+                        if t.kind == TypeKind::Struct {
+                            refuse(self, &f.ty, &t.type_params, "a field of a `struct`");
+                        } else if f.kind == FieldKind::Prop {
+                            refuse(self, &f.ty, &t.type_params, "a `prop`");
+                        } else {
+                            results.push((&f.ty, &t.type_params));
+                        }
+                    }
+                    for p in t.signals.iter().flat_map(|s| &s.params) {
+                        refuse(self, &p.ty, &t.type_params, "a parameter of a signal");
+                    }
+                    for m in &t.methods {
+                        let meta = m.is_slot || attr(&m.attrs, "invokable").is_some();
+                        function(self, &mut refuse, m, &t.type_params, meta);
+                    }
+                }
+                Item::Enum(e) if !e.is_extern => {
+                    for (_, ty) in e.cases.iter().flat_map(|c| &c.fields) {
+                        refuse(self, ty, &[], "a value of an `enum` case");
+                    }
+                }
+                Item::Fn(f) => function(self, &mut refuse, f, &[], false),
+                Item::Const(c) => refuse(self, &c.ty, &[], "a constant"),
+                _ => {}
+            }
+        }
+        for (tr, params) in results {
+            let params: Vec<String> = params.iter().map(|p| p.text.clone()).collect();
+            let Ok(ty) = self.resolve(tr, &params) else { continue };
+            let held = ty.non_null().unwrap_or_else(|| ty.clone());
+            if matches!(held, Ty::Result(..)) && self.is_move_only(&held) {
+                let message =
+                    format!("a field cannot be a `{ty}`: what a `match` looks into could be replaced meanwhile");
+                wrong.push(Diagnostic::new(message, tr.span));
+            }
+        }
+        self.errors.extend(wrong);
     }
 
     /// A public declaration of a named module cannot show a private type: an
@@ -1027,6 +1134,7 @@ impl Symbols {
                             interfaces: Vec::new(),
                             also: attr_values(&t.attrs, "also"),
                             is_abstract: attr(&t.attrs, "abstract").is_some(),
+                            is_sealed: attr(&t.attrs, "sealed").is_some(),
                             background: t.is_extern && attr(&t.attrs, "background").is_some(),
                             sendable: t.is_extern && attr(&t.attrs, "sendable").is_some(),
                             unmapped_pure: attr_values(&t.attrs, "unmapped_pure"),
@@ -1041,6 +1149,7 @@ impl Symbols {
                                 ordered: attr(&t.attrs, "ordered").is_some(),
                                 add: attr(&t.attrs, "add").is_some(),
                                 sub: attr(&t.attrs, "sub").is_some(),
+                                move_only: attr(&t.attrs, "move_only").is_some(),
                             },
                             def: t.name.span,
                         },
@@ -1275,6 +1384,8 @@ impl Symbols {
                     "takeAt"
                         | "takeFirst"
                         | "takeLast"
+                        | "removeFirst"
+                        | "removeLast"
                         | "takeAll"
                         | "take"
                         | "remove"
@@ -1566,9 +1677,14 @@ impl Symbols {
                 // Only bindings say where a function without a body is.
                 Item::Fn(f) if f.body.is_none() && attr(&f.attrs, "cpp").is_some() => {
                     let name = &f.name.text;
-                    if !self.functions.contains_key(name) && !self.types.contains_key(name) {
+                    let version = self.functions.get(name).map(|old| old.is_extern);
+                    if version != Some(false) && !self.types.contains_key(name) {
                         if let Some(m) = self.method(f, "", &[], true) {
-                            self.functions.insert(name.clone(), Rc::new(m));
+                            if version.is_none() {
+                                self.functions.insert(name.clone(), Rc::new(m));
+                            } else {
+                                self.other_versions.entry(name.clone()).or_default().push(Rc::new(m));
+                            }
                         }
                     }
                 }
@@ -2025,6 +2141,7 @@ impl Symbols {
             ("releases_all", Loan::ReleasesAll),
             ("clears", Loan::Clears),
             ("drops", Loan::Drops),
+            ("destroys", Loan::Destroys),
         ];
         let loan = loans
             .into_iter()
@@ -2060,6 +2177,7 @@ impl Symbols {
             loan,
             call: attr_value(&f.attrs, "call", ""),
             view: has("view"),
+            unconst: has("unconst"),
             header: attr_value(&f.attrs, "cpp", "header"),
             def: f.name.span,
         })
@@ -2603,6 +2721,10 @@ impl Symbols {
                     if ty == Ty::Unit {
                         return Err(Diagnostic::new("a parameter cannot be `Unit`", p.span));
                     }
+                    if self.is_move_only(&ty) {
+                        let message = format!("a function value cannot take a `{ty}`, which cannot be copied");
+                        return Err(Diagnostic::new(message, p.span));
+                    }
                     types.push(ty);
                 }
                 let ret = match ret {
@@ -2670,7 +2792,35 @@ impl Symbols {
     }
 
     /// What a list or the values of a map may be, as far as ownership goes.
+    /// A value that is moved and never copied, also inside `T?` or a `Result`.
+    pub fn is_move_only(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Struct(name) => self.types.get(name).is_some_and(|t| t.ops.move_only),
+            Ty::Optional(t) => self.is_move_only(t),
+            Ty::Result(ok, err) => self.is_move_only(ok) || self.is_move_only(err),
+            _ => false,
+        }
+    }
+
+    /// The value that cannot be copied which a list, set or map in `ty` holds.
+    pub fn held_move_only<'t>(&self, ty: &'t Ty) -> Option<&'t Ty> {
+        match ty {
+            Ty::List(t) | Ty::Set(t) => self.held_move_only(t).or_else(|| self.is_move_only(t).then_some(&**t)),
+            Ty::Map(k, v) => [&**k, &**v]
+                .into_iter()
+                .find_map(|t| self.held_move_only(t).or_else(|| self.is_move_only(t).then_some(t))),
+            Ty::Optional(t) => self.held_move_only(t),
+            Ty::Result(ok, err) => self.held_move_only(ok).or_else(|| self.held_move_only(err)),
+            // A function value copies its arguments.
+            Ty::Fn(sig) | Ty::LocalFn(sig) => sig.params.iter().find(|t| self.is_move_only(t)),
+            _ => None,
+        }
+    }
+
     fn check_element(&self, elem: &Ty, container: &str) -> Result<(), String> {
+        if self.is_move_only(elem) {
+            return Err(format!("a {container} cannot hold a `{elem}`, which cannot be copied"));
+        }
         if elem.owns_elements() {
             return Err(format!(
                 "a {container} cannot hold a list that owns objects; put it in a `class`"

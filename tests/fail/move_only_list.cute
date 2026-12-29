@@ -1,0 +1,9 @@
+// A list copies its elements.
+
+import Qt.Sql
+
+fn f() {
+    let all = [QSqlQuery()] // error: a list, set or map cannot hold a `QSqlQuery`, which cannot be copied
+}
+
+fn main() {}

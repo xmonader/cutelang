@@ -22,7 +22,9 @@ QDrag.init.dragSource @parent
 QDrag.setMimeData.data @transfer
 QStandardItemModel.setItemPrototype.item @transfer
 QTextDocument.setDocumentLayout.layout @transfer
-QTextBlock.setUserData.data @transfer
+# Two blocks that hold the same data delete it twice.
+QTextBlock.setUserData.data @transfer @new
+QSyntaxHighlighter.setCurrentBlockUserData.data @transfer @new
 QStandardItem.appendRow.items @transfer
 QStandardItem.appendRows.items @transfer
 QStandardItem.appendColumn.items @transfer

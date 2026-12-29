@@ -1,0 +1,23 @@
+// `destroyItemGroup` deletes the group and keeps its items; a reference to
+// the group reads as deleted.
+
+import Qt.Widgets
+
+fn main() {
+    let app = QApplication([])
+    let scene = QGraphicsScene()
+    let box = scene.addRect(0.0, 0.0, 4.0, 4.0)
+    let kept: QGraphicsItemGroup? = scene.createItemGroup([])
+    let own = QGraphicsItemGroup()
+    let g = scene.createItemGroup([])
+    g.addToGroup(box)
+    scene.destroyItemGroup(g)
+    print("{scene.items().size()} {box.group() == null} {kept == null}")
+    if let k = kept {
+        scene.destroyItemGroup(k)
+    }
+    // One the program made and never gave away is deleted once.
+    scene.destroyItemGroup(own)
+    print("{kept == null}")
+    print("{g.childItems().size()}")
+}

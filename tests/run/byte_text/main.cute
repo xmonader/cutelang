@@ -1,0 +1,19 @@
+// A text given to a byte array goes in whole, also past a zero byte.
+
+import Qt.Core
+
+fn main() {
+    let text = "ab\u{0}cd"
+    var appended = QByteArray()
+    appended.append(text)
+    var prepended = QByteArray()
+    prepended.prepend(text)
+    var inserted = QByteArray()
+    inserted.insert(0, text)
+    var pushed = QByteArray()
+    pushed.push_back(text)
+    pushed.push_front("é\u{0}f")
+    print("{appended.size()} {prepended.size()} {inserted.size()} {pushed.size()}")
+    print("{appended == text.toUtf8()} {QFile.decodeName(text.toUtf8()).length()}")
+    print("{QFile.decodeName(text).length()}")
+}

@@ -1,0 +1,12 @@
+// A field keeps its query: returning it would copy it.
+
+import Qt.Sql
+
+object Keeper: QObject {
+    var query: QSqlQuery
+
+    init() { query = QSqlQuery() }
+    fn get() -> QSqlQuery { query } // error: a `QSqlQuery` cannot be copied, and only a local variable can give its own away
+}
+
+fn main() {}

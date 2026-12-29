@@ -1,0 +1,17 @@
+// An empty text is not null on either side of QML: the default of a property,
+// and what QML passes or assigns.
+import Qt.Qml
+
+@qml
+object Backend: QObject {
+    prop name: String
+    prop hint: String = ""
+    prop label: String = "-"
+    prop words: [String] = []
+
+    on labelChanged { print("label null {label.isNull()}") }
+    on wordsChanged { print("word null {words[0].isNull()}") }
+
+    @invokable fn defaults() { print("defaults {name.isNull()} {hint.isNull()}") }
+    @invokable fn say(text: String) { print("argument null {text.isNull()} [{text}]") }
+}

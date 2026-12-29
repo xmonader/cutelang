@@ -1,0 +1,15 @@
+// The callee could empty the field while it uses what was in it.
+
+import Qt.Sql
+
+object Keeper: QObject {
+    var spare: QSqlQuery? = null
+
+    fn use(q: QSqlQuery) {
+        spare = null
+        print("{q.isActive()}")
+    }
+    fn go() { use(spare!) } // error: a `QSqlQuery` in an optional field cannot be passed on: the field may be emptied meanwhile
+}
+
+fn main() {}

@@ -63,6 +63,21 @@ struct Test {
     static void doubleClick(QWidget *w, const QPoint &at = QPoint()) {
         QTest::mouseDClick(w, Qt::LeftButton, {}, at);
     }
+    static void mousePress(QWidget *w, const QPoint &at = QPoint(), Qt::MouseButton button = Qt::LeftButton,
+                           Qt::KeyboardModifiers modifiers = {}) {
+        QTest::mousePress(w, button, modifiers, at);
+    }
+    /// The buttons held are those pressed and not yet released. `QTest` moves
+    /// the system's cursor instead when none is, which offscreen does nothing.
+    static void mouseMove(QWidget *w, const QPoint &at, Qt::KeyboardModifiers modifiers = {}) {
+        QMouseEvent move(QEvent::MouseMove, at, w->mapToGlobal(at), Qt::NoButton, QTestPrivate::qtestMouseButtons,
+                         modifiers);
+        QCoreApplication::sendEvent(w, &move);
+    }
+    static void mouseRelease(QWidget *w, const QPoint &at = QPoint(), Qt::MouseButton button = Qt::LeftButton,
+                             Qt::KeyboardModifiers modifiers = {}) {
+        QTest::mouseRelease(w, button, modifiers, at);
+    }
     static void type(QWidget *w, const QString &text) { QTest::keyClicks(w, text); }
     static void key(QWidget *w, Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
         QTest::keyClick(w, key, modifiers);

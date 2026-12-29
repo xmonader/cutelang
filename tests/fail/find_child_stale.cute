@@ -1,0 +1,9 @@
+// What is found is borrowed: it cannot be kept in a field that owns.
+
+object Keeper: QObject {
+    var kept: owned QObject? = null
+
+    fn f() { kept = self.findChild<QObject>("x") } // error: expected `owned QObject?`, found `QObject?`
+}
+
+fn main() {}

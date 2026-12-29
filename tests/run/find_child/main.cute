@@ -1,0 +1,40 @@
+// `findChild` with the class gives a borrowed optional of it.
+
+import Qt.Widgets
+
+object Tag: QObject {
+    var note: String = "tagged"
+}
+
+object Panel: QWidget {
+    init() {
+        let ok = QPushButton("Ok", self)
+        ok.setObjectName("ok")
+        let label = QLabel("Name", self)
+        label.setObjectName("ok")
+        Tag(parent: ok).setObjectName("tag")
+    }
+
+    fn own() -> String { self.findChild<QLabel>("ok")?.text ?? "no label" }
+}
+
+fn show(button: QPushButton?) -> String {
+    if let b = button { b.text } else { "none" }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let panel = Panel()
+    print(show(panel.findChild<QPushButton>("ok")))
+    print(show(panel.findChild<QPushButton>("missing")))
+    print(show(panel.findChild<QPushButton>()))
+    print(panel.own())
+    // The search goes down through children of children.
+    print(panel.findChild<Tag>("tag")?.note ?? "no tag")
+    // A button is a `QWidget` too, and the first one with the name.
+    if let w = panel.findChild<QWidget>("ok") { print(w.objectName) }
+    let found = panel.findChild<QPushButton>("ok")!
+    found.deleteLater()
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+    print(show(panel.findChild<QPushButton>("ok")))
+}

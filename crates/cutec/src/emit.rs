@@ -2,12 +2,13 @@
 //! source file. Function bodies come from `lower`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
-use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, CONSTANTS, FUNCTIONS, LINE_MARK};
+use crate::lower::{case_name, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT, FUNCTIONS, LINE_MARK};
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
 use crate::resolve;
@@ -1496,6 +1497,12 @@ impl<'a> Emitter<'a> {
         self.decls.extend_from_slice(head);
         for (field, ty) in fields {
             let cpp = self.lw.cpp(ty);
+            let empty = !zero.is_empty() && *ty == Ty::String;
+            let zero = if empty {
+                format!("{{{EMPTY_TEXT}}}")
+            } else {
+                zero.to_string()
+            };
             self.decls.push(format!("{cpp} {field}{zero};"));
         }
         self.decls.extend_from_slice(methods);
@@ -1643,7 +1650,12 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .map(|p| {
                     let ty = self.method_type(info, &p.ty);
-                    format!("{ty} {}", cpp_name(&p.name))
+                    // What cannot be copied stays with the caller.
+                    if self.sym.is_move_only(&p.ty) {
+                        format!("const {ty} &{}", cpp_name(&p.name))
+                    } else {
+                        format!("{ty} {}", cpp_name(&p.name))
+                    }
                 })
                 .collect(),
             suffix: if info.is_const { " const" } else { "" },
@@ -1903,7 +1915,7 @@ impl<'a> Emitter<'a> {
             .zip(&info.params)
             .map(|(b, own)| {
                 let ty = self.method_type(info, &b.ty);
-                if b.by_ref {
+                if b.by_ref || self.sym.is_move_only(&b.ty) {
                     format!("const {ty} &{}", cpp_name(&own.name))
                 } else {
                     format!("{ty} {}", cpp_name(&own.name))
@@ -2530,15 +2542,18 @@ impl<'a> Emitter<'a> {
 
     /// `init` parameters as C++, with the parent's default for C++ callers.
     fn init_params(&mut self, t: &TypeDecl) -> Vec<String> {
-        let Some(init) = self.lw.inits_of(&t.name.text).first().cloned() else {
+        let inits = self.lw.inits_of(&t.name.text);
+        let Some(init) = inits.first().cloned() else {
             return Vec::new();
         };
         let last = init.params.len();
+        // With several parent types `nullptr` has a constructor of its own.
+        let only = inits.len() == 1;
         init.params
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let default = if p.parent && p.optional && i + 1 == last {
+                let default = if only && p.parent && p.optional && i + 1 == last {
                     " = nullptr"
                 } else {
                     ""
@@ -2546,6 +2561,7 @@ impl<'a> Emitter<'a> {
                 // The parent goes to the base class, and is a plain pointer.
                 let ty = match &p.ty {
                     t if p.parent && t.non_null().is_some() => self.lw.cpp(t),
+                    t if self.sym.is_move_only(t) => format!("const {} &", self.lw.cpp(t)),
                     t if t.is_local_fn() => self.lw.cpp(t),
                     t => self.lw.cpp_local(t),
                 };
@@ -2614,6 +2630,7 @@ impl<'a> Emitter<'a> {
             f.getter.clone()
         };
         let init = match &f.default {
+            None if ty == Ty::String => EMPTY_TEXT.to_string(),
             Some(e) if is_constant(e) => {
                 let errors = self.lw.errors.len();
                 let (_, val) = self.lw.capture(|lw| lw.expr_as(e, &ty));
@@ -2907,6 +2924,14 @@ impl<'a> Emitter<'a> {
         lines.push("public:".into());
         let params = self.init_params(t).join(", ");
         lines.push(format!("explicit {name}({params});"));
+        let inits = self.lw.inits_of(&t.name.text);
+        if inits.len() > 1 {
+            for init in &inits[1..] {
+                let ty = self.lw.cpp(&init.params[0].ty);
+                lines.push(format!("explicit {name}({ty} parent);"));
+            }
+            lines.push(format!("explicit {name}(std::nullptr_t = nullptr);"));
+        }
         if matches!(creation, Creation::WithDefaults(_)) {
             lines.push(format!("{name}();"));
         }
@@ -3217,16 +3242,52 @@ impl<'a> Emitter<'a> {
             base_args = p.rsplit(' ').next().unwrap_or_default().to_string();
             *p = p.trim_start_matches("[[maybe_unused]] ").to_string();
         }
+        if let Some(base) = t.base.as_ref() {
+            if self.sym.types.get(&base.text).is_some_and(|b| b.is_sealed) {
+                let message = format!("nothing can derive from `{}`: only Qt makes one", base.text);
+                self.lw.errors.push(Diagnostic::new(message, base.span));
+            }
+        }
         let base_inits = info.base.as_deref().map(|b| self.lw.inits_of(b)).unwrap_or_default();
         let parent_unused = !base_inits.iter().flat_map(|i| &i.params).any(|p| p.parent);
-        if !base_args.is_empty() && parent_unused {
+        let base_is_qt = info
+            .base
+            .as_deref()
+            .is_some_and(|b| self.sym.types.get(b).is_some_and(|b| b.is_extern));
+        // Qt may have no constructor that takes this parent alone.
+        let parent_type = parent.and_then(|at| inits[0].params[at].ty.object().map(str::to_string));
+        let not_taken = base_is_qt
+            && parent_type.is_some_and(|ty| {
+                !base_inits.iter().any(|i| {
+                    i.params.iter().all(|p| p.optional || p.parent)
+                        && i.params.first().is_some_and(|p| {
+                            let takes = p.parent.then(|| p.ty.object()).flatten();
+                            takes.is_some_and(|to| self.sym.upcast_distance(&ty, to).is_some())
+                        })
+                })
+            });
+        if !base_args.is_empty() && (parent_unused || not_taken) {
             lines.insert(0, format!("this->setParent({base_args});"));
+        }
+        if not_taken {
+            base_args = String::new();
         }
         if let Some(args) = self.base_arguments(t, info, &base_args) {
             base_args = args;
         }
         // Before anything that can emit.
         lines.splice(0..0, self.signal_bodies(t, info));
+        // The same constructor for each further type of parent.
+        if inits.len() > 1 {
+            let first = self.lw.cpp(&inits[0].params[0].ty);
+            for init in &inits[1..] {
+                let ty = self.lw.cpp(&init.params[0].ty);
+                let head = format!("{name}::{name}({ty} parent) : {base}({base_args}) {{");
+                self.define(t, head, lines.clone());
+            }
+            let none = format!("{name}::{name}(std::nullptr_t) : {name}(static_cast<{first}>(nullptr)) {{");
+            self.define(t, none, Vec::new());
+        }
         self.define(
             t,
             format!("{name}::{name}({}) : {base}({base_args}) {{", params.join(", ")),
@@ -3276,12 +3337,14 @@ impl<'a> Emitter<'a> {
         if inits.iter().any(|i| i.argv) {
             return Some("cute::argc(), cute::argv()".into());
         }
-        let Some(init) = inits.iter().find(|i| i.params.iter().all(|p| p.optional || p.parent)) else {
-            if !self
+        let has_parent = !parent.is_empty();
+        let fits = |i: &&Rc<Init>| i.params.iter().all(|p| p.optional || p.parent && has_parent);
+        let Some(init) = inits.iter().find(fits) else {
+            if self
                 .sym
                 .types
                 .get(base)
-                .is_none_or(|b| b.is_abstract || b.is_extern && b.inits.is_empty())
+                .is_some_and(|b| !(b.is_extern && b.inits.is_empty()))
             {
                 let at = t.inits.first().map_or(t.name.span, |i| i.span);
                 let message = format!("`{base}` needs arguments: start `init` with `super.init(...)`");

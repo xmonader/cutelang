@@ -1,0 +1,15 @@
+// The object was given `self`, but its `init` never says that this is a parent.
+
+object Part: QObject {
+    init(parent: QObject?) {}
+}
+
+object Whole: QObject {
+    child var part: Part
+
+    init() {
+        part = Part(parent: self) // error: a `child` field can only hold an object created with `parent: self`; `Part.init` does not mark the parameter that takes `self` `@parent`, so nothing says that it is the parent
+    }
+}
+
+fn main() {}

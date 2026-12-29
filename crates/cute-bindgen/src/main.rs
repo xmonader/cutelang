@@ -7,6 +7,7 @@
 
 mod clang;
 mod extract;
+mod math;
 mod model;
 mod overrides;
 mod render;

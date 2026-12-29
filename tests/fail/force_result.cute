@@ -1,0 +1,7 @@
+// `!` unwraps an optional. A `Result` is taken apart with `match` or `?`.
+
+fn load() -> Result<Int, String> { Ok(1) }
+
+fn main() {
+    print("{load()!}") // error: `!` does not unwrap a `Result`: take `load()` apart with `match`, or pass it on with `?`
+}

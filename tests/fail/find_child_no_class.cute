@@ -1,0 +1,7 @@
+// `findChild` says which class it is looking for.
+
+fn f(o: QObject) {
+    let child = o.findChild("x") // error: `findChild` needs the class: `x.findChild<QPushButton>("name")`
+}
+
+fn main() {}

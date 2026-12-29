@@ -40,6 +40,8 @@ extern struct List<T> {
     fn removeOne(value: T) -> Bool
     @call("cute::remove_at") fn removeAt(index: Int)
     @call("cute::take_at") fn takeAt(index: Int) -> T
+    @call("cute::remove_first") fn removeFirst()
+    @call("cute::remove_last") fn removeLast()
     @call("cute::take_first") fn takeFirst() -> T?
     @call("cute::take_last") fn takeLast() -> T?
     @call("cute::swap_at") fn swapItemsAt(i: Int, j: Int)

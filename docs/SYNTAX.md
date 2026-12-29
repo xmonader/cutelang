@@ -34,12 +34,20 @@ rules they follow so the parser and checker have one place to look.
       {"name": "a", "tags": []}
       """
   ```
+- An empty text that a program writes is empty and never Qt's null string, which
+  Qt SQL stores as `NULL`: `""`, `String()`, a `String` field or `prop` without a
+  default, an interpolation whose parts are all empty and `join` of nothing.
+  `"".toUtf8()` is an empty byte array that is not null either. A text that Qt
+  returns can still be null, and `isNull()` tells.
 - Reserved words: `fn let var if else for in while break continue return match
   struct enum class object import extern async await true false null self
   super`. The words that introduce members (`prop signal on tree init deinit
   slot override owned child weak private as`) keep that meaning only where a
   member or `as` can stand, and are ordinary names elsewhere. So do `test`,
   `setup`, `cleanup` and `assert`, which mean something in test files (see Tests).
+- A type cannot take the name of a built-in type: `Int`, `Int32`, `Float`,
+  `Float32`, `Bool`, `String`, `Unit` (what a function without a result gives),
+  `Set` and `Result`.
 - A name cannot start with `cute_`, which the generated C++ uses. A type name
   cannot start with `Q` and another capital, which is Qt's own style, and a
   `prop` cannot be named after a C++ keyword.
@@ -49,8 +57,10 @@ rules they follow so the parser and checker have one place to look.
 All files of one `cute_target_sources` call (or one `cutec` command) form one
 module and see each other's declarations in any order, without `import`.
 `import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The Qt
-modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml` and
-`Qt.Quick`; each brings the modules it builds on.
+modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml`,
+`Qt.Quick` and `Qt.Sql`; each brings the modules it builds on. CMake links the
+Qt libraries: a program with `import Qt.Sql` names `Qt6::Sql` in
+`target_link_libraries`.
 
 Two files may name each other's types. They may not each store a value
 (a `struct` or `enum`) of the other: in a field, a list in a field, an enum
@@ -168,6 +178,18 @@ checks that target and what it uses. The language server finds
 | `weak C?` of a class | `std::weak_ptr<C>`, read as `C?` |
 | `owned T`, `child T`, `weak T?`, `T` | see ownership in `DESIGN.md` |
 
+A `QSqlQuery` cannot be copied: Qt deprecates it, so Cute moves it. Naming a
+local one where its value is needed (`let b = a`, `return q`, `Ok(q)`,
+`if let q = maybe`, storing it in a field) gives it away, and the local cannot
+be read afterwards. A local that a closure names, or that a `match` is looking
+into, cannot give it away. A field or a parameter keeps its query: it can be
+used and passed to a parameter, which only refers to it, but not returned or
+stored elsewhere. A field may be a `QSqlQuery?`, used with `?.` or `!`, but
+what `!` gives from it cannot be passed on, and a field cannot be a `Result`
+that holds one. A list, set, map, `struct`, `enum` case, `prop`, signal,
+constant, stored closure, function value, generic declaration and `async fn`
+cannot hold or take one, since each would copy it.
+
 `Int` is 64-bit because Qt 6 container sizes are `qsizetype`. Qt APIs taking
 or returning `int` convert implicitly at the call boundary; `--checked` builds
 assert the value fits. Unscoped Qt enums (`Qt.DisplayRole`) compare and match
@@ -199,7 +221,9 @@ parameter's type: `[fn(V)]` only names `V`. A list can hold function values,
 not local closures.
 
 Besides reading and `append`, `prepend`, `insert`, `removeAt`, `removeOne` and
-`takeAt`, a list has `value(i)` (null outside the list), `replace(i, x)`,
+`takeAt`, a list has `removeFirst()` and `removeLast()`, which stop the program
+on an empty list as `[i]` does outside one, `value(i)` (null outside the
+list), `replace(i, x)`,
 `move(from, to)`, `swapItemsAt`, `sort(|a, b| ..)` in place and
 `removeIf(|x| ..)`. A comparator or test that changes the list stops the
 program.
@@ -230,7 +254,7 @@ it had at that moment, wherever `[T]` is expected, and `map`, `filter` and
 | `append(other)` | moves every element of another owned list |
 | `takeAt(i)`, `takeFirst()`, `takeLast()` | gives the element to the caller |
 | `takeAll()` | gives the whole list to the caller |
-| `removeAt(i)`, `removeOne(x)`, `removeIf(..)`, `clear()`, `xs[i] = o` | delete |
+| `removeAt(i)`, `removeFirst()`, `removeLast()`, `removeOne(x)`, `removeIf(..)`, `clear()`, `xs[i] = o` | delete |
 | `replace(i, o)` | returns the old element, owned |
 | `removeLater(i)` | `deleteLater()`, for an element that is running |
 | `move`, `swapItemsAt`, `sort` | reorder |
@@ -389,6 +413,14 @@ reassignable.
   arguments to the base type. It is required when the base type cannot be
   created without arguments. The parent is passed on by itself. The arguments
   can use the parameters of `init`, not `self`.
+- An object without `init` takes a parent, of each type that a constructor of
+  its Qt base takes alone. A highlighter takes a `QTextDocument`, which it then
+  highlights, or any other `QObject`, which only owns it. Where no constructor
+  of the base takes the parent alone, as for `QItemSelectionModel` or
+  `QTimeLine`, the parent is set after the base is built. Nothing derives from a
+  class that only Qt makes, such as `QClipboard`.
+- `setUserData` of a `QTextBlock`, and `setCurrentBlockUserData`, take a new
+  object: the block deletes what it keeps, so two cannot share one.
 
 ### What QML can use
 
@@ -754,7 +786,8 @@ object that a value takes over and that holds that value again.
   writes it at every step: `a?.name?.size()`.
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`, and matched with `Ok()` or
-  `Ok(_)`.
+  `Ok(_)`. `r.isOk()` and `r.isErr()` ask which one it is; `!` does not unwrap
+  a `Result`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
   type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
   one side takes its type from the other, as in `r == Ok(6)`, and so does a list
@@ -1118,12 +1151,19 @@ Test files can use these without an import. The widget functions need
 |------|------|
 | `Test.click(w)`, `Test.click(w, at: QPoint(x, y))` | a left click |
 | `Test.doubleClick(w)`, `Test.doubleClick(w, at: p)` | a left double click |
+| `Test.mousePress(w)`, `Test.mouseRelease(w)`, with `at:`, `button:`, `modifiers:` | half a click; `button` is `Qt.LeftButton` unless given |
+| `Test.mouseMove(w, at: p)`, with `modifiers:` | a move, with the buttons pressed and not yet released held |
 | `Test.type(w, "text")` | one key press per character |
 | `Test.key(w, Qt.Key_Return)`, `Test.key(w, key, modifiers)` | one key |
 | `Test.spy(object.signal) -> SignalSpy` | records the emissions of the signal |
 | `spy.count`, `spy.arg(i, n) -> QVariant` | how often; argument `n` of emission `i` |
 | `spy.wait(ms) -> Bool`, `spy.clear()` | wait for the next emission; forget the recorded ones |
 | `Test.tempDir() -> String` | a new directory, removed after the test |
+
+A drag is a press, one move or more, and a release. Without a button held a
+widget hears a move only after `setMouseTracking(true)`. A point is in the
+widget's own coordinates, and `QPoint()`, the default of a press and a release,
+is its middle.
 
 `await object.signal` misses a signal emitted before it, which every synchronous
 `emit` is. Create a spy first, act, then read `count` or call `wait`.
@@ -1176,6 +1216,7 @@ test "adding a habit shows it" {
 | `ui.load("Module", "Type")`, `ui.load(m, t, ["p": QVariant(1)])` | creates the window or component, with initial properties |
 | `ui.find("objectName")`, `ui.findAll(name)`, `ui.exists(name)` | the one object of that name; all of them; whether there is one |
 | `ui.click(item)`, `ui.doubleClick(item)` | a click in the middle of the item |
+| `ui.mousePress(item)`, `ui.mouseMove(item, at: p)`, `ui.mouseRelease(item)` | as for widgets, with `at:`, `button:` and `modifiers:`; `at` is in the item |
 | `ui.type("text")`, `ui.key(Qt.Key_Return)`, `ui.key(key, modifiers)` | keys to the item with the focus |
 | `ui.waitUntil(ms, \|\| cond) -> Bool`, `ui.wait(ms)` | runs the event loop |
 | `ui.quitRequested() -> Bool` | whether QML called `Qt.quit()` or `Qt.exit()` |
@@ -1225,14 +1266,39 @@ if doc.isNull() { print(error.errorString()) }
 **Bytes and flags.** `data[i]` and `data.at(i)` give the byte of a `QByteArray`
 as a number from 0 to 255, and end the program outside it, as with a list.
 `data.split(separator)` gives the pieces between a separator of one byte or
-more. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag.
+more. A `String` given to `append`, `prepend`, `insert`, `push_back` or
+`push_front` goes in whole, as its UTF-8, also past a zero byte. A function
+that takes a name as `const char *`, such as `setProperty`, reads it up to the
+first zero byte. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag, and the
+name of a flags type called with nothing, `QFileDevice.Permissions()`, is the
+value with none set.
+
+**Dropped data.** `event.mimeData()` of a `QDropEvent`, and of the drag events,
+is what is being dragged. Qt declares it `const`; Cute has no such thing, so
+change nothing in it.
 
 **Nested types** are written with a dot: `QTextEdit.ExtraSelection()`.
 
 **Free functions** of Qt whose names start with `q` are called as in C++:
 `qEnvironmentVariable`, `qgetenv`, `qputenv`, `qVersion`, `qRgb`. A function of
-the program with the same name wins. `char16_t` and `char32_t` are `UInt16` and
-`UInt32`, so `c.unicode()` is a number.
+the program with the same name wins. A function that C++ declares as a template
+has no signature to read, so only these are bound, and a job may call them:
+`qAbs`, `qMin`, `qMax` and `qBound` for `Int` and for `Float`; `qSqrt`, `qPow`,
+`qExp`, `qLn`, `qSin`, `qCos`, `qTan`, `qAsin`, `qAcos`, `qAtan`, `qAtan2`,
+`qHypot` and `qFabs` of `Float`; `qFloor` and `qCeil`, which give an `Int32`;
+and `qDegreesToRadians` and `qRadiansToDegrees`. `qRound`, `qRound64`,
+`qFuzzyCompare`, `qFuzzyIsNull`, `qIsNaN`, `qIsInf` and `qIsFinite` are there as
+well. `char16_t` and `char32_t` are `UInt16` and `UInt32`, so `c.unicode()` is a
+number.
+
+**Numbers as text.** `String.number(255, 16)` is `ff`. A `Float` takes a format
+letter and a precision, `String.number(x, "f", 2)`, as in Qt; a format other
+than `e`, `E`, `f`, `F`, `g` or `G` ends the program with a message.
+
+**Finding a child.** `w.findChild<QPushButton>("ok")` looks among the children
+of a QObject, and among theirs, for one of that class with that object name, and
+gives a `QPushButton?`, borrowed like the result of `as?`. Without a name,
+`w.findChild<QPushButton>()` takes the first of the class.
 
 **Properties by name.** Every QObject has `property(name)` and
 `setProperty(name, value)`, which use `QVariant`.
@@ -1355,8 +1421,9 @@ module, generic or not, under the same rule, with their default values, `init`,
 a call of every version of it. A constant may be read when its type may cross.
 Also
 signals between objects that the job made; `print`, `abs`, `min`, `max`, `Int`,
-`Float`, `Ok`, `Err`; the methods of lists, sets, maps, ranges and most methods
-of `String`; and what the bindings mark.
+`Float`, `Ok`, `Err`; the methods of lists, sets, maps and ranges; the methods
+of `String` that only read it, and most that change it; and what the bindings
+mark.
 
 The bindings mark a type `@background` when a job may create it and call its
 non-static methods, `@sendable` when a copy may also go to another thread, a

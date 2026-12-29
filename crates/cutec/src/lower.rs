@@ -131,6 +131,12 @@ struct Var {
     group: usize,
     /// A C++ reference to what `match` looks at: moving it moves that.
     part_of: Option<String>,
+    /// It names part of a value that another still has: it cannot be moved.
+    stays: bool,
+    /// A closure refers to it: it cannot give away what cannot be copied.
+    captured: bool,
+    /// A `match` on it is under way, whose bindings refer into it.
+    matched: bool,
     /// Stored as a reference that reads as null after deletion.
     weak: bool,
     child_of_self: bool,
@@ -537,12 +543,12 @@ fn is_place(e: &Expr) -> bool {
     }
 }
 
+/// An empty text that a program writes. `QString()` is Qt's null string, which
+/// is another value to Qt SQL, JSON and settings.
+pub const EMPTY_TEXT: &str = "QStringLiteral(\"\")";
+
 fn qstring(s: &str) -> String {
-    if s.is_empty() {
-        "QString()".into()
-    } else {
-        format!("QStringLiteral({})", quote(s))
-    }
+    format!("QStringLiteral({})", quote(s))
 }
 
 impl<'a> Lowerer<'a> {
@@ -1090,6 +1096,9 @@ impl<'a> Lowerer<'a> {
                 is_param: false,
                 group: self.counter,
                 part_of: None,
+                stays: false,
+                captured: false,
+                matched: false,
                 weak,
                 child_of_self: false,
                 lent: false,
@@ -1121,6 +1130,9 @@ impl<'a> Lowerer<'a> {
                 is_param: false,
                 group: 0,
                 part_of: None,
+                stays: false,
+                captured: false,
+                matched: false,
                 weak: false,
                 child_of_self: false,
                 lent: false,
@@ -1627,6 +1639,10 @@ impl<'a> Lowerer<'a> {
                 if v.is_param && v.ty.is_local_fn() {
                     return format!("{unused}{} {}", self.cpp(&v.ty), v.cname);
                 }
+                // Passed by reference: what cannot be copied stays with the caller.
+                if v.is_param && self.sym.is_move_only(&v.ty) {
+                    return format!("{unused}const {} &{}", self.cpp(&v.ty), v.cname);
+                }
                 let ty = if self.is_weak(&v.ty) && !v.weak {
                     self.cpp(&v.ty)
                 } else {
@@ -1709,6 +1725,10 @@ impl<'a> Lowerer<'a> {
         } else {
             Borrow::default()
         };
+        let in_closure = self.scopes[depth + 1..].iter().any(|s| s.closure.is_some());
+        if in_closure && self.sym.is_move_only(&var.ty) {
+            self.scopes[depth].vars[index].captured = true;
+        }
         for d in depth + 1..self.scopes.len() {
             let Some(frame) = &mut self.scopes[d].closure else {
                 continue;
@@ -2000,8 +2020,13 @@ impl<'a> Lowerer<'a> {
     /// Converts `val` to `to`, reporting a mismatch at `span`.
     pub fn coerce(&mut self, val: Val, to: &Ty, span: Span) -> Val {
         if val.ty == *to {
-            if to.is_unique() && val.lvalue {
+            if self.is_unique(to) && val.lvalue {
                 return self.move_out(val, to.clone(), span);
+            }
+            // A temporary that was stored under a name is given away by it.
+            if self.sym.is_move_only(to) && val.code.starts_with("cute_t") && is_word(&val.code) {
+                let code = format!("std::move({})", val.code);
+                return Val { code, ..val };
             }
             return val;
         }
@@ -2138,7 +2163,28 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// A value of this type is moved where it is named, not copied.
+    fn is_unique(&self, ty: &Ty) -> bool {
+        ty.is_unique() || self.sym.is_move_only(ty)
+    }
+
+    /// Whether what `val` names is a local variable that may give its value
+    /// away. A field or a parameter would be copied in C++ instead.
+    fn can_give(&self, val: &Val) -> bool {
+        let place = if val.root.is_empty() { &val.code } else { &val.root };
+        let mut vars = self.scopes.iter().rev().flat_map(|s| s.vars.iter().rev());
+        vars.find(|v| v.cname == *place)
+            .is_some_and(|v| !v.is_param && !v.stays)
+    }
+
     fn move_out(&mut self, val: Val, ty: Ty, span: Span) -> Val {
+        if self.sym.is_move_only(&ty) && !self.can_give(&val) {
+            let message = format!(
+                "a `{ty}` cannot be copied, and only a local variable can give its own away: \
+                 a field, a parameter or part of another value keeps it"
+            );
+            return self.fail(message, span);
+        }
         if self.cannot_move(&val, &ty, span) {
             return Val::error();
         }
@@ -2150,6 +2196,15 @@ impl<'a> Lowerer<'a> {
             .find_map(|d| at(&self.scopes[d]).map(|i| (d, i)));
         if let Some((depth, index)) = found {
             let var = &mut self.scopes[depth].vars[index];
+            if var.captured || var.matched {
+                let by = if var.captured {
+                    "a closure uses it"
+                } else {
+                    "this `match` looks into it"
+                };
+                let message = format!("`{}` cannot give its value away: {by}", var.name);
+                return self.fail(message, span);
+            }
             var.state.moved = true;
             let name = var.name.clone();
             if let Some(whole) = var.part_of.clone() {
@@ -2357,6 +2412,11 @@ impl<'a> Lowerer<'a> {
                 (self.coerce(val, &ty, init.span), ty)
             }
         };
+        // A function or method name takes this path without `expr`.
+        if let (Ty::Fn(_) | Ty::LocalFn(_), Some(held)) = (&ty, self.sym.held_move_only(&ty).cloned()) {
+            let message = format!("a function value cannot take a `{held}`, which cannot be copied");
+            self.error(message, init.span);
+        }
         if name.text == "_" {
             self.emit(format!("(void){};", val.op()));
             return false;
@@ -2872,7 +2932,13 @@ impl<'a> Lowerer<'a> {
                 self.emit(format!("if ({}) {{", test.code));
             }
             Cond::Let(name, e) => {
-                let val = self.expr(e, None);
+                let mut val = self.expr(e, None);
+                // What cannot be copied moves to the new name.
+                let move_only = self.sym.is_move_only(&val.ty) && val.ty.non_null().is_some();
+                if move_only && val.lvalue {
+                    let ty = val.ty.clone();
+                    val = self.move_out(val, ty, e.span);
+                }
                 borrow = val.borrow.clone();
                 let inner = match val.ty.non_null() {
                     Some(t) => t,
@@ -2902,6 +2968,7 @@ impl<'a> Lowerer<'a> {
             let (ty, code) = match ty {
                 Ty::Owned(t) if lvalue => (*t, format!("{tmp}.get()")),
                 Ty::Owned(t) => (Ty::Owned(t), format!("std::move({tmp})")),
+                t if self.sym.is_move_only(&t) => (t, format!("std::move(*{tmp})")),
                 t if generic => (t, format!("cute::held({tmp})")),
                 t if is_std => (t, format!("*{tmp}")),
                 t => (t, tmp),
@@ -2982,13 +3049,15 @@ impl<'a> Lowerer<'a> {
         };
         let ty = val.ty.clone();
         let name = self.fresh();
-        let reference = if val.lvalue && ty.holds_object() && !ty.is_pointer() {
+        let move_only = self.sym.is_move_only(&ty);
+        let kept = move_only && val.lvalue && !self.can_give(&val);
+        let reference = if val.lvalue && (ty.holds_object() && !ty.is_pointer() || move_only) {
             "&"
         } else {
             ""
         };
         // An arm may move an owned object out of the value.
-        let constant = if ty.is_unique() { "" } else { "const " };
+        let constant = if self.is_unique(&ty) { "" } else { "const " };
         self.emit(format!(
             "[[maybe_unused]] {constant}auto {reference}{name} = {};",
             val.code
@@ -3009,6 +3078,19 @@ impl<'a> Lowerer<'a> {
         }
         if arms.is_empty() {
             return false;
+        }
+        // The bindings refer into a local until the last arm ends.
+        let source = if move_only && val.lvalue && !kept {
+            let place = if val.root.is_empty() { &val.code } else { &val.root };
+            let at = |s: &Scope| s.vars.iter().rposition(|v| v.cname == *place);
+            (0..self.scopes.len())
+                .rev()
+                .find_map(|d| at(&self.scopes[d]).map(|i| (d, i)))
+        } else {
+            None
+        };
+        if let Some((d, i)) = source {
+            self.scopes[d].vars[i].matched = true;
         }
         let mut diverges = exhaustive;
         let before = self.flow();
@@ -3036,12 +3118,13 @@ impl<'a> Lowerer<'a> {
                 self.declared_here();
                 let decl = match &ty {
                     _ if self.is_guarded(&ty) => self.cpp_local(&ty),
-                    t if t.is_unique() => "auto &".into(),
+                    t if self.is_unique(t) => "auto &".into(),
                     _ => "const auto &".into(),
                 };
                 if decl == "auto &" || reference == "&" {
                     if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
                         var.part_of = Some(val.code.clone());
+                        var.stays = kept;
                     }
                 }
                 if decl.starts_with("cute::Weak<") {
@@ -3061,6 +3144,9 @@ impl<'a> Lowerer<'a> {
                 self.error("this arm is never reached", arms[i + 1].pattern.span);
                 break;
             }
+        }
+        if let Some((d, i)) = source {
+            self.scopes[d].vars[i].matched = false;
         }
         self.set_flow(after);
         self.emit("}");
@@ -3405,9 +3491,14 @@ impl<'a> Lowerer<'a> {
                     }
                     let var = self.var_mut(name)?;
                     let (ty, mutable, cname) = (var.ty.clone(), var.mutable, var.cname.clone());
+                    if var.matched {
+                        let message = format!("cannot change `{name}` while this `match` looks into it");
+                        self.error(message, e.span);
+                    }
                     if !mutable {
+                        // Goes on as if it were: what uses the place then says
+                        // nothing more about the same mistake.
                         self.error(format!("cannot change `{name}`: it is not declared with `var`"), e.span);
-                        return None;
                     }
                     return Some(Target::Place {
                         code: cname,
@@ -3583,22 +3674,22 @@ impl<'a> Lowerer<'a> {
                 );
                 None
             }
-            FieldKind::Let if !(own && self.ctx.in_init) => {
-                self.error(
-                    format!("cannot change `{}`: it is not declared with `var`", field.name),
-                    span,
-                );
-                None
+            kind => {
+                // As for a local: said once, and lowering goes on.
+                if kind == FieldKind::Let && !(own && self.ctx.in_init) {
+                    let message = format!("cannot change `{}`: it is not declared with `var`", field.name);
+                    self.error(message, span);
+                }
+                Some(Target::Place {
+                    code: format!("{recv}{}", field.getter),
+                    ty: if field.ref_kind == RefKind::Owned {
+                        Ty::Owned(Box::new(field.ty.clone()))
+                    } else {
+                        field.ty.clone()
+                    },
+                    after: Vec::new(),
+                })
             }
-            _ => Some(Target::Place {
-                code: format!("{recv}{}", field.getter),
-                ty: if field.ref_kind == RefKind::Owned {
-                    Ty::Owned(Box::new(field.ty.clone()))
-                } else {
-                    field.ty.clone()
-                },
-                after: Vec::new(),
-            }),
         }
     }
 
@@ -3624,7 +3715,7 @@ impl<'a> Lowerer<'a> {
             }
             let (code, ty, after) = self.place(inner)?;
             let Some(ty) = ty.non_null() else {
-                self.error(format!("`{}` is never null", expr_text(inner)), inner.span);
+                self.error(no_force(inner, &ty), inner.span);
                 return None;
             };
             return Some((format!("cute::unwrap({code}, {what})"), ty, after));
@@ -3665,8 +3756,14 @@ impl<'a> Lowerer<'a> {
 
     /// What to write instead, when a `child` field of type `ty` is given an
     /// object that `self` may not own.
-    fn not_a_child(&self, ty: &Ty) -> String {
+    fn not_a_child(&self, ty: &Ty, value: &Expr) -> String {
         let message = "a `child` field can only hold an object created with `parent: self`";
+        if let Some(class) = self.unmarked_parent(value) {
+            return format!(
+                "{message}; `{class}.init` does not mark the parameter that takes `self` `@parent`, \
+                 so nothing says that it is the parent"
+            );
+        }
         let derives = |class: &str, base: &str| self.sym.upcast_distance(class, base).is_some();
         match (ty.object(), self.ctx.self_ty.as_deref()) {
             (Some(layout), Some(owner)) if derives(layout, "QLayout") && derives(owner, "QWidget") => {
@@ -3674,6 +3771,25 @@ impl<'a> Lowerer<'a> {
             }
             _ => message.to_string(),
         }
+    }
+
+    /// The class that `value` constructs with `self` among the arguments, where
+    /// no `init` of it says which parameter is the parent.
+    fn unmarked_parent<'e>(&self, value: &'e Expr) -> Option<&'e str> {
+        let ExprKind::Call(callee, args) = &value.kind else {
+            return None;
+        };
+        let ExprKind::Ident(class, _) = &callee.kind else {
+            return None;
+        };
+        let info = self
+            .sym
+            .types
+            .get(class)
+            .filter(|t| !t.is_extern && !t.inits.is_empty())?;
+        let unmarked = info.inits.iter().all(|i| i.params.iter().all(|p| !p.parent));
+        let takes_self = args.iter().any(|a| matches!(a.value.kind, ExprKind::SelfExpr));
+        (unmarked && takes_self).then_some(class.as_str())
     }
 
     fn assign(&mut self, target: &Expr, op: &str, value: &Expr) -> bool {
@@ -3760,7 +3876,7 @@ impl<'a> Lowerer<'a> {
         }
         let is_child = op == "=" && !val.child_of_self && !matches!(val.ty, Ty::Null | Ty::Error);
         if let Some(field) = child_field.filter(|_| is_child) {
-            let message = self.not_a_child(&field.ty);
+            let message = self.not_a_child(&field.ty, value);
             self.error(message, value.span);
         }
         let mut val = self.coerce(val, &ty, value.span);
@@ -3944,7 +4060,7 @@ impl<'a> Lowerer<'a> {
         let outer = self.borrow.clone();
         let val = self.expr(e, Some(ty));
         let val = self.coerce(val, ty, e.span);
-        if ty.is_unique() {
+        if self.is_unique(ty) {
             // The object moves; the result does not depend on where it was.
             self.borrow = outer;
         }
@@ -4071,7 +4187,7 @@ impl<'a> Lowerer<'a> {
             || is_word(&val.code) && val.code.starts_with("cute_t")
             || matches!(
                 val.code.as_str(),
-                "true" | "false" | "nullptr" | "this" | SELF | "cute_self.get()" | "QString()" | "{}"
+                "true" | "false" | "nullptr" | "this" | SELF | "cute_self.get()" | "{}"
             )
             || self.scopes.iter().flat_map(|s| &s.vars).any(immutable)
     }
@@ -4084,8 +4200,10 @@ impl<'a> Lowerer<'a> {
         // A copy, so that later code cannot change it. An owner cannot be
         // copied, and a picture passed for painting must stay the same one.
         let paintable = |n: &String| self.sym.ancestors(n).iter().any(|t| t.kind == TypeKind::Object);
+        let move_only = self.sym.is_move_only(&val.ty);
         let by_name = val.lvalue
             && match &val.ty {
+                _ if move_only => true,
                 Ty::Struct(n) => paintable(n),
                 t if t.is_owner() => true,
                 _ => false,
@@ -4101,7 +4219,7 @@ impl<'a> Lowerer<'a> {
         if !val.lvalue {
             self.keep(&tmp, &val.ty);
         }
-        val.code = if (val.ty.is_owner() || matches!(val.ty, Ty::Task(_))) && !val.lvalue {
+        val.code = if (val.ty.is_owner() || move_only || matches!(val.ty, Ty::Task(_))) && !val.lvalue {
             format!("std::move({tmp})")
         } else if weak {
             format!("{tmp}.data()")
@@ -4116,6 +4234,14 @@ impl<'a> Lowerer<'a> {
         let mut outer = std::mem::take(&mut self.borrow);
         let mut val = self.expr_value(e, expected);
         self.job_type(&val.ty);
+        if let Some(held) = self.sym.held_move_only(&val.ty).cloned() {
+            let message = if matches!(val.ty, Ty::Fn(_) | Ty::LocalFn(_)) {
+                format!("a function value cannot take a `{held}`, which cannot be copied")
+            } else {
+                format!("a list, set or map cannot hold a `{held}`, which cannot be copied")
+            };
+            val = self.fail(message, e.span);
+        }
         let depends = std::mem::take(&mut self.borrow);
         if matches!(
             val.ty,
@@ -4211,7 +4337,8 @@ impl<'a> Lowerer<'a> {
                     if val.ty == Ty::Error {
                         return val;
                     }
-                    return self.fail(format!("`{}` is never null", expr_text(inner)), inner.span);
+                    let message = no_force(inner, &val.ty);
+                    return self.fail(message, inner.span);
                 };
                 let what = self.null_message(inner, e.span);
                 let root = if val.root.is_empty() { &val.code } else { &val.root };
@@ -4237,7 +4364,7 @@ impl<'a> Lowerer<'a> {
 
     fn string(&mut self, parts: &[StringPart], span: Span) -> Val {
         match parts {
-            [] => return Val::new("QString()", Ty::String),
+            [] => return Val::new(EMPTY_TEXT, Ty::String),
             [StringPart::Lit(s)] => return Val::new(qstring(s), Ty::String),
             _ => {}
         }
@@ -4262,14 +4389,22 @@ impl<'a> Lowerer<'a> {
                 }
             }
         });
-        if let [only] = vals.as_slice() {
-            return Val {
+        // Texts that may all be Qt's null string would make one.
+        let written = parts.iter().any(|p| matches!(p, StringPart::Lit(t) if !t.is_empty()));
+        let val = match vals.as_slice() {
+            [only] => Val {
                 lvalue: false,
                 ..only.clone()
-            };
+            },
+            _ => {
+                let codes: Vec<String> = vals.iter().map(Val::op).collect();
+                Val::compound(codes.join(" + "), Ty::String)
+            }
+        };
+        if written || val.ty == Ty::Error {
+            return val;
         }
-        let codes: Vec<String> = vals.iter().map(Val::op).collect();
-        Val::compound(codes.join(" + "), Ty::String)
+        Val::new(format!("cute::written({})", val.code), Ty::String)
     }
 
     fn self_value(&mut self, span: Span) -> Val {
@@ -4550,7 +4685,60 @@ impl<'a> Lowerer<'a> {
 
     /// `obj as? Class`, which is `qobject_cast`. The result is the object it
     /// was given, or `null`, so it is borrowed from the same owner.
+    fn find_child(&mut self, parent: &Expr, args: &[Arg], class: &TypeRef) -> Val {
+        let val = self.expr(parent, None);
+        let val = self.require_non_null(val, parent);
+        if val.ty == Ty::Error {
+            return val;
+        }
+        let from = val.ty.object().map(str::to_string);
+        let Some(from) = from.filter(|name| self.sym.is_qobject(name)) else {
+            let message = format!(
+                "`findChild` looks among the children of a QObject; `{}` is not one",
+                val.ty
+            );
+            return self.fail(message, parent.span);
+        };
+        let to = match self.sym.resolve(class, &self.ctx.type_params) {
+            Ok(Ty::Object(name)) if self.sym.is_qobject(&name) => name,
+            Ok(other) => {
+                return self.fail(format!("`findChild` finds a QObject, not a `{other}`"), class.span);
+            }
+            Err(d) => {
+                self.errors.push(d);
+                return Val::error();
+            }
+        };
+        if let Some(t) = self.sym.types.get(&to) {
+            self.refs.push((class.span, t.def));
+        }
+        let object = self.coerce(val, &Ty::Object(from).optional(), parent.span);
+        let named: Vec<Val> = args.iter().map(|a| self.expr_as(&a.value, &Ty::String)).collect();
+        if args.len() > 1 || args.iter().any(|a| a.name.is_some()) {
+            let span = args.last().map_or(class.span, |a| a.value.span);
+            return self.fail("`findChild` takes at most the object name", span);
+        }
+        let cpp = self.use_type(&to);
+        let name = named.first().map_or_else(String::new, |v| v.code.clone());
+        self.effects += 1;
+        Val {
+            code: format!("cute::pointer({})->findChild<{cpp}*>({name})", object.code),
+            ty: Ty::Object(to).optional(),
+            atom: true,
+            lvalue: false,
+            ..object
+        }
+    }
+
     fn checked_cast(&mut self, obj: &Expr, class: &TypeRef, span: Span) -> Val {
+        if let ExprKind::Call(callee, args) = &obj.kind {
+            match &callee.kind {
+                ExprKind::Member { obj: parent, name, .. } if name.text == FIND_CHILD => {
+                    return self.find_child(parent, args, class);
+                }
+                _ => {}
+            }
+        }
         let val = self.expr(obj, None);
         if val.ty == Ty::Error {
             return val;
@@ -5098,7 +5286,9 @@ impl<'a> Lowerer<'a> {
 
     fn coalesce(&mut self, l: &Expr, r: &Expr, expected: Option<&Ty>) -> Val {
         let mut left = self.expr(l, None);
-        if left.lvalue && matches!((&left.ty, expected), (Ty::Owned(_), Some(Ty::Owned(_)))) {
+        // What cannot be copied moves out of the local that has it.
+        let move_only = self.sym.is_move_only(&left.ty);
+        if left.lvalue && (move_only || matches!((&left.ty, expected), (Ty::Owned(_), Some(Ty::Owned(_))))) {
             let ty = left.ty.clone();
             left = self.move_out(left, ty, l.span);
         }
@@ -5128,6 +5318,7 @@ impl<'a> Lowerer<'a> {
         let is_std = matches!(&left.ty, Ty::Optional(t) if !t.is_pointer());
         let present = match &inner {
             _ if is_generic(&left.ty) => Val::new(format!("cute::held({tmp})"), inner.clone()),
+            _ if move_only => Val::new(format!("std::move(*{tmp})"), inner.clone()),
             _ if is_std => Val::new(format!("*{tmp}"), inner.clone()),
             Ty::Owned(_) => Val::new(format!("std::move({tmp})"), inner.clone()),
             _ if matches!(left.ty, Ty::Owned(_)) => Val::new(format!("{tmp}.get()"), inner.clone()),
@@ -5277,7 +5468,7 @@ impl<'a> Lowerer<'a> {
     /// A result to take apart. One that owns an object has to be moved.
     fn taken(&mut self, e: &Expr) -> Val {
         let val = self.expr(e, None);
-        if val.lvalue && val.ty.is_unique() {
+        if val.lvalue && self.is_unique(&val.ty) {
             let ty = val.ty.clone();
             return self.move_out(val, ty, e.span);
         }
@@ -5863,7 +6054,17 @@ impl<'a> Lowerer<'a> {
                 return self.call_value(val, args, &callee);
             }
         }
-        if let Some(f) = self.sym.functions.get(name).cloned() {
+        if let Some(mut f) = self.sym.functions.get(name).cloned() {
+            let mut chosen = None;
+            if let Some(others) = self.sym.other_versions.get(name).filter(|_| f.is_extern) {
+                let versions: Vec<_> = std::iter::once(f).chain(others.iter().cloned()).collect();
+                let candidates: Vec<_> = versions.iter().map(|v| v.params.clone()).collect();
+                let Some((index, vals)) = self.choose(&candidates, args, name, true, at) else {
+                    return Val::error();
+                };
+                f = versions[index].clone();
+                chosen = Some(vals);
+            }
             if f.is_test && !self.ctx.may_assert {
                 let why = if self.ctx.in_test {
                     "it cannot be called from a handler, because Qt cannot unwind through one"
@@ -5879,7 +6080,7 @@ impl<'a> Lowerer<'a> {
             }
             self.effects += 1;
             self.acts.calls.insert(name.to_string());
-            let Some(vals) = self.arguments(&f.params, args, name, f.is_extern, at) else {
+            let Some(vals) = chosen.or_else(|| self.arguments(&f.params, args, name, f.is_extern, at)) else {
                 return Val::error();
             };
             self.after_call(name, at);
@@ -6273,8 +6474,22 @@ impl<'a> Lowerer<'a> {
         if scope == "Test" && name.text == "spy" && self.sym.types.get(scope).is_some_and(|t| t.is_extern) {
             return self.spy_call(args, span);
         }
-        // `QTextEdit.ExtraSelection()` makes a value of a nested type.
+        // `QFileDevice.Permissions()` is the value with no flag set.
         let nested = format!("{scope}.{}", name.text);
+        let flags_of = |e: &&EnumInfo| e.flags.as_deref() == Some(nested.as_str());
+        if let Some((of, _)) = self.sym.enums.iter().find(|(_, e)| flags_of(e)) {
+            if !args.is_empty() {
+                return self.fail(
+                    format!("`{nested}()` takes no arguments; combine flags with `|`"),
+                    name.span,
+                );
+            }
+            let ty = Ty::Flags(of.clone());
+            self.mark_call(Mark::Safe);
+            let cpp = self.cpp_local(&ty);
+            return Val::new(format!("{cpp}()"), ty);
+        }
+        // `QTextEdit.ExtraSelection()` makes a value of a nested type.
         if self.sym.types.contains_key(&nested) {
             return self.construct(&nested, &[], args, None, name.span, span);
         }
@@ -6453,6 +6668,13 @@ impl<'a> Lowerer<'a> {
                 return self.test_flag(recv, flag, args, span);
             }
         }
+        if matches!(recv.ty, Ty::Result(..)) && matches!(name.text.as_str(), "isOk" | "isErr") {
+            if let Some(arg) = args.first() {
+                return self.fail(format!("`{}` takes no arguments", name.text), arg.value.span);
+            }
+            self.mark_call(Mark::Safe);
+            return Val::new(format!("{}{}()", recv.dot(), name.text), Ty::Bool);
+        }
         if matches!(recv.ty, Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_)) {
             return self.job_method(recv, name, args, span);
         }
@@ -6538,7 +6760,9 @@ impl<'a> Lowerer<'a> {
                 let val = self.member_of(recv, obj, name, callee.span);
                 return self.call_value(val, args, &callee);
             }
-            let message = if self.sym.field_of(&class, &name.text).is_some() {
+            let message = if name.text == "findChild" && self.sym.is_qobject(&class) {
+                "`findChild` needs the class: `x.findChild<QPushButton>(\"name\")`".to_string()
+            } else if self.sym.field_of(&class, &name.text).is_some() {
                 format!("`{}` is a property, not a method", name.text)
             } else if let (Ty::Float | Ty::Float32, "toInt") = (&recv.ty, name.text.as_str()) {
                 format!("`{}` has no method `toInt`; write `Int(x)`", recv.ty)
@@ -6743,7 +6967,7 @@ impl<'a> Lowerer<'a> {
                     ));
                 }
                 let sep = match args {
-                    [] => Val::new("QString()", Ty::String),
+                    [] => Val::new(EMPTY_TEXT, Ty::String),
                     _ => {
                         let arg = self.single_arg("join", args, span)?;
                         self.expr_as(arg, &Ty::String)
@@ -6838,6 +7062,9 @@ impl<'a> Lowerer<'a> {
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
         if method.view {
             code = format!("cute::owned_text({code})");
+        }
+        if method.unconst {
+            code = format!("cute::unconst({code})");
         }
         // `main` may already be running the loop, where `exec` returns at once.
         let application = ["QCoreApplication", "QGuiApplication", "QApplication"];
@@ -6968,6 +7195,21 @@ impl<'a> Lowerer<'a> {
             Loan::Drops => around(format!(
                 "const cute::Dropping cute_dropping(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
+            Loan::Destroys => {
+                let item = method
+                    .params
+                    .first()
+                    .and_then(|p| p.ty.non_null().or(Some(p.ty.clone())));
+                let class = item
+                    .as_ref()
+                    .and_then(Ty::object)
+                    .map(|c| self.use_type(c))
+                    .unwrap_or_default();
+                around(format!(
+                    "auto *cute_item = cute::taken<{class}>({args}); cute_r->{name}(cute_item); \
+                     cute::Registry::instance().retire(cute_item);"
+                ))
+            }
             Loan::Clears => around(format!(
                 "const cute::Clearing cute_clearing(cute::pointer(cute_r)); cute_r->{name}({args});"
             )),
@@ -6983,6 +7225,12 @@ impl<'a> Lowerer<'a> {
     fn pass_raw(&mut self, vals: &mut [Val], params: &[ParamInfo]) {
         for (val, param) in vals.iter_mut().zip(params).filter(|(_, p)| !p.ty.has_param()) {
             val.code = self.plain_for_qt(std::mem::take(&mut val.code), &param.ty);
+            // Qt overloads on the type of a pointer, which `nullptr` has none of.
+            if val.code == "nullptr" {
+                if let Some(Ty::Object(n)) = param.ty.non_null() {
+                    val.code = format!("static_cast<{}*>(nullptr)", self.use_type(&n));
+                }
+            }
         }
     }
 
@@ -7291,6 +7539,11 @@ impl<'a> Lowerer<'a> {
             let borrowed = !matches!(val.ty, Ty::Owned(_));
             // A refused variable has its message already.
             let refused = val.ty == Ty::Error;
+            let null = matches!(arg.value.kind, ExprKind::Null);
+            if param.pass == Pass::New && borrowed && !refused && !null {
+                let message = format!("`{what}` keeps and deletes what it is given: pass a new object");
+                self.error(message, arg.value.span);
+            }
             let val = if param.transfer && matches!(val.ty, Ty::Owned(_)) {
                 let ty = match &val.ty {
                     Ty::Owned(t) => (**t).clone(),
@@ -7302,6 +7555,19 @@ impl<'a> Lowerer<'a> {
                     &param.ty,
                     arg.value.span,
                 )
+            } else if val.ty == param.ty && self.sym.is_move_only(&val.ty) {
+                // The callee may empty the field whose value it was lent.
+                let from_field = matches!(&arg.value.kind, ExprKind::Force(inner)
+                    if !matches!(&inner.kind, ExprKind::Ident(name, _) if self.is_local(name)));
+                if from_field {
+                    let message = format!(
+                        "a `{}` in an optional field cannot be passed on: the field may be emptied meanwhile",
+                        val.ty
+                    );
+                    self.error(message, arg.value.span);
+                }
+                // Passed by reference: the caller keeps it.
+                val
             } else {
                 self.coerce(val, &param.ty, arg.value.span)
             };
@@ -7320,8 +7586,10 @@ impl<'a> Lowerer<'a> {
                 failed = true;
             }
             val.code = match param.pass {
-                Pass::Value | Pass::OutRef => val.code,
+                Pass::Value | Pass::OutRef | Pass::New => val.code,
                 Pass::CStr => format!("({}).toUtf8().constData()", val.code),
+                Pass::Utf8 => format!("({}).toUtf8()", val.code),
+                Pass::Format => format!("cute::number_format({})", val.code),
                 Pass::Pointer => format!("cute::address({})", val.code),
                 Pass::Out => format!("&{}", val.code),
             };
@@ -7397,30 +7665,66 @@ impl<'a> Lowerer<'a> {
         if !info.inits.is_empty() || info.is_extern {
             return info.inits.clone();
         }
-        let parent = match info.kind {
-            TypeKind::Object => self.sym.parent_param_type(name).map(|ty| ParamInfo {
-                name: "parent".into(),
-                ty,
-                default: Some(Expr {
-                    kind: ExprKind::Null,
-                    span: info.def,
-                }),
-                optional: true,
-                transfer: false,
-                releases: false,
-                parent: true,
-                by_ref: false,
-                only_called: false,
-                pass: Default::default(),
-            }),
-            _ => None,
+        let types = match info.kind {
+            TypeKind::Object => self.implicit_parents(name),
+            _ => Vec::new(),
         };
-        vec![Rc::new(Init {
-            params: parent.into_iter().collect(),
-            implicit: false,
-            argv: false,
-            main: false,
-        })]
+        let implicit = |params| {
+            Rc::new(Init {
+                params,
+                implicit: false,
+                argv: false,
+                main: false,
+            })
+        };
+        if types.is_empty() {
+            return vec![implicit(Vec::new())];
+        }
+        let span = info.def;
+        types
+            .into_iter()
+            .map(|ty| {
+                implicit(vec![ParamInfo {
+                    name: "parent".into(),
+                    ty,
+                    default: Some(Expr {
+                        kind: ExprKind::Null,
+                        span,
+                    }),
+                    optional: true,
+                    transfer: false,
+                    releases: false,
+                    parent: true,
+                    by_ref: false,
+                    only_called: false,
+                    pass: Default::default(),
+                }])
+            })
+            .collect()
+    }
+
+    /// What an object without `init` takes as its parent: one type for each
+    /// constructor of the base that needs nothing but a parent. A highlighter
+    /// takes a `QObject` or a `QTextDocument`, and only the second attaches it.
+    fn implicit_parents(&self, name: &str) -> Vec<Ty> {
+        let base = self.sym.types.get(name).and_then(|t| t.base.as_deref());
+        let mut out: Vec<Ty> = Vec::new();
+        for init in base.map(|b| self.inits_of(b)).unwrap_or_default() {
+            if !init.params.iter().all(|p| p.optional || p.parent) {
+                continue;
+            }
+            // First, since the base gets it as its only argument: in
+            // `QTimeLine(duration, parent)` it would be the duration.
+            if let Some(p) = init.params.first().filter(|p| p.parent) {
+                if !out.contains(&p.ty) {
+                    out.push(p.ty.clone());
+                }
+            }
+        }
+        if out.is_empty() {
+            out.extend(self.sym.parent_param_type(name));
+        }
+        out
     }
 
     fn construct(
@@ -7504,6 +7808,9 @@ impl<'a> Lowerer<'a> {
                     return Val::error();
                 };
                 self.pass_raw(&mut vals, &candidates[index]);
+                if name == "String" && vals.is_empty() {
+                    return Val::new(EMPTY_TEXT, Ty::String);
+                }
                 let cpp = self.use_type(name);
                 // `String` is built in, although Qt's binding declares its constructors.
                 let ty = match name {
@@ -7886,4 +8193,15 @@ fn in_scope(lines: &[String], name: &str) -> bool {
         depth += i32::from(line.ends_with('{'));
     }
     true
+}
+
+/// Why `inner!` does not apply to a value of type `ty`.
+fn no_force(inner: &Expr, ty: &Ty) -> String {
+    let what = expr_text(inner);
+    match ty {
+        Ty::Result(..) => {
+            format!("`!` does not unwrap a `Result`: take `{what}` apart with `match`, or pass it on with `?`")
+        }
+        _ => format!("`{what}` is never null"),
+    }
 }

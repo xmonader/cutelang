@@ -33,9 +33,6 @@ QT_QPA_PLATFORM=offscreen SQLVIEW_ROWS=5000000 SQLVIEW_LARGE_DIR=$PWD/../../buil
 The CMake project also builds alone with `-DCMAKE_PREFIX_PATH=<repository>/cmake`. It
 needs the Qt modules Widgets and Sql and Qt's SQLite driver.
 
-`cutec` has no `import Qt.Sql` yet. `bindings/qt6/sql.cmake`, included by
-`CMakeLists.txt`, makes the SQL declarations visible without an import.
-
 ## Keys
 
 | Key | Does |

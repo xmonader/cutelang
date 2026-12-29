@@ -1,0 +1,9 @@
+// What one block keeps cannot be given to another.
+
+import Qt.Widgets
+
+fn share(doc: QTextDocument) {
+    doc.firstBlock().setUserData(doc.lastBlock().userData()) // error: `setUserData` keeps and deletes what it is given: pass a new object
+}
+
+fn main() {}

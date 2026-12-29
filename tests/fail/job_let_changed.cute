@@ -1,0 +1,14 @@
+// One mistake, one message: the job is not also said to use what is unknown.
+
+import Qt.Core
+
+async fn main() {
+    let job = background work()
+    print("{(await job) ?? 0}")
+}
+
+fn work() -> Int {
+    let clock = QElapsedTimer()
+    clock.start() // error: cannot change `clock`: it is not declared with `var`
+    clock.elapsed()
+}

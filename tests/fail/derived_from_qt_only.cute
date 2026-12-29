@@ -1,0 +1,7 @@
+// Qt keeps the constructor of the clipboard to itself.
+
+import Qt.Gui
+
+object Board: QClipboard {} // error: nothing can derive from `QClipboard`: only Qt makes one
+
+fn main() {}

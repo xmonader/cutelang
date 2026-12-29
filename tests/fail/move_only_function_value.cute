@@ -1,0 +1,11 @@
+// A function value takes copies of its arguments.
+
+import Qt.Sql
+
+fn use(q: QSqlQuery) {}
+
+fn f() {
+    let g = use // error: a function value cannot take a `QSqlQuery`, which cannot be copied
+}
+
+fn main() {}

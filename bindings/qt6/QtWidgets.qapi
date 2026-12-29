@@ -3608,7 +3608,7 @@ extern object QGestureRecognizer {
     @static fn unregisterRecognizer(type: Qt.GestureType)
 }
 
-@cpp(header: "QtWidgets/QGraphicsAnchor") @abstract
+@cpp(header: "QtWidgets/QGraphicsAnchor") @abstract @sealed
 extern object QGraphicsAnchor: QObject {
     prop spacing: Float
     prop sizePolicy: QSizePolicy.Policy
@@ -4373,7 +4373,7 @@ extern object QGraphicsScene: QObject {
     fn setSelectionArea(@ref path: QPainterPath, @ref deviceTransform: QTransform)
     fn setSelectionArea(@ref path: QPainterPath, @optional selectionOperation: Qt.ItemSelectionOperation, @optional mode: Qt.ItemSelectionMode, @optional @ref deviceTransform: QTransform)
     @lends fn createItemGroup(@ref items: [QGraphicsItem]) -> QGraphicsItemGroup
-    fn destroyItemGroup(group: QGraphicsItemGroup?)
+    @destroys fn destroyItemGroup(group: QGraphicsItemGroup)
     fn addItem(@transfer @releases item: QGraphicsItem?)
     @lends fn addEllipse(@ref rect: QRectF, @optional @ref pen: QPen, @optional @ref brush: QBrush) -> QGraphicsEllipseItem
     @lends fn addLine(@ref line: QLineF, @optional @ref pen: QPen) -> QGraphicsLineItem
@@ -6424,7 +6424,7 @@ extern object QScrollBar: QAbstractSlider {
     @const @protected fn initStyleOption(@out option: QStyleOptionSlider)
 }
 
-@cpp(header: "QtWidgets/QScroller") @abstract
+@cpp(header: "QtWidgets/QScroller") @abstract @sealed
 extern object QScroller: QObject {
     @readonly @notify(stateChanged) prop state: QScroller.State
     signal stateChanged(newstate: QScroller.State)

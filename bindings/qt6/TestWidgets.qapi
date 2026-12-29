@@ -4,6 +4,10 @@
 extern struct Test {
     @static fn click(w: QWidget, @optional at: QPoint)
     @static fn doubleClick(w: QWidget, @optional at: QPoint)
+    // `at` is in the widget; without one, or at `QPoint()`, its middle.
+    @static fn mousePress(w: QWidget, at: QPoint = QPoint(), button: Qt.MouseButton = Qt.LeftButton, modifiers: Qt.KeyboardModifiers = Qt.NoModifier)
+    @static fn mouseMove(w: QWidget, at: QPoint, modifiers: Qt.KeyboardModifiers = Qt.NoModifier)
+    @static fn mouseRelease(w: QWidget, at: QPoint = QPoint(), button: Qt.MouseButton = Qt.LeftButton, modifiers: Qt.KeyboardModifiers = Qt.NoModifier)
     @static fn type(w: QWidget, text: String)
     @static fn key(w: QWidget, key: Qt.Key, @optional modifiers: Qt.KeyboardModifiers)
 }

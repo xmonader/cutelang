@@ -120,6 +120,8 @@ inline void print(const QString &text) {
 // ----- conversions -----
 
 inline QString str(const QString &v) { return v; }
+/// A text the program put together is empty, not null, when its parts are.
+inline QString written(const QString &v) { return v.isNull() ? QStringLiteral("") : v; }
 inline QString str(bool v) { return v ? QStringLiteral("true") : QStringLiteral("false"); }
 /// Shortest text that reads back as the same number.
 inline QString str(double v) {
@@ -152,6 +154,15 @@ inline std::optional<double> to_float(const QString &text) {
     return ok ? std::optional<double>(v) : std::nullopt;
 }
 inline qint64 count_text(const QString &text, const QString &part) { return text.count(part); }
+/// The format letter of `QString::number`, which reads any other as `g`.
+inline char number_format(const QString &format) {
+    const char letter = format.size() == 1 ? format.at(0).toLatin1() : 0;
+    if (!letter || !std::strchr("eEfFgG", letter)) fail("a number format is one of `e`, `E`, `f`, `F`, `g` and `G`");
+    return letter;
+}
+
+/// A pointer to const that a binding hands out as an object.
+template <class T> T *unconst(const T *object) { return const_cast<T *>(object); }
 
 /// `Int(x)` for a `Float`; out-of-range casts are undefined in C++.
 inline qint64 truncate(double v) {
@@ -1361,6 +1372,14 @@ template <class T> void remove_at(QList<T> &list, qint64 i) {
     check_index(i, list.size());
     list.removeAt(i);
 }
+template <class T> void remove_first(QList<T> &list) {
+    if (list.isEmpty()) fail("`removeFirst` on an empty list");
+    list.removeFirst();
+}
+template <class T> void remove_last(QList<T> &list) {
+    if (list.isEmpty()) fail("`removeLast` on an empty list");
+    list.removeLast();
+}
 template <class T> void swap_at(QList<T> &list, qint64 i, qint64 j) {
     check_index(i, list.size());
     check_index(j, list.size());
@@ -1407,7 +1426,7 @@ template <class T, class F> QList<T> sorted(QList<T> list, F less) {
     std::stable_sort(list.begin(), list.end(), less);
     return list;
 }
-inline QString join(const QList<QString> &list, const QString &separator) { return list.join(separator); }
+inline QString join(const QList<QString> &list, const QString &separator) { return written(list.join(separator)); }
 
 /// The objects of a weak list that are still there.
 template <class T> QList<Checked<T>> live(const QList<Weak<T>> &list) {

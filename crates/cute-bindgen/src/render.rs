@@ -25,7 +25,13 @@ pub fn render(api: &Api, module: &str, qt_version: &str) -> String {
         class(api, c, &mut out);
     }
     variants(api, module, &mut out);
-    for (_, header, f) in api.functions.values().filter(|(m, ..)| m == module) {
+    let core = api.math.iter().filter(|_| module == "QtCore").map(|(h, f)| (h, f));
+    let free = api
+        .functions
+        .values()
+        .filter(|(m, ..)| m == module)
+        .map(|(_, h, f)| (h, f));
+    for (header, f) in free.chain(core) {
         let ret = f.ret.as_ref().map_or(String::new(), |r| format!(" -> {r}"));
         out.push_str(&format!(
             "\n@cpp(header: \"{header}\") {}extern fn {}({}){ret}\n",

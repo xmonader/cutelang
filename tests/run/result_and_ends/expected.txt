@@ -1,0 +1,7 @@
+true false false true
+2
+3
+gone a
+gone c
+kept b
+gone b
