@@ -9,10 +9,10 @@ Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. All phases A
 collections, function values, test framework, generic functions, interfaces, modules). Phase G, proof by real apps: `apps/editor`,
 `feeds`, `habits`, `ledger`, `tracker` (in modules), `gitview`, `diagram`, `sqlview` and `logview` are done, `make run` and `make test` in each. The defects the
 tracker found are fixed. `background` jobs are done
-(docs/design/background.md; gap: no directory walk in a job). Now: the compiler findings of the
-last four apps; then plain Qt objects, HTTP client.
+(docs/design/background.md; gap: no directory walk in a job). The compiler findings of the
+last four apps are fixed. Now: plain Qt objects, HTTP client.
 Open gap: Qt classes that are not QObjects (graphics items) cannot be subclassed or kept, and `removeItem` leaks:
-design in docs/design/plain-qt-objects.md, built after these findings; its three reproduced faults (user data, item group, highlighter constructor) first.
+design in docs/design/plain-qt-objects.md, in work; its related faults (user data, item group, highlighter constructor) are fixed.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
