@@ -21,6 +21,11 @@ struct Sheet {
     var maybe: [Int]? = null
 }
 
+struct Outer {
+    var xs: [Int] = []
+    var sheet: Sheet? = Sheet(maybe: [1])
+}
+
 fn main() {
     var xs: [[Int]] = [[1], [2]]
     xs[0].append(3)
@@ -64,6 +69,21 @@ fn main() {
     lists["k"]!.append(2)
     lists["k"]![0] += 10
     print("{lists["k"]![0]} {lists["k"]!.size()}")
+
+    // `?.` on a map entry reads it, and never puts an entry in.
+    var sparse: [String: [Int]?] = [:]
+    sparse["nope"]?.append(2)
+    lists["nope"]?.append(2)
+    lists["k"]?.append(2)
+    print("{sparse.size()} {sparse.contains("nope")} {lists.size()}")
+
+    var outer: Outer? = Outer(xs: [1])
+    outer?.xs?.append(2)
+    outer?.sheet?.maybe?.append(3)
+    var outers: [Outer?] = [Outer()]
+    outers[0]?.sheet?.maybe?.append(4)
+    let fixed: [Int]? = [1]
+    fixed?.append(2)
 
     // Iterators of JSON values, which Qt declares on the changing overload.
     var json = QJsonObject()

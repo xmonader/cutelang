@@ -5060,6 +5060,11 @@ impl<'a> Lowerer<'a> {
             recv
         });
         let Some((_, ty)) = types else { return Val::error() };
+        let mut vals = vals;
+        // The element may be reached twice; the index is computed once.
+        if to_change && may_have_effects(index) {
+            self.spill(&mut vals[1]);
+        }
         let func = if is_map {
             "lookup"
         } else if to_change {
@@ -6021,27 +6026,16 @@ impl<'a> Lowerer<'a> {
                     return self.scope_call(&scope, name, args, span);
                 }
                 if *optional {
-                    let before = self.checkpoint();
-                    let mut recv = self.expr(obj, None);
+                    // A list element that the method changes is reached to be
+                    // changed. A map entry is read, as a copy.
+                    let value = self.probe(obj).non_null().filter(is_value);
+                    let class = value.and_then(|t| self.member_owner(&t).0);
+                    self.to_change = matches!(obj.kind, ExprKind::Index { .. })
+                        && class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len()));
+                    let recv = self.expr(obj, None);
+                    self.to_change = false;
                     if recv.ty == Ty::Error {
                         return recv;
-                    }
-                    // A value that the method changes is reached to be changed.
-                    let value = recv.ty.non_null().filter(is_value);
-                    let class = value.and_then(|t| self.member_owner(&t).0);
-                    let changes = class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len()));
-                    if changes && is_place(obj) && !matches!(obj.kind, ExprKind::SelfExpr) {
-                        self.roll_back(before);
-                        let Some((code, ty, after)) = self.place(obj) else {
-                            return Val::error();
-                        };
-                        // A property is a copy, which `place` would have to
-                        // write back; `?.` on one changes only the copy.
-                        if after.is_empty() {
-                            recv = Val::place(code, ty);
-                        } else {
-                            recv = self.expr(obj, None);
-                        }
                     }
                     return self.optional_method(recv, obj, name, args, span);
                 }
@@ -6716,12 +6710,13 @@ impl<'a> Lowerer<'a> {
         }
         // An element is read through a reference, which the arguments may
         // leave dangling by growing the list: the method gets a copy.
-        if acts && !refers && !recv.lvalue && reads_reference(&recv.code) {
+        let changed = recv.code.contains("cute::item(");
+        if acts && !refers && !recv.lvalue && !changed && reads_reference(&recv.code) {
             self.spill(&mut recv);
         }
         // A value may be changed by the method, so it is reached again after
         // the arguments, and checked.
-        let again = (acts && !refers && recv.lvalue).then(|| {
+        let again = (acts && !refers && (recv.lvalue || changed)).then(|| {
             let what = self.null_message(obj, obj.span);
             format!("cute::unwrap({}, {what})", recv.code)
         });
