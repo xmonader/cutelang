@@ -47,6 +47,7 @@ const LINE_RESET: &str = "\u{2}";
 const UNCHECKED: &str = "unchecked";
 /// In what Qt calls of an item class: the item is not deleted while it runs.
 const IN_ITEM: &str = "const cute::InItem cute_in(this);";
+const IN_PAINT: &str = "const cute::InItem cute_in(this, true);";
 
 struct Emitter<'a> {
     lw: Lowerer<'a>,
@@ -1694,6 +1695,12 @@ impl<'a> Emitter<'a> {
                 if info.is_async {
                     ret = format!("QCoro::Task<{ret}>");
                 }
+                // As the signature names them.
+                let args: Vec<String> = params
+                    .iter()
+                    .map(|p| p.rsplit([' ', '&', '*']).next().unwrap_or_default())
+                    .map(|name| format!("std::move({name})"))
+                    .collect();
                 let params = params.join(", ");
                 if !base.is_const {
                     return format!("{invokable}{ret} {name}({params}) override;");
@@ -1702,11 +1709,6 @@ impl<'a> Emitter<'a> {
                 // plain member and the `const` function Qt calls forwards to it.
                 let class = decl_name(&t.name.text);
                 let body = const_body_name(&name);
-                let args: Vec<String> = info
-                    .params
-                    .iter()
-                    .map(|p| format!("std::move({})", cpp_name(&p.name)))
-                    .collect();
                 let args = args.join(", ");
                 return format!(
                     "{invokable}{ret} {name}({params}) const override {{ return const_cast<{class} *>(this)->{body}({args}); }}\n{ret} {body}({params});"
@@ -1886,8 +1888,12 @@ impl<'a> Emitter<'a> {
             })
             .collect();
         base.is_const = same.iter().any(|b| b.is_const);
+        base.const_cast = same.iter().any(|b| b.const_cast);
         for (i, p) in base.params.iter_mut().enumerate() {
             p.by_ref = same.iter().any(|b| b.params[i].by_ref);
+            if same.iter().any(|b| b.params[i].pass == Pass::Pointer) {
+                p.pass = Pass::Pointer;
+            }
         }
         let gives_away = base.ret_ownership != Ownership::Borrowed;
         if info.is_async && !base.is_async {
@@ -1919,7 +1925,11 @@ impl<'a> Emitter<'a> {
             .zip(&info.params)
             .map(|(b, own)| {
                 let ty = self.method_type(info, &b.ty);
-                if b.by_ref || self.sym.is_move_only(&b.ty) {
+                if through_const_pointer(b, base.const_cast) {
+                    // `ty` is a pointer already when the value is an object.
+                    let star = if b.pass == Pass::Pointer { "*" } else { "" };
+                    format!("const {ty}{star} {}", const_name(&own.name))
+                } else if b.by_ref || self.sym.is_move_only(&b.ty) {
                     format!("const {ty} &{}", cpp_name(&own.name))
                 } else {
                     format!("{ty} {}", cpp_name(&own.name))
@@ -1957,6 +1967,8 @@ impl<'a> Emitter<'a> {
         // Parameters that Qt passes as pointers and the body owns.
         let mut adopted = Vec::new();
         let mut forwarded = false;
+        // Parameters that Qt passes through a pointer to const.
+        let mut consts = Vec::new();
         if m.is_override {
             for (i, (own, written)) in params.iter_mut().zip(&m.params).enumerate() {
                 if own.transfer && written.ty.kind == RefKind::Owned {
@@ -1969,6 +1981,10 @@ impl<'a> Emitter<'a> {
             // The declaration already reported any mismatch.
             self.lw.errors.truncate(errors);
             if let Some((base, _)) = target {
+                consts = (0..base.params.len())
+                    .filter(|i| through_const_pointer(&base.params[*i], base.const_cast))
+                    .map(|i| (i, base.params[i].pass == Pass::Pointer))
+                    .collect();
                 for ((own, base), by_ref) in params.iter_mut().zip(&base.params).zip(&mut by_ref) {
                     if own.ty.is_int() || own.ty.is_float() {
                         own.ty = base.ty.clone();
@@ -2024,6 +2040,8 @@ impl<'a> Emitter<'a> {
                 *text = text.replacen(&format!("{ty} "), &format!("const {ty} &"), 1);
             }
         }
+        let unpacked = self.const_params(&mut plist, &params, &info, &consts);
+        body.splice(0..0, unpacked);
         // Slots of a type that QML cannot reach are only called from C++.
         let wrapped = self.adopt_params(&mut plist, &params, &adopted);
         body.splice(0..0, wrapped);
@@ -2049,8 +2067,18 @@ impl<'a> Emitter<'a> {
         };
         let name = if forwarded { const_body_name(&name) } else { name };
         let head = format!("{cpp_ret} {class}::{name}({}){suffix} {{", plist.join(", "));
-        if m.is_override && self.sym.is_plain(&t.name.text) {
-            body.insert(0, IN_ITEM.into());
+        if m.is_override && self.sym.is_item_class(&t.name.text) {
+            let item = self
+                .sym
+                .ancestors(&t.name.text)
+                .iter()
+                .any(|a| a.name == "QGraphicsItem");
+            let line = if item && m.name.text == "paint" {
+                IN_PAINT
+            } else {
+                IN_ITEM
+            };
+            body.insert(0, line.into());
         }
         self.define(t, head, body);
         if let Some(a) = self.adapter(t, m) {
@@ -2058,6 +2086,39 @@ impl<'a> Emitter<'a> {
             self.define(t, head, a.body);
         }
         self.lw.ctx.unchecked = of_type;
+    }
+
+    /// The parameters that arrive as pointers to const: the signature takes
+    /// the pointer, and the body begins with what the parameter list declared,
+    /// a copy of the value or the object without `const`.
+    fn const_params(
+        &mut self,
+        plist: &mut [String],
+        params: &[ParamInfo],
+        info: &Method,
+        consts: &[(usize, bool)],
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (i, value) in consts {
+            let (Some(text), Some(param)) = (plist.get_mut(*i), params.get(*i)) else {
+                continue;
+            };
+            let Some((_, name)) = text.rsplit_once(' ') else {
+                continue;
+            };
+            let name = name.to_string();
+            let ty = self.method_type(info, &param.ty);
+            let from = const_name(&name);
+            let declared = std::mem::take(text);
+            if *value {
+                lines.push(format!("{declared} = {from} ? *{from} : {ty}{{}};"));
+                *text = format!("const {ty} *{from}");
+            } else {
+                lines.push(format!("{declared} = const_cast<{ty}>({from});"));
+                *text = format!("const {ty} {from}");
+            }
+        }
+        lines
     }
 
     /// Makes the parameters at `adopted` plain pointers in the signature and
@@ -2832,7 +2893,7 @@ impl<'a> Emitter<'a> {
             self.lw.ctx.in_deinit = true;
             (lines, _) = self.function_body(&[], &[], &Ty::Unit, false, block, block.span);
             self.lw.ctx.in_deinit = false;
-        } else if drops.is_empty() && !ends_early && !self.sym.is_plain(&t.name.text) {
+        } else if drops.is_empty() && !ends_early && !self.sym.is_item_class(&t.name.text) {
             return;
         }
         let base = self.sym.types.get(&t.name.text).and_then(|i| i.base.clone());
@@ -2869,7 +2930,7 @@ impl<'a> Emitter<'a> {
             self.define(t, format!("void {class}::cute_end() {{"), lines);
             lines = vec!["if (!this->cute_ended) this->cute_end();".into()];
         }
-        if self.sym.is_plain(&t.name.text) {
+        if self.sym.is_item_class(&t.name.text) {
             lines.insert(0, "cute::leaving(this);".into());
         }
         self.define(t, format!("{class}::~{name}() {{"), lines);
@@ -2897,6 +2958,10 @@ impl<'a> Emitter<'a> {
         let mut lines = vec![format!("class {api}{name} : {} {{", bases.join(", "))];
         if !plain {
             lines.push("Q_OBJECT".into());
+            if self.sym.is_item_class(&t.name.text) {
+                // Declared first, so it goes last: when the other members are gone.
+                lines.push(format!("cute::Listed<{name}> cute_listed_{{this}};"));
+            }
         } else if info.base.as_deref().is_some_and(|b| self.sym.types[b].is_extern) {
             // Declared first, so it goes last: when the other members are gone.
             lines.push(format!(
@@ -2968,7 +3033,7 @@ impl<'a> Emitter<'a> {
             lines.push("void cute_end();".into());
             lines.push("public:".into());
         }
-        if t.deinit.is_some() || ends_early || plain {
+        if t.deinit.is_some() || ends_early || self.sym.is_item_class(&t.name.text) {
             lines.push(format!("~{name}() override;"));
         }
         let mut private = Vec::new();
@@ -3389,7 +3454,7 @@ impl<'a> Emitter<'a> {
         // Records itself before the Qt base is made.
         let enroll = plain.then(|| format!("cute::Enroll<{name}>(static_cast<void *>(this), sizeof({name})), "));
         let enroll = enroll.unwrap_or_default();
-        if plain {
+        if self.sym.is_item_class(&t.name.text) {
             lines.insert(0, IN_ITEM.into());
         }
         // Before anything that can emit.
@@ -3767,4 +3832,14 @@ fn same_shape(base: &Ty, own: &Ty) -> bool {
     };
     let (base, own) = (strip(base), strip(own));
     base == own || base.is_int() && own.is_int() || base.is_float() && own.is_float()
+}
+
+/// Whether an override gets this parameter as a pointer to const.
+fn through_const_pointer(param: &ParamInfo, const_cast: bool) -> bool {
+    param.pass == Pass::Pointer || const_cast && param.ty.object().is_some()
+}
+
+/// The name of the parameter that holds such a pointer.
+fn const_name(name: &str) -> String {
+    format!("cute_c_{name}")
 }

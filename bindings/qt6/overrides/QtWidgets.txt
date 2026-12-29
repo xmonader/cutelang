@@ -365,3 +365,15 @@ QGraphicsObject.parent @skip
 QListWidgetItem @subclass
 QTreeWidgetItem @subclass
 QTableWidgetItem @subclass
+QGraphicsItem @subclass
+QAbstractGraphicsShapeItem @subclass
+QGraphicsRectItem @subclass
+QGraphicsEllipseItem @subclass
+QGraphicsLineItem @subclass
+QGraphicsPathItem @subclass
+QGraphicsPolygonItem @subclass
+QGraphicsPixmapItem @subclass
+QGraphicsSimpleTextItem @subclass
+QGraphicsItemGroup @subclass
+QLayoutItem @subclass
+QSpacerItem @subclass

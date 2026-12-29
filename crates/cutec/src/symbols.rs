@@ -203,6 +203,8 @@ pub struct Method {
     pub view: bool,
     /// The C++ result is a pointer to const.
     pub unconst: bool,
+    /// `@const_cast`: Qt passes its object parameters as pointers to const.
+    pub const_cast: bool,
     /// The header of a free function of Qt.
     pub header: Option<String>,
     pub def: Span,
@@ -2187,6 +2189,7 @@ impl Symbols {
             is_slot: f.is_slot,
             // Qt, moc and coroutines need the plain pointer.
             raw_return: is_extern || f.is_async || f.is_slot || has("invokable"),
+            const_cast: has("const_cast"),
             raw_lists: is_extern,
             is_static: has("static"),
             is_const: has("const"),
@@ -2880,8 +2883,10 @@ impl Symbols {
                 "a `prop` cannot hold objects that may not be null; hand them out with an `@invokable` method".into(),
             );
         }
+        // Also an item, whose parent item deletes it.
+        let item = |n: &str| self.is_plain(n) || self.ancestors(n).iter().any(|a| a.subclass);
         match element {
-            Ty::Object(n) if self.is_qobject(n) => Ok(()),
+            Ty::Object(n) if self.is_qobject(n) || item(n) => Ok(()),
             Ty::Object(n) => Err(format!(
                 "`{n}` is not a QObject, so it cannot be a `child`; use `owned`"
             )),
@@ -3275,6 +3280,17 @@ impl Symbols {
             .get(name)
             .is_some_and(|t| t.kind == TypeKind::Object && !t.is_extern)
             && !self.is_qobject(name)
+    }
+
+    /// An object type of the program whose objects Qt's item containers or
+    /// scenes may delete: a plain one, or a graphics item that is a QObject.
+    pub fn is_item_class(&self, name: &str) -> bool {
+        self.is_plain(name)
+            || self
+                .types
+                .get(name)
+                .is_some_and(|t| t.kind == TypeKind::Object && !t.is_extern)
+                && self.ancestors(name).iter().any(|a| a.name == "QGraphicsItem")
     }
 
     /// Why no reference to `name`, which is not a QObject, can be `weak`.

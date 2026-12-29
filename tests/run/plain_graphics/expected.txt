@@ -1,0 +1,45 @@
+gone 1
+after
+gone 2
+true
+1
+moved on 1
+gone 3
+is a ring 5
+rect true
+gone 4
+gone ring 5
+gone 7
+gone 5
+gone halo
+gone ring 6
+gone 6
+both true true
+scene gone true true
+gone 8
+gone 9
+gone 10
+removed other
+cleared
+gone square 
+taken false
+gone square s
+gone card one
+gone card under
+cards true true
+still 1
+sent
+gone closer
+gone gap
+layout 0
+gone gap
+paint 11
+gone 11
+12 1 0
+gone panel 12 1
+gone 12
+gone 13
+kept 14
+gone 14
+collected true
+end

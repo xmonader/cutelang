@@ -1,0 +1,19 @@
+// A reference of the Qt base class to an item of the program, used after the
+// scene deleted it.
+import Qt.Widgets
+
+object Dot: QGraphicsItem {
+    var n: Int = 1
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {}
+}
+
+fn main() {
+    let app = QApplication([])
+    let scene = QGraphicsScene()
+    let dot = Dot()
+    let base: QGraphicsItem = dot
+    scene.addItem(dot)
+    scene.clear()
+    print("{base.x()}")
+}

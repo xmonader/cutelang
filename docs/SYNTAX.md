@@ -350,8 +350,9 @@ list, then deletes nothing: Qt does.
 ### Classes over items
 
 An `object` may derive from a Qt class that is not a QObject and whose owners
-are known: `QListWidgetItem`, `QTreeWidgetItem`, `QTableWidgetItem`,
-`QStandardItem`, `QTextBlockUserData` and `QUndoCommand`.
+are known: `QGraphicsItem` and its shape, pixmap, text and group classes,
+`QLayoutItem`, `QSpacerItem`, `QListWidgetItem`, `QTreeWidgetItem`,
+`QTableWidgetItem`, `QStandardItem`, `QTextBlockUserData` and `QUndoCommand`.
 
 ```
 object Row: QListWidgetItem {
@@ -370,7 +371,24 @@ afterwards, and using a `Row` reference then stops the program. `as?` casts to
 the class from a reference of the Qt type. Such a class is not a QObject: it has
 no `signal`, `prop`, `slot`, `on` handler, tree or `async fn` (use a
 function-typed field), and no member may have the name of one of the Qt base.
-`QRunnable` cannot be a base. `weak` stays refused for Qt's own item types.
+`QRunnable` cannot be a base. `weak` stays refused for Qt's own item types. For
+signals and an item together, derive from `QGraphicsObject`; it gains the same
+ownership rules.
+
+```
+object Dot: QGraphicsItem {
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {
+        painter.drawEllipse(boundingRect())
+    }
+}
+```
+
+Where Qt passes `const T *`, an override takes `T` and gets a copy. An item
+that removes itself in its own event handler is deleted when the handler has
+returned. A `paint` method that removes an item, and a `clear()` from the
+handler of an item that it would delete, stop the program. In an item class a
+`child` field may hold an item made with `parent: self`.
 
 ## Declarations
 

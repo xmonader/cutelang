@@ -7001,7 +7001,7 @@ extern object QUndoCommand {
     @const fn isObsolete() -> Bool
     fn setObsolete(obsolete: Bool)
     @const @virtual fn id() -> Int32
-    fn mergeWith(other: QUndoCommand?) -> Bool
+    @virtual @const_cast fn mergeWith(other: QUndoCommand?) -> Bool
     @const fn childCount() -> Int32
 }
 

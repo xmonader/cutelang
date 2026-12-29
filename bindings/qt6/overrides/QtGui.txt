@@ -106,3 +106,6 @@ QImageReader.setDecideFormatFromContent @main
 QUndoCommand @subclass
 QStandardItem @subclass
 QTextBlockUserData @subclass
+# Qt gives a `const` pointer to a command that the override may treat as its own.
+QUndoCommand.mergeWith @virtual
+QUndoCommand.mergeWith @const_cast

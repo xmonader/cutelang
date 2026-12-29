@@ -1,0 +1,20 @@
+// An item's own event handler clears the scene that holds it.
+import Qt.Widgets
+
+object Dot: QGraphicsItem {
+    override fn boundingRect() -> QRectF { QRectF(0.0, 0.0, 4.0, 4.0) }
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {}
+    override fn sceneEvent(event: QEvent) -> Bool {
+        scene()?.clear()
+        true
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let scene = QGraphicsScene()
+    let dot = Dot()
+    scene.addItem(dot)
+    scene.sendEvent(dot, QEvent(QEvent.User))
+    print("not reached")
+}
