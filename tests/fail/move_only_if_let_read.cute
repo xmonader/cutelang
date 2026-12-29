@@ -1,0 +1,9 @@
+// `if let` took the query.
+
+import Qt.Sql
+
+fn main() {
+    let o: QSqlQuery? = QSqlQuery()
+    if let q = o { print("{q.isActive()}") }
+    print("{o?.isActive() ?? false}") // error: `o` was moved and can no longer be used
+}

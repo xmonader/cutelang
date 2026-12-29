@@ -133,6 +133,10 @@ struct Var {
     part_of: Option<String>,
     /// It names part of a value that another still has: it cannot be moved.
     stays: bool,
+    /// A closure refers to it: it cannot give away what cannot be copied.
+    captured: bool,
+    /// A `match` on it is under way, whose bindings refer into it.
+    matched: bool,
     /// Stored as a reference that reads as null after deletion.
     weak: bool,
     child_of_self: bool,
@@ -1093,6 +1097,8 @@ impl<'a> Lowerer<'a> {
                 group: self.counter,
                 part_of: None,
                 stays: false,
+                captured: false,
+                matched: false,
                 weak,
                 child_of_self: false,
                 lent: false,
@@ -1125,6 +1131,8 @@ impl<'a> Lowerer<'a> {
                 group: 0,
                 part_of: None,
                 stays: false,
+                captured: false,
+                matched: false,
                 weak: false,
                 child_of_self: false,
                 lent: false,
@@ -1717,6 +1725,10 @@ impl<'a> Lowerer<'a> {
         } else {
             Borrow::default()
         };
+        let in_closure = self.scopes[depth + 1..].iter().any(|s| s.closure.is_some());
+        if in_closure && self.sym.is_move_only(&var.ty) {
+            self.scopes[depth].vars[index].captured = true;
+        }
         for d in depth + 1..self.scopes.len() {
             let Some(frame) = &mut self.scopes[d].closure else {
                 continue;
@@ -2184,6 +2196,15 @@ impl<'a> Lowerer<'a> {
             .find_map(|d| at(&self.scopes[d]).map(|i| (d, i)));
         if let Some((depth, index)) = found {
             let var = &mut self.scopes[depth].vars[index];
+            if var.captured || var.matched {
+                let by = if var.captured {
+                    "a closure uses it"
+                } else {
+                    "this `match` looks into it"
+                };
+                let message = format!("`{}` cannot give its value away: {by}", var.name);
+                return self.fail(message, span);
+            }
             var.state.moved = true;
             let name = var.name.clone();
             if let Some(whole) = var.part_of.clone() {
@@ -2911,7 +2932,13 @@ impl<'a> Lowerer<'a> {
                 self.emit(format!("if ({}) {{", test.code));
             }
             Cond::Let(name, e) => {
-                let val = self.expr(e, None);
+                let mut val = self.expr(e, None);
+                // What cannot be copied moves to the new name.
+                let move_only = self.sym.is_move_only(&val.ty) && val.ty.non_null().is_some();
+                if move_only && val.lvalue {
+                    let ty = val.ty.clone();
+                    val = self.move_out(val, ty, e.span);
+                }
                 borrow = val.borrow.clone();
                 let inner = match val.ty.non_null() {
                     Some(t) => t,
@@ -2941,6 +2968,7 @@ impl<'a> Lowerer<'a> {
             let (ty, code) = match ty {
                 Ty::Owned(t) if lvalue => (*t, format!("{tmp}.get()")),
                 Ty::Owned(t) => (Ty::Owned(t), format!("std::move({tmp})")),
+                t if self.sym.is_move_only(&t) => (t, format!("std::move(*{tmp})")),
                 t if generic => (t, format!("cute::held({tmp})")),
                 t if is_std => (t, format!("*{tmp}")),
                 t => (t, tmp),
@@ -3051,6 +3079,19 @@ impl<'a> Lowerer<'a> {
         if arms.is_empty() {
             return false;
         }
+        // The bindings refer into a local until the last arm ends.
+        let source = if move_only && val.lvalue && !kept {
+            let place = if val.root.is_empty() { &val.code } else { &val.root };
+            let at = |s: &Scope| s.vars.iter().rposition(|v| v.cname == *place);
+            (0..self.scopes.len())
+                .rev()
+                .find_map(|d| at(&self.scopes[d]).map(|i| (d, i)))
+        } else {
+            None
+        };
+        if let Some((d, i)) = source {
+            self.scopes[d].vars[i].matched = true;
+        }
         let mut diverges = exhaustive;
         let before = self.flow();
         let mut after = None;
@@ -3103,6 +3144,9 @@ impl<'a> Lowerer<'a> {
                 self.error("this arm is never reached", arms[i + 1].pattern.span);
                 break;
             }
+        }
+        if let Some((d, i)) = source {
+            self.scopes[d].vars[i].matched = false;
         }
         self.set_flow(after);
         self.emit("}");
@@ -3447,6 +3491,10 @@ impl<'a> Lowerer<'a> {
                     }
                     let var = self.var_mut(name)?;
                     let (ty, mutable, cname) = (var.ty.clone(), var.mutable, var.cname.clone());
+                    if var.matched {
+                        let message = format!("cannot change `{name}` while this `match` looks into it");
+                        self.error(message, e.span);
+                    }
                     if !mutable {
                         // Goes on as if it were: what uses the place then says
                         // nothing more about the same mistake.
@@ -7508,6 +7556,16 @@ impl<'a> Lowerer<'a> {
                     arg.value.span,
                 )
             } else if val.ty == param.ty && self.sym.is_move_only(&val.ty) {
+                // The callee may empty the field whose value it was lent.
+                let from_field = matches!(&arg.value.kind, ExprKind::Force(inner)
+                    if !matches!(&inner.kind, ExprKind::Ident(name, _) if self.is_local(name)));
+                if from_field {
+                    let message = format!(
+                        "a `{}` in an optional field cannot be passed on: the field may be emptied meanwhile",
+                        val.ty
+                    );
+                    self.error(message, arg.value.span);
+                }
                 // Passed by reference: the caller keeps it.
                 val
             } else {

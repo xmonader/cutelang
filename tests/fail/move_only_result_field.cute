@@ -1,0 +1,11 @@
+// An arm of a `match` on the field could replace what it looks into.
+
+import Qt.Sql
+
+object Keeper: QObject {
+    var kept: Result<QSqlQuery, String> // error: a field cannot be a `Result<QSqlQuery, String>`: what a `match` looks into could be replaced meanwhile
+
+    init() { kept = Err("none") }
+}
+
+fn main() {}

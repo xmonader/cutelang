@@ -1,0 +1,14 @@
+// The binding refers into `r` until the arm ends.
+
+import Qt.Sql
+
+fn main() {
+    let r: Result<QSqlQuery, String> = Ok(QSqlQuery())
+    match r {
+        Ok(q) => {
+            let other = r // error: `r` cannot give its value away: this `match` looks into it
+            print("{q.isActive()} {other.isOk()}")
+        }
+        Err(e) => print(e),
+    }
+}

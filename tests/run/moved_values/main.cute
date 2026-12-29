@@ -57,7 +57,7 @@ object Keeper: QObject {
         spare = opened()
     }
 
-    fn look() -> Bool { passed(spare!) }
+    fn look() -> Bool { spare?.isActive() ?? false }
 }
 
 fn main() {

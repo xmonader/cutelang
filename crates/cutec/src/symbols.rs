@@ -872,6 +872,8 @@ impl Symbols {
     /// Where a declaration would make the program copy a value that cannot be.
     fn check_copies(&mut self, programs: &[Program]) {
         let mut wrong = Vec::new();
+        // Fields, which may hold such a value but not in a `Result`.
+        let mut results = Vec::new();
         let mut refuse = |sym: &Symbols, tr: &TypeRef, params: &[Name], what: &str| {
             let params: Vec<String> = params.iter().map(|p| p.text.clone()).collect();
             let Ok(ty) = sym.resolve(tr, &params) else { return };
@@ -909,6 +911,8 @@ impl Symbols {
                             refuse(self, &f.ty, &t.type_params, "a field of a `struct`");
                         } else if f.kind == FieldKind::Prop {
                             refuse(self, &f.ty, &t.type_params, "a `prop`");
+                        } else {
+                            results.push((&f.ty, &t.type_params));
                         }
                     }
                     for p in t.signals.iter().flat_map(|s| &s.params) {
@@ -927,6 +931,16 @@ impl Symbols {
                 Item::Fn(f) => function(self, &mut refuse, f, &[], false),
                 Item::Const(c) => refuse(self, &c.ty, &[], "a constant"),
                 _ => {}
+            }
+        }
+        for (tr, params) in results {
+            let params: Vec<String> = params.iter().map(|p| p.text.clone()).collect();
+            let Ok(ty) = self.resolve(tr, &params) else { continue };
+            let held = ty.non_null().unwrap_or_else(|| ty.clone());
+            if matches!(held, Ty::Result(..)) && self.is_move_only(&held) {
+                let message =
+                    format!("a field cannot be a `{ty}`: what a `match` looks into could be replaced meanwhile");
+                wrong.push(Diagnostic::new(message, tr.span));
             }
         }
         self.errors.extend(wrong);

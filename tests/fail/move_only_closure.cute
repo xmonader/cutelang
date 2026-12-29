@@ -1,0 +1,10 @@
+// A closure still refers to the query, so the local cannot give it away.
+
+import Qt.Sql
+
+fn main() {
+    let q = QSqlQuery()
+    let look = || q.isActive()
+    let o: QSqlQuery? = q // error: `q` cannot give its value away: a closure uses it
+    print("{look()}")
+}

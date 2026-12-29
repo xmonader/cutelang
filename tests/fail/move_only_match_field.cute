@@ -1,16 +1,11 @@
-// A binding of a `match` on a field names part of what the field keeps.
+// A binding of a `match` on a parameter names part of what the caller keeps.
 
 import Qt.Sql
 
-object Keeper: QObject {
-    var query: Result<QSqlQuery, String>
-
-    init() { query = Err("none") }
-    fn get() -> QSqlQuery? {
-        match query {
-            Ok(q) => q, // error: a `QSqlQuery` cannot be copied, and only a local variable can give its own away
-            Err(_) => null,
-        }
+fn get(kept: Result<QSqlQuery, String>) -> QSqlQuery? {
+    match kept {
+        Ok(q) => q, // error: a `QSqlQuery` cannot be copied, and only a local variable can give its own away
+        Err(_) => null,
     }
 }
 

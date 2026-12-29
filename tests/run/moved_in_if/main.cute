@@ -1,0 +1,31 @@
+// `if let` and `while let` move a query out of the local that has it.
+
+import Qt.Sql
+
+fn maybe(give: Bool) -> QSqlQuery? {
+    if give { return QSqlQuery() }
+    null
+}
+
+fn main() {
+    let app = QCoreApplication([])
+    let o: QSqlQuery? = QSqlQuery()
+    if let q = o { print("{q.isActive()}") }
+    if let q = maybe(true) { print("{q.isActive()}") }
+    if let q = maybe(false) { print("{q.isActive()}") } else { print("none") }
+    var rounds = 0
+    while let q = maybe(rounds < 2) {
+        rounds += 1
+        print("{rounds} {q.isActive()}")
+    }
+    var r: Result<QSqlQuery, String> = Ok(QSqlQuery())
+    match r {
+        Ok(q) => print("{q.isActive()}"),
+        Err(e) => print(e),
+    }
+    r = Err("gone")
+    match r {
+        Ok(q) => print("{q.isActive()}"),
+        Err(e) => print(e),
+    }
+}
