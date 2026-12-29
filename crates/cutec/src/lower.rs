@@ -7702,6 +7702,7 @@ impl<'a> Lowerer<'a> {
                 Pass::Utf8 => format!("({}).toUtf8()", val.code),
                 Pass::Format => format!("cute::number_format({})", val.code),
                 Pass::Pointer => format!("cute::address({})", val.code),
+                Pass::OrNull => format!("cute::or_null({})", val.code),
                 Pass::Out => format!("&{}", val.code),
             };
             out[*slot] = Some(val);

@@ -2,7 +2,8 @@
 //! pointers are never null, which methods place a child in a tree.
 //!
 //! One rule per line: `Class.member @attr`, `Class.member.param @attr`,
-//! `Class.member.return @nonnull`, `Class.property @nonnull` or `Class @skip`. A rule applies to every
+//! `Class.member.return @nonnull`, `Class.member.param @nullable` (a text),
+//! `Class.property @nonnull` or `Class @skip`. A rule applies to every
 //! overload it fits. A rule that fits nothing is an error, so the file cannot
 //! drift away from the Qt version in use.
 
@@ -85,6 +86,16 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
                 if let Some(ret) = f.ret.as_mut().filter(|r| r.ends_with('?')) {
                     ret.pop();
                     used = true;
+                }
+            }
+            // A text whose null Qt treats unlike an empty one, so that Cute,
+            // where `""` is never null, has to pass `null` for it.
+            Some(name) if attrs == ["nullable"] => {
+                let text = |p: &&mut Param| p.ty == "String" || p.ty == "QByteArray";
+                for p in f.params.iter_mut().filter(|p| p.name == name).filter(text) {
+                    used = true;
+                    p.ty.push('?');
+                    add(&mut p.attrs, attrs);
                 }
             }
             Some(name) => {

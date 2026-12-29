@@ -9349,15 +9349,15 @@ extern struct QUrl {
     fn clear()
     fn setScheme(@ref scheme: String)
     @const fn scheme() -> String
-    fn setAuthority(@ref authority: String, @optional mode: QUrl.ParsingMode)
+    fn setAuthority(@ref @nullable authority: String?, @optional mode: QUrl.ParsingMode)
     @const fn authority(@optional options: QUrl.ComponentFormattingOptions) -> String
-    fn setUserInfo(@ref userInfo: String, @optional mode: QUrl.ParsingMode)
+    fn setUserInfo(@ref @nullable userInfo: String?, @optional mode: QUrl.ParsingMode)
     @const fn userInfo(@optional options: QUrl.ComponentFormattingOptions) -> String
-    fn setUserName(@ref userName: String, @optional mode: QUrl.ParsingMode)
+    fn setUserName(@ref @nullable userName: String?, @optional mode: QUrl.ParsingMode)
     @const fn userName(@optional options: QUrl.ComponentFormattingOptions) -> String
-    fn setPassword(@ref password: String, @optional mode: QUrl.ParsingMode)
+    fn setPassword(@ref @nullable password: String?, @optional mode: QUrl.ParsingMode)
     @const fn password(@optional arg1: QUrl.ComponentFormattingOptions) -> String
-    fn setHost(@ref host: String, @optional mode: QUrl.ParsingMode)
+    fn setHost(@ref @nullable host: String?, @optional mode: QUrl.ParsingMode)
     @const fn host(@optional arg1: QUrl.ComponentFormattingOptions) -> String
     fn setPort(port: Int32)
     @const fn port(defaultPort: Int32 = -1) -> Int32
@@ -9365,12 +9365,12 @@ extern struct QUrl {
     @const fn path(@optional options: QUrl.ComponentFormattingOptions) -> String
     @const fn fileName(@optional options: QUrl.ComponentFormattingOptions) -> String
     @const fn hasQuery() -> Bool
-    fn setQuery(@ref query: String, @optional mode: QUrl.ParsingMode)
+    fn setQuery(@ref @nullable query: String?, @optional mode: QUrl.ParsingMode)
     fn setQuery(@ref query: QUrlQuery)
     @const fn query(@optional arg1: QUrl.ComponentFormattingOptions) -> String
     @const fn hasFragment() -> Bool
     @const fn fragment(@optional options: QUrl.ComponentFormattingOptions) -> String
-    fn setFragment(@ref fragment: String, @optional mode: QUrl.ParsingMode)
+    fn setFragment(@ref @nullable fragment: String?, @optional mode: QUrl.ParsingMode)
     @const fn resolved(@ref relative: QUrl) -> QUrl
     @const fn isRelative() -> Bool
     @const fn isParentOf(@ref url: QUrl) -> Bool
@@ -9401,7 +9401,7 @@ extern struct QUrlQuery {
     @const fn queryValueDelimiter() -> QChar
     @const fn queryPairDelimiter() -> QChar
     @const fn hasQueryItem(@ref key: String) -> Bool
-    fn addQueryItem(@ref key: String, @ref value: String)
+    fn addQueryItem(@ref key: String, @ref @nullable value: String?)
     fn removeQueryItem(@ref key: String)
     @const fn queryItemValue(@ref key: String, @optional encoding: QUrl.ComponentFormattingOptions) -> String
     @const fn allQueryItemValues(@ref key: String, @optional encoding: QUrl.ComponentFormattingOptions) -> [String]

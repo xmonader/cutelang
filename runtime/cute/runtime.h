@@ -1352,6 +1352,9 @@ template <class T> void append_to(T &target, T &&before, const std::type_identit
     }
 }
 
+/// For a parameter of Qt whose null text means something else than an empty one.
+template <class T> T or_null(std::optional<T> text) { return text.has_value() ? std::move(*text) : T(); }
+
 /// The pieces between the separators, as `split` of a `String` gives them.
 inline QList<QByteArray> split_bytes(const QByteArray &bytes, const QByteArray &separator) {
     if (separator.isEmpty()) fail("`split` needs a separator that is not empty");

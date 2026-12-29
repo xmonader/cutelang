@@ -71,3 +71,15 @@ String.number @background
 #   QTemporaryFile, QRandomGenerator, QMimeDatabase, QStandardPaths, QSettings,
 #   QCoreApplication: state of the process; not looked at.
 #   QTimer, the network classes, QProcess, `deleteLater`: need an event loop.
+
+# Texts whose null Qt treats unlike an empty one: null takes the part out of the
+# address, an empty text leaves its mark ("@", ":", "//", "?", "#"), and a
+# query item without a value has no "=".
+QUrl.setAuthority.authority @nullable
+QUrl.setUserInfo.userInfo @nullable
+QUrl.setUserName.userName @nullable
+QUrl.setPassword.password @nullable
+QUrl.setHost.host @nullable
+QUrl.setQuery.query @nullable
+QUrl.setFragment.fragment @nullable
+QUrlQuery.addQueryItem.value @nullable

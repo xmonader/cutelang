@@ -48,13 +48,6 @@ fn formEncoded(fields: [Pair]) -> String {
     pieces.join("&")
 }
 
-/// Qt takes the user out only for its null text. An empty one leaves the "@".
-fn withoutUser(url: QUrl) -> QUrl {
-    var out = url
-    out.setUserInfo(QVariant().toString())
-    out
-}
-
 /// The address with the parameters added to its query.
 fn addressWith(url: String, params: [Pair]) -> String {
     let query = formEncoded(params)
@@ -179,7 +172,7 @@ fn prepare(request: Request, environment: Environment, secrets: Secrets, folder:
     if !target.userInfo().isEmpty() {
         basicUser = target.userName(QUrl.FullyDecoded)
         basicPassword = target.password(QUrl.FullyDecoded)
-        target = withoutUser(target)
+        target.setUserInfo(null)
     }
 
     let has = |name: String| {
