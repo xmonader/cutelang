@@ -64,6 +64,9 @@ QThread.msleep @background
 String.fromUtf8 @background
 String.fromLatin1 @background
 String.number @background
+# Reads its bytes and makes a new document (QJsonDocument is reentrant, and
+# `toJson` is covered by the mark on the type).
+QJsonDocument.fromJson @background
 
 # Left unmarked, on purpose or in doubt:
 #   QDirIterator: the documentation says nothing about reentrancy.

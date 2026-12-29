@@ -247,8 +247,7 @@ private fn hexDigit(c: Int) -> Int {
     -1
 }
 
-/// The text of the string token from `start` to `end`. Written out, since
-/// `QJsonDocument.fromJson` may not run in a job.
+/// The text of the string token from `start` to `end`.
 fn unescaped(data: QByteArray, start: Int, end: Int) -> String {
     var out = ""
     var from = start + 1

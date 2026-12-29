@@ -6732,7 +6732,7 @@ extern struct QJsonDocument {
     init(@ref array: QJsonArray)
     @static fn fromVariant(@ref variant: QVariant) -> QJsonDocument
     @const fn toVariant() -> QVariant
-    @static fn fromJson(@ref json: QByteArray, @optional @out error: QJsonParseError) -> QJsonDocument
+    @static @background fn fromJson(@ref json: QByteArray, @optional @out error: QJsonParseError) -> QJsonDocument
     @const fn toJson(@optional format: QJsonDocument.JsonFormat) -> QByteArray
     @const fn isEmpty() -> Bool
     @const fn isArray() -> Bool
