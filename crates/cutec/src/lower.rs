@@ -7549,9 +7549,14 @@ impl<'a> Lowerer<'a> {
                     Ty::Owned(t) => (**t).clone(),
                     _ => Ty::Error,
                 };
+                let release = if param.pass == Pass::New {
+                    "release_new"
+                } else {
+                    "release"
+                };
                 // Keep the reason for a mismatch: check against the object type.
                 self.coerce(
-                    Val::new(format!("{}.release()", val.op()), ty),
+                    Val::new(format!("{}.{release}()", val.op()), ty),
                     &param.ty,
                     arg.value.span,
                 )

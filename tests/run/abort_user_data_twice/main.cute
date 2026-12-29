@@ -1,0 +1,14 @@
+// A text block deletes its data, and cannot tell that another block has it.
+import Qt.Gui
+
+fn main() {
+    let document = QTextDocument()
+    document.setPlainText("one\ntwo")
+    var first = document.firstBlock()
+    var second = first.next()
+    let data = QTextBlockUserData()
+    first.setUserData(data)
+    print("given once")
+    second.setUserData(data)
+    print("not reached")
+}

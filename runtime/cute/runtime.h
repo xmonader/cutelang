@@ -875,6 +875,14 @@ public:
         owns_ = false;
         return get();
     }
+    /// `release()` for a call that deletes what it is given and cannot tell
+    /// that something else has it: only an object that is still ours will do.
+    T *release_new() {
+        if (object_ != nullptr && (!owns_ || Takeovers::instance().since(key_, born_))) {
+            fail("gave away an object that something else already keeps and deletes");
+        }
+        return release();
+    }
     /// Hands the object to a new owner. This one keeps referring to it, for the
     /// code that goes on using the variable it was given from.
     [[nodiscard]] Owned give() {
