@@ -356,6 +356,8 @@ pub struct Lowerer<'a> {
     raw_handler: bool,
     /// The assigned value runs code, so an index in the target is stored first.
     hold_index: bool,
+    /// The element that is read next is changed through a pointer.
+    to_change: bool,
     scopes: Vec<Scope>,
     slots: Vec<Slot>,
     counter: usize,
@@ -488,6 +490,24 @@ fn is_self(recv: &str) -> bool {
 }
 
 /// The type an element of a weak list, `weak T?`, has when it is read.
+/// Whether a method that changes a `ty` changes the variable that holds it.
+fn is_value(ty: &Ty) -> bool {
+    matches!(ty, Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_))
+}
+
+/// Whether `code` reads out of a value through a reference.
+fn reads_reference(code: &str) -> bool {
+    [
+        "cute::at(",
+        "cute::item(",
+        "cute::entry(",
+        "cute::unwrap(",
+        "cute::held(",
+    ]
+    .iter()
+    .any(|call| code.contains(call))
+}
+
 fn as_read(ty: &Ty) -> Ty {
     match ty {
         Ty::Weak(n) => Ty::Object(n.clone()).optional(),
@@ -578,6 +598,7 @@ impl<'a> Lowerer<'a> {
             raw_types: false,
             raw_handler: false,
             hold_index: false,
+            to_change: false,
             scopes: Vec::new(),
             slots: Vec::new(),
             counter: 0,
@@ -3600,7 +3621,7 @@ impl<'a> Lowerer<'a> {
                         let (code, _, after) = self.place(obj)?;
                         let i = self.target_index(index, &Ty::Int);
                         Some(Target::Place {
-                            code: format!("cute::at({code}, {})", i.code),
+                            code: format!("cute::item({code}, {})", i.code),
                             ty: *t,
                             after,
                         })
@@ -3924,6 +3945,11 @@ impl<'a> Lowerer<'a> {
                 }
             }
             self.kept_in(value, target);
+        }
+        // What is assigned may be read out of what the assignment replaces.
+        let scalar = matches!(ty, Ty::Int | Ty::IntN(_) | Ty::Float | Ty::Float32 | Ty::Bool);
+        if op == "=" && !scalar && reads_reference(&val.code) {
+            val.code = format!("cute::value_of({})", val.code);
         }
         match place {
             Target::Place { code, after, .. } => {
@@ -4976,12 +5002,15 @@ impl<'a> Lowerer<'a> {
         let mut types = None;
         let mut is_map = false;
         let mut is_owned = false;
+        let to_change = std::mem::take(&mut self.to_change);
         let vals = self.sequence(&[obj, index], obj.span, |s, i, e| {
             if i == 1 {
                 let key = types.as_ref().map_or(Ty::Error, |(key, _): &(Ty, Ty)| key.clone());
                 return s.expr_as(e, &key);
             }
+            s.to_change = to_change;
             let recv = s.expr(e, None);
+            s.to_change = false;
             let recv = s.require_non_null(recv, e);
             let owned = recv.ty.owns_elements();
             let recv = if owned { s.keep_temporary(recv) } else { recv };
@@ -5003,7 +5032,13 @@ impl<'a> Lowerer<'a> {
             recv
         });
         let Some((_, ty)) = types else { return Val::error() };
-        let func = if is_map { "lookup" } else { "at" };
+        let func = if is_map {
+            "lookup"
+        } else if to_change {
+            "item"
+        } else {
+            "at"
+        };
         let code = if is_owned {
             format!("{}.{func}({})", vals[0].op(), vals[1].code)
         } else {
@@ -5958,9 +5993,27 @@ impl<'a> Lowerer<'a> {
                     return self.scope_call(&scope, name, args, span);
                 }
                 if *optional {
-                    let recv = self.expr(obj, None);
+                    let before = self.checkpoint();
+                    let mut recv = self.expr(obj, None);
                     if recv.ty == Ty::Error {
                         return recv;
+                    }
+                    // A value that the method changes is reached to be changed.
+                    let value = recv.ty.non_null().filter(is_value);
+                    let class = value.and_then(|t| self.member_owner(&t).0);
+                    let changes = class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len()));
+                    if changes && is_place(obj) && !matches!(obj.kind, ExprKind::SelfExpr) {
+                        self.roll_back(before);
+                        let Some((code, ty, after)) = self.place(obj) else {
+                            return Val::error();
+                        };
+                        // A property is a copy, which `place` would have to
+                        // write back; `?.` on one changes only the copy.
+                        if after.is_empty() {
+                            recv = Val::place(code, ty);
+                        } else {
+                            recv = self.expr(obj, None);
+                        }
                     }
                     return self.optional_method(recv, obj, name, args, span);
                 }
@@ -6529,8 +6582,7 @@ impl<'a> Lowerer<'a> {
         self.member_of_self = matches!(obj.kind, ExprKind::SelfExpr);
         let (setup, mut recv) = self.capture(|s| s.expr(obj, None));
         let ty = recv.ty.clone();
-        let is_value = matches!(ty, Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Struct(_));
-        if is_value && !matches!(obj.kind, ExprKind::SelfExpr) {
+        if is_value(&ty) && !matches!(obj.kind, ExprKind::SelfExpr) {
             let (class, _) = self.member_owner(&ty);
             if class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len())) {
                 self.roll_back(before);
@@ -6980,6 +7032,27 @@ impl<'a> Lowerer<'a> {
         Some(val)
     }
 
+    /// `recv.` for a call of `method`, made `const` for a `const` method of a
+    /// Qt value: see `cute::read` in the runtime.
+    fn read_receiver(&self, recv: String, method: &Method) -> String {
+        // The methods of the built-in types go through functions that take
+        // them `const`, or have no other overload.
+        let value = !["String", "List", "Set", "Map", "Range"].contains(&&*method.owner)
+            && self
+                .sym
+                .types
+                .get(&method.owner)
+                .is_some_and(|t| t.kind == TypeKind::Struct);
+        let called = method.is_extern && method.is_const && !method.is_static && method.call.is_none();
+        match recv.strip_suffix('.') {
+            Some(object) if called && value => {
+                let read = if method.view { "read_only" } else { "read" };
+                format!("cute::{read}({object}).")
+            }
+            _ => recv,
+        }
+    }
+
     /// Picks an overload, converts the arguments and builds the call.
     #[allow(clippy::too_many_arguments)]
     fn invoke(
@@ -7059,6 +7132,7 @@ impl<'a> Lowerer<'a> {
             member_name(name, method.is_extern)
         };
         let ret = map(&method.ret);
+        let recv = self.read_receiver(recv, &method);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
         if method.view {
             code = format!("cute::owned_text({code})");
@@ -7424,7 +7498,11 @@ impl<'a> Lowerer<'a> {
                 return s.out_argument(&a.value, param, what);
             }
             s.gives_elements = param.transfer && matches!(a.value.kind, ExprKind::Array(_));
-            s.expr(&a.value, Some(&param.ty))
+            // Qt takes a pointer to a value here, to change it.
+            s.to_change = param.ty.object().is_some() && matches!(s.probe(&a.value), Ty::Struct(_));
+            let val = s.expr(&a.value, Some(&param.ty));
+            s.to_change = false;
+            val
         });
         self.keeper = keeper;
         self.borrow = receiver;
