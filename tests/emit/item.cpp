@@ -43,13 +43,13 @@ static void cute_main() {
     cute::Owned<QGraphicsScene> scene = cute::own(new QGraphicsScene());
     {
 #line 14 "item.cute"
-        auto cute_t7 = cute::own(static_cast<Dot *>(new cute::tracked_t<Dot>(nullptr)));
+        auto cute_t8 = cute::own(static_cast<Dot *>(new cute::tracked_t<Dot>(nullptr)));
 #line 14 "item.cute"
-        cute_t7->radius = 2.0;
+        cute_t8->radius = 2.0;
 #line 14 "item.cute"
-        auto cute_t8 = std::move(cute_t7);
+        auto cute_t9 = std::move(cute_t8);
 #line 14 "item.cute"
-        scene->addItem(cute::release<QGraphicsItem>(cute::moving(std::move(cute_t8).release())));
+        scene->addItem(cute::release<QGraphicsItem>(cute::moving(std::move(cute_t9).release())));
 #line 14 "item.cute"
     }
 #line 56 "item.cute.cpp"
