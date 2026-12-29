@@ -197,15 +197,24 @@ The rule: generated code reads through `const` only.
   value runs code, `cute::append_to` appends in place only if that code left the
   target alone. A `prop` is still set to a new value, which copies the old one.
 
-A `const` method of a struct is called on a copy of an element or field when the
-method can reach something that others see (an object, a class, a function
-value), since it may then replace what it was called on. An element read by `?.`
-is copied when the arguments run code.
+A method of a `struct` runs on a reference to the element, entry or field it is
+called on, which is safe only while that storage stays. `deletes.rs` decides per
+method name whether a body, or anything it calls, can change what is outside its
+own struct: it deletes (see "A method that deletes the object it runs on"), or
+writes to a field or list reached through a reference. Such a method, `const` or
+not, is called on a copy when others can reach its receiver (`lower/places.rs`):
+`cute::on_copy` puts the copy back into the same place, and a place that is gone
+stops the program. A receiver that only the caller can reach, a local variable or
+`self` of a struct, is left in place unless an argument is a closure or reads it.
+An element read by `?.` is copied when the arguments run code.
 
-A `?.` call that changes its receiver reaches a list element to change it. It
-reads a map entry, so no entry is put in and the change is lost, and the same
-holds after a second `?.`. Making those changes stick needs a rule for places
-behind `?.`, which the language does not have yet.
+Letting go of a value can run a `deinit`, which can change the container that is
+letting go. Assignments to storage that others reach move the old value out first
+(`cute::put`), and removing calls keep what they remove until they are done
+(`cute::remove_at`, `cute::pin`).
+
+A `?.` call that changes its receiver emits one `if` for each step that can find
+nothing and then changes the value in place, as `!` does.
 
 Parameters stay values (`QList<T> xs`), not `const T &`. A copy of a Qt
 container is a pointer and a reference count, and the function keeps what it was
