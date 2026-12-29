@@ -108,7 +108,7 @@ private fn lineBreaks() -> [QByteArray] {
 
 /// The body laid out with one value a line. Checks it on the way. A job may run
 /// it; it stops early when cancelled.
-fn layJson(data: QByteArray) -> Laid {
+fn layJson(data: QByteArray, limit: Int = largestLayout) -> Laid {
     var out = QByteArray()
     out.reserve(data.size() + data.size() / 4)
     // The containers that are open: true for an object.
@@ -123,7 +123,7 @@ fn layJson(data: QByteArray) -> Laid {
     while true {
         steps += 1
         if steps % 100000 == 0 && cancelled() { return failed("stopped", i) }
-        if out.size() > largestLayout { return failed("too large to format", i) }
+        if out.size() > limit { return failed("too large to format", i) }
         i = skipSpace(data, i)
         if i >= n { break }
         let c = data[i]

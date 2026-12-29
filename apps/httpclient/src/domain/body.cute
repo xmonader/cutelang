@@ -11,12 +11,12 @@ let lineLimit: Int = 8000000
 let matchLimit: Int = 10000
 
 /// Where each line of `data` starts, and then the end.
-fn lineStarts(data: QByteArray) -> [Int] {
+fn lineStarts(data: QByteArray, limit: Int = lineLimit) -> [Int] {
     var starts: [Int] = [0]
     let n = data.size()
     var from = 0
     var steps = 0
-    while from < n && starts.size() <= lineLimit {
+    while from < n && starts.size() <= limit {
         steps += 1
         if steps % 100000 == 0 && cancelled() { break }
         var end = data.indexOf("\n".toUtf8(), from)
@@ -32,7 +32,7 @@ fn lineStarts(data: QByteArray) -> [Int] {
         if from < n { starts.append(from) }
     }
     // The end of the last line that is shown.
-    if from < n && starts.size() > lineLimit { return starts }
+    if from < n && starts.size() > limit { return starts }
     starts.append(n)
     starts
 }

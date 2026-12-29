@@ -448,9 +448,11 @@ test "a file that would lose something on the next save is unreadable" {
 }
 
 test "a body that would grow without bound when laid out stays as it came" {
-    let data = ("[".repeated(40) + "1,".repeated(3000000) + "1" + "]".repeated(40)).toUtf8()
-    assert layJson(data).problem.contains("too large"), layJson(data).problem
-    assert lineStarts("\n".repeated(9000000).toUtf8()).size() == lineLimit + 1
+    // Small limits: the real ones take minutes under a sanitizer.
+    let data = ("[".repeated(40) + "1,".repeated(30000) + "1" + "]".repeated(40)).toUtf8()
+    assert layJson(data, 1000000).problem.contains("too large"), layJson(data, 1000000).problem
+    assert layJson(data).problem.isEmpty()
+    assert lineStarts("\n".repeated(9000).toUtf8(), 8000).size() == 8001
 }
 
 test "a tab with only a check or a method is worth keeping" {
