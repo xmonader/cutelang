@@ -131,6 +131,8 @@ async test "a secret value is used, and written nowhere but in its own file" {
     // Typed again after the save: the draft must not keep it either.
     tab.password.text = "s3cr3t-token"
     window.writeSession()
+    window.writeHistory()
+    assert bytesOf(at.data + "/history.json").contains("access_token="), "the history is there to look at"
     let secretFile = window.environmentStore.secretsPath()
     for base in [at.workspace, at.data] {
         let files = everything(base)

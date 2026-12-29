@@ -35,8 +35,10 @@ fn lineStarts(data: QByteArray) -> [Int] {
 /// The bytes of one line, without the line break.
 fn lineBytes(data: QByteArray, starts: [Int], line: Int) -> QByteArray {
     if line < 0 || line + 1 >= starts.size() { return QByteArray() }
-    let from = starts[line]
-    var end = starts[line + 1]
+    // `value`, not `[]`: the compiler's `[]` on a list that was passed in
+    // copies the whole list first, and this one has millions of entries.
+    let from = starts.value(line) ?? 0
+    var end = starts.value(line + 1) ?? 0
     if end > from && data[end - 1] == 10 { end -= 1 }
     if end > from && data[end - 1] == 13 { end -= 1 }
     data.mid(from, end - from)
@@ -48,7 +50,7 @@ fn lineAt(starts: [Int], offset: Int) -> Int {
     var high = starts.size() - 1
     while low < high {
         let middle = (low + high + 1) / 2
-        if starts[middle] <= offset { low = middle } else { high = middle - 1 }
+        if (starts.value(middle) ?? 0) <= offset { low = middle } else { high = middle - 1 }
     }
     low
 }

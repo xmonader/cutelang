@@ -32,6 +32,7 @@ object MainWindow: QMainWindow {
     child var tabs: QTabWidget
     child var split: QSplitter
     child var autosave: QTimer
+    child var historyTimer: QTimer
     child var newAction: QAction
     child var saveAction: QAction
     child var saveAsAction: QAction
@@ -96,6 +97,8 @@ object MainWindow: QMainWindow {
 
         autosave = QTimer(parent: self)
         autosave.setSingleShot(true)
+        historyTimer = QTimer(parent: self)
+        historyTimer.setSingleShot(true)
 
         newAction = QAction("New request", parent: self)
         newAction.setShortcut(QKeySequence("Ctrl+T"))
@@ -165,6 +168,7 @@ object MainWindow: QMainWindow {
     on environmentButton.clicked { editEnvironments() }
     on environmentBox.currentIndexChanged(index) { if !switching { changed() } }
     on autosave.timeout { writeSession() }
+    on historyTimer.timeout { writeHistory() }
 
     /// Reads what is stored. Separate from `init`, so that tests can put their
     /// answers in place first.
@@ -275,10 +279,12 @@ object MainWindow: QMainWindow {
         history.prepend(sent)
         while history.size() > historyLimit { history.removeAt(history.size() - 1) }
         showHistory()
-        writeHistory()
+        // Many answers at once are written once.
+        if !historyTimer.isActive() { historyTimer.start(autosaveDelay) }
     }
 
-    private fn writeHistory() {
+    fn writeHistory() {
+        historyTimer.stop()
         if keepHistory { return }
         match historyStore.save(history) {
             Ok() => {}
@@ -710,6 +716,7 @@ object MainWindow: QMainWindow {
             return
         }
         for i in 0..tabs.count { tabAt(i)?.cancel() }
+        if historyTimer.isActive() { writeHistory() }
         event.accept()
     }
 }

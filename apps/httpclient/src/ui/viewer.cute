@@ -251,14 +251,15 @@ object BodyView: QWidget {
 
     private fn paintMatches(painter: QPainter, row: Int, gutter: Int, y: Int) {
         if matches.isEmpty() || mode == ViewMode.HexView { return }
-        let from = content.starts[row]
-        let to = content.starts[row + 1]
+        // `value`, not `[]`, which would copy these long lists.
+        let from = content.starts.value(row) ?? 0
+        let to = content.starts.value(row + 1) ?? 0
         // The first match at or after the start of the line.
         var low = 0
         var high = matches.size()
         while low < high {
             let middle = (low + high) / 2
-            if matches[middle] < from { low = middle + 1 } else { high = middle }
+            if (matches.value(middle) ?? 0) < from { low = middle + 1 } else { high = middle }
         }
         let metrics = QFontMetrics(self.font)
         let line = lineText(row)

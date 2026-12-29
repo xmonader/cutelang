@@ -328,6 +328,17 @@ test "lines, long lines and search" {
     assert hexLine("AB\n".toUtf8(), 0).endsWith(" AB.")
 }
 
+test "a line of millions is found without copying the list of starts" {
+    let data = "x\n".repeated(3000000).toUtf8()
+    let starts = lineStarts(data)
+    var clock = QElapsedTimer()
+    clock.start()
+    var total = 0
+    for i in 0..500 { total += lineBytes(data, starts, 2000000 + i).size() + lineAt(starts, 4000000 + 2 * i) }
+    assert total > 0
+    assert clock.elapsed() < 1500, "{clock.elapsed()} ms for 500 lines"
+}
+
 test "checks" {
     let seen = Seen(201, [Pair("Content-Type", "application/json")], r"""{"id":7,"tags":["a"]}""".toUtf8())
     let results = runChecks([
