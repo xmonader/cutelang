@@ -9,7 +9,8 @@ use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{
-    case_name, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT, FUNCTIONS, LINE_MARK,
+    case_name, grows_in_place, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT,
+    FUNCTIONS, LINE_MARK,
 };
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
@@ -3103,6 +3104,9 @@ impl<'a> Emitter<'a> {
             let out = if p.is_private { &mut private } else { &mut lines };
             out.push(format!("{ty} {}() const {{ return m_{}{read}; }}", p.getter, p.name));
             out.push(format!("void {setter}({ty} value);"));
+            if grows_in_place(&p.ty) {
+                out.push(format!("void cute_add_{}(const {ty} &cute_added);", p.name));
+            }
             let converted = in_qml && !self.qml.hidden.contains(&(t.name.text.clone(), p.name.clone()));
             if let Some(view) = qml::stored_view(&p.ty).filter(|_| converted) {
                 let qt = view_type(view);
@@ -3557,6 +3561,17 @@ impl<'a> Emitter<'a> {
                     format!("Q_EMIT {}();", p.notify.clone().unwrap_or_default()),
                 ],
             );
+            if grows_in_place(&p.ty) {
+                self.define(
+                    t,
+                    format!("void {name}::cute_add_{}(const {ty} &cute_added) {{", p.name),
+                    vec![
+                        "if (cute_added.isEmpty()) return;".to_string(),
+                        format!("m_{} += cute_added;", p.name),
+                        format!("Q_EMIT {}();", p.notify.clone().unwrap_or_default()),
+                    ],
+                );
+            }
         }
         for m in &t.methods {
             self.method_body(t, m);

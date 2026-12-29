@@ -195,7 +195,11 @@ The rule: generated code reads through `const` only.
 - `+=` on a `String`, a list or a `QByteArray` appends to the target. The target
   is read before the value is computed, as with `x = x + y`: when computing the
   value runs code, `cute::append_to` appends in place only if that code left the
-  target alone. A `prop` is still set to a new value, which copies the old one.
+  target alone. `s = s + x` for a variable or field `s` is compiled as
+  `s += x`. `x.p += y` on a `prop` of the program's own appends to what the
+  object stores and emits the change signal (`cute_add_p`), except when `y` runs
+  code, which could set `p`: then the old value is copied, `y` added and the
+  setter called.
 
 A method of a `struct` runs on a reference to the element, entry or field it is
 called on, which is safe only while that storage stays. `deletes.rs` decides per
@@ -362,8 +366,11 @@ through C++ keep the check, and all references to one item share the record:
   header setters, `removeWidget`) is wrapped in a `cute::Dropping`. It lists the
   items the receiver holds before the call and after it, and marks those that
   are no longer there as deleted. The other items are not affected. This reads
-  every cell, so it costs time in proportion to the size of the table, model or
-  layout, and only in a program that has an item recorded.
+  every cell, so it costs time in proportion to the size of the table or model,
+  and only in a program that has an item recorded. `removeWidget` and
+  `QFormLayout.removeRow` name what goes, and only that is looked for; what is
+  left of their cost is Qt's own, which searches the layout on every call
+  (16,000 widgets removed one by one: 1.4 s).
 
 Lists, sets, maps and generic classes are checked the same way. The element
 type of `[T]` is `cute::Checked<T>`, that of `[T?]` and `[weak T?]` is

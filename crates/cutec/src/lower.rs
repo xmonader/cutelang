@@ -503,7 +503,7 @@ fn is_value(ty: &Ty) -> bool {
 }
 
 /// The types whose `+=` adds to the buffer they have.
-fn grows_in_place(ty: &Ty) -> bool {
+pub(crate) fn grows_in_place(ty: &Ty) -> bool {
     matches!(ty, Ty::String | Ty::List(_)) && !ty.owns_elements() || matches!(ty, Ty::Struct(n) if n == "QByteArray")
 }
 
@@ -3857,7 +3857,50 @@ impl<'a> Lowerer<'a> {
         (unmarked && takes_self).then_some(class.as_str())
     }
 
+    /// `rest` when `value` is `target + rest` for a variable or field `target`
+    /// that grows in place: written out, `s = s + x` is `s += x`.
+    fn appended(&mut self, target: &Expr, value: &Expr) -> Option<Expr> {
+        let plain = match &target.kind {
+            ExprKind::Ident(..) => true,
+            ExprKind::Member {
+                obj, optional: false, ..
+            } => matches!(obj.kind, ExprKind::Ident(..) | ExprKind::SelfExpr),
+            _ => false,
+        };
+        // `s + a + b` is `(s + a) + b`.
+        let (mut first, mut rest) = (value, Vec::new());
+        while let ExprKind::Binary("+", left, right) = &first.kind {
+            rest.push(right.as_ref());
+            first = left;
+        }
+        if !plain || rest.is_empty() || expr_text(first) != expr_text(target) {
+            return None;
+        }
+        let ty = self.probe(target);
+        if !grows_in_place(&ty) {
+            return None;
+        }
+        // Only texts and lists all the way may be joined among themselves first.
+        if rest.len() > 1 && rest.iter().any(|r| self.probe(r) != ty) {
+            return None;
+        }
+        let mut sum = rest.pop()?.clone();
+        while let Some(next) = rest.pop() {
+            let span = sum.span.to(next.span);
+            sum = Expr {
+                kind: ExprKind::Binary("+", Box::new(sum), Box::new(next.clone())),
+                span,
+            };
+        }
+        Some(sum)
+    }
+
     fn assign(&mut self, target: &Expr, op: &str, value: &Expr) -> bool {
+        if op == "=" {
+            if let Some(rest) = self.appended(target, value) {
+                return self.assign(target, "+=", &rest);
+            }
+        }
         // Tells `m_x = X(parent: self)` apart from storing a stranger.
         let child_field = self
             .own_field(target)
@@ -3910,10 +3953,26 @@ impl<'a> Lowerer<'a> {
         // `+=` on a text or a list grows the buffer that is there, where `+`
         // would copy it first. A property is set to a new value either way.
         let grows = op == "+=" && matches!(place, Target::Place { .. }) && grows_in_place(&ty);
+        // A property of the program's own appends to what it stores and tells
+        // of the change, where reading it first would share the buffer and copy
+        // it. Code in the value that could change the property rules it out.
+        let adds = match &place {
+            Target::Prop { field, .. } => {
+                op == "+="
+                    && !runs_code
+                    && grows_in_place(&ty)
+                    && self
+                        .sym
+                        .types
+                        .get(&field.owner)
+                        .is_some_and(|t| !t.is_extern && t.kind == TypeKind::Object)
+            }
+            _ => false,
+        };
         // For `grows`: what is added, and what the target was before computing
         // that ran code which may have changed it.
         let (mut added, mut before) = (String::new(), None);
-        if op == "=" {
+        if op == "=" || adds {
             self.buf.extend(setup);
         } else {
             let current = match &place {
@@ -4033,6 +4092,14 @@ impl<'a> Lowerer<'a> {
                     self.emit(format!("{code} = {};", plain_literal(&val.code)));
                 }
                 self.buf.extend(after);
+            }
+            Target::Prop { recv, field } if adds && val.ty != Ty::Error => {
+                self.acts.direct = true;
+                let added = match reads_reference(&val.code) {
+                    true => format!("cute::value_of({})", val.code),
+                    false => plain_literal(&val.code).to_string(),
+                };
+                self.emit(format!("{recv}cute_add_{}({added});", field.name));
             }
             Target::Prop { recv, field } => {
                 let setter = field.setter.clone().unwrap_or_default();
