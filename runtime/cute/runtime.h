@@ -1615,6 +1615,64 @@ private:
     bool painting_;
 };
 
+/// The `QGraphicsItem *` of the program's Qt, which this header does not name.
+template <class T> using item_of = decltype(std::declval<T &>().parentItem());
+
+/// A `sceneEventFilter` that is running. Qt walks its list of the filters of
+/// `watched` while it calls them: taking this filter or `watched` off the list
+/// leaves Qt at a place that is gone, so the walk has to end here.
+template <class Item> class Filtering {
+    using Scene = decltype(std::declval<const Item &>().scene());
+
+public:
+    Filtering(const Item *filter, const Item *watched)
+        : filter_(filter), watched_(watched), filter_in_(filter->scene()),
+          watched_in_(watched != nullptr ? watched->scene() : nullptr), previous_(top()) {
+        top() = this;
+    }
+    Filtering(const Filtering &) = delete;
+    Filtering &operator=(const Filtering &) = delete;
+    ~Filtering() { top() = previous_; }
+
+    /// What the filter returns to Qt: `true` ends the walk.
+    bool end(bool handled) const {
+        return handled || broken_ || filter_->scene() != filter_in_ ||
+               (watched_ != nullptr && watched_->scene() != watched_in_);
+    }
+    /// `item`, with what is in it, was taken out of a scene, and may be back.
+    static void removed(const Item *item) {
+        for (Filtering *f = top(); f != nullptr; f = f->previous_) {
+            for (const Item *under : {f->filter_, f->watched_}) {
+                if (under != nullptr && (under == item || item->isAncestorOf(under))) f->broken_ = true;
+            }
+        }
+    }
+    /// `filter` no longer filters `watched`.
+    static void unfiltered(const Item *watched, const Item *filter) {
+        for (Filtering *f = top(); f != nullptr; f = f->previous_) {
+            if (f->watched_ == watched && f->filter_ == filter) f->broken_ = true;
+        }
+    }
+
+private:
+    static Filtering *&top() {
+        static thread_local Filtering *frame = nullptr;
+        return frame;
+    }
+    const Item *filter_;
+    const Item *watched_;
+    Scene filter_in_;
+    Scene watched_in_;
+    bool broken_ = false;
+    Filtering *previous_;
+};
+
+/// `watched->removeSceneEventFilter(filter)`.
+template <class T, class F> void remove_filter(T *watched, F *filter) {
+    Filtering<std::remove_pointer_t<item_of<T>>>::unfiltered(watched, filter);
+    watched->removeSceneEventFilter(filter);
+}
+
 /// Stops a `paint` method that takes an item out of where it is.
 inline void check_not_painting(bool removes) {
     if (removes && InItem::painting()) fail("a paint method cannot change which items there are");
@@ -1972,11 +2030,10 @@ template <class T, class P> void leave_other_scene(T *item, P *under) {
 template <class S, class T> Owned<T> remove_item(S *scene, T *item) {
     const bool was_in = item != nullptr && item->scene() == scene;
     check_not_painting(was_in);
+    if (was_in) Filtering<std::remove_pointer_t<item_of<T>>>::removed(item);
     scene->removeItem(item);
     return was_in ? handed(item) : Owned<T>();
 }
-/// The `QGraphicsItem *` of the program's Qt, which this header does not name.
-template <class T> using item_of = decltype(std::declval<T &>().parentItem());
 
 template <class T> Owned<T> set_parent_item(T *item, item_of<T> parent) {
     const bool had = has_owner(item);

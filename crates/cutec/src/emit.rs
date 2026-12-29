@@ -2091,6 +2091,16 @@ impl<'a> Emitter<'a> {
             } else {
                 IN_ITEM
             };
+            if item && m.name.text == "sceneEventFilter" {
+                let watched = plist.first().and_then(|p| p.rsplit(' ').next());
+                let watched = watched.unwrap_or_default();
+                body.insert(
+                    0,
+                    format!("const cute::Filtering<QGraphicsItem> cute_filtering(this, {watched});"),
+                );
+                body.insert(1, "return cute_filtering.end([&]() -> bool {".into());
+                body.push("}());".into());
+            }
             body.insert(0, line.into());
         }
         self.define(t, head, body);

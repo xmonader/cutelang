@@ -7452,6 +7452,9 @@ impl<'a> Lowerer<'a> {
                 let args = args.replace("cute::moving(", "cute::moving_into(cute::pointer(cute_r), ");
                 around(format!("return cute_r->{name}({args});"))
             }
+            _ if name == "removeSceneEventFilter" && method.owner == "QGraphicsItem" => {
+                around(format!("cute::remove_filter(cute::pointer(cute_r), {args});"))
+            }
             _ => plain,
         };
         let handed = matches!(method.loan, Loan::HandsBack | Loan::HandsBackSelf);

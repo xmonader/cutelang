@@ -1,0 +1,72 @@
+// A `sceneEventFilter` that returns `false` after it took itself or the item
+// it watches off Qt's list of filters. Qt is walking that list, so the walk
+// ends there: the next filter is not asked.
+import Qt.Widgets
+
+enum Act {
+    Remove
+    Drop
+    Unfilter
+    PutBack
+    RemoveSelf
+    Nothing
+}
+
+object Box: QGraphicsRectItem {
+    init() {
+        super.init(0.0, 0.0, 10.0, 10.0)
+    }
+}
+
+object Filter: QGraphicsRectItem {
+    var act: Act = Act.Nothing
+    var name: String = ""
+
+    override fn sceneEventFilter(watched: QGraphicsItem?, event: QEvent) -> Bool {
+        print("filter {name}")
+        match act {
+            Act.Remove => scene()!.removeItem(watched!),
+            Act.Drop => {
+                let gone = scene()!.removeItem(watched!)
+            },
+            Act.Unfilter => watched!.removeSceneEventFilter(self),
+            Act.PutBack => {
+                let s = scene()!
+                let item = s.removeItem(watched!)
+                s.addItem(item)
+            },
+            Act.RemoveSelf => scene()!.removeItem(self),
+            Act.Nothing => {},
+        }
+        return false
+    }
+}
+
+fn run(act: Act, title: String) {
+    print(title)
+    let scene = QGraphicsScene()
+    let second = Filter()
+    second.name = "second"
+    let first = Filter()
+    first.name = "first"
+    first.act = act
+    let box = Box()
+    scene.addItem(second)
+    scene.addItem(first)
+    scene.addItem(box)
+    // Qt asks the filter that was installed last first.
+    box.installSceneEventFilter(second)
+    box.installSceneEventFilter(first)
+    let event = QEvent(QEvent.User)
+    scene.sendEvent(box, event)
+}
+
+fn main() {
+    let app = QApplication([])
+    run(Act.Remove, "remove")
+    run(Act.Drop, "drop")
+    run(Act.Unfilter, "unfilter")
+    run(Act.PutBack, "put back")
+    run(Act.RemoveSelf, "remove self")
+    run(Act.Nothing, "nothing")
+}
