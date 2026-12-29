@@ -7241,9 +7241,16 @@ impl<'a> Lowerer<'a> {
             Loan::ReleasesAll => around(format!(
                 "cute::Registry::instance().unbind_all(cute::pointer(cute_r)); return cute_r->{name}({args});"
             )),
-            Loan::Drops => around(format!(
-                "const cute::Dropping cute_dropping(cute::pointer(cute_r)); return cute_r->{name}({args});"
-            )),
+            Loan::Drops => {
+                let call = format!(
+                    "[](auto *cute_o, auto &&...cute_a) -> decltype(auto) {{ \
+                     return cute_o->{name}(std::forward<decltype(cute_a)>(cute_a)...); }}"
+                );
+                let comma = if args.is_empty() { "" } else { ", " };
+                around(format!(
+                    "return cute::dropping<cute::drops::{name}>(cute::pointer(cute_r), {call}{comma}{args});"
+                ))
+            }
             Loan::HandsBack | Loan::HandsBackSelf => {
                 let helper = match (method.owner.as_str(), method.name.as_str()) {
                     ("QGraphicsScene", _) => "remove_item",
