@@ -6060,7 +6060,7 @@ extern object QSyntaxHighlighter: QObject {
     @const @protected fn previousBlockState() -> Int32
     @const @protected fn currentBlockState() -> Int32
     @protected fn setCurrentBlockState(newState: Int32)
-    @protected fn setCurrentBlockUserData(@transfer data: QTextBlockUserData?)
+    @protected fn setCurrentBlockUserData(@transfer @new data: QTextBlockUserData?)
     @const @protected fn currentBlockUserData() -> QTextBlockUserData?
     @const @protected fn currentBlock() -> QTextBlock
 }
@@ -6095,7 +6095,7 @@ extern struct QTextBlock {
     @const fn textFormats() -> [QTextLayout.FormatRange]
     @const fn textList() -> QTextList?
     @const fn userData() -> QTextBlockUserData?
-    fn setUserData(@transfer data: QTextBlockUserData?)
+    fn setUserData(@transfer @new data: QTextBlockUserData?)
     @const fn userState() -> Int32
     fn setUserState(state: Int32)
     @const fn revision() -> Int32

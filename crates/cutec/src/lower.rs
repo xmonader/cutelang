@@ -7491,6 +7491,11 @@ impl<'a> Lowerer<'a> {
             let borrowed = !matches!(val.ty, Ty::Owned(_));
             // A refused variable has its message already.
             let refused = val.ty == Ty::Error;
+            let null = matches!(arg.value.kind, ExprKind::Null);
+            if param.pass == Pass::New && borrowed && !refused && !null {
+                let message = format!("`{what}` keeps and deletes what it is given: pass a new object");
+                self.error(message, arg.value.span);
+            }
             let val = if param.transfer && matches!(val.ty, Ty::Owned(_)) {
                 let ty = match &val.ty {
                     Ty::Owned(t) => (**t).clone(),
@@ -7523,7 +7528,7 @@ impl<'a> Lowerer<'a> {
                 failed = true;
             }
             val.code = match param.pass {
-                Pass::Value | Pass::OutRef => val.code,
+                Pass::Value | Pass::OutRef | Pass::New => val.code,
                 Pass::CStr => format!("({}).toUtf8().constData()", val.code),
                 Pass::Utf8 => format!("({}).toUtf8()", val.code),
                 Pass::Format => format!("cute::number_format({})", val.code),

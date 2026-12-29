@@ -81,6 +81,9 @@ pub enum Pass {
     CStr,
     /// `@utf8`: a `String` as the whole `QByteArray` of its UTF-8.
     Utf8,
+    /// `@new`: a new object, not a borrowed one, since two that hold it would
+    /// both delete it.
+    New,
     /// `@format`: a `String` of one letter as the `char` of a number format.
     Format,
     /// `@cptr`: the address of a value that is only read.
@@ -102,6 +105,7 @@ impl Pass {
             ("cstr", Pass::CStr),
             ("utf8", Pass::Utf8),
             ("format", Pass::Format),
+            ("new", Pass::New),
             ("cptr", Pass::Pointer),
             ("out", Pass::Out),
             ("outref", Pass::OutRef),
