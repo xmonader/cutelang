@@ -1,0 +1,72 @@
+// The questions the window asks. They are modal, so tests answer them with a
+// fake instead. Messages are plain text: they can hold what a server sent.
+
+import Qt.Widgets
+
+enum Unsaved { Save, Discard, Cancel }
+
+interface Prompts {
+    /// Empty when the user gave up.
+    fn openFile(title: String) -> String
+    fn saveFile(title: String, suggested: String) -> String
+    fn folder(title: String) -> String
+    fn text(title: String, label: String, initial: String) -> String?
+    fn longText(title: String, label: String) -> String?
+    fn confirm(title: String, question: String) -> Bool
+    fn unsaved(title: String, question: String) -> Unsaved
+    fn inform(title: String, message: String)
+}
+
+private fn ask(title: String, text: String, buttons: QMessageBox.StandardButtons,
+    preferred: QMessageBox.StandardButton) -> Int {
+        let box = QMessageBox()
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(text)
+        box.setStandardButtons(buttons)
+        box.setDefaultButton(preferred)
+        box.exec()
+    }
+
+class DialogPrompts: Prompts {
+    weak var window: QWidget?
+
+    init(window: QWidget) { self.window = window }
+
+    fn openFile(title: String) -> String { QFileDialog.getOpenFileName(window, title) }
+
+    fn saveFile(title: String, suggested: String) -> String {
+        QFileDialog.getSaveFileName(window, title, suggested)
+    }
+
+    fn folder(title: String) -> String { QFileDialog.getExistingDirectory(window, title) }
+
+    fn text(title: String, label: String, initial: String) -> String? {
+        var ok = false
+        let answer = QInputDialog.getText(window, title, label, QLineEdit.Normal, initial, ok)
+        if !ok { return null }
+        answer
+    }
+
+    fn longText(title: String, label: String) -> String? {
+        var ok = false
+        let answer = QInputDialog.getMultiLineText(window, title, label, "", ok)
+        if !ok { return null }
+        answer
+    }
+
+    fn confirm(title: String, question: String) -> Bool {
+        ask(title, question, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+    }
+
+    fn unsaved(title: String, question: String) -> Unsaved {
+        let answer = ask(title, question, QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if answer == QMessageBox.Save { return Unsaved.Save }
+        if answer == QMessageBox.Discard { return Unsaved.Discard }
+        Unsaved.Cancel
+    }
+
+    fn inform(title: String, message: String) {
+        ask(title, message, QMessageBox.Ok, QMessageBox.Ok)
+    }
+}

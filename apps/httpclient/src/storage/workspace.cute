@@ -46,18 +46,18 @@ class Workspace {
         let prefix = if relative.isEmpty() { "" } else { relative + "/" }
         for info in dir.entryInfoList(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.NoSymLinks,
             QDir.DirsFirst | QDir.Name | QDir.IgnoreCase) {
-            let name = info.fileName()
-            if info.isDir() {
-                found.append(Entry(prefix + name, name, true))
-            } else if name.endsWith(".json") {
-                var entry = Entry(prefix + name, name.left(name.size() - 5))
-                match load(prefix + name) {
-                    Ok(stored) => entry.method = stored.request.method
-                    Err(why) => entry.problem = why
+                let name = info.fileName()
+                if info.isDir() {
+                    found.append(Entry(prefix + name, name, true))
+                } else if name.endsWith(".json") {
+                    var entry = Entry(prefix + name, name.left(name.size() - 5))
+                    match load(prefix + name) {
+                        Ok(stored) => entry.method = stored.request.method
+                        Err(why) => entry.problem = why
+                    }
+                    found.append(entry)
                 }
-                found.append(entry)
             }
-        }
         found
     }
 

@@ -155,6 +155,8 @@ struct Sent {
 struct History {
     list: [Sent] = []
     problem: String = ""
+    /// The file holds what could be neither read nor copied: leave it.
+    keep: Bool = false
 }
 
 class HistoryStore {
@@ -174,6 +176,7 @@ class HistoryStore {
                     let document = QJsonDocument.fromJson(content, error)
                     if !document.isArray() {
                         out.problem = setAside(path(), "it is damaged", true)
+                        out.keep = !out.problem.contains(".bad")
                         return out
                     }
                     for item in document.array() {
@@ -187,7 +190,10 @@ class HistoryStore {
                     }
                 }
             }
-            Err(why) => out.problem = why
+            Err(why) => {
+                out.problem = why
+                out.keep = true
+            }
         }
         out
     }
@@ -235,6 +241,8 @@ struct Session {
 struct LoadedSession {
     session: Session = Session()
     problem: String = ""
+    /// The file holds what could be neither read nor copied: leave it.
+    keep: Bool = false
 }
 
 class SessionStore {
@@ -253,6 +261,7 @@ class SessionStore {
                     let document = QJsonDocument.fromJson(content, error)
                     if !document.isObject() {
                         out.problem = setAside(path(), "the open tabs cannot be read", true)
+                        out.keep = !out.problem.contains(".bad")
                         return out
                     }
                     let root = document.object()
@@ -263,12 +272,18 @@ class SessionStore {
                         match requestFrom(o.value("request").toObject()) {
                             Ok(request) => out.session.drafts.append(Draft(request, o.value("path").toString(),
                                 o.value("stamp").toString(), o.value("changed").toBool()))
-                            Err(why) => out.problem = setAside(path(), "a tab cannot be read: {why}", true)
+                            Err(why) => {
+                                out.problem = setAside(path(), "a tab cannot be read: {why}", true)
+                                out.keep = !out.problem.contains(".bad")
+                            }
                         }
                     }
                 }
             }
-            Err(why) => out.problem = why
+            Err(why) => {
+                out.problem = why
+                out.keep = true
+            }
         }
         out
     }

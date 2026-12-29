@@ -1,1 +1,64 @@
-fn main() {}
+// An HTTP client. `httpclient [FOLDER]` opens the collections of FOLDER. With
+// `--quit-after=MS` it closes itself after that time, so that a script can run
+// the whole program.
+
+import Qt.Widgets
+
+/// Where history, drafts and secret values are kept.
+fn dataFolder() -> String {
+    let chosen = qEnvironmentVariable("HTTPCLIENT_DATA")
+    if !chosen.isEmpty() { return QDir(chosen).absolutePath() }
+    QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+}
+
+/// Why this folder cannot be the workspace, or null. Secret values must never
+/// land inside it, since it is made to be shared.
+fn folderProblem(workspace: String, data: String) -> String? {
+    let inside = QDir(workspace).absolutePath()
+    let private_ = QDir(data).absolutePath()
+    let same = |a: String, b: String| a == b || a.startsWith(b + "/")
+    if same(private_, inside) { return "the folder for private data is inside the workspace: {private_}" }
+    null
+}
+
+fn main() {
+    let app = QApplication([])
+    QCoreApplication.setApplicationName("httpclient")
+    var folder = ""
+    var quitAfter = -1
+    for argument in QCoreApplication.arguments().mid(1) {
+        if argument.startsWith("--quit-after=") { quitAfter = argument.mid(13).toInt() ?? 0 } else { folder = argument }
+    }
+    let data = dataFolder()
+    if folder.isEmpty() { folder = data + "/workspace" }
+    var workspace = QDir(folder).absolutePath()
+    // The default workspace lies in the data folder; its secrets do not lie in it.
+    if let why = folderProblem(workspace, data) {
+        QMessageBox.critical(null, "HTTP client", why)
+        return
+    }
+    match privateFolder(data) {
+        Ok() => {}
+        Err(why) => {
+            QMessageBox.critical(null, "HTTP client", why)
+            return
+        }
+    }
+    // Two copies would overwrite each other's history and tabs.
+    let lock = QLockFile(data + "/lock")
+    lock.setStaleLockTime(0)
+    if !lock.tryLock(100) {
+        QMessageBox.critical(null, "HTTP client", "It is running already, with its data in {data}.")
+        return
+    }
+    let window = MainWindow(workspace, data)
+    window.start()
+    window.show()
+    if quitAfter >= 0 {
+        QTimer.singleShot(quitAfter, window, || {
+            QApplication.activeModalWidget()?.close()
+            window.close()
+        })
+    }
+    app.exec()
+}

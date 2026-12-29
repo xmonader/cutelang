@@ -1,0 +1,124 @@
+// Sends the requests of a folder one after another and shows which checks
+// passed.
+
+import Qt.Widgets
+
+struct RunItem {
+    path: String = ""
+    request: Request = Request()
+    /// Why the file cannot be sent.
+    problem: String = ""
+}
+
+object RunDialog: QDialog {
+    child var table: QTableWidget
+    child var summary: QLabel
+    child var stopButton: QPushButton
+    child var closeButton: QPushButton
+    owned var exchange: Exchange? = null
+    var passed: Int = 0
+    var failed: Int = 0
+    var complete: Bool = false
+    private var stopped: Bool = false
+
+    signal ran()
+
+    init(title: String, @parent parent: QWidget? = null) {
+        super.init(parent)
+        setWindowTitle(title)
+        resize(820, 420)
+        let column = QVBoxLayout(self)
+        table = QTableWidget(parent: self)
+        table.setColumnCount(4)
+        table.setHorizontalHeaderLabels(["Request", "Status", "Time", "Result"])
+        table.verticalHeader().hide()
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setColumnWidth(0, 240)
+        table.setColumnWidth(1, 70)
+        table.setColumnWidth(2, 70)
+        table.horizontalHeader().setStretchLastSection(true)
+        column.addWidget(table)
+        summary = QLabel(parent: self)
+        summary.setTextFormat(Qt.PlainText)
+        column.addWidget(summary)
+        let row = QHBoxLayout()
+        row.addStretch(1)
+        stopButton = QPushButton("Stop", parent: self)
+        closeButton = QPushButton("Close", parent: self)
+        row.addWidget(stopButton)
+        row.addWidget(closeButton)
+        column.addLayout(row)
+    }
+
+    on stopButton.clicked { stop() }
+    on closeButton.clicked { reject() }
+    on rejected { stop() }
+
+    fn stop() {
+        stopped = true
+        exchange?.cancel()
+    }
+
+    private fn addRow(cells: [String], good: Bool) {
+        let row = table.rowCount
+        table.setRowCount(row + 1)
+        for c in 0..cells.size() {
+            let item = QTableWidgetItem(cells[c])
+            if c == 3 { item.setForeground(QBrush(QColor(if good { "#14612a" } else { "#a40e0e" }))) }
+            table.setItem(row, c, item)
+        }
+        table.resizeRowToContents(row)
+    }
+
+    private fn report(path: String, answer: Answer, checks: [Check]) {
+        var problems: [String] = []
+        if !answer.failure.isEmpty() { problems.append(answer.failure) }
+        var count = 0
+        if answer.status > 0 {
+            for result in runChecks(checks, Seen(answer.status, answer.headers, answer.body, answer.truncated)) {
+                if result.passed { count += 1 } else { problems.append(result.text) }
+            }
+        }
+        // A request without checks passes when the server does not say otherwise.
+        if checks.isEmpty() && answer.status >= 400 { problems.append("the server answered {answer.status}") }
+        let good = problems.isEmpty()
+        if good { passed += 1 } else { failed += 1 }
+        let text = if good {
+            if checks.isEmpty() { "no checks" } else { "{count} checks passed" }
+        } else {
+            problems.join("\n")
+        }
+        addRow([path, if answer.status > 0 { "{answer.status}" } else { "-" }, "{answer.ms} ms", text], good)
+    }
+
+    async fn run(jobs: [RunItem], environment: Environment, secrets: Secrets, folder: String) {
+        for job in jobs {
+            if stopped { break }
+            summary.text = "Sending {job.path} ({passed + failed + 1} of {jobs.size()})"
+            var problem = job.problem
+            var wire: Wire? = null
+            if problem.isEmpty() {
+                match prepare(job.request, environment, secrets, folder) {
+                    Ok(w) => wire = w
+                    Err(why) => problem = why
+                }
+            }
+            if let ready = wire {
+                let started = Exchange(ready, parent: null)
+                exchange = started
+                exchange!.start()
+                await exchange!.done
+                if stopped { break }
+                report(job.path, exchange!.answer, job.request.checks)
+            } else {
+                failed += 1
+                addRow([job.path, "-", "-", problem], false)
+            }
+        }
+        complete = true
+        stopButton.setEnabled(false)
+        let how = if stopped { "Stopped. " } else { "" }
+        summary.text = "{how}{passed} passed, {failed} failed, of {jobs.size()} requests"
+        ran()
+    }
+}

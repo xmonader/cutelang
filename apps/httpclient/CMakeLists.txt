@@ -22,11 +22,20 @@ cute_target_sources(httpclient
     src/storage/files.cute
     src/storage/workspace.cute
     src/storage/private.cute
+    src/ui/prompts.cute
+    src/ui/viewer.cute
+    src/ui/response.cute
+    src/ui/tables.cute
+    src/ui/editor.cute
+    src/ui/environments.cute
+    src/ui/runner.cute
+    src/ui/window.cute
     src/main.cute)
 target_link_libraries(httpclient PRIVATE Qt6::Widgets Qt6::Network QCoro::Core)
 
 # `cmake --build <dir> --target check` builds and runs the tests.
-cute_add_test(httpclient TARGET httpclient HELPERS test/server.cute FILES
+cute_add_test(httpclient TARGET httpclient HELPERS test/server.cute test/fakes.cute FILES
     test/domain_test.cute
     test/network_test.cute
-    test/storage_test.cute)
+    test/storage_test.cute
+    test/window_test.cute)

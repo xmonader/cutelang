@@ -1,20 +1,5 @@
 // Storage with real files.
 
-test fn done(result: Result<Unit, String>) {
-    match result {
-        Ok() => {}
-        Err(why) => assert false, why
-    }
-}
-
-test fn bytesOf(path: String) -> String {
-    let file = QFile(path)
-    assert file.open(QIODevice.ReadOnly), "cannot read {path}"
-    String.fromUtf8(file.readAll())
-}
-
-test fn write(path: String, text: String) { done(writeFile(path, text.toUtf8())) }
-
 private fn ownerOnly(path: String) -> Bool {
     let permissions = QFile(path).permissions()
     !permissions.testFlag(QFile.ReadGroup) && !permissions.testFlag(QFile.ReadOther) &&
@@ -25,16 +10,6 @@ private fn request(url: String) -> Request {
     var r = Request()
     r.url = url
     r
-}
-
-test fn saved(space: Workspace, path: String, r: Request, stamp: String = "") -> String {
-    match space.save(path, r, stamp) {
-        Ok(new) => new
-        Err(failure) => {
-            assert false, "not saved"
-            ""
-        }
-    }
 }
 
 test "folders and requests, and what is wrong with a file" {
