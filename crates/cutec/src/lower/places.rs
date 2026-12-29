@@ -162,6 +162,27 @@ impl<'a> Lowerer<'a> {
         result
     }
 
+    /// Whether letting go of a value of this type can run a `deinit`: it
+    /// holds, somewhere, the last reference to a class instance.
+    pub(super) fn drop_runs_code(&self, ty: &Ty, seen: &mut HashSet<String>) -> bool {
+        match ty {
+            Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::Param(_) | Ty::Owned(_) => true,
+            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.drop_runs_code(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.drop_runs_code(a, seen) || self.drop_runs_code(b, seen),
+            Ty::Struct(name) => {
+                let own = self.sym.types.get(name).filter(|t| !t.is_extern);
+                seen.insert(name.clone())
+                    && own.is_some_and(|t| t.fields.iter().any(|f| self.drop_runs_code(&f.ty, seen)))
+            }
+            Ty::Enum(name) => {
+                let own = self.sym.enums.get(name).filter(|e| !e.is_extern);
+                let mut fields = own.into_iter().flat_map(|e| &e.cases).flat_map(|c| &c.fields);
+                seen.insert(name.clone()) && fields.any(|(_, t)| self.drop_runs_code(t, seen))
+            }
+            _ => false,
+        }
+    }
+
     /// The value a `const` method of a struct works on. The method may change
     /// what holds it, and must go on seeing the value it was called on.
     pub(super) fn own_receiver(

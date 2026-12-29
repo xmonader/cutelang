@@ -4020,7 +4020,12 @@ impl<'a> Lowerer<'a> {
                 if val.code == code {
                     val.code = format!("cute::id({code})");
                 }
-                self.emit(format!("{code} = {};", plain_literal(&val.code)));
+                // A `deinit` of what is replaced may free the storage.
+                if op == "=" && self.drop_runs_code(&ty, &mut HashSet::new()) && self.local_root(target).is_none() {
+                    self.emit(format!("cute::put({code}) = {};", plain_literal(&val.code)));
+                } else {
+                    self.emit(format!("{code} = {};", plain_literal(&val.code)));
+                }
                 self.buf.extend(after);
             }
             Target::Prop { recv, field } => {
@@ -6945,7 +6950,15 @@ impl<'a> Lowerer<'a> {
             }
             return self.read(Val::new(code, ret));
         }
-        let receiver = self.own_receiver(&recv, obj, &name.text, args, &methods);
+        let mut receiver = self.own_receiver(&recv, obj, &name.text, args, &methods);
+        if matches!(recv.ty, Ty::List(_) | Ty::Map(..))
+            && matches!(name.text.as_str(), "clear" | "remove" | "removeAll" | "removeOne")
+            && self.drop_runs_code(&recv.ty, &mut HashSet::new())
+            && self.local_root(obj).is_none()
+        {
+            receiver.code = format!("cute::pin({}).held", receiver.code);
+            receiver.atom = true;
+        }
         let val = self.invoke(receiver.dot(), &methods, &name.text, args, &*map, name.span, span);
         if self.sym.owns(&recv.ty) {
             // The result may be something the receiver owns.

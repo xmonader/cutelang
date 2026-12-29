@@ -2479,6 +2479,23 @@ T &&writable(T &&value) {
 /// it is assigned to changes and takes the referred one with it.
 template <class T> T value_of(T value) { return value; }
 
+/// `list` or `map`, whose elements stay until the statement is over: a method
+/// that removes some would otherwise run their `deinit` while it is at work.
+template <class C> struct Pinned {
+    C &held;
+    const C kept;
+};
+template <class C> Pinned<C> pin(C &container) { return {container, container}; }
+
+/// Assigns to storage that others reach: `put(place) = value`, which computes
+/// the value first, as `place = value` does. What the storage held is let go
+/// after the assignment is complete: a `deinit` that runs then may free it.
+template <class T> struct Put {
+    T &place;
+    void operator=(T value) const { [[maybe_unused]] const T old = std::exchange(place, std::move(value)); }
+};
+template <class T> Put<T> put(T &place) { return {place}; }
+
 /// A method that changes the value in `place()` and can reach what holds it:
 /// it works on a copy, which is put back into the same place. `place` stops the
 /// program when the element, entry or object is gone by then.
@@ -2486,10 +2503,10 @@ template <class Place, class Call> decltype(auto) on_copy(Place place, Call call
     auto copy = place();
     if constexpr (std::is_void_v<decltype(call(copy))>) {
         call(copy);
-        place() = std::move(copy);
+        put(place()) = std::move(copy);
     } else {
         auto result = call(copy);
-        place() = std::move(copy);
+        put(place()) = std::move(copy);
         return result;
     }
 }
@@ -2581,14 +2598,18 @@ template <class T> T take_at(QList<T> &list, qint64 i) {
 }
 template <class T> void remove_at(QList<T> &list, qint64 i) {
     check_index(i, list.size());
+    // Let go when the list is whole again: a `deinit` may change it.
+    [[maybe_unused]] const T gone = list.at(i);
     list.removeAt(i);
 }
 template <class T> void remove_first(QList<T> &list) {
     if (list.isEmpty()) fail("`removeFirst` on an empty list");
+    [[maybe_unused]] const T gone = list.first();
     list.removeFirst();
 }
 template <class T> void remove_last(QList<T> &list) {
     if (list.isEmpty()) fail("`removeLast` on an empty list");
+    [[maybe_unused]] const T gone = list.last();
     list.removeLast();
 }
 template <class T> void swap_at(QList<T> &list, qint64 i, qint64 j) {
@@ -2603,6 +2624,8 @@ template <class T> void insert(QList<T> &list, qint64 i, const std::type_identit
 template <class T> void insert(QSet<T> &set, const std::type_identity_t<T> &value) { set.insert(value); }
 template <class K, class V>
 void insert(QHash<K, V> &map, const std::type_identity_t<K> &key, const std::type_identity_t<V> &value) {
+    std::optional<V> gone;
+    if (const auto it = map.constFind(key); it != map.cend()) gone.emplace(*it);
     map.insert(key, value);
 }
 template <class T> QList<T> reversed(QList<T> list) {
