@@ -14,3 +14,6 @@ QNetworkAccessManager.sendCustomRequest.return @nonnull
 QNetworkAccessManager.finished.reply @nonnull
 QNetworkAccessManager.setCache.cache @transfer
 QNetworkAccessManager.setCookieJar.cookieJar @transfer
+
+# A null value removes the header; an empty one is a header without a value.
+QNetworkRequest.setRawHeader.value @nullable

@@ -86,6 +86,9 @@ pub enum Pass {
     New,
     /// `@format`: a `String` of one letter as the `char` of a number format.
     Format,
+    /// `@nullable`: a `String?` or `QByteArray?` whose null Qt takes as its
+    /// null text, which it treats unlike an empty one.
+    OrNull,
     /// `@cptr`: the address of a value that is only read.
     Pointer,
     /// `@out`: the address of a variable that the function fills in.
@@ -107,6 +110,7 @@ impl Pass {
             ("format", Pass::Format),
             ("new", Pass::New),
             ("cptr", Pass::Pointer),
+            ("nullable", Pass::OrNull),
             ("out", Pass::Out),
             ("outref", Pass::OutRef),
         ]

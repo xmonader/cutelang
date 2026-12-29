@@ -64,6 +64,9 @@ QThread.msleep @background
 String.fromUtf8 @background
 String.fromLatin1 @background
 String.number @background
+# Reads its bytes and makes a new document (QJsonDocument is reentrant, and
+# `toJson` is covered by the mark on the type).
+QJsonDocument.fromJson @background
 
 # Left unmarked, on purpose or in doubt:
 #   QDirIterator: the documentation says nothing about reentrancy.
@@ -71,3 +74,15 @@ String.number @background
 #   QTemporaryFile, QRandomGenerator, QMimeDatabase, QStandardPaths, QSettings,
 #   QCoreApplication: state of the process; not looked at.
 #   QTimer, the network classes, QProcess, `deleteLater`: need an event loop.
+
+# Texts whose null Qt treats unlike an empty one: null takes the part out of the
+# address, an empty text leaves its mark ("@", ":", "//", "?", "#"), and a
+# query item without a value has no "=".
+QUrl.setAuthority.authority @nullable
+QUrl.setUserInfo.userInfo @nullable
+QUrl.setUserName.userName @nullable
+QUrl.setPassword.password @nullable
+QUrl.setHost.host @nullable
+QUrl.setQuery.query @nullable
+QUrl.setFragment.fragment @nullable
+QUrlQuery.addQueryItem.value @nullable

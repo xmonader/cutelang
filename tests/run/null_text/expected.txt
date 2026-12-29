@@ -1,0 +1,13 @@
+http://h.example/x?q=1#f
+http://@h.example/x?q=1#f
+http://u@h.example/x?q=1#f
+http://u:@h.example/x?q=1#f
+http://h.example/x?q=1#f
+http://u:p@h.example/x?a=2
+http://u:p@h.example/x#
+http://u:p@/x#
+http:///x#
+http:/x#
+bare&empty=
+true
+false

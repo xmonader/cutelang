@@ -2417,10 +2417,17 @@ inline void check_index(qint64 i, qint64 size) {
     fail(text);
 }
 
-template <class T> T &at(QList<T> &list, qint64 i) {
+// Reading never copies: what a value is read through is const, so Qt cannot
+// detach the buffer that the value shares with another one. Only `item` and
+// `entry` give something to change, for the place of an assignment and of a
+// method that changes what it is called on.
+
+/// The element to change.
+template <class T> T &item(QList<T> &list, qint64 i) {
     check_index(i, list.size());
     return list[i];
 }
+/// The element to read.
 template <class T> const T &at(const QList<T> &list, qint64 i) {
     check_index(i, list.size());
     return list.at(i);
@@ -2439,6 +2446,55 @@ inline qint64 at(const QByteArray &bytes, qint64 i) {
     check_index(i, bytes.size());
     return static_cast<quint8>(bytes.at(i));
 }
+
+/// What a `const` method of a Qt value is called on: Qt has a second, detaching
+/// overload of many of them. A temporary `QString` or `QByteArray` stays one,
+/// for the overloads that reuse its buffer.
+template <class T> const T &read(const T &value) { return value; }
+template <class T>
+    requires(!std::is_lvalue_reference_v<T>)
+auto read(T &&value) -> std::conditional_t<std::is_same_v<T, QString> || std::is_same_v<T, QByteArray>, T &&,
+                                           const T> {
+    return std::move(value);
+}
+/// The same for a method that returns a pointer into the value, which no
+/// overload reuses.
+template <class T> const T &read_only(const T &value) { return value; }
+template <class T>
+    requires(!std::is_lvalue_reference_v<T>)
+const T read_only(T &&value) {
+    return std::move(value);
+}
+
+/// An element that a method of Qt may reorganise, as `find` of a map of JSON
+/// does, without changing what it holds.
+template <class T> T &writable(const T &value) { return const_cast<T &>(value); }
+template <class T>
+    requires(!std::is_lvalue_reference_v<T>)
+T &&writable(T &&value) {
+    return std::move(value);
+}
+
+/// A copy of a value that was read through a reference, taken before the value
+/// it is assigned to changes and takes the referred one with it.
+template <class T> T value_of(T value) { return value; }
+
+/// `target += value` where computing `value` could change `target`: the result
+/// starts from `before`, what `target` was until then. While nothing changed it,
+/// `target` and `before` share a buffer, which `before` gives up so that
+/// `target` can grow in place.
+template <class T> void append_to(T &target, T &&before, const std::type_identity_t<T> &value) {
+    if (target.constData() == before.constData() && target.size() == before.size()) {
+        before = T();
+        target += value;
+    } else {
+        before += value;
+        target = std::move(before);
+    }
+}
+
+/// For a parameter of Qt whose null text means something else than an empty one.
+template <class T> T or_null(std::optional<T> text) { return text.has_value() ? std::move(*text) : T(); }
 
 /// The pieces between the separators, as `split` of a `String` gives them.
 inline QList<QByteArray> split_bytes(const QByteArray &bytes, const QByteArray &separator) {

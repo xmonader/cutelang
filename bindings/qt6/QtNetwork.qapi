@@ -1717,7 +1717,7 @@ extern struct QNetworkRequest {
     @const fn hasRawHeader(headerName: String) -> Bool
     @const fn rawHeaderList() -> [QByteArray]
     @const fn rawHeader(headerName: String) -> QByteArray
-    fn setRawHeader(@ref headerName: QByteArray, @ref value: QByteArray)
+    fn setRawHeader(@ref headerName: QByteArray, @ref @nullable value: QByteArray?)
     @const fn attribute(code: QNetworkRequest.Attribute, @optional @ref defaultValue: QVariant) -> QVariant
     fn setAttribute(code: QNetworkRequest.Attribute, @ref value: QVariant)
     @const fn sslConfiguration() -> QSslConfiguration

@@ -1,0 +1,51 @@
+import Qt.Network
+
+// Qt methods for which a null text means something else than an empty one can
+// be given `null`, also from a `String?`.
+
+fn address() -> QUrl { QUrl("http://u:p@h.example/x?q=1#f") }
+
+fn main() {
+    var url = address()
+    url.setUserInfo(null)
+    print(url.toString())
+    url.setUserInfo("")
+    print(url.toString())
+
+    url = address()
+    url.setPassword(null)
+    print(url.toString())
+    url.setPassword("")
+    print(url.toString())
+    url.setUserName(null)
+    url.setPassword(null)
+    print(url.toString())
+
+    url = address()
+    let none: String? = null
+    let some: String? = "a=2"
+    url.setQuery(some)
+    url.setFragment(none)
+    print(url.toString())
+    url.setQuery(none)
+    url.setFragment("")
+    print(url.toString())
+    url.setHost(null)
+    print(url.toString())
+    url.setAuthority("")
+    print(url.toString())
+    url.setAuthority(null)
+    print(url.toString())
+
+    var query = QUrlQuery()
+    query.addQueryItem("bare", null)
+    query.addQueryItem("empty", "")
+    print(query.toString())
+
+    var request = QNetworkRequest(address())
+    request.setRawHeader("X-A".toUtf8(), "1".toUtf8())
+    request.setRawHeader("X-A".toUtf8(), "".toUtf8())
+    print("{request.hasRawHeader("X-A")}")
+    request.setRawHeader("X-A".toUtf8(), null)
+    print("{request.hasRawHeader("X-A")}")
+}

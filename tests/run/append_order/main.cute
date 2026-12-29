@@ -1,0 +1,113 @@
+// `+=` grows the buffer it has, and still means `target = target + value` with
+// the target read first: what computing the value does to the target is lost.
+// A function sees its arguments as they were when it was called.
+
+struct Node {
+    var name: String = ""
+    var children: [Node] = []
+    var tag: String = ""
+}
+
+struct Line { var text: String = "l" }
+
+class Log {
+    var text: String = "a"
+    var parts: [String] = ["p"]
+    var rows: [[Int]] = [[1]]
+    var named: [String: String] = ["k": "v"]
+    var line: Line = Line()
+    var bytes: QByteArray = "b".toUtf8()
+
+    fn scribble() -> String {
+        text = "changed"
+        "f"
+    }
+
+    fn grow() -> String {
+        for i in 0..100 { parts.append("x") }
+        "{parts.size()}"
+    }
+
+    fn widen() -> [Int] {
+        for i in 0..100 { rows.append([i]) }
+        rows[0].append(50)
+        [2]
+    }
+
+    fn renamed() -> String {
+        named["k"] = "w"
+        for i in 0..100 { named["{i}"] = "n" }
+        "m"
+    }
+
+    fn retitle() -> String {
+        line.text = "new"
+        line = Line(text: "other")
+        "t"
+    }
+
+    fn rebyte() -> QByteArray {
+        bytes += "lost".toUtf8()
+        "c".toUtf8()
+    }
+
+    // `seen` and `list` are what they were, whatever happens to the fields.
+    fn watch(seen: String, list: [String]) -> String {
+        text += "!"
+        parts.append("later")
+        parts[0] += "?"
+        "{seen}|{text}|{list.size()}|{list[0]}|{parts[0]}"
+    }
+}
+
+fn longer(list: [Int]) -> Int {
+    var copy = list
+    copy += [9]
+    copy[0] += 100
+    copy[0] + list[0]
+}
+
+fn main() {
+    let log = Log()
+    log.text += log.scribble()
+    print(log.text)
+    log.parts[0] += log.grow()
+    print("{log.parts[0]} {log.parts.size()}")
+    log.rows[0] += log.widen()
+    print("{log.rows[0].size()} {log.rows[0][1]} {log.rows.size()}")
+    log.named["k"] += log.renamed()
+    print(log.named["k"]!)
+    log.line.text += log.retitle()
+    print(log.line.text)
+    log.bytes += log.rebyte()
+    print("{log.bytes.size()}")
+
+    // Nothing runs in between, and the value is the target itself.
+    var s = "ab"
+    s += s
+    s += "{s}-"
+    var l = [1, 2]
+    l += l
+    var nested = [[1], [2, 3]]
+    nested[0] += nested[1]
+    nested[1] += nested[1]
+    var all = [["a"]]
+    all[0] += all[0]
+    print("{s} {l.size()} {nested[0].size()} {nested[1].size()} {all[0].size()}")
+
+    // What is assigned is read out of what the assignment replaces.
+    var rows = [[1], [2, 3]]
+    rows[0] = rows[1]
+    var node = Node(name: "root", children: [Node(name: "leaf", tag: "green")], tag: "red")
+    node = node.children[0]
+    print("{rows[0].size()} {node.name} {node.tag} {node.children.size()}")
+
+    let w = Log()
+    print(w.watch(w.text, w.parts))
+    let numbers = [1]
+    print("{longer(numbers)} {numbers.size()} {numbers[0]}")
+
+    var copy = w.parts
+    copy[0] += "mine"
+    print("{copy[0]} {w.parts[0]}")
+}

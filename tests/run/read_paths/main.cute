@@ -1,0 +1,99 @@
+import Qt.Widgets
+
+// Every way to change a value that is reached through reading it: all of them
+// still change the value itself.
+
+struct Node {
+    var name: String = ""
+    var children: [Node] = []
+    var tags: [String] = []
+
+    fn mark() { name += "!" }
+    fn label() -> String { "{name}:{children.size()}" }
+}
+
+struct Frame {
+    var picture: QImage = QImage(10, 10, QImage.Format_ARGB32)
+}
+
+struct Sheet {
+    var rows: [[Int]] = [[1], [2]]
+    var maybe: [Int]? = null
+}
+
+struct Outer {
+    var xs: [Int] = []
+    var sheet: Sheet? = Sheet(maybe: [1])
+}
+
+fn main() {
+    var xs: [[Int]] = [[1], [2]]
+    xs[0].append(3)
+    xs[0][0] = 4
+    xs[1].sort(|a, b| a < b)
+    print("{xs[0][0]} {xs[0][1]} {xs[0].size()}")
+
+    var optional: [[Int]?] = [[1], null]
+    optional[0]?.append(2)
+    optional[0]!.append(3)
+    optional[1]?.append(9)
+    print("{optional[0]!.size()} {optional[1] == null}")
+
+    var nodes = [Node(name: "a", children: [Node(name: "b")])]
+    nodes[0].mark()
+    nodes[0].children[0].mark()
+    nodes[0].children[0].tags.append("t")
+    print("{nodes[0].label()} {nodes[0].children[0].label()} {nodes[0].children[0].tags[0]}")
+
+    var sheet = Sheet(maybe: [5])
+    sheet.maybe?.append(6)
+    sheet.maybe!.append(7)
+    sheet.rows[1].append(8)
+    print("{sheet.maybe!.size()} {sheet.rows[1][1]}")
+
+    var image: QImage? = QImage(10, 10, QImage.Format_ARGB32)
+    image!.fill(Qt.red)
+    var painter = QPainter(image!)
+    painter.fillRect(0, 0, 5, 5, QColor(Qt.blue))
+    painter.end()
+    print("{image!.pixelColor(1, 1).name()} {image!.pixelColor(8, 8).name()}")
+
+    var frames = [Frame()]
+    frames[0].picture.fill(Qt.red)
+    var second = QPainter(frames[0].picture)
+    second.fillRect(0, 0, 5, 5, QColor(Qt.blue))
+    second.end()
+    print("{frames[0].picture.pixelColor(1, 1).name()} {frames[0].picture.pixelColor(8, 8).name()}")
+
+    var lists: [String: [Int]] = ["k": [1]]
+    lists["k"]!.append(2)
+    lists["k"]![0] += 10
+    print("{lists["k"]![0]} {lists["k"]!.size()}")
+
+    // `?.` on a map entry reads it, and never puts an entry in.
+    var sparse: [String: [Int]?] = [:]
+    sparse["nope"]?.append(2)
+    lists["nope"]?.append(2)
+    lists["k"]?.append(2)
+    print("{sparse.size()} {sparse.contains("nope")} {lists.size()}")
+
+    var outer: Outer? = Outer(xs: [1])
+    outer?.xs?.append(2)
+    outer?.sheet?.maybe?.append(3)
+    var outers: [Outer?] = [Outer()]
+    outers[0]?.sheet?.maybe?.append(4)
+    let fixed: [Int]? = [1]
+    fixed?.append(2)
+
+    // Iterators of JSON values, which Qt declares on the changing overload.
+    var json = QJsonObject()
+    json.insert("k", QJsonValue(7))
+    var found = json.find("k")
+    if found != json.end() { print("{found.value().toInt()}") }
+    var objects = [json]
+    var inside = objects[0].find("k")
+    if inside != objects[0].end() { print("{inside.value().toInt()} {objects[0].begin().key()}") }
+    var array = QJsonArray()
+    array.append(QJsonValue(3))
+    print("{array.begin() != array.end()}")
+}

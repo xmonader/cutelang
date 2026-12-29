@@ -1316,6 +1316,17 @@ nothing can dangle:
 let lang = reader.attributes().value("lang")     // QXmlStreamReader
 ```
 
+**Texts whose null matters.** Some Qt methods treat a null text unlike an empty
+one, and `""` is never null in Cute. Their parameters take `null`, also from a
+`String?` or `QByteArray?`: the `set...` methods of `QUrl` for the authority,
+user info, user name, password, host, query and fragment, the value of
+`QUrlQuery.addQueryItem`, and the value of `QNetworkRequest.setRawHeader`:
+
+```
+url.setUserInfo(null)      // no user; "" would leave the "@"
+query.addQueryItem("flag", null)   // "flag", not "flag="
+```
+
 **Parameters that Qt fills in.** Where C++ takes a pointer or a non-const
 reference to write through, pass a `var` of exactly that type:
 

@@ -1,0 +1,104 @@
+// Each function reads what it was given and hands the same value back; main.cpp
+// checks that it is still the same buffer, which it is not after a hidden copy.
+
+struct Table {
+    var rows: [[Int]] = []
+    var names: [String] = []
+}
+
+enum Holder {
+    Items(values: [Int])
+    Nothing
+}
+
+fn index_param(xs: [Int]) -> [Int] {
+    let a = xs[0] + xs.at(1)
+    print("index_param {a}")
+    xs
+}
+
+fn alias(xs: [Int]) -> [Int] {
+    var ys = xs
+    let a = ys[0] + ys.first()! + ys.last()! + ys.value(1)!
+    print("alias {a}")
+    ys
+}
+
+fn loops(xs: [Int]) -> [Int] {
+    var t = 0
+    for i in 0..xs.size() { t += xs[i] }
+    for x in xs { t += x }
+    let f = |i: Int| xs[i]
+    print("loops {t} {f(1)} {xs.contains(2)} {xs.indexOf(2)}")
+    xs
+}
+
+fn nested(t: Table) -> Table {
+    var copy = t
+    var sum = copy.rows[0][0] + copy.rows[1].first()! + copy.names[0].length()
+    for row in copy.rows { sum += row[0] }
+    print("nested {sum} {copy.names[1]}")
+    copy
+}
+
+fn map_read(m: [String: [Int]]) -> [String: [Int]] {
+    var copy = m
+    print("map {copy["a"]![0]} {copy.contains("a")} {copy.keys().size()}")
+    copy
+}
+
+fn optional_read(o: [Int]?) -> [Int]? {
+    var copy = o
+    print("optional {copy![0] + copy!.first()!}")
+    copy
+}
+
+fn matched(h: Holder, xs: [Int]) -> [Int] {
+    var out = xs
+    match h {
+        Items(values) => print("matched {values[0]}")
+        Nothing => print("nothing")
+    }
+    print("after {out[0]}")
+    out
+}
+
+fn bytes(b: QByteArray) -> QByteArray {
+    var copy = b
+    print("bytes {copy[0]} {copy.data()} {copy.at(1)}")
+    copy
+}
+
+class Store {
+    var xs: [Int] = []
+    var rows: [String] = []
+    var table: Table = Table()
+    var text: String = ""
+    var numbers: [Int] = []
+    var raw: QByteArray = "".toUtf8()
+    var named: [String: String] = [:]
+    var count: Int = 0
+
+    fn peek() -> Int {
+        xs[0] + self.xs.first()! + xs.last()! + table.rows[0][0]
+    }
+
+    fn next() -> String {
+        count += 1
+        "n"
+    }
+
+    // Every one of these grows in place.
+    fn grow() {
+        text += "a"
+        self.text += "{count}"
+        text += next()
+        numbers += [1]
+        raw += "r".toUtf8()
+        rows[0] += "b"
+        rows[0] += next()
+        table.names[0] += "c"
+        table.rows[0] += [2]
+        named["k"] += "d"
+    }
+}

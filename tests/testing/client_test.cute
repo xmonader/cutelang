@@ -55,6 +55,9 @@ test "a spy on a signal through an interface" {
     socket.send("hello")
     assert spy.count == 1
     assert spy.arg(0, 0).toString() == "echo hello"
+    assert !spy.wait(1)
+    spy.clear()
+    assert spy.count == 0
 }
 
 fn watch<T: Socket>(socket: T) -> Int {

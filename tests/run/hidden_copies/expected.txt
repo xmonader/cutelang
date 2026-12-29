@@ -1,0 +1,26 @@
+index_param 3
+index of a parameter same
+alias 7
+index of a second name same
+loops 12 2 true 1
+loops and a closure same
+nested 10 cd
+nested lists in a struct same
+map 1 true 1
+a map same
+optional 2
+an optional with `!` same
+matched 1
+after 1
+match same
+bytes 97 abc 98
+a byte array same
+fields of a class same
+`+=` on a String field same
+`+=` on a list field same
+`+=` on a QByteArray field same
+`+=` on an element same
+`+=` in a struct same
+`+=` on a nested list same
+`+=` on a map entry same
+a0na2na4n 5 bnbn

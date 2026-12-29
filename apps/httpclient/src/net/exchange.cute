@@ -257,7 +257,8 @@ object Exchange: QObject {
     private fn redirect(r: QNetworkReply) {
         let status = answer.status
         let location = String.fromUtf8(r.rawHeader("Location"))
-        let next = withoutUser(address.resolved(QUrl(location)))
+        var next = address.resolved(QUrl(location))
+        next.setUserInfo(null)
         var hop = Hop(status, shown(address.toString()), shown(next.toString()))
         let scheme = next.scheme().toLower()
         if location.isEmpty() || !next.isValid() || next.host().isEmpty() || (scheme != "http" && scheme != "https") {

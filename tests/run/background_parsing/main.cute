@@ -1,0 +1,32 @@
+// A job reads numbers out of text and reads and writes JSON.
+
+@background
+fn total(texts: [String]) -> Int {
+    var sum = 0
+    for text in texts {
+        sum += text.toInt() ?? 0
+        sum += text.toLongLong()
+        sum += text.toLong()
+        sum += text.toShort()
+        sum += text.toUShort()
+        sum += text.toUInt()
+        sum += text.toULong()
+        sum += text.toULongLong()
+        sum += Int(text.toDouble())
+        sum += Int(text.toFloat() ?? 0.0)
+    }
+    sum
+}
+
+@background
+fn rewritten(bytes: QByteArray) -> QByteArray {
+    let document = QJsonDocument.fromJson(bytes)
+    document.toJson(QJsonDocument.Compact)
+}
+
+async fn main() {
+    let sum = await background total(["1", "2"])
+    print("{sum}")
+    let json = await background rewritten("\{\"a\": [1, 2]\}".toUtf8())
+    print(String.fromUtf8(json))
+}
