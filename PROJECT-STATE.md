@@ -10,8 +10,11 @@ collections, function values, test framework, generic functions, interfaces, mod
 `feeds`, `habits`, `ledger`, `tracker` (in modules), `gitview`, `diagram`, `sqlview`, `logview` and `httpclient` are done, `make run` and `make test` in each. The defects the
 tracker found are fixed. `background` jobs are done
 (docs/design/background.md; gap: no directory walk in a job). The compiler findings of the
-last four apps are fixed. Now: plain Qt objects, and hidden copies
-(reading an element of a list parameter copies the list, `+=` on a String is quadratic).
+last four apps are fixed. Now: plain Qt objects. Hidden copies are fixed:
+generated code reads through `const` only, and `+=` appends in place (DESIGN.md, "How generated
+code reads a value without copying it"; tests/run/hidden_copies). Open: `?.` calls that change a
+map entry or a value behind two `?.` are silently lost; `+=` on a `prop` copies; a mutating struct
+method on a list element can clear its own list (use after free).
 Open gap: Qt classes that are not QObjects (graphics items) cannot be subclassed or kept, and `removeItem` leaks:
 design in docs/design/plain-qt-objects.md, in work; its related faults (user data, item group, highlighter constructor) are fixed.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).

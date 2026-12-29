@@ -202,6 +202,11 @@ method can reach something that others see (an object, a class, a function
 value), since it may then replace what it was called on. An element read by `?.`
 is copied when the arguments run code.
 
+A `?.` call that changes its receiver reaches a list element to change it. It
+reads a map entry, so no entry is put in and the change is lost, and the same
+holds after a second `?.`. Making those changes stick needs a rule for places
+behind `?.`, which the language does not have yet.
+
 Parameters stay values (`QList<T> xs`), not `const T &`. A copy of a Qt
 container is a pointer and a reference count, and the function keeps what it was
 given while the caller's variable or field changes, also across `await` and in a
