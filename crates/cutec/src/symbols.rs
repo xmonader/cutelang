@@ -340,6 +340,10 @@ impl EnumInfo {
     }
 }
 
+/// What `check_copies` does with a type written in a declaration: the
+/// parameters it may name, and what would hold the value.
+type Refuse<'a> = dyn FnMut(&Symbols, &TypeRef, &[Name], &str) + 'a;
+
 #[derive(Default)]
 pub struct Symbols {
     pub files: Vec<SourceFile>,
@@ -869,11 +873,7 @@ impl Symbols {
                 wrong.push(Diagnostic::new(message, tr.span));
             }
         };
-        let function = |sym: &Symbols,
-                        refuse: &mut dyn FnMut(&Symbols, &TypeRef, &[Name], &str),
-                        f: &FnDecl,
-                        outer: &[Name],
-                        meta: bool| {
+        let function = |sym: &Symbols, refuse: &mut Refuse, f: &FnDecl, outer: &[Name], meta: bool| {
             let params: Vec<Name> = outer
                 .iter()
                 .chain(f.type_params.iter().map(|p| &p.name))
