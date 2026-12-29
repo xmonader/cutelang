@@ -1,0 +1,144 @@
+// The collections: folders of request files that can live in git.
+
+/// One folder or request below `collections/`.
+struct Entry {
+    /// Relative to the collections folder, with `/`.
+    path: String = ""
+    name: String = ""
+    isFolder: Bool = false
+    method: String = ""
+    /// Why the file cannot be used.
+    problem: String = ""
+}
+
+struct StoredRequest {
+    request: Request = Request()
+    /// What the file held when it was read, to notice that it has changed.
+    stamp: String = ""
+}
+
+enum SaveFailure {
+    /// The file is not what was read: somebody else has written it.
+    Changed
+    Failed(why: String)
+}
+
+let largestRequestFile: Int = 5242880
+private let deepestFolder: Int = 20
+let entryLimit: Int = 20000
+
+fn stampOf(bytes: QByteArray) -> String {
+    String.fromLatin1(QCryptographicHash.hash(bytes, QCryptographicHash.Sha256).toHex())
+}
+
+class Workspace {
+    var root: String
+
+    init(root: String) { self.root = QDir(root).absolutePath() }
+
+    fn folder() -> String { root + "/collections" }
+
+    fn filePath(path: String) -> String { folder() + "/" + path }
+
+    fn list(relative: String) -> [Entry] {
+        let dir = QDir(if relative.isEmpty() { folder() } else { filePath(relative) })
+        var found: [Entry] = []
+        let prefix = if relative.isEmpty() { "" } else { relative + "/" }
+        for info in dir.entryInfoList(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.NoSymLinks,
+            QDir.DirsFirst | QDir.Name | QDir.IgnoreCase) {
+            let name = info.fileName()
+            if info.isDir() {
+                found.append(Entry(prefix + name, name, true))
+            } else if name.endsWith(".json") {
+                var entry = Entry(prefix + name, name.left(name.size() - 5))
+                match load(prefix + name) {
+                    Ok(stored) => entry.method = stored.request.method
+                    Err(why) => entry.problem = why
+                }
+                found.append(entry)
+            }
+        }
+        found
+    }
+
+    /// Every folder and request, each folder followed by what it holds.
+    fn entries() -> [Entry] {
+        var out: [Entry] = []
+        var waiting = list("")
+        var depths: [Int] = waiting.map(|e| 0)
+        while !waiting.isEmpty() && out.size() < entryLimit {
+            let entry = waiting.takeAt(0)
+            let depth = depths.takeAt(0)
+            out.append(entry)
+            if entry.isFolder && depth < deepestFolder {
+                var at = 0
+                for child in list(entry.path) {
+                    waiting.insert(at, child)
+                    depths.insert(at, depth + 1)
+                    at += 1
+                }
+            }
+        }
+        out
+    }
+
+    fn load(path: String) -> Result<StoredRequest, String> {
+        let file = filePath(path)
+        let bytes = readFile(file, largestRequestFile)?
+        if let content = bytes {
+            match parseRequest(content) {
+                Ok(request) => Ok(StoredRequest(request, stampOf(content)))
+                Err(why) => Err("{file}: {why}")
+            }
+        } else {
+            Err("{file}: no such file")
+        }
+    }
+
+    /// Writes a request. `stamp` is what was read, or empty for a new file; a
+    /// file that no longer matches it is left alone unless `replace`.
+    fn save(path: String, request: Request, stamp: String, replace: Bool = false) -> Result<String, SaveFailure> {
+        let file = filePath(path)
+        if !replace {
+            match readFile(file, largestRequestFile) {
+                Ok(current) => {
+                    if let content = current {
+                        if stampOf(content) != stamp { return Err(SaveFailure.Changed) }
+                    }
+                }
+                Err(why) => return Err(SaveFailure.Failed(why))
+            }
+        }
+        let bytes = requestJson(request)
+        if bytes.size() > largestRequestFile {
+            return Err(SaveFailure.Failed("{file}: larger than {largestRequestFile / 1048576} MB; use a file body"))
+        }
+        match writeFile(file, bytes) {
+            Ok() => Ok(stampOf(bytes))
+            Err(why) => Err(SaveFailure.Failed(why))
+        }
+    }
+
+    /// The path for a new request called `name` in `folderPath`.
+    fn pathFor(folderPath: String, name: String) -> Result<String, String> {
+        if let why = nameProblem(name) { return Err(why) }
+        Ok(if folderPath.isEmpty() { name + ".json" } else { "{folderPath}/{name}.json" })
+    }
+
+    fn createFolder(parent: String, name: String) -> Result<Unit, String> {
+        if let why = nameProblem(name) { return Err(why) }
+        let path = filePath(if parent.isEmpty() { name } else { "{parent}/{name}" })
+        if QFileInfo(path).exists() { return Err("{path}: it is there already") }
+        if !QDir().mkpath(path) { return Err("{path}: the folder cannot be made") }
+        Ok()
+    }
+
+    /// Deletes a request, or a folder with what it holds.
+    fn remove(path: String) -> Result<Unit, String> {
+        if path.isEmpty() || path.split("/").contains("..") { return Err("nothing to delete") }
+        let full = filePath(path)
+        let info = QFileInfo(full)
+        let gone = if info.isDir() && !info.isSymLink() { QDir(full).removeRecursively() } else { QFile.remove(full) }
+        if gone { Ok() } else { Err("{full}: it cannot be deleted") }
+    }
+}

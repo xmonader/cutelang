@@ -1,0 +1,295 @@
+// What is the user's own and not part of a collection: secret values, the
+// history and the open tabs. The folder and its files can only be read by the
+// user. Environments are here too, because half of each is secret.
+
+let largestEnvironmentFile: Int = 1048576
+let historyLimit: Int = 200
+private let largestHistory: Int = 8388608
+/// A body longer than this is not kept in the history.
+private let historyBody: Int = 100000
+private let largestSession: Int = 209715200
+
+struct Environments {
+    list: [Environment] = []
+    problems: [String] = []
+}
+
+class EnvironmentStore {
+    var workspace: String
+    var folder: String
+
+    init(workspace: String, folder: String) {
+        self.workspace = QDir(workspace).absolutePath()
+        self.folder = folder
+    }
+
+    fn pathOf(name: String) -> String { "{workspace}/environments/{name}.json" }
+
+    fn secretsPath() -> String { folder + "/secrets.json" }
+
+    /// Secrets are filed by workspace and environment, so that two workspaces
+    /// with an environment of the same name keep apart.
+    private fn keyOf(name: String) -> String { "{workspace}\n{name}" }
+
+    private fn readSecrets() -> Result<QJsonObject, String> {
+        let bytes = readFile(secretsPath(), largestEnvironmentFile * 4)?
+        if let content = bytes {
+            var error = QJsonParseError()
+            let document = QJsonDocument.fromJson(content, error)
+            if !document.isObject() { return Err(setAside(secretsPath(), "it is damaged", true)) }
+            return Ok(document.object())
+        }
+        Ok(QJsonObject())
+    }
+
+    fn load() -> Environments {
+        var out = Environments()
+        var secrets = QJsonObject()
+        match readSecrets() {
+            Ok(found) => secrets = found
+            Err(why) => out.problems.append(why)
+        }
+        let dir = QDir(workspace + "/environments")
+        for info in dir.entryInfoList(["*.json"], QDir.Files | QDir.NoSymLinks, QDir.Name | QDir.IgnoreCase) {
+            let name = info.completeBaseName()
+            var content = QByteArray()
+            match readFile(info.filePath(), largestEnvironmentFile) {
+                Ok(bytes) => content = bytes ?? QByteArray()
+                Err(why) => {
+                    out.problems.append(why)
+                    continue
+                }
+            }
+            var error = QJsonParseError()
+            let document = QJsonDocument.fromJson(content, error)
+            if !document.object().value("variables").isArray() {
+                out.problems.append("{info.filePath()}: it is not an environment")
+                continue
+            }
+            let own = secrets.value(keyOf(name)).toObject()
+            var environment = Environment(name)
+            for item in document.object().value("variables").toArray() {
+                let o = item.toObject()
+                let variable = o.value("name").toString()
+                let secret = o.value("secret").toBool()
+                let value = if secret { own.value(variable).toString() } else { o.value("value").toString() }
+                environment.variables.append(Variable(variable, value, secret))
+            }
+            out.list.append(environment)
+        }
+        out
+    }
+
+    /// Writes an environment. A secret value goes to the private file only.
+    /// `before` is the name it had, or empty for a new one.
+    fn save(environment: Environment, before: String) -> Result<Unit, String> {
+        if let why = nameProblem(environment.name) { return Err(why) }
+        let renamed = before != environment.name
+        if renamed && QFile.exists(pathOf(environment.name)) {
+            return Err("there is an environment called {environment.name} already")
+        }
+        var secrets = readSecrets()?
+        var own = QJsonObject()
+        var variables = QJsonArray()
+        for v in environment.variables {
+            var o = QJsonObject()
+            o.insert("name", QJsonValue(v.name))
+            if v.secret {
+                o.insert("secret", QJsonValue(true))
+                own.insert(v.name, QJsonValue(v.value))
+            } else {
+                o.insert("value", QJsonValue(v.value))
+            }
+            variables.append(QJsonValue(o))
+        }
+        if !before.isEmpty() { secrets.remove(keyOf(before)) }
+        if own.isEmpty() {
+            secrets.remove(keyOf(environment.name))
+        } else {
+            secrets.insert(keyOf(environment.name), QJsonValue(own))
+        }
+        // The secrets first: the other file never holds one, so nothing is
+        // exposed if the second write fails.
+        privateFolder(folder)?
+        writeFile(secretsPath(), QJsonDocument(secrets).toJson(), true)?
+        var root = QJsonObject()
+        root.insert("variables", QJsonValue(variables))
+        writeFile(pathOf(environment.name), QJsonDocument(root).toJson())?
+        if !before.isEmpty() && renamed { QFile.remove(pathOf(before)) }
+        Ok()
+    }
+
+    fn remove(name: String) -> Result<Unit, String> {
+        var secrets = readSecrets()?
+        if secrets.contains(keyOf(name)) {
+            secrets.remove(keyOf(name))
+            writeFile(secretsPath(), QJsonDocument(secrets).toJson(), true)?
+        }
+        if !QFile.remove(pathOf(name)) { return Err("{pathOf(name)}: it cannot be deleted") }
+        Ok()
+    }
+}
+
+/// The secret values of every environment, to be kept out of what is written.
+fn secretsOf(environments: [Environment]) -> Secrets {
+    var out = Secrets()
+    for environment in environments {
+        for v in environment.variables {
+            if v.secret { out.add(v.name, v.value) }
+        }
+    }
+    out
+}
+
+struct Sent {
+    /// Seconds since 1970.
+    time: Int = 0
+    status: Int = 0
+    ms: Int = 0
+    size: Int = 0
+    failure: String = ""
+    /// As typed, with credentials left out.
+    request: Request = Request()
+}
+
+struct History {
+    list: [Sent] = []
+    problem: String = ""
+}
+
+class HistoryStore {
+    var folder: String
+
+    init(folder: String) { self.folder = folder }
+
+    fn path() -> String { folder + "/history.json" }
+
+    /// The newest first.
+    fn load() -> History {
+        var out = History()
+        match readFile(path(), largestHistory) {
+            Ok(bytes) => {
+                if let content = bytes {
+                    var error = QJsonParseError()
+                    let document = QJsonDocument.fromJson(content, error)
+                    if !document.isArray() {
+                        out.problem = setAside(path(), "it is damaged", true)
+                        return out
+                    }
+                    for item in document.array() {
+                        let o = item.toObject()
+                        match requestFrom(o.value("request").toObject()) {
+                            Ok(request) => out.list.append(Sent(o.value("time").toInteger(), o.value("status").toInteger(),
+                                o.value("ms").toInteger(), o.value("size").toInteger(),
+                                o.value("failure").toString(), request))
+                            Err(_) => {}
+                        }
+                    }
+                }
+            }
+            Err(why) => out.problem = why
+        }
+        out
+    }
+
+    /// Keeps the newest entries. `list` must already be free of credentials.
+    fn save(list: [Sent]) -> Result<Unit, String> {
+        var array = QJsonArray()
+        var size = 0
+        for sent in list {
+            if array.size() >= historyLimit { break }
+            var request = sent.request
+            if request.text.size() > historyBody { request.text = "" }
+            var o = QJsonObject()
+            o.insert("time", QJsonValue(sent.time))
+            o.insert("status", QJsonValue(sent.status))
+            o.insert("ms", QJsonValue(sent.ms))
+            o.insert("size", QJsonValue(sent.size))
+            o.insert("failure", QJsonValue(sent.failure.left(500)))
+            o.insert("request", QJsonValue(requestObject(request)))
+            size += requestJson(request).size() + 200
+            if size > largestHistory / 2 { break }
+            array.append(QJsonValue(o))
+        }
+        privateFolder(folder)?
+        writeFile(path(), QJsonDocument(array).toJson(), true)
+    }
+}
+
+/// One open tab as it was.
+struct Draft {
+    request: Request = Request()
+    /// The file it belongs to, or empty.
+    path: String = ""
+    stamp: String = ""
+    /// It differs from the file.
+    changed: Bool = false
+}
+
+struct Session {
+    drafts: [Draft] = []
+    current: Int = 0
+    environment: String = ""
+}
+
+struct LoadedSession {
+    session: Session = Session()
+    problem: String = ""
+}
+
+class SessionStore {
+    var folder: String
+
+    init(folder: String) { self.folder = folder }
+
+    fn path() -> String { folder + "/session.json" }
+
+    fn load() -> LoadedSession {
+        var out = LoadedSession()
+        match readFile(path(), largestSession) {
+            Ok(bytes) => {
+                if let content = bytes {
+                    var error = QJsonParseError()
+                    let document = QJsonDocument.fromJson(content, error)
+                    if !document.isObject() {
+                        out.problem = setAside(path(), "the open tabs cannot be read", true)
+                        return out
+                    }
+                    let root = document.object()
+                    out.session.current = root.value("current").toInteger()
+                    out.session.environment = root.value("environment").toString()
+                    for item in root.value("tabs").toArray() {
+                        let o = item.toObject()
+                        match requestFrom(o.value("request").toObject()) {
+                            Ok(request) => out.session.drafts.append(Draft(request, o.value("path").toString(),
+                                o.value("stamp").toString(), o.value("changed").toBool()))
+                            Err(why) => out.problem = setAside(path(), "a tab cannot be read: {why}", true)
+                        }
+                    }
+                }
+            }
+            Err(why) => out.problem = why
+        }
+        out
+    }
+
+    fn save(session: Session) -> Result<Unit, String> {
+        var tabs = QJsonArray()
+        for draft in session.drafts {
+            var o = QJsonObject()
+            o.insert("request", QJsonValue(requestObject(draft.request)))
+            if !draft.path.isEmpty() {
+                o.insert("path", QJsonValue(draft.path))
+                o.insert("stamp", QJsonValue(draft.stamp))
+            }
+            if draft.changed { o.insert("changed", QJsonValue(true)) }
+            tabs.append(QJsonValue(o))
+        }
+        var root = QJsonObject()
+        root.insert("current", QJsonValue(session.current))
+        root.insert("environment", QJsonValue(session.environment))
+        root.insert("tabs", QJsonValue(tabs))
+        privateFolder(folder)?
+        writeFile(path(), QJsonDocument(root).toJson(), true)
+    }
+}
