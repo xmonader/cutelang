@@ -1,0 +1,5 @@
+fn main() {
+    let fixed: [Int]? = [1]
+    fixed?.append(2) // error: cannot change `fixed`: it is not declared with `var`
+    print("{fixed!.size()}")
+}

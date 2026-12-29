@@ -162,6 +162,146 @@ impl<'a> Lowerer<'a> {
         result
     }
 
+    /// Whether the value that `e` names is in a temporary, so that changing it
+    /// changes nothing anyone sees.
+    fn in_temporary(&mut self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Ident(..) | ExprKind::SelfExpr => false,
+            ExprKind::Member { obj, .. } => {
+                let ty = self.probe(obj);
+                matches!(ty.non_null().unwrap_or(ty), Ty::Struct(_)) && self.in_temporary(obj)
+            }
+            ExprKind::Index(obj, _) => self.in_temporary(obj),
+            ExprKind::Force(inner) => self.in_temporary(inner),
+            _ => true,
+        }
+    }
+
+    /// Like `place`, for the receiver of `?.`: emits an `if` for every step
+    /// that may find nothing, counted in `opens`.
+    fn found_place(&mut self, e: &Expr, opens: &mut usize) -> Option<(String, Ty, Vec<String>)> {
+        let found = match &e.kind {
+            ExprKind::Index(obj, key) => {
+                let ty = self.probe(obj);
+                match ty.non_null().unwrap_or(ty) {
+                    Ty::Map(k, v) => {
+                        let (map, _, after) = self.found_place(obj, opens)?;
+                        let key = self.target_index(key, &k);
+                        self.emit(format!("if ({map}.contains({})) {{", key.code));
+                        *opens += 1;
+                        let what = self.null_message(e, e.span);
+                        (format!("cute::entry({map}, {}, {what})", key.code), *v, after)
+                    }
+                    Ty::List(t) => {
+                        let (list, _, after) = self.found_place(obj, opens)?;
+                        let index = self.target_index(key, &Ty::Int);
+                        (format!("cute::item({list}, {})", index.code), *t, after)
+                    }
+                    _ => self.place(e)?,
+                }
+            }
+            ExprKind::Member { obj, name, .. } => {
+                let ty = self.probe(obj);
+                let ty = ty.non_null().unwrap_or(ty);
+                if let Ty::Struct(n) = &ty {
+                    let Some(field) = self.sym.field_of(n, &name.text) else {
+                        return self.place(e);
+                    };
+                    self.mark_field(n, e.span, false);
+                    self.check_private(field.is_private, &field.owner, &name.text, name.span);
+                    let (code, _, after) = self.found_place(obj, opens)?;
+                    (format!("{code}.{}", field.getter), field.ty.clone(), after)
+                } else if matches!(obj.kind, ExprKind::SelfExpr) || ty == Ty::Error {
+                    self.place(e)?
+                } else {
+                    let mut recv = self.expr(obj, None);
+                    if recv.ty == Ty::Error {
+                        return None;
+                    }
+                    let nullable = recv.ty.non_null();
+                    // The same object when the change is written back.
+                    self.spill(&mut recv);
+                    if let Some(inner) = nullable {
+                        self.emit(format!("if ({}) {{", recv.code));
+                        *opens += 1;
+                        recv.ty = inner;
+                    }
+                    let (class, map) = self.member_owner(&recv.ty);
+                    let Some(field) = class.and_then(|c| self.sym.field_of(&c, &name.text)) else {
+                        self.error(format!("`{}` has no property `{}`", recv.ty, name.text), name.span);
+                        return None;
+                    };
+                    let field = Rc::new(Field {
+                        ty: map(&field.ty),
+                        ..(*field).clone()
+                    });
+                    self.mark_field(&field.owner, e.span, false);
+                    match self.field_target(recv.dot(), field, name.span, false)? {
+                        Target::Place { code, ty, after } => (code, ty, after),
+                        Target::Prop { recv, field } => self.property_copy(recv, &field),
+                        Target::Element { .. } => return None,
+                    }
+                }
+            }
+            _ => self.place(e)?,
+        };
+        let (code, ty, after) = found;
+        let Some(inner) = ty.non_null() else {
+            return Some((code, ty, after));
+        };
+        self.emit(format!("if ({code}) {{"));
+        *opens += 1;
+        let what = self.null_message(e, e.span);
+        Some((format!("cute::unwrap({code}, {what})"), inner, after))
+    }
+
+    /// `obj?.name(args)` where the method changes the value that `obj` names.
+    pub(super) fn optional_change(&mut self, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
+        let temporary = self.in_temporary(obj);
+        let mut opens = 0;
+        let (lines, done) = self.capture(|s| {
+            let held = std::mem::replace(&mut s.hold_index, true);
+            let place = s.found_place(obj, &mut opens);
+            s.hold_index = held;
+            let (code, ty, after) = place?;
+            let is_own = !matches!(ty, Ty::Struct(_)) || s.is_own_value(&ty);
+            let result = s.call_changing((code, ty), !after.is_empty(), obj, name, args, span);
+            if temporary && is_own && result.ty == Ty::Unit {
+                return Some((
+                    s.fail("this changes a temporary copy; keep it in a `var` first", obj.span),
+                    after,
+                ));
+            }
+            Some((result, after))
+        });
+        let Some((result, after)) = done else {
+            return Val::error();
+        };
+        if result.ty == Ty::Error {
+            return result;
+        }
+        let close = std::iter::repeat_n("}".to_string(), opens);
+        if result.ty == Ty::Unit {
+            self.buf.extend(lines);
+            self.emit(format!("{};", result.code));
+            self.buf.extend(after);
+            self.buf.extend(close);
+            return Val::new("", Ty::Unit);
+        }
+        let ty = match &result.ty {
+            Ty::Owned(t) => Ty::Owned(Box::new(t.clone().optional())),
+            t => t.clone().optional(),
+        };
+        let out = self.fresh();
+        let cpp = self.cpp(&ty);
+        self.emit(format!("{cpp} {out}{{}};"));
+        self.buf.extend(lines);
+        self.emit(format!("{out} = {};", result.code));
+        self.buf.extend(after);
+        self.buf.extend(close);
+        Val::new(out, ty)
+    }
+
     /// Whether letting go of a value of this type can run a `deinit`: it
     /// holds, somewhere, the last reference to a class instance.
     pub(super) fn drop_runs_code(&self, ty: &Ty, seen: &mut HashSet<String>) -> bool {

@@ -6081,14 +6081,12 @@ impl<'a> Lowerer<'a> {
                     return self.scope_call(&scope, name, args, span);
                 }
                 if *optional {
-                    // A list element that the method changes is reached to be
-                    // changed. A map entry is read, as a copy.
                     let value = self.probe(obj).non_null().filter(is_value);
                     let class = value.and_then(|t| self.member_owner(&t).0);
-                    self.to_change = matches!(obj.kind, ExprKind::Index { .. })
-                        && class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len()));
+                    if class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len())) {
+                        return self.optional_change(obj, name, args, span);
+                    }
                     let recv = self.expr(obj, None);
-                    self.to_change = false;
                     if recv.ty == Ty::Error {
                         return recv;
                     }
