@@ -6527,6 +6527,13 @@ impl<'a> Lowerer<'a> {
                 return self.test_flag(recv, flag, args, span);
             }
         }
+        if matches!(recv.ty, Ty::Result(..)) && matches!(name.text.as_str(), "isOk" | "isErr") {
+            if let Some(arg) = args.first() {
+                return self.fail(format!("`{}` takes no arguments", name.text), arg.value.span);
+            }
+            self.mark_call(Mark::Safe);
+            return Val::new(format!("{}{}()", recv.dot(), name.text), Ty::Bool);
+        }
         if matches!(recv.ty, Ty::Job(_) | Ty::Stream(..) | Ty::Sink(_)) {
             return self.job_method(recv, name, args, span);
         }

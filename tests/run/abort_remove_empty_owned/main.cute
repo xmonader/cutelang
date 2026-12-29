@@ -1,0 +1,16 @@
+// An empty owned list has no first element to remove.
+
+object Row: QObject {}
+
+object Table: QObject {
+    var rows: [owned Row] = []
+
+    fn trim() { rows.removeFirst() }
+}
+
+fn main() {
+    let t = Table()
+    print("before")
+    t.trim()
+    print("not reached")
+}

@@ -1,0 +1,8 @@
+// An empty list has no last element to remove.
+
+fn main() {
+    var numbers: [Int] = []
+    print("before")
+    numbers.removeLast()
+    print("not reached")
+}

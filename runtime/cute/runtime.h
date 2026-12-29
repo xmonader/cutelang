@@ -1369,6 +1369,14 @@ template <class T> void remove_at(QList<T> &list, qint64 i) {
     check_index(i, list.size());
     list.removeAt(i);
 }
+template <class T> void remove_first(QList<T> &list) {
+    if (list.isEmpty()) fail("`removeFirst` on an empty list");
+    list.removeFirst();
+}
+template <class T> void remove_last(QList<T> &list) {
+    if (list.isEmpty()) fail("`removeLast` on an empty list");
+    list.removeLast();
+}
 template <class T> void swap_at(QList<T> &list, qint64 i, qint64 j) {
     check_index(i, list.size());
     check_index(j, list.size());

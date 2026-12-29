@@ -1360,6 +1360,8 @@ impl Symbols {
                     "takeAt"
                         | "takeFirst"
                         | "takeLast"
+                        | "removeFirst"
+                        | "removeLast"
                         | "takeAll"
                         | "take"
                         | "remove"

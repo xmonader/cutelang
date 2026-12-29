@@ -1,0 +1,35 @@
+// `isOk` and `isErr` of a `Result`, and `removeFirst` and `removeLast`.
+
+object Row: QObject {
+    var name: String
+
+    init(name: String) { self.name = name }
+    deinit { print("gone {name}") }
+}
+
+object Table: QObject {
+    var rows: [owned Row] = []
+
+    fn fill() { rows = [Row("a"), Row("b"), Row("c")] }
+    fn trim() {
+        rows.removeFirst()
+        rows.removeLast()
+        for r in rows { print("kept {r.name}") }
+    }
+}
+
+fn parse(text: String) -> Result<Int, String> {
+    if let n = text.toInt() { return Ok(n) }
+    Err("not a number")
+}
+
+fn main() {
+    print("{parse("1").isOk()} {parse("1").isErr()} {parse("x").isOk()} {parse("x").isErr()}")
+    var numbers = [1, 2, 3, 4]
+    numbers.removeFirst()
+    numbers.removeLast()
+    for n in numbers { print("{n}") }
+    let t = Table()
+    t.fill()
+    t.trim()
+}

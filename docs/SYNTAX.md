@@ -218,7 +218,9 @@ parameter's type: `[fn(V)]` only names `V`. A list can hold function values,
 not local closures.
 
 Besides reading and `append`, `prepend`, `insert`, `removeAt`, `removeOne` and
-`takeAt`, a list has `value(i)` (null outside the list), `replace(i, x)`,
+`takeAt`, a list has `removeFirst()` and `removeLast()`, which stop the program
+on an empty list as `[i]` does outside one, `value(i)` (null outside the
+list), `replace(i, x)`,
 `move(from, to)`, `swapItemsAt`, `sort(|a, b| ..)` in place and
 `removeIf(|x| ..)`. A comparator or test that changes the list stops the
 program.
@@ -249,7 +251,7 @@ it had at that moment, wherever `[T]` is expected, and `map`, `filter` and
 | `append(other)` | moves every element of another owned list |
 | `takeAt(i)`, `takeFirst()`, `takeLast()` | gives the element to the caller |
 | `takeAll()` | gives the whole list to the caller |
-| `removeAt(i)`, `removeOne(x)`, `removeIf(..)`, `clear()`, `xs[i] = o` | delete |
+| `removeAt(i)`, `removeFirst()`, `removeLast()`, `removeOne(x)`, `removeIf(..)`, `clear()`, `xs[i] = o` | delete |
 | `replace(i, o)` | returns the old element, owned |
 | `removeLater(i)` | `deleteLater()`, for an element that is running |
 | `move`, `swapItemsAt`, `sort` | reorder |
@@ -778,7 +780,8 @@ object that a value takes over and that holds that value again.
   writes it at every step: `a?.name?.size()`.
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`, and matched with `Ok()` or
-  `Ok(_)`.
+  `Ok(_)`. `r.isOk()` and `r.isErr()` ask which one it is; `!` does not unwrap
+  a `Result`.
 - `a == b` and `a != b` work on two results when both the `Ok` and the `Err`
   type can be compared; a `Unit` value always can. An `Ok(..)` or `Err(..)` on
   one side takes its type from the other, as in `r == Ok(6)`, and so does a list

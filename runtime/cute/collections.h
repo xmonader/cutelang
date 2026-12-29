@@ -83,6 +83,14 @@ public:
         return out;
     }
     void removeAt(qint64 i) { const Owned<T> gone = takeAt(i); }
+    void removeFirst() {
+        if (isEmpty()) fail("`removeFirst` on an empty list");
+        removeAt(0);
+    }
+    void removeLast() {
+        if (isEmpty()) fail("`removeLast` on an empty list");
+        removeAt(size() - 1);
+    }
     bool removeOne(const Checked<T> &object) {
         const qsizetype i = view_.indexOf(object);
         if (i < 0) return false;

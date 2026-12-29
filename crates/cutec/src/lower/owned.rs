@@ -70,6 +70,8 @@ fn removes(method: &str) -> bool {
             | "takeFirst"
             | "takeLast"
             | "takeAll"
+            | "removeFirst"
+            | "removeLast"
             | "take"
             | "remove"
             | "removeAt"
@@ -339,6 +341,8 @@ impl Lowerer<'_> {
                     | "takeFirst"
                     | "takeLast"
                     | "takeAll"
+                    | "removeFirst"
+                    | "removeLast"
                     | "removeAt"
                     | "removeOne"
                     | "removeIf"
@@ -401,7 +405,7 @@ impl Lowerer<'_> {
                 let call = format!("{code}.{method}({}, {})", vals[0].code, vals[1].code);
                 done(call, if method == "replace" { element } else { Ty::Unit })
             }
-            "takeFirst" | "takeLast" | "takeAll" | "clear" => {
+            "takeFirst" | "takeLast" | "takeAll" | "removeFirst" | "removeLast" | "clear" => {
                 if self.arguments_of(method, args, 0, span).is_none() {
                     return Val::error();
                 }
@@ -410,7 +414,7 @@ impl Lowerer<'_> {
                 };
                 let ret = match method {
                     "takeAll" => ty.clone(),
-                    "clear" => Ty::Unit,
+                    "removeFirst" | "removeLast" | "clear" => Ty::Unit,
                     _ => nullable,
                 };
                 done(format!("{code}.{method}()"), ret)
