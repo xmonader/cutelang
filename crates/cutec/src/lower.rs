@@ -8036,7 +8036,9 @@ fn in_scope(lines: &[String], name: &str) -> bool {
 fn no_force(inner: &Expr, ty: &Ty) -> String {
     let what = expr_text(inner);
     match ty {
-        Ty::Result(..) => format!("`!` does not unwrap a `Result`: take `{what}` apart with `match`, or pass it on with `?`"),
+        Ty::Result(..) => {
+            format!("`!` does not unwrap a `Result`: take `{what}` apart with `match`, or pass it on with `?`")
+        }
         _ => format!("`{what}` is never null"),
     }
 }

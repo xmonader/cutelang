@@ -437,7 +437,9 @@ pub fn callee_mark(sym: &Symbols, method: &Method, name: &str) -> Mark {
         // is written.
         let harmless = method.call.is_some()
             || method.owner != "String"
-            || STRING_METHODS.contains(&name) && blocked(sym, &method.ret, Where::Crossing).is_none();
+            // A `const` member of `QString` only reads it.
+            || (method.is_const || STRING_METHODS.contains(&name))
+                && blocked(sym, &method.ret, Where::Crossing).is_none();
         // The allow list of the bindings: a mark of the member, or of its type
         // for what is not static. A result that Qt deletes later needs a loop.
         let marked = method.job != Some(false)

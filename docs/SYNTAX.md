@@ -1396,8 +1396,9 @@ module, generic or not, under the same rule, with their default values, `init`,
 a call of every version of it. A constant may be read when its type may cross.
 Also
 signals between objects that the job made; `print`, `abs`, `min`, `max`, `Int`,
-`Float`, `Ok`, `Err`; the methods of lists, sets, maps, ranges and most methods
-of `String`; and what the bindings mark.
+`Float`, `Ok`, `Err`; the methods of lists, sets, maps and ranges; the methods
+of `String` that only read it, and most that change it; and what the bindings
+mark.
 
 The bindings mark a type `@background` when a job may create it and call its
 non-static methods, `@sendable` when a copy may also go to another thread, a

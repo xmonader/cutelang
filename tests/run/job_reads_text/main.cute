@@ -1,0 +1,14 @@
+// A job may call what only reads a text.
+
+fn report(text: String) -> String {
+    let first = text.at(0)
+    let letters = "{first.unicode()} {text.front().unicode()} {text.back().unicode()}"
+    let cased = "{text.isUpper()} {text.isLower()} {text.compare("abc")} {text.toUtf8().size()}"
+    let numbers = "{text.section(QChar(32, 0), 1, 1)} {text.repeated(2)} {text.leftJustified(10).length()}"
+    "{letters} {cased} {numbers} {text.toHtmlEscaped()}"
+}
+
+async fn main() {
+    let job = background report("abc <d>")
+    print((await job) ?? "cancelled")
+}
