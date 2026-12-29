@@ -1246,7 +1246,10 @@ if doc.isNull() { print(error.errorString()) }
 **Bytes and flags.** `data[i]` and `data.at(i)` give the byte of a `QByteArray`
 as a number from 0 to 255, and end the program outside it, as with a list.
 `data.split(separator)` gives the pieces between a separator of one byte or
-more. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag.
+more. A `String` given to `append`, `prepend`, `insert`, `push_back` or
+`push_front` goes in whole, as its UTF-8, also past a zero byte. A function
+that takes a name as `const char *`, such as `setProperty`, reads it up to the
+first zero byte. `flags.testFlag(QIODevice.Text)` asks a Qt flags value for one flag.
 
 **Nested types** are written with a dot: `QTextEdit.ExtraSelection()`.
 

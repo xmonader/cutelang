@@ -4983,13 +4983,13 @@ extern struct QByteArray {
     @const fn simplified() -> QByteArray
     @const fn leftJustified(width: Int) -> QByteArray
     @const fn rightJustified(width: Int) -> QByteArray
-    fn prepend(@cstr s: String)
+    fn prepend(@utf8 s: String)
     fn prepend(@ref a: QByteArray)
-    fn append(@cstr s: String)
+    fn append(@utf8 s: String)
     fn append(@ref a: QByteArray)
     fn assign(v: QByteArray)
     fn insert(i: Int, data: QByteArray)
-    fn insert(i: Int, @cstr s: String)
+    fn insert(i: Int, @utf8 s: String)
     fn remove(index: Int, len: Int)
     fn removeAt(pos: Int)
     fn removeFirst()
@@ -5033,9 +5033,9 @@ extern struct QByteArray {
     @view @const fn end() -> String
     @view @const fn cend() -> String
     @view @const fn constEnd() -> String
-    fn push_back(@cstr s: String)
+    fn push_back(@utf8 s: String)
     fn push_back(@ref a: QByteArray)
-    fn push_front(@cstr c: String)
+    fn push_front(@utf8 c: String)
     fn push_front(@ref a: QByteArray)
     fn shrink_to_fit()
     @const fn max_size() -> Int
@@ -6246,7 +6246,7 @@ extern object QFile: QFileDevice {
     fn setFileName(@ref name: String)
     @static fn encodeName(@ref fileName: String) -> QByteArray
     @static fn decodeName(@ref localFileName: QByteArray) -> String
-    @static fn decodeName(@cstr localFileName: String) -> String
+    @static fn decodeName(@utf8 localFileName: String) -> String
     @const fn exists() -> Bool
     @static fn exists(@ref fileName: String) -> Bool
     @const fn symLinkTarget() -> String

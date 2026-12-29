@@ -7409,6 +7409,7 @@ impl<'a> Lowerer<'a> {
             val.code = match param.pass {
                 Pass::Value | Pass::OutRef => val.code,
                 Pass::CStr => format!("({}).toUtf8().constData()", val.code),
+                Pass::Utf8 => format!("({}).toUtf8()", val.code),
                 Pass::Pointer => format!("cute::address({})", val.code),
                 Pass::Out => format!("&{}", val.code),
             };

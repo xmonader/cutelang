@@ -1379,7 +1379,6 @@ extern object QLocalSocket: QIODevice {
     fn waitForDisconnected(msecs: Int32 = 30000) -> Bool
     @virtual fn waitForReadyRead(msecs: Int32 = 30000) -> Bool
     @virtual @protected fn skipData(maxSize: Int) -> Int
-    @protected fn writeData(@cstr arg1: String, arg2: Int) -> Int
 }
 
 @cpp(header: "QtNetwork/QNetworkAccessManager")

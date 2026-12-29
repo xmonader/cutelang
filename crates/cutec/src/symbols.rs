@@ -79,6 +79,8 @@ pub enum Pass {
     Value,
     /// `@cstr`: a `String` as `const char *`.
     CStr,
+    /// `@utf8`: a `String` as the whole `QByteArray` of its UTF-8.
+    Utf8,
     /// `@cptr`: the address of a value that is only read.
     Pointer,
     /// `@out`: the address of a variable that the function fills in.
@@ -96,6 +98,7 @@ impl Pass {
     fn of(attrs: &[Attr]) -> Pass {
         [
             ("cstr", Pass::CStr),
+            ("utf8", Pass::Utf8),
             ("cptr", Pass::Pointer),
             ("out", Pass::Out),
             ("outref", Pass::OutRef),

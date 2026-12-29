@@ -34,6 +34,26 @@ template <class T> constexpr long cute_traits =
     (std::is_base_of_v<QPaintDevice, T> ? 1024 : 0) | (std::is_copy_assignable_v<T> ? 2048 : 0);
 "#;
 
+/// `const char *` ends at the first zero byte. Where the method also takes a
+/// `QByteArray` in that place, Cute passes the whole text as one.
+fn pass_text_whole(methods: &mut [Func]) {
+    let takes_bytes = |m: &Func, other: &Func, at: usize| {
+        m.name == other.name
+            && m.params.len() == other.params.len()
+            && other.params[at].ty == "QByteArray"
+            && !other.params[at].attrs.iter().any(|a| a == "cstr")
+    };
+    for i in 0..methods.len() {
+        for at in 0..methods[i].params.len() {
+            let cstr = methods[i].params[at].attrs.iter().position(|a| a == "cstr");
+            let Some(attr) = cstr else { continue };
+            if methods.iter().any(|other| takes_bytes(&methods[i], other, at)) {
+                methods[i].params[at].attrs[attr] = "utf8".into();
+            }
+        }
+    }
+}
+
 /// A value type that Qt deprecated copying, or forbids it: Cute only moves it.
 fn copy_is_refused(class: Cursor) -> bool {
     let copies = |m: &Cursor| m.kind() == CXCursor_Constructor && m.is_copy_constructor();
@@ -556,7 +576,7 @@ impl Extractor<'_> {
             "v",
             "constData",
         ];
-        if counted || array.contains(&c.name().as_str()) || name == "copyDataTo" {
+        if counted || array.contains(&c.name().as_str()) || ["copyDataTo", "writeData"].contains(&name) {
             return None;
         }
         let target = t.pointee();
@@ -934,6 +954,7 @@ impl Extractor<'_> {
         if kind == Kind::Object && (bits.has(16) || !public_init || !bits.has(8)) {
             out.attrs.push("abstract".into());
         }
+        pass_text_whole(&mut out.methods);
         self.api.classes.insert(name, out);
     }
 
