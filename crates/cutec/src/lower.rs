@@ -816,7 +816,7 @@ impl<'a> Lowerer<'a> {
                 let name = t.object().unwrap_or_default().to_string();
                 format!("cute::Owned<{}>", self.use_type(&name))
             }
-            Ty::Weak(n) if self.sym.is_qobject(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::Weak(n) if self.sym.is_qobject(n) => format!("cute::Seen<{}>", self.use_type(n)),
             Ty::Weak(n) => format!("cute::Weak<{}>", self.use_type(n)),
             Ty::WeakClass(t) => match &**t {
                 Ty::Class(n, args) => format!("std::weak_ptr<{}>", self.cpp_class(n, args)),
@@ -7230,6 +7230,12 @@ impl<'a> Lowerer<'a> {
         let ret = map(&method.ret);
         let recv = self.read_receiver(recv, &method, &ret);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
+        // Qt's way up to what may be deleting this object.
+        let up = ["parent", "parentWidget", "window", "nativeParentWidget"];
+        if method.is_extern && up.contains(&name) && ret.object().is_some_and(|o| self.sym.is_qobject(o)) {
+            let check = if ret.non_null().is_some() { "here" } else { "there" };
+            code = format!("cute::{check}({code})");
+        }
         if method.view {
             code = format!("cute::owned_text({code})");
         }

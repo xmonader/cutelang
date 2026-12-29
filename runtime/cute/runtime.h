@@ -889,6 +889,61 @@ template <class T> void claim(T *object) {
 /// Notices when one object is gone: a `QPointer` for a QObject, the token of
 /// the object otherwise. An object with neither, one that Qt created itself and
 /// no method lent, always counts as there.
+/// The objects that are deleting an object whose `deinit` is running. Qt
+/// deletes what a widget holds before `QPointer` notices that the widget is
+/// going, while only its `QWidget` part is left, if that much.
+inline std::vector<const QObject *> &dying() {
+    static thread_local std::vector<const QObject *> parents;
+    return parents;
+}
+
+/// Around a `deinit`: what is deleting `self` reads as deleted.
+class Dying {
+public:
+    explicit Dying(const QObject *self) : before_(dying().size()) {
+        for (const QObject *parent = self->parent(); parent != nullptr; parent = parent->parent()) {
+            // While a parent deletes what it holds, it leaves a null where
+            // each child was, the first one first; at other times a child is
+            // taken off the list. No `QPointer` may be made here: Qt has
+            // already dealt with those of a plain `QObject` that is going.
+            const QObjectList &children = parent->children();
+            if (!children.isEmpty() && children.first() == nullptr) dying().push_back(parent);
+        }
+    }
+    Dying(const Dying &) = delete;
+    Dying &operator=(const Dying &) = delete;
+    ~Dying() { dying().resize(before_); }
+
+private:
+    std::size_t before_;
+};
+
+/// `p`, or null when it is being deleted along with the object whose `deinit`
+/// is running.
+template <class T> T *here(T *p) {
+    const std::vector<const QObject *> &going = dying();
+    if (going.empty() || std::find(going.begin(), going.end(), static_cast<const QObject *>(p)) == going.end()) {
+        return p;
+    }
+    return nullptr;
+}
+
+/// The same for a result that may not be null.
+template <class T> T *there(T *p) {
+    if (here(p) == nullptr && p != nullptr) fail("used an object that is being deleted");
+    return p;
+}
+
+/// The `QPointer` of a `weak` reference.
+template <class T> class Seen : public QPointer<T> {
+public:
+    using QPointer<T>::QPointer;
+    using QPointer<T>::operator=;
+    T *data() const { return here(QPointer<T>::data()); }
+    operator T *() const { return data(); }
+    T *operator->() const { return data(); }
+};
+
 class Watch {
 public:
     Watch() = default;
@@ -910,7 +965,12 @@ public:
         }
     }
     explicit Watch(Token life) : life_(std::move(life)) {}
-    bool gone() const { return is_qobject_ ? object_.isNull() : life_ != nullptr && life_->gone(); }
+    bool gone() const {
+        if (!is_qobject_) return life_ != nullptr && life_->gone();
+        const std::vector<const QObject *> &going = dying();
+        return object_.isNull() ||
+               (!going.empty() && std::find(going.begin(), going.end(), object_.data()) != going.end());
+    }
     /// Whether both watch one object. The answer does not change when that
     /// object dies, so a set or map may keep references to deleted objects, and
     /// a new object in the same memory is a different one.

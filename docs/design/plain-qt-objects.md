@@ -612,8 +612,13 @@ What was built differs from the text above in these places.
   removing an item or with `removeSceneEventFilter`, ends the walk: `cute::Filtering`
   makes it return `true`, so later filters are not asked and the item does not get
   the event. C++ of the program that does the same is not seen.
-- A `deinit` that runs while the widget holding it is destroyed still sees that
-  widget through a `weak` reference, which was so before for child objects.
+- While the `deinit` of an object runs because its parent deletes what it holds,
+  that parent, and each one above it that does the same, reads as deleted:
+  through a `weak` reference and through `parent`, `parentWidget`, `window` and
+  `nativeParentWidget` (`cute::Dying`, `cute::Seen`). Qt's `QPointer` would
+  still give the pointer to a widget whose own class is already destroyed. A
+  handler of `destroyed` and a method of Qt that gives an ancestor by another
+  name are not covered.
 - The diagram turns on mouse tracking in its view. The group of items it had
   before turned it on by accident.
 

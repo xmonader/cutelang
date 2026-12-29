@@ -1,0 +1,60 @@
+// A `deinit` that runs because a widget deletes what it holds does not reach
+// that widget, or what holds it, through a `weak` reference. Qt's own pointer
+// still says they are there.
+import Qt.Widgets
+
+object Note: QObject {
+    var at: weak QWidget? = null
+    var above: weak QWidget? = null
+
+    deinit {
+        print("note: {at != null} {above != null}")
+        at?.update()
+        above?.resize(10, 10)
+    }
+}
+
+object Panel: QWidget {
+    var owner: weak QWidget? = null
+
+    deinit {
+        print("panel: {owner != null} {parentWidget() != null}")
+        owner?.layout()?.invalidate()
+    }
+}
+
+fn whole() {
+    let window = QWidget()
+    let layout = QVBoxLayout(parent: window)
+    let panel = Panel(parent: window)
+    panel.owner = window
+    layout.addWidget(panel)
+    let inner = Note(parent: panel)
+    inner.at = panel
+    inner.above = window
+}
+
+fn one() {
+    let window = QWidget()
+    let note = Note()
+    note.setParent(window)
+    note.at = window
+    note.above = window
+}
+
+fn alone() {
+    let window = QWidget()
+    let note = Note()
+    note.at = window
+    note.above = window
+}
+
+fn main() {
+    let app = QApplication([])
+    print("whole")
+    whole()
+    print("child of a window")
+    one()
+    print("by itself")
+    alone()
+}
