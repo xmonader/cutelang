@@ -3707,8 +3707,14 @@ impl<'a> Lowerer<'a> {
 
     /// What to write instead, when a `child` field of type `ty` is given an
     /// object that `self` may not own.
-    fn not_a_child(&self, ty: &Ty) -> String {
+    fn not_a_child(&self, ty: &Ty, value: &Expr) -> String {
         let message = "a `child` field can only hold an object created with `parent: self`";
+        if let Some(class) = self.unmarked_parent(value) {
+            return format!(
+                "{message}; `{class}.init` does not mark the parameter that takes `self` `@parent`, \
+                 so nothing says that it is the parent"
+            );
+        }
         let derives = |class: &str, base: &str| self.sym.upcast_distance(class, base).is_some();
         match (ty.object(), self.ctx.self_ty.as_deref()) {
             (Some(layout), Some(owner)) if derives(layout, "QLayout") && derives(owner, "QWidget") => {
@@ -3716,6 +3722,25 @@ impl<'a> Lowerer<'a> {
             }
             _ => message.to_string(),
         }
+    }
+
+    /// The class that `value` constructs with `self` among the arguments, where
+    /// no `init` of it says which parameter is the parent.
+    fn unmarked_parent<'e>(&self, value: &'e Expr) -> Option<&'e str> {
+        let ExprKind::Call(callee, args) = &value.kind else {
+            return None;
+        };
+        let ExprKind::Ident(class, _) = &callee.kind else {
+            return None;
+        };
+        let info = self
+            .sym
+            .types
+            .get(class)
+            .filter(|t| !t.is_extern && !t.inits.is_empty())?;
+        let unmarked = info.inits.iter().all(|i| i.params.iter().all(|p| !p.parent));
+        let takes_self = args.iter().any(|a| matches!(a.value.kind, ExprKind::SelfExpr));
+        (unmarked && takes_self).then_some(class.as_str())
     }
 
     fn assign(&mut self, target: &Expr, op: &str, value: &Expr) -> bool {
@@ -3802,7 +3827,7 @@ impl<'a> Lowerer<'a> {
         }
         let is_child = op == "=" && !val.child_of_self && !matches!(val.ty, Ty::Null | Ty::Error);
         if let Some(field) = child_field.filter(|_| is_child) {
-            let message = self.not_a_child(&field.ty);
+            let message = self.not_a_child(&field.ty, value);
             self.error(message, value.span);
         }
         let mut val = self.coerce(val, &ty, value.span);

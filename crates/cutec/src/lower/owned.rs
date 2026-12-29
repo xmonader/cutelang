@@ -801,10 +801,8 @@ impl Lowerer<'_> {
         // A `var` may have been given another object since it was made.
         let reassigned = matches!(&e.kind, ExprKind::Ident(name, _) if self.var_mut(name).is_some_and(|v| v.mutable));
         if (!val.child_of_self || reassigned) && val.ty != Ty::Error {
-            self.error(
-                "a `child` field can only hold an object created with `parent: self`",
-                e.span,
-            );
+            let message = self.not_a_child(element, e);
+            self.error(message, e.span);
         }
         self.coerce(val, element, e.span)
     }
@@ -916,10 +914,8 @@ impl Lowerer<'_> {
             let (_, val) = self.capture(|s| s.expr(value, None));
             self.roll_back(before);
             if !val.child_of_self && !matches!(val.ty, Ty::Error) {
-                self.error(
-                    "a `child` field can only hold an object created with `parent: self`",
-                    value.span,
-                );
+                let message = self.not_a_child(&val.ty, value);
+                self.error(message, value.span);
             }
         }
         Some(true)
