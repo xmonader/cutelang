@@ -177,6 +177,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         .extend(jobs.into_iter().map(|(at, message)| Diagnostic::new(message, at)));
     let foreign = foreign_calls(sym, programs, &virtuals);
     let deleting = deletes::can_delete(&bodies, foreign.clone());
+    let touching = deletes::can_touch(&bodies, foreign.clone());
+    let app_touching = deletes::can_touch(&app_bodies, foreign.clone());
     let known: HashSet<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
     // A file of the program is compiled without the tests, and comes out the
     // same beside them: what they can do to it is in `foreign`.
@@ -193,6 +195,12 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             .iter()
             .map(|f| deletes::may_delete(&f.acts, deleting, known))
             .collect();
+        let touching = match is_test_unit(i) {
+            true => &touching,
+            false => &app_touching,
+        };
+        deletes::choose(&mut unit.em.defs, touching, known);
+        deletes::choose(&mut unit.em.templates, touching, known);
         deletes::resolve(&mut unit.em.defs, &frames, &checks);
         deletes::resolve(&mut unit.em.templates, &frames, &checks);
     }

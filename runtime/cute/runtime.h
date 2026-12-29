@@ -2479,6 +2479,21 @@ T &&writable(T &&value) {
 /// it is assigned to changes and takes the referred one with it.
 template <class T> T value_of(T value) { return value; }
 
+/// A method that changes the value in `place()` and can reach what holds it:
+/// it works on a copy, which is put back into the same place. `place` stops the
+/// program when the element, entry or object is gone by then.
+template <class Place, class Call> decltype(auto) on_copy(Place place, Call call) {
+    auto copy = place();
+    if constexpr (std::is_void_v<decltype(call(copy))>) {
+        call(copy);
+        place() = std::move(copy);
+    } else {
+        auto result = call(copy);
+        place() = std::move(copy);
+        return result;
+    }
+}
+
 /// `target += value` where computing `value` could change `target`: the result
 /// starts from `before`, what `target` was until then. While nothing changed it,
 /// `target` and `before` share a buffer, which `before` gives up so that

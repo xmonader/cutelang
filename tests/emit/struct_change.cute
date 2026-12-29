@@ -1,0 +1,37 @@
+// A method that only changes its own struct works in place. One that can reach
+// what holds the struct works on a copy that is written back.
+
+struct Row {
+    var names: [String] = []
+
+    fn add(name: String) {
+        names.append(name)
+    }
+
+    fn refill(t: Table) {
+        t.rows.clear()
+        t.rows.append(Row())
+        names.append("x")
+    }
+
+    fn width(t: Table) -> Int {
+        t.rows.append(Row())
+        return names.size()
+    }
+
+    fn size() -> Int {
+        return names.size()
+    }
+}
+
+class Table {
+    var rows: [Row] = [Row()]
+    var byName: [String: Row] = [:]
+}
+
+fn main() {
+    let t = Table()
+    t.rows[0].add("a")
+    t.rows[0].refill(t)
+    print("{t.rows[0].width(t)} {t.rows[0].size()}")
+}

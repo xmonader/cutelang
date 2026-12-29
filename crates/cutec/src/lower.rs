@@ -21,6 +21,7 @@ mod closures;
 mod generics;
 mod jobs;
 mod owned;
+mod places;
 mod testing;
 
 use closures::{Expected, Stored, Want};
@@ -3794,19 +3795,22 @@ impl<'a> Lowerer<'a> {
                 );
                 None
             }
-            Target::Prop { recv, field } => {
-                let tmp = self.fresh();
-                let mut get = format!("{recv}{}()", field.getter);
-                let mut new = tmp.clone();
-                if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
-                    get = self.checked_from_qt(get, &field.ty);
-                    new = self.plain_for_qt(new, &field.ty);
-                }
-                self.emit(format!("auto {tmp} = {get};"));
-                let set = format!("{recv}{}({new});", field.setter.clone().unwrap_or_default());
-                Some((tmp, field.ty.clone(), vec![set]))
-            }
+            Target::Prop { recv, field } => Some(self.property_copy(recv, &field)),
         }
+    }
+
+    /// A copy of a property in a local, and the statements that set it back.
+    fn property_copy(&mut self, recv: String, field: &Field) -> (String, Ty, Vec<String>) {
+        let tmp = self.fresh();
+        let mut get = format!("{recv}{}()", field.getter);
+        let mut new = tmp.clone();
+        if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
+            get = self.checked_from_qt(get, &field.ty);
+            new = self.plain_for_qt(new, &field.ty);
+        }
+        self.emit(format!("auto {tmp} = {get};"));
+        let set = format!("{recv}{}({new});", field.setter.clone().unwrap_or_default());
+        (tmp, field.ty.clone(), vec![set])
     }
 
     /// What to write instead, when a `child` field of type `ty` is given an
@@ -3859,6 +3863,8 @@ impl<'a> Lowerer<'a> {
             self.expr(value, None);
             return false;
         };
+        // Some other value's storage, which a caller may be working on.
+        self.acts.writes |= self.local_root(target).is_none();
         let place = match place {
             Target::Element {
                 list,
@@ -6659,36 +6665,7 @@ impl<'a> Lowerer<'a> {
             let (class, _) = self.member_owner(&ty);
             if class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len())) {
                 self.roll_back(before);
-                let Some((code, ty, after)) = self.place(obj) else {
-                    return Val::error();
-                };
-                let is_own = match &ty {
-                    Ty::Struct(n) => self.sym.types.get(n).is_some_and(|t| !t.is_extern),
-                    _ => true,
-                };
-                let recv = Val::place(code, ty);
-                // The arguments run before the value is reached, which they
-                // may delete along with its owner.
-                self.hold_args = args.iter().any(|a| may_have_effects(&a.value));
-                let result = self.method_call(recv, obj, name, args, span);
-                self.hold_args = false;
-                if is_own && !is_place(obj) && result.ty == Ty::Unit {
-                    return self.fail("this changes a temporary copy; keep it in a `var` first", obj.span);
-                }
-                if after.is_empty() || result.ty == Ty::Error {
-                    return result;
-                }
-                // Write the changed copy back through the property setter.
-                let result = if result.ty == Ty::Unit {
-                    self.emit(format!("{};", result.code));
-                    Val::new("", Ty::Unit)
-                } else {
-                    let tmp = self.fresh();
-                    self.emit(format!("auto {tmp} = {};", result.code));
-                    Val::new(tmp, result.ty)
-                };
-                self.buf.extend(after);
-                return result;
+                return self.change_value(obj, name, args, span);
             }
         }
         self.buf.extend(setup);
@@ -6868,6 +6845,14 @@ impl<'a> Lowerer<'a> {
             }
         }
         let is_reference = recv.ty.object().is_some() || matches!(recv.ty, Ty::Class(..));
+        if is_value(&recv.ty)
+            && !matches!(obj.kind, ExprKind::SelfExpr)
+            && is_place(obj)
+            && self.sym.changes_receiver(&class, &name.text, args.len())
+            && self.local_root(obj).is_none()
+        {
+            self.acts.writes = true;
+        }
         let grows = matches!(name.text.as_str(), "append" | "prepend" | "reserve");
         let methods = self.sym.methods_of(&class, &name.text);
         if methods.is_empty() {
@@ -6960,7 +6945,7 @@ impl<'a> Lowerer<'a> {
             }
             return self.read(Val::new(code, ret));
         }
-        let receiver = self.own_receiver(&recv, &methods);
+        let receiver = self.own_receiver(&recv, obj, &name.text, args, &methods);
         let val = self.invoke(receiver.dot(), &methods, &name.text, args, &*map, name.span, span);
         if self.sym.owns(&recv.ty) {
             // The result may be something the receiver owns.
@@ -6976,46 +6961,6 @@ impl<'a> Lowerer<'a> {
             }
         }
         val
-    }
-
-    /// The value a `const` method of a struct works on. The method may change
-    /// the list or the field it is called in, through an object or a function
-    /// that it can reach, and must go on seeing the value it was called on.
-    fn own_receiver(&self, recv: &Val, methods: &[Rc<Method>]) -> Val {
-        let mut out = recv.clone();
-        let reads = methods.iter().all(|m| !m.is_extern && m.is_const && !m.is_static);
-        if !matches!(recv.ty, Ty::Struct(_)) || !reads || self.is_fixed(recv) {
-            return out;
-        }
-        let mut params = methods.iter().flat_map(|m| &m.params);
-        let mut seen = HashSet::new();
-        if self.reaches_shared(&recv.ty, &mut seen) || params.any(|p| self.reaches_shared(&p.ty, &mut seen)) {
-            out.code = format!("cute::value_of({})", recv.code);
-            out.atom = true;
-        }
-        out
-    }
-
-    /// Whether through a value of this type something can be changed that
-    /// others see.
-    fn reaches_shared(&self, ty: &Ty, seen: &mut HashSet<String>) -> bool {
-        match ty {
-            Ty::Object(_) | Ty::Weak(_) | Ty::WeakClass(_) | Ty::Owned(_) => true,
-            Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::LocalFn(_) | Ty::Param(_) => true,
-            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.reaches_shared(t, seen),
-            Ty::Map(a, b) | Ty::Result(a, b) => self.reaches_shared(a, seen) || self.reaches_shared(b, seen),
-            Ty::Struct(name) => {
-                let own = self.sym.types.get(name).filter(|t| !t.is_extern);
-                seen.insert(name.clone())
-                    && own.is_some_and(|t| t.fields.iter().any(|f| self.reaches_shared(&f.ty, seen)))
-            }
-            Ty::Enum(name) => {
-                let own = self.sym.enums.get(name).filter(|e| !e.is_extern);
-                let mut fields = own.into_iter().flat_map(|e| &e.cases).flat_map(|c| &c.fields);
-                seen.insert(name.clone()) && fields.any(|(_, t)| self.reaches_shared(t, seen))
-            }
-            _ => false,
-        }
     }
 
     /// A container or generic class may hold on to the objects it was given.
