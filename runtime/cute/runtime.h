@@ -892,6 +892,10 @@ template <class T> void claim(T *object) {
 /// The objects that are deleting an object whose `deinit` is running. Qt
 /// deletes what a widget holds before `QPointer` notices that the widget is
 /// going, while only its `QWidget` part is left, if that much.
+inline int &deinits() {
+    static thread_local int depth = 0;
+    return depth;
+}
 inline std::vector<const QObject *> &dying() {
     static thread_local std::vector<const QObject *> parents;
     return parents;
@@ -900,49 +904,92 @@ inline std::vector<const QObject *> &dying() {
 /// Around a `deinit`: what is deleting `self` reads as deleted.
 class Dying {
 public:
-    explicit Dying(const QObject *self) : before_(dying().size()) {
-        for (const QObject *parent = self->parent(); parent != nullptr; parent = parent->parent()) {
-            // While a parent deletes what it holds, it leaves a null where
-            // each child was, the first one first; at other times a child is
-            // taken off the list. No `QPointer` may be made here: Qt has
-            // already dealt with those of a plain `QObject` that is going.
-            const QObjectList &children = parent->children();
-            if (!children.isEmpty() && children.first() == nullptr) dying().push_back(parent);
+    template <class T> explicit Dying(const T *self) : before_(dying().size()) {
+        ++deinits();
+        if constexpr (std::is_base_of_v<QObject, T>) {
+            for (const QObject *parent = self->parent(); parent != nullptr; parent = parent->parent()) {
+                // While a parent deletes what it holds, it leaves a null where
+                // each child was, the first one first; at other times a child
+                // is taken off the list. No `QPointer` may be made here: Qt has
+                // already dealt with those of a plain `QObject` that is going.
+                const QObjectList &children = parent->children();
+                if (!children.isEmpty() && children.first() == nullptr) dying().push_back(parent);
+            }
         }
     }
     Dying(const Dying &) = delete;
     Dying &operator=(const Dying &) = delete;
-    ~Dying() { dying().resize(before_); }
+    ~Dying() {
+        dying().resize(before_);
+        --deinits();
+    }
 
 private:
     std::size_t before_;
 };
 
-/// `p`, or null when it is being deleted along with the object whose `deinit`
-/// is running.
-template <class T> T *here(T *p) {
-    const std::vector<const QObject *> &going = dying();
-    if (going.empty() || std::find(going.begin(), going.end(), static_cast<const QObject *>(p)) == going.end()) {
-        return p;
+/// Whether `object` is a model in its destructor, which lets go of its items
+/// while it still is one. It has no root by then.
+inline bool emptying([[maybe_unused]] const QObject *object) {
+#ifdef QT_GUI_LIB
+    if (auto *model = qobject_cast<const QStandardItemModel *>(object)) {
+        return const_cast<QStandardItemModel *>(model)->invisibleRootItem() == nullptr;
     }
-    return nullptr;
+#endif
+    return false;
+}
+
+/// `p`, or null when a `deinit` is running and `p` is being deleted: it is one
+/// of those that delete the object of that `deinit`, or the part of its class
+/// is destroyed already, which `dynamic_cast` sees.
+template <class T> T *here(T *p) {
+    if (deinits() == 0 || p == nullptr) return p;
+    const QObject *object = static_cast<const QObject *>(p);
+    const std::vector<const QObject *> &going = dying();
+    if (std::find(going.begin(), going.end(), object) != going.end() || emptying(object)) return nullptr;
+    return dynamic_cast<const std::remove_const_t<T> *>(object) != nullptr ? p : nullptr;
 }
 
 /// The same for a result that may not be null.
 template <class T> T *there(T *p) {
-    if (here(p) == nullptr && p != nullptr) fail("used an object that is being deleted");
+    if (p != nullptr && here(p) == nullptr) fail("used an object that is being deleted");
     return p;
 }
 
-/// The `QPointer` of a `weak` reference.
-template <class T> class Seen : public QPointer<T> {
+/// A `weak` reference to a QObject: a `QPointer` that also reads as null for
+/// what `here` says is being deleted.
+template <class T> class Seen {
 public:
-    using QPointer<T>::QPointer;
-    using QPointer<T>::operator=;
-    T *data() const { return here(QPointer<T>::data()); }
+    Seen() = default;
+    Seen(std::nullptr_t) {}
+    Seen(T *object) : object_(object) {}
+    Seen &operator=(T *object) {
+        object_ = object;
+        return *this;
+    }
+    T *data() const {
+        QObject *object = object_.data();
+        if (object == nullptr) return nullptr;
+        if (deinits() == 0) return static_cast<T *>(object);
+        const std::vector<const QObject *> &going = dying();
+        if (std::find(going.begin(), going.end(), object) != going.end() || emptying(object)) return nullptr;
+        return dynamic_cast<T *>(object);
+    }
     operator T *() const { return data(); }
     T *operator->() const { return data(); }
+
+private:
+    QPointer<QObject> object_;
 };
+
+/// `here`, for a type that may not be a QObject.
+template <class T> T *still(T *p) {
+    if constexpr (std::is_base_of_v<QObject, T>) {
+        return here(p);
+    } else {
+        return p;
+    }
+}
 
 class Watch {
 public:
@@ -2250,7 +2297,7 @@ public:
     template <class U>
         requires std::is_convertible_v<U *, T *>
     Checked(const Weak<U> &other) : object_(other.object_), watch_(other.watch_) {}
-    bool alive() const { return object_ != nullptr && !watch_.gone(); }
+    bool alive() const { return object_ != nullptr && !watch_.gone() && still(object_) != nullptr; }
     T *get() const { return *this; }
     operator T *() const {
         if (!alive()) fail("used a borrowed object that was already deleted");
@@ -2296,7 +2343,7 @@ public:
     Weak &operator=(const Checked<U> &other) {
         return *this = Weak(other);
     }
-    T *data() const { return watch_.gone() ? nullptr : object_; }
+    T *data() const { return watch_.gone() || still(object_) == nullptr ? nullptr : object_; }
     /// For a value that may not be null: it stops the program if the object is gone.
     T *value() const {
         if (data() == nullptr) fail("used a borrowed object that was already deleted");

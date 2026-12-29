@@ -1,0 +1,92 @@
+// The `deinit` of an item runs while the list, tree, table or model that holds
+// it is destroyed. A `weak` reference to that container reads as null then:
+// its class is destroyed, or about to be.
+import Qt.Widgets
+import Qt.Gui
+
+object ListRow: QListWidgetItem {
+    weak var owner: QListWidget? = null
+
+    init(owner: QListWidget) {
+        super.init("r")
+        self.owner = owner
+    }
+
+    deinit {
+        print("list row {owner != null}")
+        owner?.insertItem(0, "n")
+    }
+}
+
+object TreeRow: QTreeWidgetItem {
+    weak var owner: QTreeWidget? = null
+
+    init(owner: QTreeWidget) {
+        super.init(["r"])
+        self.owner = owner
+    }
+
+    deinit {
+        print("tree row {owner != null}")
+        owner?.addTopLevelItem(QTreeWidgetItem(["n"]))
+    }
+}
+
+object Cell: QTableWidgetItem {
+    weak var owner: QTableWidget? = null
+
+    init(owner: QTableWidget) {
+        super.init("r")
+        self.owner = owner
+    }
+
+    deinit {
+        print("cell {owner != null}")
+        owner?.setItem(0, 1, QTableWidgetItem("n"))
+    }
+}
+
+object ModelRow: QStandardItem {
+    weak var owner: QStandardItemModel? = null
+
+    init(owner: QStandardItemModel) {
+        super.init("r")
+        self.owner = owner
+    }
+
+    deinit {
+        print("model row {owner != null}")
+        owner?.appendRow(QStandardItem("n"))
+    }
+}
+
+fn list() {
+    let w = QListWidget()
+    w.addItem(ListRow(w))
+}
+
+fn tree() {
+    let w = QTreeWidget()
+    w.addTopLevelItem(TreeRow(w))
+}
+
+fn table() {
+    let w = QTableWidget()
+    w.rowCount = 1
+    w.columnCount = 2
+    w.setItem(0, 0, Cell(w))
+}
+
+fn model() {
+    let m = QStandardItemModel()
+    m.appendRow(ModelRow(m))
+}
+
+fn main() {
+    let app = QApplication([])
+    list()
+    tree()
+    table()
+    model()
+    print("done")
+}
