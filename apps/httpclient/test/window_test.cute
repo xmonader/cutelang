@@ -313,3 +313,92 @@ async test "a picture and bytes that are not text" {
     await sendAndWait(tab)
     assert tab.response.view.lineText(0).startsWith("<img src=")
 }
+
+async test "long fields, special characters and many rows survive opening and saving" {
+    let at = folders()
+    let space = Workspace(at.workspace)
+    var r = Request()
+    r.url = "http://h/" + "a".repeated(40000)
+    r.auth = AuthKind.Bearer
+    r.password = "t".repeated(40000)
+    r.body = BodyKind.TextBody
+    r.text = "a\u{a0}b\u{2028}c\r\nd"
+    for i in 0..mostRows { r.params.append(Pair("p{i}", "v")) }
+    saved(space, "big.json", r)
+    let window = windowOn(at, FakePrompts())
+    var clock = QElapsedTimer()
+    clock.start()
+    window.openPath("big.json")
+    assert clock.elapsed() < 8000, "{clock.elapsed()} ms"
+    let back = window.current()!.collect()
+    assert back.url == r.url && back.password == r.password
+    assert back.text == r.text
+    assert back.params.size() == mostRows
+    assert !window.current()!.changed()
+}
+
+test "a linked folder does not let delete or save leave the workspace" {
+    let workspace = Test.tempDir()
+    let outside = Test.tempDir()
+    done(writeFile(outside + "/keep/a.json", "\{\"url\": \"u\"\}".toUtf8()))
+    assert QFile.link(outside, workspace + "/collections")
+    let space = Workspace(workspace)
+    assert space.entries().isEmpty()
+    match space.remove("keep") {
+        Ok() => assert false, "deleted"
+        Err(why) => assert why.contains("link"), why
+    }
+    match space.save("new.json", Request(), "", true) {
+        Ok(_) => assert false, "written"
+        Err(_) => {}
+    }
+    assert QFile.exists(outside + "/keep/a.json") && !QFile.exists(outside + "/new.json")
+}
+
+async test "a secret that is renamed and unticked is not written without asking" {
+    let server = Server()
+    let at = folders()
+    let prompts = FakePrompts()
+    let window = windowOn(at, prompts)
+    addEnvironment(window, prompts, server)
+    let dialog = window.environmentDialog()
+    dialog.reload("dev")
+    dialog.table.item(1, 0)!.setText("tok2")
+    (dialog.table.cellWidget(1, 2) as? QCheckBox)!.setChecked(false)
+    prompts.yes = false
+    assert !dialog.save()
+    assert !bytesOf(window.environmentStore.pathOf("dev")).contains("s3cr3t-token")
+    // Changed on disk meanwhile, as by a pull.
+    done(writeFile(window.environmentStore.pathOf("dev"), "\{\"variables\": []\}".toUtf8()))
+    (dialog.table.cellWidget(1, 2) as? QCheckBox)!.setChecked(true)
+    assert !dialog.save()
+    assert prompts.asked[prompts.asked.size() - 1].contains("not what was read")
+    assert bytesOf(window.environmentStore.pathOf("dev")).contains("[]")
+}
+
+async test "a token typed into the address is not in the history's message" {
+    let server = Server()
+    let gone = server.url("/x?api_key=sk-typed-123456")
+    server.tcp.close()
+    let at = folders()
+    let window = windowOn(at, FakePrompts())
+    let tab = window.current()!
+    tab.address.text = gone
+    Test.click(tab.sendButton)
+    await until(|| window.history.size() == 1, "the failure")
+    window.writeHistory()
+    assert !bytesOf(at.data + "/history.json").contains("sk-typed"), bytesOf(at.data + "/history.json")
+}
+
+test "a table of thousands of rows is filled at once" {
+    var parts: [Part] = []
+    for i in 0..mostRows { parts.append(Part("a{i}", "b")) }
+    let table = PairTable()
+    var clock = QElapsedTimer()
+    clock.start()
+    table.setRows(parts)
+    // One `setItem` per cell takes five seconds for these.
+    assert clock.elapsed() < 1000, "{clock.elapsed()} ms"
+    assert table.rows().size() == mostRows
+    assert table.rows()[7].name == "a7" && table.rows()[7].enabled
+}

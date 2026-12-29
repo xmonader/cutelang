@@ -206,7 +206,7 @@ test "curl data, forms and files" {
     assert c.request.parts[0].isFile && c.request.parts[0].value == "/tmp/a b"
     assert !c.request.parts[1].isFile && c.request.parts[1].value == "@v"
     assert c.warnings.join(" ").contains("sends the file /tmp/a b")
-    let d = imported("curl --json '\{\}' http://h -k --unknown-thing")
+    let d = imported("curl --json '\{\}' http://h -k --tlsv1.3")
     assert d.request.body == BodyKind.JsonBody
     assert d.warnings.size() == 2, d.warnings.join("; ")
     let e = imported("curl -XDELETE -HX:1 http://h")
@@ -309,6 +309,8 @@ test "paths and the tree" {
     assert at("$.items[2]") == "-"
     assert at("$.items.name") == "-"
     assert at("$..x") == "bad"
+    let text = r"""["q\"\\\/\n\t\u00e9\ud83d\ude00z"]""".toUtf8()
+    assert unescaped(text, 1, text.size() - 1) == "q\"\\/\n\t\u{e9}\u{1F600}z"
 }
 
 test "lines, long lines and search" {
@@ -352,4 +354,111 @@ test "checks" {
     assert results[5].text == "body $.id is 8: it is 7"
     let broken = runChecks([Check(CheckKind.JsonCheck, "$.id", CheckOp.Exists, "")], Seen(200, [], "<p>".toUtf8()))
     assert !broken[0].passed && broken[0].text.contains("not JSON")
+}
+
+test "an option that is not known cannot take the address's place" {
+    for command in ["curl --unknown-thing 5 http://h", "curl -! x http://h", "curl --unknown=1 http://h"] {
+        match parseCurl(command) {
+            Ok(i) => assert false, "{command} went to {i.request.url}"
+            Err(why) => assert why.contains("not known"), why
+        }
+    }
+    let i = imported("curl --retry-delay 5 --limit-rate 100k --noproxy h2 -H 'A: 1' http://h")
+    assert i.request.url == "http://h", i.request.url
+    assert imported("curl --max-time 1e30 http://h").request.timeout == 3600
+}
+
+test "long commands and many variables take no time to speak of" {
+    var clock = QElapsedTimer()
+    clock.start()
+    imported("curl http://h -d \"{"a".repeated(400000)}\"")
+    match parseCurl("curl http://h -" + "s".repeated(500000)) {
+        Ok(_) => {}
+        Err(why) => assert false, why
+    }
+    let environment = Environment("e", [Variable("a", "x".repeated(100))])
+    let vars = Expander(environment)
+    assert vars.expand("\{\{a\}\}".repeated(20000)).size() == 2000000
+    assert clock.elapsed() < 8000, "{clock.elapsed()} ms"
+    let big = Expander(Environment("e", [Variable("a", "x".repeated(500000))]))
+    assert big.expand("\{\{a\}\}".repeated(1000)) == "" && big.tooLarge
+}
+
+test "a secret in an address is neither sent wrong nor shown" {
+    for value in ["Zx9 100% \"Q\"", "50% of it", "a b\"c\\d", "pa%41ss-word", "a&b#c d"] {
+        var secret = Secrets()
+        secret.add("t", value)
+        var r = Request()
+        r.url = "http://127.0.0.1:1/p?k=\{\{t\}\}"
+        match prepare(r, Environment("e", [Variable("t", value, true)]), secret, "") {
+            Ok(wire) => {
+                assert wire.url == "http://127.0.0.1:1/p?k=" + String.fromUtf8(QUrl.toPercentEncoding(value)), wire.url
+                let address = QUrl.fromEncoded(wire.url.toUtf8())
+                for shown in [address.toString(), wire.url, "x: {address.toString()}: refused"] {
+                    let hidden = secret.hide(shown)
+                    assert hidden.contains(mask) || hidden.contains("left out"), "{value}: {hidden}"
+                }
+            }
+            Err(why) => assert false, why
+        }
+    }
+}
+
+test "saving does not rewrite words that only contain a short secret" {
+    var s = Secrets()
+    s.add("password", "test")
+    s.add("long", "Pr0d-S3cret")
+    assert s.scrub("http://latest.invalid/contest") == "http://latest.invalid/contest"
+    assert s.scrub("?p=test&q=xPr0d-S3cretx") == "?p=\{\{password\}\}&q=x\{\{long\}\}x"
+    s.add("api_key", "word")
+    assert s.scrub("\{\{password\}\} word") == "\{\{password\}\} \{\{api_key\}\}"
+}
+
+test "credentials that only the form of the address or body shows stay out of the history" {
+    for url in ["alice:hunter2pw@127.0.0.1/x", "http://alice:p@hunter2pw@127.0.0.1/x"] {
+        var r = Request()
+        r.url = url
+        assert !withoutCredentials(r, Secrets()).url.contains("hunter2pw"), url
+    }
+    var r = Request()
+    r.body = BodyKind.TextBody
+    r.text = "password=hunter2pw&client_secret=cs-99887766&page=1"
+    assert withoutCredentials(r, Secrets()).text == "password=&client_secret=&page=1"
+    let message = cleanedMessage("http://h/x?api_key=sk-typed-123456&a=1: Connection refused (?token=t9)")
+    assert !message.contains("sk-typed") && !message.contains("t9"), message
+    assert message.contains("a=1: Connection refused")
+}
+
+test "a file that would lose something on the next save is unreadable" {
+    for text in [r"""{"url":"x","description":"d"}""", r"""{"url":"x","params":[{"name":"a","value":2}]}""",
+        r"""{"url":"x","checks":[{"kind":"status","op":"equals","expected":201}]}""",
+        r"""{"url":"x","headers":{}}"""] {
+            match parseRequest(text.toUtf8()) {
+                Ok(_) => assert false, "accepted {text}"
+                Err(_) => {}
+            }
+        }
+    var many = Request()
+    many.url = "u"
+    for i in 0..mostRows + 1 { many.params.append(Pair("a", "b")) }
+    match parseRequest(requestJson(many)) {
+        Ok(_) => assert false, "too many rows"
+        Err(why) => assert why.contains("more than"), why
+    }
+}
+
+test "a body that would grow without bound when laid out stays as it came" {
+    let data = ("[".repeated(40) + "1,".repeated(3000000) + "1" + "]".repeated(40)).toUtf8()
+    assert layJson(data).problem.contains("too large"), layJson(data).problem
+    assert lineStarts("\n".repeated(9000000).toUtf8()).size() == lineLimit + 1
+}
+
+test "a tab with only a check or a method is worth keeping" {
+    var r = Request()
+    assert isBlank(r)
+    r.method = "DELETE"
+    assert !isBlank(r)
+    r = Request()
+    r.checks = [Check()]
+    assert !isBlank(r)
 }

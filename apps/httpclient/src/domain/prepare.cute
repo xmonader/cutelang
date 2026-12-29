@@ -116,7 +116,16 @@ fn multipartBody(parts: [Part], boundary: String, folder: String) -> Result<QByt
 fn prepare(request: Request, environment: Environment, secrets: Secrets, folder: String) -> Result<Wire, String> {
     let vars = Expander(environment)
     let method = vars.expand(request.method).trimmed()
-    var url = vars.expand(request.url).trimmed()
+    // A secret in the address is data: what it holds must not be read as part of
+    // the address. One that is an address itself stays as it is.
+    var inAddress = environment
+    inAddress.variables = environment.variables.map(|v| if v.secret && !v.value.contains("://") {
+        Variable(v.name, String.fromUtf8(QUrl.toPercentEncoding(v.value)), true)
+    } else {
+        v
+    })
+    let addressVars = Expander(inAddress)
+    var url = addressVars.expand(request.url).trimmed()
     let filled = |pairs: [Pair]| pairs.filter(|p| p.enabled && !p.name.isEmpty()).map(
         |p| Pair(vars.expand(p.name), vars.expand(p.value), true))
     let params = filled(request.params)
@@ -135,6 +144,12 @@ fn prepare(request: Request, environment: Environment, secrets: Secrets, folder:
             |p| Part(vars.expand(p.name), vars.expand(p.value), p.isFile, true))
         BodyKind.FileBody => file = vars.expand(request.file)
         BodyKind.NoBody => {}
+    }
+    for name in addressVars.unknown {
+        if !vars.unknown.contains(name) { vars.unknown.append(name) }
+    }
+    if vars.tooLarge || addressVars.tooLarge {
+        return Err("with the variables filled in, the request is larger than {largestExpansion / 1000000} MB")
     }
     if !vars.unknown.isEmpty() {
         let names = vars.unknown.map(|n| "\{\{{n}\}\}").join(", ")

@@ -151,9 +151,8 @@ object Exchange: QObject {
             request.setRawHeader(name.toUtf8(), (values[name.toLower()] ?? "").toUtf8())
         }
         let host = address.host()
-        if host == "127.0.0.1" || host == "localhost" || host == "::1" {
-            manager.setProxy(QNetworkProxy(QNetworkProxy.NoProxy))
-        }
+        let local = host.startsWith("127.") || host == "localhost" || host == "::1"
+        manager.setProxy(QNetworkProxy(if local { QNetworkProxy.NoProxy } else { QNetworkProxy.DefaultProxy }))
         answer.url = shown(address.toString())
         answer.method = method
         answer.sent = headers.map(|h| {
@@ -181,7 +180,9 @@ object Exchange: QObject {
         answer.certificate = errors.map(|e| e.errorString())
         if let r = reply {
             answer.certificate.append(describeCertificate(r.sslConfiguration().peerCertificate()))
-            if wire.acceptBadCertificate {
+            // The user accepted it for the server that was asked, not for one a
+            // redirect leads to.
+            if wire.acceptBadCertificate && originOf(address) == originOf(QUrl.fromEncoded(wire.url.toUtf8())) {
                 answer.accepted = true
                 r.ignoreSslErrors(errors)
             }

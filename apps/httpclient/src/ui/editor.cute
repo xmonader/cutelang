@@ -3,6 +3,9 @@
 
 import Qt.Widgets
 
+/// The longest text of a one-line field.
+let largestField: Int = 50000000
+
 object RequestTab: QWidget {
     /// The file the request belongs to, relative to the collections, or empty.
     var path: String = ""
@@ -44,6 +47,12 @@ object RequestTab: QWidget {
 
     owned var exchange: Exchange? = null
     private var loading: Bool = false
+    /// The body as it was loaded. The editor changes some characters (no-break
+    /// spaces, CR LF), so this is what counts until something is typed.
+    private var loadedText: String = ""
+    private var shownText: String = ""
+    /// Which send the checks that run belong to.
+    private var sends: Int = 0
 
     signal edited()
     signal sendRequested()
@@ -62,6 +71,8 @@ object RequestTab: QWidget {
         method.addItems(methods)
         method.setMinimumWidth(100)
         address = QLineEdit(parent: self)
+        // The default of 32767 characters would cut a long address or token.
+        address.setMaxLength(largestField)
         address.setPlaceholderText("https://host/path  (variables are written \{\{name\}\})")
         sendButton = QPushButton("Send", parent: self)
         sendButton.setToolTip("Send the request (Ctrl+Return)")
@@ -87,8 +98,10 @@ object RequestTab: QWidget {
         authKind.addItems(["None", "Basic", "Bearer token"])
         userLabel = QLabel("User", parent: self)
         user = QLineEdit(parent: self)
+        user.setMaxLength(largestField)
         passwordLabel = QLabel("Password", parent: self)
         password = QLineEdit(parent: self)
+        password.setMaxLength(largestField)
         password.setEchoMode(QLineEdit.Password)
         password.setToolTip("Put a secret variable here, such as \{\{token\}\}, to keep it out of the collection")
         showPassword = QCheckBox("Show", parent: self)
@@ -117,6 +130,7 @@ object RequestTab: QWidget {
         filePage = QWidget(parent: self)
         let fileRow = QHBoxLayout(filePage)
         fileField = QLineEdit(parent: self)
+        fileField.setMaxLength(largestField)
         fileField.setPlaceholderText("File to send as the body")
         browseButton = QPushButton("Browse...", parent: self)
         fileRow.addWidget(fileField, 1)
@@ -224,7 +238,9 @@ object RequestTab: QWidget {
         password.text = request.password
         bodyKind.setCurrentIndex(bodyKinds.indexOf(request.body))
         showBodyPage()
+        loadedText = request.text
         text.setPlainText(request.text)
+        shownText = text.toPlainText()
         fields.setPairs(request.fields)
         multipart.setRows(request.parts)
         fileField.text = request.file
@@ -254,8 +270,8 @@ object RequestTab: QWidget {
         if r.auth != AuthKind.NoAuth { r.password = password.text }
         r.body = bodyKinds[max(0, bodyKind.currentIndex)]
         match r.body {
-            BodyKind.TextBody => r.text = text.toPlainText()
-            BodyKind.JsonBody => r.text = text.toPlainText()
+            BodyKind.TextBody => r.text = bodyText()
+            BodyKind.JsonBody => r.text = bodyText()
             BodyKind.FormBody => r.fields = fields.pairs()
             BodyKind.MultipartBody => r.parts = multipart.rows()
             BodyKind.FileBody => r.file = fileField.text
@@ -265,6 +281,11 @@ object RequestTab: QWidget {
         r.timeout = timeout.value
         r.follow = follow.isChecked()
         r
+    }
+
+    private fn bodyText() -> String {
+        let now = text.toPlainText()
+        if now == shownText { loadedText } else { now }
     }
 
     fn changed() -> Bool { restored || requestJson(collect()) != saved }
@@ -287,10 +308,11 @@ object RequestTab: QWidget {
         if sending() { return }
         let request = collect()
         match prepare(request, environment, secrets, folder) {
-            Err(why) => response.clear("Not sent: " + why)
+            Err(why) => response.clear("Not sent: " + secrets.hide(why))
             Ok(prepared) => {
                 var wire = prepared
                 wire.acceptBadCertificate = badCertificate.isChecked()
+                sends += 1
                 response.clear("Sending...")
                 let started = Exchange(wire, parent: null)
                 on started.done in self { answered(request, secrets) }
@@ -303,19 +325,23 @@ object RequestTab: QWidget {
         }
     }
 
-    private fn answered(request: Request, secrets: Secrets) {
+    private async fn answered(request: Request, secrets: Secrets) {
         sendButton.setEnabled(true)
         cancelButton.setEnabled(false)
         if let e = exchange {
             let answer = e.answer
-            let results = if answer.status > 0 {
-                runChecks(request.checks, Seen(answer.status, answer.headers, answer.body, answer.truncated))
-            } else {
-                []
+            let mine = sends
+            completed(Sent(QDateTime.currentSecsSinceEpoch(), answer.status, answer.ms, answer.body.size(),
+                cleanedMessage(answer.failure), withoutCredentials(request, secrets)))
+            var results: [CheckResult] = []
+            if answer.status > 0 && !request.checks.isEmpty() {
+                response.summary.text = "Running the checks..."
+                // Off the event loop: a JSON check reads the whole body.
+                results = await background runChecks(request.checks,
+                    Seen(answer.status, answer.headers, answer.body, answer.truncated))
+                if mine != sends { return }
             }
             response.showAnswer(answer, results)
-            completed(Sent(QDateTime.currentSecsSinceEpoch(), answer.status, answer.ms, answer.body.size(),
-                answer.failure, withoutCredentials(request, secrets)))
         }
     }
 }

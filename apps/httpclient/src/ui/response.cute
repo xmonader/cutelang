@@ -31,7 +31,7 @@ private fn fill(view: QTableWidget, rows: [[String]]) {
     view.setRowCount(rows.size())
     for r in 0..rows.size() {
         for c in 0..rows[r].size() {
-            view.setItem(r, c, QTableWidgetItem(rows[r][c].left(4000)))
+            setText(view, r, c, rows[r][c].left(4000))
         }
     }
     view.resizeColumnToContents(0)

@@ -50,6 +50,10 @@ class EnvironmentStore {
             Err(why) => out.problems.append(why)
         }
         let dir = QDir(workspace + "/environments")
+        if !within(dir.path(), workspace) {
+            out.problems.append("{dir.path()}: a link leads out of the workspace")
+            return out
+        }
         for info in dir.entryInfoList(["*.json"], QDir.Files | QDir.NoSymLinks, QDir.Name | QDir.IgnoreCase) {
             let name = info.completeBaseName()
             var content = QByteArray()
@@ -67,7 +71,7 @@ class EnvironmentStore {
                 continue
             }
             let own = secrets.value(keyOf(name)).toObject()
-            var environment = Environment(name)
+            var environment = Environment(name, [], stampOf(content))
             for item in document.object().value("variables").toArray() {
                 let o = item.toObject()
                 let variable = o.value("name").toString()
@@ -82,8 +86,12 @@ class EnvironmentStore {
 
     /// Writes an environment. A secret value goes to the private file only.
     /// `before` is the name it had, or empty for a new one.
-    fn save(environment: Environment, before: String) -> Result<Unit, String> {
+    fn save(environment: Environment, before: String, replace: Bool = false) -> Result<Unit, String> {
         if let why = nameProblem(environment.name) { return Err(why) }
+        if !within(pathOf(environment.name), workspace) { return Err("a link leads out of the workspace") }
+        if !replace && !before.isEmpty() && changedOnDisk(environment, before) {
+            return Err("{pathOf(before)}: it has changed since it was read")
+        }
         let renamed = before != environment.name
         if renamed && QFile.exists(pathOf(environment.name)) {
             return Err("there is an environment called {environment.name} already")
@@ -119,7 +127,15 @@ class EnvironmentStore {
         Ok()
     }
 
+    fn changedOnDisk(environment: Environment, before: String) -> Bool {
+        match readFile(pathOf(before), largestEnvironmentFile) {
+            Ok(bytes) => if let content = bytes { stampOf(content) != environment.stamp } else { false }
+            Err(_) => true
+        }
+    }
+
     fn remove(name: String) -> Result<Unit, String> {
+        if !within(QFileInfo(pathOf(name)).path(), workspace) { return Err("a link leads out of the workspace") }
         var secrets = readSecrets()?
         if secrets.contains(keyOf(name)) {
             secrets.remove(keyOf(name))

@@ -24,7 +24,8 @@ private fn blanked(pairs: [Pair]) -> [Pair] {
 /// The credentials in the query of an address, and a password before the host.
 private fn cleanedAddress(address: String) -> String {
     var out = address
-    out.replace(QRegularExpression(r"^([A-Za-z][A-Za-z0-9+.\-]*://)[^/?#@]*@"), "\\1")
+    // Up to the last @ before the path, also without a scheme.
+    out.replace(QRegularExpression(r"^([A-Za-z][A-Za-z0-9+.\-]*://)?[^/?#]*@"), "\\1")
     let question = out.indexOf("?")
     if question < 0 { return out }
     var query = out.mid(question + 1)
@@ -43,12 +44,24 @@ private fn cleanedAddress(address: String) -> String {
     out.left(question + 1) + pieces.join("&") + fragment
 }
 
+/// A message that may quote an address, without the credentials in its query.
+fn cleanedMessage(text: String) -> String {
+    var out = text
+    out.replace(QRegularExpression(
+        r"([?&][^=&\s]*(?:password|passwd|secret|token|api[_\-]?key|key|sig|signature)=)[^&#\s]*?(?=:\s|[&#\s]|$)",
+        QRegularExpression.CaseInsensitiveOption), "\\1")
+    out
+}
+
 /// The values of a body that are credentials by their name, in JSON or a form.
 private fn cleanedText(text: String) -> String {
     var out = text
     out.replace(QRegularExpression(
         r"""("[^"]*(?:password|passwd|secret|token|api_?key)[^"]*"\s*:\s*)"(?!\{\{)(?:[^"\\]|\\.)*""" + "\"",
         QRegularExpression.CaseInsensitiveOption), "\\1\"\"")
+    out.replace(QRegularExpression(
+        r"((?:^|&)[^=&\s{}]*(?:password|passwd|secret|token|api_?key)[^=&\s{}]*=)(?!\{\{)[^&\s]*",
+        QRegularExpression.CaseInsensitiveOption), "\\1")
     out
 }
 

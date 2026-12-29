@@ -131,6 +131,16 @@ async test "a bad certificate is shown and nothing is sent unless accepted" {
     assert refused.certificate.join("\n").contains("httpclient-test.invalid"), refused.certificate.join("; ")
     assert site.requests == 0
 
+    // Accepting it for the server that was asked does not accept it for one a
+    // redirect leads to.
+    let server = Server()
+    server.other = redirectTo(site.url())
+    var through = wireTo(server.url("/"))
+    through.acceptBadCertificate = true
+    let second = await sent(through)
+    assert second.status == 0 && !second.accepted, "{second.status}"
+    assert site.requests == 0
+
     var wire = wireTo(site.url())
     wire.acceptBadCertificate = true
     let accepted = await sent(wire)

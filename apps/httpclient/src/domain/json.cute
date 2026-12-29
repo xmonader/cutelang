@@ -6,6 +6,9 @@
 /// spaces.
 let deepestIndent: Int = 40
 
+/// A body that would take more than this when laid out is shown as it came.
+let largestLayout: Int = 150000000
+
 struct Laid {
     text: QByteArray = QByteArray()
     /// Empty when the body is JSON; else what is wrong and where.
@@ -120,6 +123,7 @@ fn layJson(data: QByteArray) -> Laid {
     while true {
         steps += 1
         if steps % 100000 == 0 && cancelled() { return failed("stopped", i) }
+        if out.size() > largestLayout { return failed("too large to format", i) }
         i = skipSpace(data, i)
         if i >= n { break }
         let c = data[i]
@@ -236,13 +240,52 @@ struct JsonNode {
     end: Int = 0
 }
 
-/// The text of the string token from `start` to `end`.
+private fn hexDigit(c: Int) -> Int {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    -1
+}
+
+/// The text of the string token from `start` to `end`. Written out, since
+/// `QJsonDocument.fromJson` may not run in a job.
 fn unescaped(data: QByteArray, start: Int, end: Int) -> String {
-    var wrapped = "[".toUtf8()
-    wrapped.append(data.mid(start, end - start))
-    wrapped.append("]".toUtf8())
-    let list = QJsonDocument.fromJson(wrapped).array()
-    if list.isEmpty() { String.fromUtf8(data.mid(start + 1, end - start - 2)) } else { list.at(0).toString() }
+    var out = ""
+    var from = start + 1
+    var i = start + 1
+    let last = end - 1
+    while i < last {
+        if data[i] != 92 || i + 1 >= last {
+            i += 1
+            continue
+        }
+        out.append(String.fromUtf8(data.mid(from, i - from)))
+        let c = data[i + 1]
+        i += 2
+        if c == 117 && i + 4 <= last {
+            var code = 0
+            for k in 0..4 { code = code * 16 + max(0, hexDigit(data[i + k])) }
+            i += 4
+            let low: UInt8 = code % 256
+            let high: UInt8 = code / 256
+            out.append(QChar(low, high))
+        } else if c == 98 {
+            out.append("\u{8}")
+        } else if c == 102 {
+            out.append("\u{c}")
+        } else if c == 110 {
+            out.append("\n")
+        } else if c == 114 {
+            out.append("\r")
+        } else if c == 116 {
+            out.append("\t")
+        } else {
+            out.append(String.fromUtf8(data.mid(i - 1, 1)))
+        }
+        from = i
+    }
+    out.append(String.fromUtf8(data.mid(from, max(0, last - from))))
+    out
 }
 
 fn nodeAt(data: QByteArray, index: JsonIndex, at: Int, label: String) -> JsonNode {
@@ -316,10 +359,9 @@ fn jsonAt(data: QByteArray, index: JsonIndex, steps: [String]) -> JsonNode? {
         var next: JsonNode? = null
         var skip = 0
         if node.kind == JsonKind.JsonArray {
-            var ok = false
-            let wanted = step.toLongLong(ok)
-            if !ok { return null }
-            skip = wanted
+            let wanted = step.toInt()
+            if wanted == null { return null }
+            skip = wanted!
             for child in jsonChildren(data, index, node, 1, skip) { next = child }
         } else {
             // The last of several equal keys counts, as in most readers.

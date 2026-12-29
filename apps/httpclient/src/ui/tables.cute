@@ -3,6 +3,13 @@
 
 import Qt.Widgets
 
+/// Puts a text in a cell, through the model: `setItem` looks at every item of
+/// the table each time, so that filling a long one takes seconds.
+fn setText(table: QTableWidget, row: Int, column: Int, text: String) {
+    let model = table.model()!
+    model.setData(model.index(row, column), text)
+}
+
 object PairTable: QWidget {
     child var table: QTableWidget
     child var removeButton: QPushButton
@@ -39,27 +46,32 @@ object PairTable: QWidget {
     on table.itemChanged(item) { changed() }
     on removeButton.clicked { removeCurrent() }
 
-    private fn checkItem(on: Bool) -> owned QTableWidgetItem {
-        let item = QTableWidgetItem()
-        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
-        item.setCheckState(if on { Qt.Checked } else { Qt.Unchecked })
-        item
+    private fn fillRow(row: Int, part: Part) {
+        setText(table, row, 1, part.name)
+        setText(table, row, 2, part.value)
+        setTick(row, 0, part.enabled)
+        if files { setTick(row, 3, part.isFile) }
+    }
+
+    private fn setTick(row: Int, column: Int, ticked: Bool) {
+        let model = table.model()!
+        model.setData(model.index(row, column), if ticked { Qt.Checked } else { Qt.Unchecked }, Qt.CheckStateRole)
+        table.item(row, column)!.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
     }
 
     private fn addRow(part: Part) {
         let row = table.rowCount
         table.setRowCount(row + 1)
-        table.setItem(row, 0, checkItem(part.enabled))
-        table.setItem(row, 1, QTableWidgetItem(part.name))
-        table.setItem(row, 2, QTableWidgetItem(part.value))
-        if files { table.setItem(row, 3, checkItem(part.isFile)) }
+        fillRow(row, part)
     }
 
     fn setRows(rows: [Part]) {
         filling = true
         table.setRowCount(0)
-        for part in rows { addRow(part) }
-        addRow(Part())
+        // All rows at once: one at a time takes time with the square of them.
+        table.setRowCount(rows.size() + 1)
+        for row in 0..rows.size() { fillRow(row, rows.value(row) ?? Part()) }
+        fillRow(rows.size(), Part())
         filling = false
     }
 
@@ -151,9 +163,13 @@ object CheckTable: QWidget {
     }
 
     private fn addRow(check: Check) {
-        filling = true
         let row = table.rowCount
         table.setRowCount(row + 1)
+        fillRow(row, check)
+    }
+
+    private fn fillRow(row: Int, check: Check) {
+        filling = true
         let kind = QComboBox(parent: table)
         kind.addItems(["status", "header", "json"])
         kind.setCurrentText(checkName(check.kind))
@@ -163,15 +179,16 @@ object CheckTable: QWidget {
         on kind.currentIndexChanged(index) in self { edited() }
         on op.currentIndexChanged(index) in self { edited() }
         table.setCellWidget(row, 0, kind)
-        table.setItem(row, 1, QTableWidgetItem(check.target))
+        setText(table, row, 1, check.target)
         table.setCellWidget(row, 2, op)
-        table.setItem(row, 3, QTableWidgetItem(check.expected))
+        setText(table, row, 3, check.expected)
         filling = false
     }
 
     fn setChecks(checks: [Check]) {
         table.setRowCount(0)
-        for check in checks { addRow(check) }
+        table.setRowCount(checks.size())
+        for row in 0..checks.size() { fillRow(row, checks.value(row) ?? Check()) }
     }
 
     private fn textAt(row: Int, column: Int) -> String {

@@ -4,6 +4,9 @@
 /// A longer line is shown in pieces.
 let longestLine: Int = 2000
 
+/// The most lines a view holds; what follows is not shown.
+let lineLimit: Int = 8000000
+
 /// The most places a search marks.
 let matchLimit: Int = 10000
 
@@ -13,7 +16,7 @@ fn lineStarts(data: QByteArray) -> [Int] {
     let n = data.size()
     var from = 0
     var steps = 0
-    while from < n {
+    while from < n && starts.size() <= lineLimit {
         steps += 1
         if steps % 100000 == 0 && cancelled() { break }
         var end = data.indexOf("\n".toUtf8(), from)
@@ -28,6 +31,8 @@ fn lineStarts(data: QByteArray) -> [Int] {
         from = end + 1
         if from < n { starts.append(from) }
     }
+    // The end of the last line that is shown.
+    if from < n && starts.size() > lineLimit { return starts }
     starts.append(n)
     starts
 }

@@ -107,13 +107,15 @@ object EnvironmentDialog: QDialog {
         for w in [renameButton, deleteButton, addButton, removeButton, saveButton] { w.setEnabled(any) }
         table.setEnabled(any)
         baseline = current()
+        baseline.stamp = environment.stamp
     }
 
     fn addRow(variable: Variable) {
         let row = table.rowCount
         table.setRowCount(row + 1)
-        table.setItem(row, 0, QTableWidgetItem(variable.name))
+        setText(table, row, 0, variable.name)
         let value = QLineEdit(parent: table)
+        value.setMaxLength(largestField)
         value.setFrame(false)
         value.setText(variable.value)
         value.setEchoMode(if variable.secret { QLineEdit.Password } else { QLineEdit.Normal })
@@ -127,7 +129,7 @@ object EnvironmentDialog: QDialog {
 
     /// The environment as the table holds it.
     fn current() -> Environment {
-        var out = Environment(shown)
+        var out = Environment(shown, [], baseline.stamp)
         for row in 0..table.rowCount {
             var name = ""
             if let item = table.item(row, 0) { name = item.text().trimmed() }
@@ -172,15 +174,27 @@ object EnvironmentDialog: QDialog {
             prompts.inform("Not saved", why)
             return false
         }
+        // By value too: a renamed variable holds the same secret.
         let exposed = environment.variables.filter(|v| !v.secret && !v.value.isEmpty() &&
-                baseline.variables.filter(|b| b.name == v.name && b.secret).size() > 0).map(|v| v.name)
+                baseline.variables.filter(|b| b.secret && (b.name == v.name || b.value == v.value)).size() > 0).map(|v| v.name)
         if !exposed.isEmpty() && !prompts.confirm("No longer secret",
             "The values of {exposed.join(", ")} will be written into the workspace folder, where others may see them. Go on?") {
                 return false
             }
-        match store.save(environment, shown) {
+        var replace = false
+        if store.changedOnDisk(environment, shown) {
+            if !prompts.confirm("File has changed",
+                "{store.pathOf(shown)} is not what was read. Replace it with what is shown here?") {
+                    return false
+                }
+            replace = true
+        }
+        match store.save(environment, shown, replace) {
             Ok() => {
                 baseline = environment
+                for e in store.load().list {
+                    if e.name == environment.name { baseline.stamp = e.stamp }
+                }
                 true
             }
             Err(why) => {

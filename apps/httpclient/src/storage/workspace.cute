@@ -40,9 +40,17 @@ class Workspace {
 
     fn filePath(path: String) -> String { folder() + "/" + path }
 
+    /// A link in the workspace must not lead reading, writing or deleting to
+    /// another place.
+    private fn outside(full: String) -> String? {
+        if within(full, root) { return null }
+        "{full}: a link leads out of the workspace"
+    }
+
     fn list(relative: String) -> [Entry] {
         let dir = QDir(if relative.isEmpty() { folder() } else { filePath(relative) })
         var found: [Entry] = []
+        if outside(dir.path()) != null { return found }
         let prefix = if relative.isEmpty() { "" } else { relative + "/" }
         for info in dir.entryInfoList(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.NoSymLinks,
             QDir.DirsFirst | QDir.Name | QDir.IgnoreCase) {
@@ -84,6 +92,7 @@ class Workspace {
 
     fn load(path: String) -> Result<StoredRequest, String> {
         let file = filePath(path)
+        if let why = outside(file) { return Err(why) }
         let bytes = readFile(file, largestRequestFile)?
         if let content = bytes {
             match parseRequest(content) {
@@ -99,6 +108,7 @@ class Workspace {
     /// file that no longer matches it is left alone unless `replace`.
     fn save(path: String, request: Request, stamp: String, replace: Bool = false) -> Result<String, SaveFailure> {
         let file = filePath(path)
+        if let why = outside(file) { return Err(SaveFailure.Failed(why)) }
         if !replace {
             match readFile(file, largestRequestFile) {
                 Ok(current) => {
@@ -128,6 +138,7 @@ class Workspace {
     fn createFolder(parent: String, name: String) -> Result<Unit, String> {
         if let why = nameProblem(name) { return Err(why) }
         let path = filePath(if parent.isEmpty() { name } else { "{parent}/{name}" })
+        if let why = outside(path) { return Err(why) }
         if QFileInfo(path).exists() { return Err("{path}: it is there already") }
         if !QDir().mkpath(path) { return Err("{path}: the folder cannot be made") }
         Ok()
@@ -137,6 +148,8 @@ class Workspace {
     fn remove(path: String) -> Result<Unit, String> {
         if path.isEmpty() || path.split("/").contains("..") { return Err("nothing to delete") }
         let full = filePath(path)
+        // The folder that holds it decides: a link itself may be removed.
+        if let why = outside(QFileInfo(full).path()) { return Err(why) }
         let info = QFileInfo(full)
         let gone = if info.isDir() && !info.isSymLink() { QDir(full).removeRecursively() } else { QFile.remove(full) }
         if gone { Ok() } else { Err("{full}: it cannot be deleted") }

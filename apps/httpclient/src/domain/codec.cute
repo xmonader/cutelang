@@ -161,6 +161,7 @@ fn requestJson(r: Request) -> QByteArray { QJsonDocument(requestObject(r)).toJso
 /// A word that this version does not know is an error, so that saving the
 /// request again cannot throw away what it did not understand.
 fn requestFrom(o: QJsonObject) -> Result<Request, String> {
+    if let why = shapeProblem(o) { return Err(why) }
     var r = Request()
     if !o.value("url").isString() { return Err("it has no \"url\"") }
     r.name = o.value("name").toString()
@@ -202,6 +203,44 @@ fn requestFrom(o: QJsonObject) -> Result<Request, String> {
     if r.timeout < 1 { r.timeout = defaultTimeout }
     r.follow = o.value("follow").toBool(true)
     Ok(r)
+}
+
+/// A key or a type that would be lost on the next save.
+private fn keysProblem(o: QJsonObject, texts: [String], others: [String]) -> String? {
+    for key in o.keys() {
+        if texts.contains(key) {
+            if !o.value(key).isString() { return "\"{key}\" is not a text" }
+        } else if !others.contains(key) {
+            return "unknown key \"{key.left(40)}\""
+        }
+    }
+    null
+}
+
+private fn rowsProblem(value: QJsonValue, most: Int, texts: [String], others: [String]) -> String? {
+    if value.isUndefined() { return null }
+    if !value.isArray() { return "a list is expected" }
+    let list = value.toArray()
+    if list.size() > most { return "more than {most} entries" }
+    for item in list {
+        if !item.isObject() { return "an entry of a list is not an object" }
+        if let why = keysProblem(item.toObject(), texts, others) { return why }
+    }
+    null
+}
+
+private fn shapeProblem(o: QJsonObject) -> String? {
+    if let why = keysProblem(o, ["name", "method", "url"],
+        ["params", "headers", "auth", "body", "checks", "timeout", "follow"]) { return why }
+    if let why = rowsProblem(o.value("params"), mostRows, ["name", "value"], ["enabled"]) { return why }
+    if let why = rowsProblem(o.value("headers"), mostRows, ["name", "value"], ["enabled"]) { return why }
+    if let why = rowsProblem(o.value("checks"), mostChecks, ["kind", "target", "op", "expected"], []) { return why }
+    if let why = keysProblem(o.value("auth").toObject(), ["kind", "user", "password"], []) { return why }
+    let body = o.value("body").toObject()
+    if let why = keysProblem(body, ["kind", "file"], ["text", "fields", "parts"]) { return why }
+    if let why = rowsProblem(body.value("fields"), mostRows, ["name", "value"], ["enabled"]) { return why }
+    if let why = rowsProblem(body.value("parts"), mostRows, ["name", "value", "file"], ["enabled"]) { return why }
+    null
 }
 
 fn parseRequest(bytes: QByteArray) -> Result<Request, String> {

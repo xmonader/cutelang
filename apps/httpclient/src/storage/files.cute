@@ -43,7 +43,10 @@ fn privateFolder(path: String) -> Result<Unit, String> {
 fn setAside(path: String, why: String, ownerOnly: Bool = false) -> String {
     var aside = path + ".bad"
     var number = 1
+    let now = readFile(path, 4194304)
     while QFile.exists(aside) {
+        // It is kept already.
+        if now == readFile(aside, 4194304) { return "{path}: {why}. A copy is at {aside}" }
         number += 1
         aside = "{path}.bad{number}"
     }
@@ -53,6 +56,20 @@ fn setAside(path: String, why: String, ownerOnly: Bool = false) -> String {
         copy.setPermissions(QFile.ReadOwner | QFile.WriteOwner)
     }
     "{path}: {why}. A copy is at {aside}"
+}
+
+/// Whether `path` stays below `root` when links are followed.
+fn within(path: String, root: String) -> Bool {
+    var probe = QDir.cleanPath(QDir(path).absolutePath())
+    // The part that does not exist yet cannot lead anywhere.
+    while !QFileInfo(probe).exists() && !QFileInfo(probe).isSymLink() && probe.size() > 1 {
+        probe = QFileInfo(probe).path()
+    }
+    let real = QFileInfo(probe).canonicalFilePath()
+    let top = QFileInfo(root).canonicalFilePath()
+    // Nothing of the workspace exists yet.
+    if top.isEmpty() { return true }
+    real == top || real.startsWith(top + "/") || QDir.cleanPath(root).startsWith(probe + "/")
 }
 
 /// Why `name` cannot be the name of a file, or null.

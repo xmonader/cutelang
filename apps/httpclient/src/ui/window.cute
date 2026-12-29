@@ -223,7 +223,8 @@ object MainWindow: QMainWindow {
                 tabs.setTabText(i, if unsaved { title + " *" } else { title })
             }
         }
-        autosave.start(autosaveDelay)
+        // Not started again: typing without a pause would put it off for ever.
+        if !autosave.isActive() { autosave.start(autosaveDelay) }
     }
 
     /// Lets the editor of a table cell hand over what is being typed.
@@ -502,6 +503,10 @@ object MainWindow: QMainWindow {
     private fn write(tab: RequestTab, path: String, stamp: String) -> Bool {
         let request = tab.collect()
         let clean = scrubbed(request, secrets)
+        if requestJson(clean) != requestJson(request) && !prompts.confirm("Secret values",
+            "The request holds the value of a secret variable. It is saved written as the variable, such as {"\{\{name\}\}"}. Save it that way?") {
+                return false
+            }
         var result = workspace.save(path, clean, stamp)
         if result == Err(SaveFailure.Changed) {
             if !prompts.confirm("File has changed",
@@ -527,6 +532,16 @@ object MainWindow: QMainWindow {
                     statusBar().showMessage("Saved {workspace.filePath(path)}", 5000)
                 }
                 tab.isSaved(path, written)
+                // Another tab of this file holds what the file no longer does.
+                for i in 0..tabs.count {
+                    if let other = tabAt(i) {
+                        if other != tab && other.path == path {
+                            other.path = ""
+                            other.stamp = ""
+                            other.restored = true
+                        }
+                    }
+                }
                 loadCollections()
                 changed()
                 true

@@ -70,12 +70,12 @@ object RunDialog: QDialog {
         table.resizeRowToContents(row)
     }
 
-    private fn report(path: String, answer: Answer, checks: [Check]) {
+    private fn report(path: String, answer: Answer, checks: [Check], results: [CheckResult]) {
         var problems: [String] = []
         if !answer.failure.isEmpty() { problems.append(answer.failure) }
         var count = 0
         if answer.status > 0 {
-            for result in runChecks(checks, Seen(answer.status, answer.headers, answer.body, answer.truncated)) {
+            for result in results {
                 if result.passed { count += 1 } else { problems.append(result.text) }
             }
         }
@@ -106,7 +106,7 @@ object RunDialog: QDialog {
             if problem.isEmpty() {
                 match prepare(job.request, environment, secrets, folder) {
                     Ok(w) => wire = w
-                    Err(why) => problem = why
+                    Err(why) => problem = secrets.hide(why)
                 }
             }
             if let ready = wire {
@@ -115,7 +115,13 @@ object RunDialog: QDialog {
                 exchange!.start()
                 await exchange!.done
                 if stopped { break }
-                report(job.path, exchange!.answer, job.request.checks)
+                let answer = exchange!.answer
+                var results: [CheckResult] = []
+                if answer.status > 0 {
+                    results = await background runChecks(job.request.checks,
+                        Seen(answer.status, answer.headers, answer.body, answer.truncated))
+                }
+                report(job.path, answer, job.request.checks, results)
             } else {
                 failed += 1
                 addRow([job.path, "-", "-", problem], false)

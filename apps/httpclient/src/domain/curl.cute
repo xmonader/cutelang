@@ -32,7 +32,7 @@ private fn shellWords(text: String) -> Result<Words, String> {
         if c == "'" {
             let end = text.indexOf("'", i + 1)
             if end < 0 { return Err("a ' is not closed") }
-            word += text.mid(i + 1, end - i - 1)
+            word.append(text.mid(i + 1, end - i - 1))
             started = true
             i = end + 1
         } else if c == "\"" {
@@ -51,13 +51,13 @@ private fn shellWords(text: String) -> Result<Words, String> {
                         continue
                     }
                     if e == "\"" || e == "\\" || e == "$" || e == "`" {
-                        word += e
+                        word.append(e)
                         i += 2
                         continue
                     }
                 }
                 if d == "$" || d == "`" { out.shell = true }
-                word += d
+                word.append(d)
                 i += 1
             }
             if !closed { return Err("a \" is not closed") }
@@ -76,13 +76,13 @@ private fn shellWords(text: String) -> Result<Words, String> {
                     let e = text.mid(i + 1, 1)
                     i += 2
                     if e == "n" {
-                        word += "\n"
+                        word.append("\n")
                     } else if e == "r" {
-                        word += "\r"
+                        word.append("\r")
                     } else if e == "t" {
-                        word += "\t"
+                        word.append("\t")
                     } else if e == "\\" || e == "'" || e == "\"" {
-                        word += e
+                        word.append(e)
                     } else if e == "x" || e == "u" {
                         let most = if e == "x" { 2 } else { 4 }
                         var code = 0
@@ -97,11 +97,11 @@ private fn shellWords(text: String) -> Result<Words, String> {
                         let high: UInt8 = code / 256
                         word.append(QChar(low, high))
                     } else {
-                        word += "\\" + e
+                        word.append("\\" + e)
                     }
                     continue
                 }
-                word += d
+                word.append(d)
                 i += 1
             }
             if !closed { return Err("a $' is not closed") }
@@ -115,7 +115,7 @@ private fn shellWords(text: String) -> Result<Words, String> {
                 continue
             }
             if e != "\n" {
-                word += e
+                word.append(e)
                 started = true
             }
             i += 2
@@ -126,7 +126,7 @@ private fn shellWords(text: String) -> Result<Words, String> {
             i += 1
         } else {
             if c == "$" || c == "`" || c == "|" || c == ";" || c == "<" || c == ">" { out.shell = true }
-            word += c
+            word.append(c)
             started = true
             i += 1
         }
@@ -135,26 +135,45 @@ private fn shellWords(text: String) -> Result<Words, String> {
     Ok(out)
 }
 
-/// The options that take a value, by their short and long names.
-private fn longName(short: String) -> String {
-    let names: [String: String] = ["X": "request", "H": "header", "d": "data", "F": "form", "u": "user",
-        "b": "cookie", "A": "user-agent", "e": "referer", "m": "max-time", "T": "upload-file", "G": "get",
-        "I": "head", "k": "insecure", "L": "location", "s": "silent", "S": "show-error", "v": "verbose",
-        "i": "include", "g": "globoff", "f": "fail", "o": "output", "O": "remote-name", "x": "proxy",
-        "c": "cookie-jar", "w": "write-out", "E": "cert", "K": "config", "D": "dump-header", "r": "range",
-        "n": "netrc", "U": "proxy-user", "N": "no-buffer", "#": "progress-bar", "4": "ipv4", "6": "ipv6"]
-    names[short] ?? "-" + short
-}
+/// The options by their short names.
+private let shortNames: [String: String] = ["X": "request", "H": "header", "d": "data", "F": "form",
+    "u": "user", "b": "cookie", "A": "user-agent", "e": "referer", "m": "max-time", "T": "upload-file",
+    "G": "get", "I": "head", "k": "insecure", "L": "location", "s": "silent", "S": "show-error",
+    "v": "verbose", "i": "include", "g": "globoff", "f": "fail", "o": "output", "O": "remote-name",
+    "x": "proxy", "c": "cookie-jar", "w": "write-out", "E": "cert", "K": "config", "D": "dump-header",
+    "r": "range", "n": "netrc", "U": "proxy-user", "N": "no-buffer", "#": "progress-bar", "4": "ipv4",
+    "6": "ipv6", "C": "continue-at", "P": "ftp-port", "Q": "quote", "Y": "speed-limit",
+    "y": "speed-time", "z": "time-cond", "J": "remote-header-name", "R": "remote-time",
+    "p": "proxytunnel", "q": "disable", "0": "http1.0", "j": "junk-session-cookies"]
 
+private fn longName(short: String) -> String { shortNames[short] ?? "-" + short }
+
+/// The options that take a value. Every option has to be known: the value of an
+/// unknown one would be taken for the address, and the request with its
+/// credentials would go there.
 private let withValue: [String] = ["request", "header", "data", "data-raw", "data-binary", "data-urlencode",
     "data-ascii", "json", "form", "form-string", "user", "cookie", "user-agent", "referer", "max-time",
     "upload-file", "url", "output", "proxy", "cookie-jar", "write-out", "cert", "config", "dump-header",
     "range", "proxy-user", "connect-timeout", "retry", "max-redirs", "cacert", "key", "resolve", "url-query",
-    "oauth2-bearer"]
+    "oauth2-bearer", "retry-delay", "retry-max-time", "limit-rate", "noproxy", "connect-to", "interface",
+    "keepalive-time", "speed-limit", "speed-time", "max-filesize", "stderr", "trace", "trace-ascii",
+    "unix-socket", "capath", "cert-type", "key-type", "pass", "crlfile", "ciphers", "tls-max", "local-port",
+    "dns-servers", "expect100-timeout", "aws-sigv4", "engine", "pinnedpubkey", "preproxy", "proto",
+    "proto-default", "proto-redir", "proxy-header", "request-target", "service-name", "etag-save",
+    "etag-compare", "continue-at", "quote", "time-cond", "output-dir", "ftp-port"]
 
 /// Options that change nothing about what is sent.
 private let quiet: [String] = ["silent", "show-error", "verbose", "include", "globoff", "compressed", "fail",
-    "no-buffer", "progress-bar", "http1.1", "http2", "ipv4", "ipv6"]
+    "no-buffer", "progress-bar", "http1.0", "http1.1", "http2", "http3", "ipv4", "ipv6"]
+
+/// Options without a value that are left out with a note.
+private let leftOut: [String] = ["remote-name", "netrc", "remote-header-name", "remote-time", "proxytunnel",
+    "disable", "junk-session-cookies", "location-trusted", "fail-with-body", "tlsv1", "tlsv1.0", "tlsv1.1",
+    "tlsv1.2", "tlsv1.3", "no-keepalive", "tcp-nodelay", "path-as-is", "no-progress-meter", "anyauth",
+    "basic", "digest", "ntlm", "negotiate", "create-dirs", "no-sessionid", "ssl-reqd"]
+
+/// The most headers, parameters or parts a command may give.
+let largestRows: Int = 2000
 
 private class CurlReader {
     var out: Imported = Imported()
@@ -270,7 +289,7 @@ private class CurlReader {
             header("Referer: " + value)
         } else if option == "max-time" {
             let seconds = value.toDouble()
-            if seconds > 0.0 { out.request.timeout = max(1, Int(seconds + 0.999)) }
+            if seconds > 0.0 { out.request.timeout = if seconds >= 3600.0 { 3600 } else { max(1, Int(seconds + 0.999)) } }
         } else if option == "upload-file" {
             upload = value
             warn("sending this request sends the file {value}")
@@ -288,7 +307,7 @@ private class CurlReader {
             asQuery = true
         } else if option == "head" {
             method = "HEAD"
-        } else if !quiet.contains(option) {
+        } else if leftOut.contains(option) {
             warn("--{option} was left out")
         }
     }
@@ -366,6 +385,8 @@ fn parseCurl(command: String) -> Result<Imported, String> {
             var option = word.mid(2)
             var value = ""
             let equals = option.indexOf("=")
+            let name = if equals < 0 { option } else { option.left(equals) }
+            if !known(name) { return Err("the option --{name.left(40)} is not known; take it out and import again") }
             if equals >= 0 && withValue.contains(option.left(equals)) {
                 value = option.mid(equals + 1)
                 option = option.left(equals)
@@ -381,6 +402,7 @@ fn parseCurl(command: String) -> Result<Imported, String> {
             while k < word.size() {
                 let option = longName(word.mid(k, 1))
                 k += 1
+                if !known(option) { return Err("the option -{word.mid(k - 1, 1)} is not known; take it out and import again") }
                 if withValue.contains(option) {
                     var value = word.mid(k)
                     if value.isEmpty() {
@@ -397,7 +419,17 @@ fn parseCurl(command: String) -> Result<Imported, String> {
             reader.address(word)
         }
     }
-    reader.finish()
+    let done = reader.finish()?
+    let r = done.request
+    if r.headers.size() > largestRows || r.parts.size() > largestRows {
+        return Err("the command has more than {largestRows} headers or fields")
+    }
+    Ok(done)
+}
+
+private fn known(option: String) -> Bool {
+    withValue.contains(option) || quiet.contains(option) || leftOut.contains(option) ||
+        option == "insecure" || option == "location" || option == "get" || option == "head"
 }
 
 /// `text` as one word of a POSIX shell.
@@ -440,7 +472,8 @@ fn curlCommand(request: Request, environment: Environment, revealSecrets: Bool) 
     // Without this curl reads {} and [] in an address as a pattern.
     if url.contains("\{") || url.contains("[") || url.contains("\}") || url.contains("]") { first += " -g" }
     if request.follow { first += " -L" }
-    lines.append("{first} {quoted(url)}")
+    // An address that begins with - would be read as an option.
+    lines.append(if url.startsWith("-") { "{first} --url {quoted(url)}" } else { "{first} {quoted(url)}" })
     var hasType = false
     var hasAuth = false
     for h in request.headers {

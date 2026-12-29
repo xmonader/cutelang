@@ -71,10 +71,10 @@ fn titleOf(request: Request) -> String {
     "{request.method} {text}"
 }
 
-/// A new tab with nothing typed in it is not worth keeping.
-fn isBlank(request: Request) -> Bool {
-    request.url.isEmpty() && request.name.isEmpty() && request.params.isEmpty() &&
-        request.headers.isEmpty() && request.text.isEmpty() && request.fields.isEmpty() &&
-        request.parts.isEmpty() && request.password.isEmpty() && request.user.isEmpty() &&
-        request.file.isEmpty()
-}
+/// A new tab with nothing typed or chosen in it is not worth keeping.
+fn isBlank(request: Request) -> Bool { requestJson(request) == requestJson(Request()) }
+
+/// The most parameters, headers, fields and parts a request file may have, and
+/// the most checks: the tables show every row.
+let mostRows: Int = 2000
+let mostChecks: Int = 200

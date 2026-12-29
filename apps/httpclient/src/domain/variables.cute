@@ -11,6 +11,8 @@ struct Variable {
 struct Environment {
     name: String = ""
     variables: [Variable] = []
+    /// What its file held when it was read.
+    stamp: String = ""
 }
 
 /// A value shorter than this is not looked for in texts: replacing every "a"
@@ -36,10 +38,47 @@ struct Secrets {
     }
 
     /// For what is stored: each secret value is written as its `{{name}}`.
+    /// Placeholders that are there already are not looked into, and a short
+    /// value only counts where it is not part of a longer word.
     fn scrub(text: String) -> String {
-        var out = text
+        if values.isEmpty() { return text }
+        // What is set aside stands between two control characters, too little
+        // for any value to be found in.
+        var kept: [String] = []
+        var out = ""
+        let placeholder = QRegularExpression(r"\{\{\s*[A-Za-z0-9_.\-]+\s*\}\}")
+        var matches = placeholder.globalMatch(text)
+        var done = 0
+        while matches.hasNext() {
+            let found = matches.next()
+            out.append(text.mid(done, found.capturedStart() - done))
+            out.append("\u{1}{kept.size()}\u{1}")
+            kept.append(found.captured(0))
+            done = found.capturedEnd()
+        }
+        out.append(text.mid(done))
         for i in 0..values.size() {
-            for form in formsOf(values[i]) { out.replace(form, "\{\{{names[i]}\}\}") }
+            for form in formsOf(values[i]) {
+                if values[i].size() >= longSecret {
+                    if out.contains(form) {
+                        out.replace(form, "\u{1}{kept.size()}\u{1}")
+                        kept.append("\{\{{names[i]}\}\}")
+                    }
+                } else {
+                    let whole = QRegularExpression(
+                        "(?<![A-Za-z0-9])" + QRegularExpression.escape(form) + "(?![A-Za-z0-9])")
+                    if out.contains(whole) {
+                        out.replace(whole, "\u{1}{kept.size()}\u{1}")
+                        kept.append("\{\{{names[i]}\}\}")
+                    }
+                }
+            }
+        }
+        // The last first: a later one may hold an earlier one.
+        var at = kept.size() - 1
+        while at >= 0 {
+            out.replace("\u{1}{at}\u{1}", kept[at])
+            at -= 1
         }
         out
     }
@@ -50,43 +89,63 @@ struct Secrets {
         for value in values {
             for form in formsOf(value) { out.replace(form, mask) }
         }
+        // Addresses are re-encoded in more ways than can be listed. When a value
+        // is still there after decoding, nothing of the text is shown.
+        var decoded = String.fromUtf8(QByteArray.fromPercentEncoding(out.toUtf8()))
+        for value in values {
+            let plain = String.fromUtf8(QByteArray.fromPercentEncoding(value.toUtf8()))
+            if decoded.contains(value, Qt.CaseInsensitive) || decoded.contains(plain, Qt.CaseInsensitive) {
+                return "(left out: it holds a secret value)"
+            }
+        }
         out
     }
 
-    fn occursIn(text: String) -> Bool {
-        for value in values {
-            for form in formsOf(value) {
-                if text.contains(form) { return true }
-            }
-        }
-        false
-    }
+    fn occursIn(text: String) -> Bool { hide(text) != text }
 }
+
+/// A value of this length is taken to be found by chance nowhere.
+private let longSecret: Int = 8
 
 /// The ways a value can appear in a text: as it is, in an address, and inside a
 /// JSON string.
 fn formsOf(value: String) -> [String] {
     var forms: [String] = [value]
+    let add = |form: String| {
+        if !form.isEmpty() && !forms.contains(form) { forms.append(form) }
+    }
     let encoded = String.fromUtf8(QUrl.toPercentEncoding(value))
-    if encoded != value {
-        forms.append(encoded)
-        // Qt writes the digits in capitals; others do not.
-        let lower = encoded.toLower()
-        if lower != encoded { forms.append(lower) }
+    add(encoded)
+    // Qt writes the digits in capitals; others do not.
+    add(encoded.toLower())
+    // As Qt writes it in the query and in the path of an address.
+    for before in ["http://h/?k=", "http://h/"] {
+        for given in [value, encoded] {
+            let address = QUrl(before + given)
+            let shown = address.toString()
+            if shown.startsWith(before) { add(shown.mid(before.size())) }
+            let sent = String.fromUtf8(address.toEncoded())
+            if sent.startsWith(before) { add(sent.mid(before.size())) }
+        }
     }
     var escaped = value
     escaped.replace("\\", "\\\\")
     escaped.replace("\"", "\\\"")
     escaped.replace("\n", "\\n")
-    if escaped != value { forms.append(escaped) }
+    add(escaped)
     forms
 }
+
+/// The most characters that filling in may give.
+let largestExpansion: Int = 20000000
 
 /// Puts the values of an environment into texts and keeps the names that it
 /// does not have. A value is not looked into again, so no chain can loop.
 class Expander {
     var values: [String: String] = [:]
     var unknown: [String] = []
+    /// A text became larger than `largestExpansion`.
+    var tooLarge: Bool = false
 
     init(environment: Environment) {
         for v in environment.variables {
@@ -103,15 +162,20 @@ class Expander {
         while matches.hasNext() {
             let found = matches.next()
             let name = found.captured(1)
-            out += text.mid(done, found.capturedStart() - done)
+            out.append(text.mid(done, found.capturedStart() - done))
             if values.contains(name) {
-                out += values[name] ?? ""
+                out.append(values[name] ?? "")
             } else {
-                out += found.captured(0)
+                out.append(found.captured(0))
                 if !unknown.contains(name) { unknown.append(name) }
             }
             done = found.capturedEnd()
+            if out.size() > largestExpansion {
+                tooLarge = true
+                return ""
+            }
         }
-        out + text.mid(done)
+        out.append(text.mid(done))
+        out
     }
 }
