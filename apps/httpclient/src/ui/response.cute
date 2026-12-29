@@ -1,0 +1,404 @@
+// What came back: the status line, the body in several views, headers, cookies,
+// redirects, what was sent and the results of the checks. Everything from the
+// server is shown as plain text.
+
+import Qt.Widgets
+import Qt.Network
+
+/// A larger body is not formatted or shown as a tree.
+let formatLimit: Int = 67108864
+/// The children of one value that the tree shows at once.
+private let treePage: Int = 500
+
+fn sizeText(bytes: Int) -> String {
+    if bytes < 1024 { return "{bytes} B" }
+    if bytes < 1048576 { return "{bytes / 1024}.{bytes % 1024 * 10 / 1024} KB" }
+    "{bytes / 1048576}.{bytes % 1048576 * 10 / 1048576} MB"
+}
+
+private fn setUp(out: QTableWidget, columns: [String]) {
+    out.setColumnCount(columns.size())
+    out.setHorizontalHeaderLabels(columns)
+    out.horizontalHeader().setStretchLastSection(true)
+    out.verticalHeader().hide()
+    out.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    out.setSelectionBehavior(QAbstractItemView.SelectRows)
+    out.setWordWrap(false)
+}
+
+private fn fill(view: QTableWidget, rows: [[String]]) {
+    view.setRowCount(0)
+    view.setRowCount(rows.size())
+    for r in 0..rows.size() {
+        for c in 0..rows[r].size() {
+            setText(view, r, c, rows[r][c].left(4000))
+        }
+    }
+    view.resizeColumnToContents(0)
+    view.setColumnWidth(0, min(view.columnWidth(0), 320))
+}
+
+object ResponsePanel: QWidget {
+    child var summary: QLabel
+    child var notice: QLabel
+    child var tabs: QTabWidget
+    child var viewMode: QComboBox
+    child var searchField: QLineEdit
+    child var previousButton: QPushButton
+    child var nextButton: QPushButton
+    child var found: QLabel
+    child var saveButton: QPushButton
+    child var view: BodyView
+    child var tree: QTreeWidget
+    child var picture: QLabel
+    child var pictureArea: QScrollArea
+    child var headers: QTableWidget
+    child var cookies: QTableWidget
+    child var redirects: QTableWidget
+    child var sent: QTableWidget
+    child var checks: QListWidget
+    child var treePageHint: QLabel
+
+    var body: QByteArray = QByteArray()
+    var raw: Shown = Shown()
+    var formatted: Formatted = Formatted()
+    var type: BodyType = BodyType.TextData
+    var suggestedName: String = "response.txt"
+    /// The jobs for the answer on screen are done.
+    var ready: Bool = true
+    private var generation: Int = 0
+    private var nodes: [JsonNode] = []
+
+    /// The views of a new body are complete.
+    signal prepared()
+    signal saveRequested()
+
+    init(@parent parent: QWidget? = null) {
+        super.init(parent)
+        let column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        summary = QLabel("No response yet. Enter an address and press Send (Ctrl+Return).", parent: self)
+        summary.setTextFormat(Qt.PlainText)
+        summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        summary.setWordWrap(true)
+        column.addWidget(summary)
+        notice = QLabel(parent: self)
+        notice.setTextFormat(Qt.PlainText)
+        notice.setWordWrap(true)
+        notice.setStyleSheet("background: #fff1c2; color: #3b2f00; padding: 4px;")
+        notice.hide()
+        column.addWidget(notice)
+
+        tabs = QTabWidget(parent: self)
+        let bodyPage = QWidget(parent: tabs)
+        let bodyColumn = QVBoxLayout(bodyPage)
+        bodyColumn.setContentsMargins(4, 4, 4, 4)
+        let row = QHBoxLayout()
+        viewMode = QComboBox(parent: self)
+        viewMode.addItems(["Formatted", "Raw", "Bytes"])
+        viewMode.setToolTip("How the body is shown")
+        searchField = QLineEdit(parent: self)
+        searchField.setPlaceholderText("Search the body (Ctrl+F)")
+        searchField.setClearButtonEnabled(true)
+        previousButton = QPushButton("Previous", parent: self)
+        nextButton = QPushButton("Next", parent: self)
+        found = QLabel(parent: self)
+        saveButton = QPushButton("Save...", parent: self)
+        saveButton.setToolTip("Write the body, as it came, to a file")
+        row.addWidget(viewMode)
+        row.addWidget(searchField, 1)
+        for w in [previousButton, nextButton] { row.addWidget(w) }
+        row.addWidget(found)
+        row.addWidget(saveButton)
+        bodyColumn.addLayout(row)
+        view = BodyView(parent: self)
+        bodyColumn.addWidget(view, 1)
+        tabs.addTab(bodyPage, "Body")
+
+        let treeBox = QWidget(parent: tabs)
+        let treeColumn = QVBoxLayout(treeBox)
+        treeColumn.setContentsMargins(4, 4, 4, 4)
+        treePageHint = QLabel(parent: self)
+        treeColumn.addWidget(treePageHint)
+        tree = QTreeWidget(parent: self)
+        tree.setHeaderLabels(["Key", "Value"])
+        tree.setColumnWidth(0, 260)
+        treeColumn.addWidget(tree)
+        tabs.addTab(treeBox, "Tree")
+
+        pictureArea = QScrollArea(parent: self)
+        picture = QLabel(parent: self)
+        picture.setAlignment(Qt.AlignCenter)
+        pictureArea.setWidget(picture)
+        pictureArea.setWidgetResizable(true)
+        tabs.addTab(pictureArea, "Picture")
+
+        headers = QTableWidget(parent: self)
+        setUp(headers, ["Header", "Value"])
+        tabs.addTab(headers, "Headers")
+        cookies = QTableWidget(parent: self)
+        setUp(cookies, ["Name", "Value", "Domain", "Path", "Expires", "Flags"])
+        tabs.addTab(cookies, "Cookies")
+        redirects = QTableWidget(parent: self)
+        setUp(redirects, ["Status", "From", "To", "Note"])
+        tabs.addTab(redirects, "Redirects")
+        sent = QTableWidget(parent: self)
+        setUp(sent, ["Header", "Value"])
+        tabs.addTab(sent, "Sent")
+        checks = QListWidget(parent: self)
+        tabs.addTab(checks, "Checks")
+        column.addWidget(tabs, 1)
+        enableViews(false)
+    }
+
+    on viewMode.currentIndexChanged(index) { showMode() }
+    on searchField.returnPressed { search() }
+    on nextButton.clicked { step(1) }
+    on previousButton.clicked { step(-1) }
+    on saveButton.clicked { saveRequested() }
+    on tree.itemExpanded(item) { expand(item) }
+
+    private fn enableViews(on: Bool) {
+        for w in [previousButton, nextButton, saveButton] { w.setEnabled(on) }
+        viewMode.setEnabled(on)
+        searchField.setEnabled(on)
+    }
+
+    fn focusSearch() {
+        tabs.setCurrentIndex(0)
+        searchField.setFocus()
+        searchField.selectAll()
+    }
+
+    fn clear(message: String) {
+        generation += 1
+        ready = true
+        body = QByteArray()
+        raw = Shown()
+        formatted = Formatted()
+        nodes = []
+        view.show(Shown(), ViewMode.PlainView)
+        tree.clear()
+        treePageHint.text = ""
+        picture.clear()
+        for t in [headers, cookies, redirects, sent] { t.setRowCount(0) }
+        checks.clear()
+        notice.hide()
+        found.text = ""
+        summary.text = message
+        summary.setStyleSheet("")
+        enableViews(false)
+    }
+
+    /// Shows an answer at once and prepares the views of its body in jobs.
+    async fn showAnswer(answer: Answer, results: [CheckResult]) {
+        clear("")
+        ready = false
+        let mine = generation
+        body = answer.body
+        describe(answer)
+        showDetails(answer, results)
+        type = bodyType(body, answer.header("content-type"))
+        suggestedName = match type {
+            BodyType.JsonData => "response.json"
+            BodyType.TextData => "response.txt"
+            BodyType.PictureData => "response.image"
+            BodyType.BinaryData => "response.bin"
+        }
+        enableViews(!body.isEmpty())
+        if type == BodyType.PictureData { showPicture() }
+        if type == BodyType.PictureData || type == BodyType.BinaryData {
+            viewMode.setCurrentIndex(2)
+            showMode()
+        } else {
+            let first = await background shownRaw(body)
+            if mine != generation { return }
+            raw = first
+            viewMode.setCurrentIndex(1)
+            showMode()
+            if type == BodyType.JsonData && body.size() <= formatLimit {
+                let done = await background shownJson(body)
+                if mine != generation { return }
+                formatted = done
+                if formatted.problem.isEmpty() {
+                    viewMode.setCurrentIndex(0)
+                    showMode()
+                    fillTree()
+                } else {
+                    treePageHint.text = "Not valid JSON: {formatted.problem}"
+                }
+            }
+        }
+        ready = true
+        prepared()
+    }
+
+    private fn describe(answer: Answer) {
+        var parts: [String] = []
+        if answer.status > 0 { parts.append("{answer.status} {answer.reason}") }
+        parts.append("{answer.ms} ms")
+        if answer.status > 0 {
+            parts.append("body {sizeText(answer.body.size())}, headers {sizeText(answer.headerBytes())}")
+        }
+        var text = parts.join("   ")
+        if !answer.failure.isEmpty() { text = "{answer.failure}\n{text}" }
+        text += "\n{answer.method} {answer.url}"
+        summary.text = text
+        let colour = if !answer.failure.isEmpty() || answer.status >= 400 {
+            "#a40e0e"
+        } else if answer.status >= 300 {
+            "#7a4b00"
+        } else {
+            "#14612a"
+        }
+        summary.setStyleSheet("color: {colour}; font-weight: bold;")
+        var notes: [String] = []
+        if answer.accepted { notes.append("The certificate is not valid and was accepted for this one send.") }
+        if !answer.certificate.isEmpty() { notes.append("Certificate: " + answer.certificate.join("\n")) }
+        if answer.truncated {
+            notes.append("The body was cut at {sizeText(answer.body.size())}; the server had more to send.")
+        } else if !answer.failure.isEmpty() && !answer.body.isEmpty() {
+            notes.append("The body is incomplete.")
+        }
+        if answer.body.size() > formatLimit { notes.append("The body is too large to format.") }
+        notice.text = notes.join("\n")
+        notice.setVisible(!notes.isEmpty())
+    }
+
+    private fn showDetails(answer: Answer, results: [CheckResult]) {
+        fill(headers, answer.headers.map(|h| [h.name, h.value]))
+        var jar: [[String]] = []
+        for h in answer.headers {
+            if h.name.toLower() != "set-cookie" { continue }
+            for c in QNetworkCookie.parseCookies(h.value.toUtf8()) {
+                var flags: [String] = []
+                if c.isSecure() { flags.append("Secure") }
+                if c.isHttpOnly() { flags.append("HttpOnly") }
+                let expires = if c.isSessionCookie() { "session" } else { c.expirationDate().toString(Qt.ISODate) }
+                jar.append([String.fromUtf8(c.name()), String.fromUtf8(c.value()), c.domain(), c.path(), expires,
+                    flags.join(", ")])
+            }
+        }
+        fill(cookies, jar)
+        fill(redirects, answer.hops.map(|h| ["{h.status}", h.from, h.to, h.note]))
+        for column in [1, 2] {
+            redirects.resizeColumnToContents(column)
+            redirects.setColumnWidth(column, min(redirects.columnWidth(column), 340))
+        }
+        fill(sent, answer.sent.map(|h| [h.name, h.value]))
+        for result in results {
+            let item = QListWidgetItem("{if result.passed { "passed" } else { "FAILED" }}: {result.text}")
+            item.setForeground(QBrush(QColor(if result.passed { "#14612a" } else { "#a40e0e" })))
+            checks.addItem(item)
+        }
+        let failed = results.filter(|r| !r.passed).size()
+        tabs.setTabText(3, "Headers ({answer.headers.size()})")
+        tabs.setTabText(4, "Cookies ({jar.size()})")
+        tabs.setTabText(5, "Redirects ({answer.hops.size()})")
+        tabs.setTabText(7, if results.isEmpty() { "Checks" } else if failed == 0 {
+            "Checks ({results.size()} passed)"
+        } else {
+            "Checks ({failed} failed)"
+        })
+    }
+
+    private fn showPicture() {
+        var image = QImage()
+        if !image.loadFromData(body) || image.isNull() {
+            picture.text = "The picture cannot be read."
+            return
+        }
+        var pixmap = QPixmap.fromImage(image)
+        if pixmap.width() > 2000 || pixmap.height() > 2000 {
+            pixmap = pixmap.scaled(2000, 2000, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        }
+        picture.setPixmap(pixmap)
+        tabs.setCurrentIndex(2)
+    }
+
+    private fn showMode() {
+        if body.isEmpty() { return }
+        let chosen = viewMode.currentIndex
+        if chosen == 2 {
+            view.show(Shown(body, []), ViewMode.HexView)
+        } else if chosen == 0 && formatted.problem.isEmpty() && !formatted.view.text.isEmpty() {
+            view.show(formatted.view, ViewMode.JsonView)
+        } else {
+            if chosen == 0 && !formatted.problem.isEmpty() { found.text = "Not valid JSON: shown as it came" }
+            view.show(raw, ViewMode.PlainView)
+        }
+        found.text = ""
+    }
+
+    async fn search() {
+        let needle = searchField.text
+        if needle.isEmpty() {
+            view.setMatches([], 0)
+            found.text = ""
+            return
+        }
+        let mine = generation
+        found.text = "Searching..."
+        let data = view.content.text
+        let positions = await background findAll(data, needle, false)
+        if mine != generation || needle != searchField.text { return }
+        view.setMatches(positions, needle.toUtf8().size())
+        view.showMatch(0)
+        describeMatches()
+    }
+
+    fn step(by: Int) {
+        if view.matches.isEmpty() {
+            search()
+            return
+        }
+        view.showMatch(view.currentMatch + by)
+        describeMatches()
+    }
+
+    private fn describeMatches() {
+        let count = view.matches.size()
+        let more = if count >= matchLimit { "+" } else { "" }
+        found.text = if count == 0 { "Not found" } else { "{view.currentMatch + 1} of {count}{more}" }
+    }
+
+    // ----- the tree -----
+
+    private fn item(node: JsonNode) -> owned QTreeWidgetItem {
+        let container = node.kind == JsonKind.JsonObject || node.kind == JsonKind.JsonArray
+        let value = if node.kind == JsonKind.JsonObject {
+            "\{...\}"
+        } else if node.kind == JsonKind.JsonArray {
+            "[...]"
+        } else {
+            jsonText(body, node, 300)
+        }
+        let out = QTreeWidgetItem([node.label.left(300), value])
+        out.setData(0, Qt.UserRole, QVariant(nodes.size()))
+        nodes.append(node)
+        if container && node.end - node.start > 2 { out.addChild(QTreeWidgetItem(["..."])) }
+        out
+    }
+
+    private fn fillTree() {
+        let root = nodeAt(body, formatted.index, 0, "$")
+        let top = item(root)
+        tree.addTopLevelItem(top)
+        top.setExpanded(true)
+    }
+
+    private fn expand(parent: QTreeWidgetItem) {
+        // Only the placeholder has no data.
+        if parent.childCount() != 1 { return }
+        if let only = parent.child(0) {
+            if only.data(0, Qt.UserRole).isValid() { return }
+        }
+        let node = nodes[parent.data(0, Qt.UserRole).toInt()]
+        parent.takeChildren()
+        let children = jsonChildren(body, formatted.index, node, treePage + 1)
+        for i in 0..min(children.size(), treePage) { parent.addChild(item(children[i])) }
+        if children.size() > treePage {
+            parent.addChild(QTreeWidgetItem(["(more)", "only the first {treePage} are shown; see the text view"]))
+        }
+    }
+}

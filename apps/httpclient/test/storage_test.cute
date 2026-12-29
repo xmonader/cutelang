@@ -1,0 +1,145 @@
+// Storage with real files.
+
+private fn ownerOnly(path: String) -> Bool {
+    let permissions = QFile(path).permissions()
+    !permissions.testFlag(QFile.ReadGroup) && !permissions.testFlag(QFile.ReadOther) &&
+        !permissions.testFlag(QFile.WriteGroup) && !permissions.testFlag(QFile.WriteOther)
+}
+
+private fn request(url: String) -> Request {
+    var r = Request()
+    r.url = url
+    r
+}
+
+test "folders and requests, and what is wrong with a file" {
+    let space = Workspace(Test.tempDir())
+    done(space.createFolder("", "Users"))
+    saved(space, "Users/list.json", request("http://a"))
+    write(space.filePath("Users/broken.json"), "\{")
+    write(space.filePath("top.json"), "\{\"url\": \"http://b\", \"method\": \"PUT\"\}")
+    write(space.filePath("notes.txt"), "no")
+    let entries = space.entries()
+    assert entries.map(|e| e.path) == ["Users", "Users/broken.json", "Users/list.json", "top.json"]
+    assert entries[1].problem.contains("broken.json"), entries[1].problem
+    assert entries[3].method == "PUT"
+}
+
+test "a link in a collection is not read or written through" {
+    let folder = Test.tempDir()
+    let space = Workspace(folder)
+    let outside = Test.tempDir() + "/private.json"
+    write(outside, "\{\"url\": \"http://private\"\}")
+    done(space.createFolder("", "a"))
+    assert QFile.link(outside, space.filePath("a/link.json"))
+    assert space.entries().map(|e| e.path) == ["a"]
+    match space.load("a/link.json") {
+        Ok(_) => assert false, "it was read"
+        Err(why) => assert why.contains("link")
+    }
+    match space.save("a/link.json", request("http://c"), "", true) {
+        Ok(_) => assert false, "it was written"
+        Err(_) => {}
+    }
+    assert bytesOf(outside).contains("private")
+}
+
+test "a file that someone else changed is not overwritten unasked" {
+    let space = Workspace(Test.tempDir())
+    let stamp = saved(space, "r.json", request("http://one"))
+    write(space.filePath("r.json"), "\{\"url\": \"http://pulled\"\}")
+    match space.save("r.json", request("http://mine"), stamp) {
+        Ok(_) => assert false, "overwritten"
+        Err(failure) => assert failure == SaveFailure.Changed
+    }
+    assert bytesOf(space.filePath("r.json")).contains("pulled")
+    // A new request does not take over an existing file either.
+    match space.save("r.json", request("http://mine"), "") {
+        Ok(_) => assert false, "overwritten"
+        Err(failure) => assert failure == SaveFailure.Changed
+    }
+    match space.save("r.json", request("http://mine"), stamp, true) {
+        Ok(_) => {}
+        Err(_) => assert false
+    }
+}
+
+test "names that would leave the collection are refused" {
+    for name in ["", " ", "..", ".hidden", "a/b", "a\\b", "a\nb"] {
+        assert nameProblem(name) != null, name
+    }
+    assert nameProblem("Get user (v2)") == null
+}
+
+test "a secret value goes to the private file and nowhere else" {
+    let workspace = Test.tempDir()
+    let folder = Test.tempDir() + "/data"
+    let store = EnvironmentStore(workspace, folder)
+    let env = Environment("dev", [Variable("host", "h"), Variable("token", "s3cr3t-token", true)])
+    done(store.save(env, ""))
+    let shared = bytesOf(store.pathOf("dev"))
+    assert !shared.contains("s3cr3t-token"), shared
+    assert shared.contains("\"host\"") && shared.contains("\"secret\": true")
+    assert bytesOf(store.secretsPath()).contains("s3cr3t-token")
+    assert ownerOnly(store.secretsPath()) && ownerOnly(folder)
+    let back = store.load()
+    assert back.problems.isEmpty(), back.problems.join("; ")
+    assert back.list.size() == 1 && back.list[0].variables[1].value == "s3cr3t-token"
+    assert secretsOf(back.list).scrub("a s3cr3t-token b") == "a \{\{token\}\} b"
+
+    var renamed = back.list[0]
+    renamed.name = "live"
+    done(store.save(renamed, "dev"))
+    assert !QFile.exists(store.pathOf("dev"))
+    assert store.load().list[0].variables[1].value == "s3cr3t-token"
+    done(store.remove("live"))
+    assert !bytesOf(store.secretsPath()).contains("s3cr3t-token")
+}
+
+test "a damaged secrets file is kept, and a damaged environment is left alone" {
+    let workspace = Test.tempDir()
+    let folder = Test.tempDir()
+    let store = EnvironmentStore(workspace, folder)
+    write(store.secretsPath(), "half")
+    write(store.pathOf("bad"), "\{ half")
+    let found = store.load()
+    assert found.list.isEmpty()
+    assert found.problems.size() == 2, found.problems.join("; ")
+    assert bytesOf(store.secretsPath() + ".bad") == "half"
+    match store.save(Environment("bad"), "") {
+        Ok() => assert false, "overwritten"
+        Err(_) => {}
+    }
+    assert bytesOf(store.pathOf("bad")) == "\{ half"
+}
+
+test "history keeps the newest, private, and survives damage" {
+    let folder = Test.tempDir()
+    let store = HistoryStore(folder)
+    var list: [Sent] = []
+    for i in 0..historyLimit + 5 { list.append(Sent(i, 200, 1, 2, "", request("http://h/{i}"))) }
+    done(store.save(list))
+    let back = store.load()
+    assert back.problem == "" && back.list.size() == historyLimit
+    assert back.list[0].request.url == "http://h/0"
+    assert ownerOnly(store.path())
+    write(store.path(), "[\{")
+    let damaged = store.load()
+    assert damaged.list.isEmpty() && damaged.problem.contains(".bad"), damaged.problem
+}
+
+test "the open tabs come back, and a damaged file is set aside" {
+    let folder = Test.tempDir()
+    let store = SessionStore(folder)
+    var r = request("http://h")
+    r.text = "unsaved\ntext"
+    r.body = BodyKind.TextBody
+    done(store.save(Session([Draft(r, "a/b.json", "x", true), Draft(request("u"))], 1, "dev")))
+    let back = store.load()
+    assert back.problem == ""
+    assert back.session.current == 1 && back.session.environment == "dev"
+    assert back.session.drafts[0].request.text == "unsaved\ntext"
+    assert back.session.drafts[0].changed && back.session.drafts[0].path == "a/b.json"
+    write(store.path(), "garbage")
+    assert store.load().problem.contains("session.json.bad")
+}

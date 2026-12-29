@@ -1,0 +1,737 @@
+// The main window: collections and history on the left, one tab a request.
+
+import Qt.Widgets
+
+/// Changes are written to the session this long after the last one.
+private let autosaveDelay: Int = 800
+
+object MainWindow: QMainWindow {
+    var workspace: Workspace
+    var environmentStore: EnvironmentStore
+    var historyStore: HistoryStore
+    var sessionStore: SessionStore
+    var prompts: Prompts
+    var environments: [Environment] = []
+    var history: [Sent] = []
+    var secrets: Secrets = Secrets()
+    var entries: [Entry] = []
+    /// Messages for the user that came up before the window was on screen.
+    var problems: [String] = []
+    private var keepHistory: Bool = false
+    private var keepSession: Bool = false
+    private var switching: Bool = false
+    /// The last problem of the autosave, so that it is told once.
+    private var saveProblem: String = ""
+
+    child var environmentBox: QComboBox
+    child var environmentButton: QPushButton
+    child var side: QTabWidget
+    child var collections: QTreeWidget
+    child var historyList: QListWidget
+    child var clearHistoryButton: QPushButton
+    child var tabs: QTabWidget
+    child var split: QSplitter
+    child var autosave: QTimer
+    child var historyTimer: QTimer
+    child var newAction: QAction
+    child var saveAction: QAction
+    child var saveAsAction: QAction
+    child var closeAction: QAction
+    child var importAction: QAction
+    child var exportAction: QAction
+    child var folderAction: QAction
+    child var deleteAction: QAction
+    child var refreshAction: QAction
+    child var runAction: QAction
+    child var sendAction: QAction
+    child var cancelAction: QAction
+    child var searchAction: QAction
+    child var quitAction: QAction
+
+    init(workspaceFolder: String, dataFolder: String, @parent parent: QWidget? = null) {
+        super.init(parent)
+        workspace = Workspace(workspaceFolder)
+        environmentStore = EnvironmentStore(workspaceFolder, dataFolder)
+        historyStore = HistoryStore(dataFolder)
+        sessionStore = SessionStore(dataFolder)
+        prompts = DialogPrompts(self)
+        setWindowTitle("HTTP Client - {workspace.root}")
+        resize(1180, 780)
+
+        let bar = addToolBar("Main")
+        bar.setMovable(false)
+        bar.addWidget(QLabel(" Environment: ", parent: self))
+        environmentBox = QComboBox(parent: self)
+        environmentBox.setMinimumWidth(180)
+        environmentBox.setToolTip("Where the values of {"\{\{name\}\}"} come from")
+        bar.addWidget(environmentBox)
+        environmentButton = QPushButton("Edit...", parent: self)
+        environmentButton.setToolTip("Edit environments and their variables (Ctrl+E)")
+        environmentButton.setShortcut(QKeySequence("Ctrl+E"))
+        bar.addWidget(environmentButton)
+
+        split = QSplitter(Qt.Horizontal, parent: self)
+        side = QTabWidget(parent: self)
+        collections = QTreeWidget(parent: self)
+        collections.setHeaderHidden(true)
+        collections.setContextMenuPolicy(Qt.ActionsContextMenu)
+        side.addTab(collections, "Collections")
+        let historyPage = QWidget(parent: side)
+        let historyColumn = QVBoxLayout(historyPage)
+        historyColumn.setContentsMargins(0, 0, 0, 0)
+        historyList = QListWidget(parent: self)
+        clearHistoryButton = QPushButton("Clear history", parent: self)
+        historyColumn.addWidget(historyList)
+        historyColumn.addWidget(clearHistoryButton)
+        side.addTab(historyPage, "History")
+        side.setMinimumWidth(220)
+        split.addWidget(side)
+        tabs = QTabWidget(parent: self)
+        tabs.setTabsClosable(true)
+        tabs.setMovable(true)
+        tabs.setDocumentMode(true)
+        split.addWidget(tabs)
+        split.setStretchFactor(1, 1)
+        split.setSizes([260, 920])
+        setCentralWidget(split)
+
+        autosave = QTimer(parent: self)
+        autosave.setSingleShot(true)
+        historyTimer = QTimer(parent: self)
+        historyTimer.setSingleShot(true)
+
+        newAction = QAction("New request", parent: self)
+        newAction.setShortcut(QKeySequence("Ctrl+T"))
+        saveAction = QAction("Save", parent: self)
+        saveAction.setShortcut(QKeySequence("Ctrl+S"))
+        saveAsAction = QAction("Save as...", parent: self)
+        saveAsAction.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        closeAction = QAction("Close tab", parent: self)
+        closeAction.setShortcut(QKeySequence("Ctrl+W"))
+        importAction = QAction("Import curl command...", parent: self)
+        importAction.setShortcut(QKeySequence("Ctrl+I"))
+        exportAction = QAction("Copy as curl command", parent: self)
+        exportAction.setShortcut(QKeySequence("Ctrl+Shift+C"))
+        folderAction = QAction("New folder...", parent: self)
+        deleteAction = QAction("Delete...", parent: self)
+        deleteAction.setShortcut(QKeySequence("Del"))
+        deleteAction.setShortcutContext(Qt.WidgetShortcut)
+        refreshAction = QAction("Reload from disk", parent: self)
+        refreshAction.setShortcut(QKeySequence("F5"))
+        runAction = QAction("Run checks of folder", parent: self)
+        runAction.setShortcut(QKeySequence("Ctrl+R"))
+        sendAction = QAction("Send", parent: self)
+        sendAction.setShortcut(QKeySequence("Ctrl+Return"))
+        cancelAction = QAction("Cancel", parent: self)
+        cancelAction.setShortcut(QKeySequence("Esc"))
+        searchAction = QAction("Search the response", parent: self)
+        searchAction.setShortcut(QKeySequence("Ctrl+F"))
+        quitAction = QAction("Quit", parent: self)
+        quitAction.setShortcut(QKeySequence("Ctrl+Q"))
+
+        let file = menuBar().addMenu("&File")
+        for a in [newAction, saveAction, saveAsAction, closeAction] { file.addAction(a) }
+        file.addSeparator()
+        for a in [importAction, exportAction] { file.addAction(a) }
+        file.addSeparator()
+        file.addAction(quitAction)
+        let collection = menuBar().addMenu("&Collection")
+        for a in [folderAction, runAction, refreshAction, deleteAction] { collection.addAction(a) }
+        let request = menuBar().addMenu("&Request")
+        for a in [sendAction, cancelAction, searchAction] { request.addAction(a) }
+        for a in [newAction, folderAction, runAction, refreshAction, deleteAction] { collections.addAction(a) }
+        statusBar()
+    }
+
+    on newAction.triggered { openRequest(Request()) }
+    on saveAction.triggered { save() }
+    on saveAsAction.triggered { saveAs() }
+    on closeAction.triggered { closeTab(tabs.currentIndex) }
+    on importAction.triggered { importCurl() }
+    on exportAction.triggered { exportCurl() }
+    on folderAction.triggered { newFolder() }
+    on deleteAction.triggered { deleteSelected() }
+    on refreshAction.triggered {
+        loadEnvironments()
+        loadCollections()
+    }
+    on runAction.triggered { runFolder() }
+    on sendAction.triggered { send() }
+    on cancelAction.triggered { current()?.cancel() }
+    on searchAction.triggered { current()?.response?.focusSearch() }
+    on quitAction.triggered { close() }
+    on tabs.tabCloseRequested(index) { closeTab(index) }
+    on tabs.currentChanged(index) { changed() }
+    on collections.itemActivated(item, column) { openEntry(item) }
+    on historyList.itemActivated(item) { openHistory(historyList.row(item)) }
+    on clearHistoryButton.clicked { clearHistory() }
+    on environmentButton.clicked { editEnvironments() }
+    on environmentBox.currentIndexChanged(index) { if !switching { changed() } }
+    on autosave.timeout { writeSession() }
+    on historyTimer.timeout { writeHistory() }
+
+    /// Reads what is stored. Separate from `init`, so that tests can put their
+    /// answers in place first.
+    fn start() {
+        loadEnvironments()
+        loadCollections()
+        let past = historyStore.load()
+        history = past.list
+        keepHistory = past.keep
+        if !past.problem.isEmpty() { problems.append(past.problem) }
+        showHistory()
+        restoreSession()
+        if !problems.isEmpty() {
+            let text = problems.join("\n\n")
+            problems = []
+            QTimer.singleShot(0, self, || prompts.inform("Some things could not be read", text))
+        }
+    }
+
+    // ----- tabs -----
+
+    fn current() -> RequestTab? { tabs.currentWidget() as? RequestTab }
+
+    fn tabAt(index: Int) -> RequestTab? { tabs.widget(index) as? RequestTab }
+
+    fn openRequest(request: Request, path: String = "", stamp: String = "") -> RequestTab {
+        let tab = RequestTab(parent: tabs)
+        tab.load(request)
+        tab.isSaved(path, stamp)
+        on tab.edited in self { changed() }
+        on tab.sendRequested in self { sendFrom(tab) }
+        on tab.completed(sent) in self { remember(sent) }
+        on tab.browseRequested in self {
+            let chosen = prompts.openFile("Body file")
+            if !chosen.isEmpty() { tab.fileField.text = chosen }
+        }
+        on tab.response.saveRequested in self { saveBody(tab) }
+        tabs.addTab(tab, "")
+        tabs.setCurrentWidget(tab)
+        tab.address.setFocus()
+        changed()
+        tab
+    }
+
+    /// Titles, and a session write soon.
+    fn changed() {
+        for i in 0..tabs.count {
+            if let tab = tabAt(i) {
+                let unsaved = tab.changed() && !isBlank(tab.collect())
+                var title = if tab.path.isEmpty() { tab.title() } else { QFileInfo(tab.path).completeBaseName() }
+                title.replace("&", "&&")
+                tabs.setTabText(i, if unsaved { title + " *" } else { title })
+            }
+        }
+        // Not started again: typing without a pause would put it off for ever.
+        if !autosave.isActive() { autosave.start(autosaveDelay) }
+    }
+
+    /// Lets the editor of a table cell hand over what is being typed.
+    private fn commitTyping() {
+        if let focused = QApplication.focusWidget() {
+            focused.clearFocus()
+            focused.setFocus()
+        }
+    }
+
+    fn closeTab(index: Int) {
+        commitTyping()
+        let found = tabAt(index)
+        if found == null { return }
+        let tab = found!
+        if tab.changed() && !isBlank(tab.collect()) {
+            match prompts.unsaved("Close tab", "Save the changes to \"{tab.title()}\"?") {
+                Unsaved.Save => {
+                    tabs.setCurrentIndex(index)
+                    if !save() { return }
+                }
+                Unsaved.Discard => {}
+                Unsaved.Cancel => return
+            }
+        }
+        tab.cancel()
+        tabs.removeTab(tabs.indexOf(tab))
+        tab.deleteLater()
+        if tabs.count == 0 { openRequest(Request()) }
+        changed()
+    }
+
+    // ----- sending -----
+
+    fn environment() -> Environment {
+        let name = environmentBox.currentText
+        for e in environments {
+            if environmentBox.currentIndex > 0 && e.name == name { return e }
+        }
+        Environment()
+    }
+
+    fn send() {
+        if let tab = current() { sendFrom(tab) }
+    }
+
+    fn sendFrom(tab: RequestTab) {
+        commitTyping()
+        tab.send(environment(), secrets, workspace.root)
+    }
+
+    private fn remember(sent: Sent) {
+        history.prepend(sent)
+        while history.size() > historyLimit { history.removeAt(history.size() - 1) }
+        showHistory()
+        // Many answers at once are written once.
+        if !historyTimer.isActive() { historyTimer.start(autosaveDelay) }
+    }
+
+    fn writeHistory() {
+        historyTimer.stop()
+        if keepHistory { return }
+        match historyStore.save(history) {
+            Ok() => {}
+            Err(why) => statusBar().showMessage("The history was not saved: {why}")
+        }
+    }
+
+    fn showHistory() {
+        historyList.clear()
+        for sent in history {
+            let when = QDateTime.fromSecsSinceEpoch(sent.time).toString("dd MMM HH:mm")
+            let status = if sent.status > 0 { "{sent.status}" } else { "failed" }
+            historyList.addItem("{when}  {status}  {sent.request.method} {sent.request.url.left(200)}")
+        }
+    }
+
+    private fn openHistory(row: Int) {
+        if row < 0 || row >= history.size() { return }
+        let tab = openRequest(history[row].request)
+        tab.restored = true
+        statusBar().showMessage("Passwords and tokens typed into the request are not kept in the history.", 8000)
+        changed()
+    }
+
+    fn clearHistory() {
+        if history.isEmpty() { return }
+        if !prompts.confirm("Clear history", "Delete all {history.size()} entries?") { return }
+        history = []
+        keepHistory = false
+        showHistory()
+        writeHistory()
+    }
+
+    // ----- environments -----
+
+    fn loadEnvironments() {
+        let chosen = environmentBox.currentText
+        let loaded = environmentStore.load()
+        environments = loaded.list
+        problems.append(loaded.problems)
+        secrets = secretsOf(environments)
+        choose(chosen)
+    }
+
+    private fn choose(name: String) {
+        switching = true
+        environmentBox.clear()
+        environmentBox.addItem("(none)")
+        for e in environments { environmentBox.addItem(e.name) }
+        for i in 0..environments.size() {
+            if environments[i].name == name { environmentBox.setCurrentIndex(i + 1) }
+        }
+        switching = false
+    }
+
+    /// Values that are secret now are also hidden in what was stored before.
+    fn environmentsChanged() {
+        loadEnvironments()
+        if !problems.isEmpty() {
+            statusBar().showMessage(problems.join("; "))
+            problems = []
+        }
+        history = history.map(|s| Sent(s.time, s.status, s.ms, s.size, secrets.hide(s.failure),
+            scrubbed(s.request, secrets)))
+        showHistory()
+        writeHistory()
+        changed()
+    }
+
+    fn environmentDialog() -> owned EnvironmentDialog {
+        EnvironmentDialog(environmentStore, prompts, parent: null)
+    }
+
+    private fn editEnvironments() {
+        let dialog = environmentDialog()
+        dialog.reload(environmentBox.currentText)
+        dialog.exec()
+        environmentsChanged()
+    }
+
+    // ----- collections -----
+
+    fn loadCollections() {
+        let selected = selectedEntry()?.path ?? ""
+        let open = openFolders()
+        entries = workspace.entries()
+        collections.clear()
+        // The folders that the next entry may be in, the innermost last.
+        var folders: [String] = []
+        var items: [QTreeWidgetItem] = []
+        for entry in entries {
+            while !folders.isEmpty() && !entry.path.startsWith(folders[folders.size() - 1] + "/") {
+                folders.removeAt(folders.size() - 1)
+                items.removeAt(items.size() - 1)
+            }
+            let label = if entry.isFolder {
+                entry.name
+            } else if entry.problem.isEmpty() {
+                "{entry.method}  {entry.name}"
+            } else {
+                "(unreadable)  {entry.name}"
+            }
+            let item = QTreeWidgetItem([label])
+            item.setData(0, Qt.UserRole, QVariant(entry.path))
+            if !entry.problem.isEmpty() {
+                item.setForeground(0, QBrush(QColor("#a40e0e")))
+                // A tooltip would read markup in a file name.
+                item.setData(0, Qt.ToolTipRole, QVariant(entry.problem.toHtmlEscaped()))
+            }
+            if items.isEmpty() { collections.addTopLevelItem(item) } else { items[items.size() - 1].addChild(item) }
+            if entry.isFolder {
+                item.setExpanded(open.contains(entry.path))
+                folders.append(entry.path)
+                items.append(item)
+            }
+            if entry.path == selected { collections.setCurrentItem(item) }
+        }
+    }
+
+    /// The folders that are unfolded, to keep them so across a reload.
+    private fn openFolders() -> Set<String> {
+        var open: Set<String> = []
+        var waiting: [QTreeWidgetItem] = []
+        for i in 0..collections.topLevelItemCount {
+            if let item = collections.topLevelItem(i) { waiting.append(item) }
+        }
+        while !waiting.isEmpty() {
+            let item = waiting.takeAt(0)
+            if item.isExpanded() { open.insert(item.data(0, Qt.UserRole).toString()) }
+            for i in 0..item.childCount() {
+                if let child = item.child(i) { waiting.append(child) }
+            }
+        }
+        open
+    }
+
+    fn entryOf(item: QTreeWidgetItem) -> Entry? {
+        let path = item.data(0, Qt.UserRole).toString()
+        for entry in entries {
+            if entry.path == path { return entry }
+        }
+        null
+    }
+
+    fn selectedEntry() -> Entry? {
+        if let item = collections.currentItem() { return entryOf(item) }
+        null
+    }
+
+    /// Where a new request or folder goes: the selected folder, or the one of
+    /// the selected request.
+    fn selectedFolder() -> String {
+        if let entry = selectedEntry() {
+            if entry.isFolder { return entry.path }
+            let slash = entry.path.lastIndexOf("/")
+            return if slash < 0 { "" } else { entry.path.left(slash) }
+        }
+        ""
+    }
+
+    private fn openEntry(item: QTreeWidgetItem) {
+        if let entry = entryOf(item) {
+            if !entry.isFolder { openPath(entry.path) }
+        }
+    }
+
+    fn openPath(path: String) {
+        for i in 0..tabs.count {
+            if let tab = tabAt(i) {
+                if tab.path == path {
+                    tabs.setCurrentIndex(i)
+                    return
+                }
+            }
+        }
+        match workspace.load(path) {
+            Ok(stored) => {
+                var request = stored.request
+                request.name = QFileInfo(path).completeBaseName()
+                openRequest(request, path, stored.stamp)
+            }
+            Err(why) => prompts.inform("Not opened", why)
+        }
+    }
+
+    /// Writes the current tab to its file; asks for a name when it has none.
+    fn save() -> Bool {
+        commitTyping()
+        let found = current()
+        if found == null { return false }
+        let tab = found!
+        if tab.path.isEmpty() { return saveAs() }
+        write(tab, tab.path, tab.stamp)
+    }
+
+    fn saveAs() -> Bool {
+        commitTyping()
+        let found = current()
+        if found == null { return false }
+        let tab = found!
+        let asked = prompts.text("Save request", "Name (in \"{selectedFolder()}\"):", tab.name)
+        if asked == null { return false }
+        match workspace.pathFor(selectedFolder(), asked!) {
+            Err(why) => {
+                prompts.inform("Not saved", why)
+                false
+            }
+            Ok(path) => {
+                tab.name = asked!
+                write(tab, path, "")
+            }
+        }
+    }
+
+    private fn write(tab: RequestTab, path: String, stamp: String) -> Bool {
+        let request = tab.collect()
+        let clean = scrubbed(request, secrets)
+        if requestJson(clean) != requestJson(request) && !prompts.confirm("Secret values",
+            "The request holds the value of a secret variable. It is saved written as the variable, such as {"\{\{name\}\}"}. Save it that way?") {
+                return false
+            }
+        var result = workspace.save(path, clean, stamp)
+        if result == Err(SaveFailure.Changed) {
+            if !prompts.confirm("File has changed",
+                "{workspace.filePath(path)} is not what this tab was read from. Replace it?") {
+                    return false
+                }
+            result = workspace.save(path, clean, stamp, true)
+        }
+        match result {
+            Err(failure) => {
+                let why = match failure {
+                    SaveFailure.Changed => "the file has changed"
+                    SaveFailure.Failed(text) => text
+                }
+                prompts.inform("Not saved", why)
+                false
+            }
+            Ok(written) => {
+                if requestJson(clean) != requestJson(request) {
+                    tab.load(clean)
+                    statusBar().showMessage("Secret values were written as their variables.", 8000)
+                } else {
+                    statusBar().showMessage("Saved {workspace.filePath(path)}", 5000)
+                }
+                tab.isSaved(path, written)
+                // Another tab of this file holds what the file no longer does.
+                for i in 0..tabs.count {
+                    if let other = tabAt(i) {
+                        if other != tab && other.path == path {
+                            other.path = ""
+                            other.stamp = ""
+                            other.restored = true
+                        }
+                    }
+                }
+                loadCollections()
+                changed()
+                true
+            }
+        }
+    }
+
+    fn newFolder() {
+        let parent = selectedFolder()
+        if let name = prompts.text("New folder", "Name (in \"{parent}\"):", "") {
+            match workspace.createFolder(parent, name) {
+                Ok() => loadCollections()
+                Err(why) => prompts.inform("Not created", why)
+            }
+        }
+    }
+
+    fn deleteSelected() {
+        let found = selectedEntry()
+        if found == null { return }
+        let entry = found!
+        let what = if entry.isFolder { "the folder {entry.path} and everything in it" } else { entry.path }
+        if !prompts.confirm("Delete", "Delete {what}?") { return }
+        match workspace.remove(entry.path) {
+            Ok() => {
+                // Open tabs of deleted files keep their text, as unsaved.
+                for i in 0..tabs.count {
+                    if let tab = tabAt(i) {
+                        if tab.path == entry.path || tab.path.startsWith(entry.path + "/") {
+                            tab.path = ""
+                            tab.stamp = ""
+                            tab.restored = true
+                        }
+                    }
+                }
+            }
+            Err(why) => prompts.inform("Not deleted", why)
+        }
+        loadCollections()
+        changed()
+    }
+
+    fn runFolder() {
+        let folder = selectedFolder()
+        let prefix = if folder.isEmpty() { "" } else { folder + "/" }
+        var items: [RunItem] = []
+        for entry in entries {
+            if entry.isFolder || !entry.path.startsWith(prefix) { continue }
+            match workspace.load(entry.path) {
+                Ok(stored) => items.append(RunItem(entry.path, stored.request))
+                Err(why) => items.append(RunItem(entry.path, Request(), why))
+            }
+        }
+        if items.isEmpty() {
+            prompts.inform("Run checks", "There is no request in this folder.")
+            return
+        }
+        let dialog = RunDialog("Checks of {if folder.isEmpty() { "all collections" } else { folder }}", parent: self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
+        dialog.run(items, environment(), secrets, workspace.root)
+    }
+
+    // ----- curl -----
+
+    fn importCurl() {
+        if let command = prompts.longText("Import curl command", "Paste the command. It is read, not run.") {
+            match parseCurl(command) {
+                Err(why) => prompts.inform("Not imported", why)
+                Ok(imported) => {
+                    let tab = openRequest(imported.request)
+                    tab.restored = true
+                    changed()
+                    if !imported.warnings.isEmpty() {
+                        prompts.inform("Imported, with notes", imported.warnings.join("\n"))
+                    }
+                }
+            }
+        }
+    }
+
+    fn exportCurl() {
+        commitTyping()
+        let found = current()
+        if found == null { return }
+        // A secret typed in as it is counts like its variable.
+        let request = scrubbed(found!.collect(), secrets)
+        var chosen = environment()
+        for i in 0..secrets.names.size() {
+            if chosen.variables.filter(|v| v.name == secrets.names[i]).isEmpty() {
+                chosen.variables.append(Variable(secrets.names[i], secrets.values[i], true))
+            }
+        }
+        let hidden = curlCommand(request, chosen, false)
+        let shown = curlCommand(request, chosen, true)
+        match hidden {
+            Err(why) => prompts.inform("Not copied", secrets.hide(why))
+            Ok(safe) => {
+                var command = safe
+                var told = "The command is on the clipboard."
+                if shown != hidden {
+                    if prompts.confirm("Secret values",
+                        "Put the secret values into the command? Otherwise it keeps their {"\{\{names\}\}"}.") {
+                            match shown {
+                                Ok(full) => {
+                                    command = full
+                                    told = "The command, with secret values, is on the clipboard."
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                }
+                QGuiApplication.clipboard().setText(command)
+                statusBar().showMessage(told, 8000)
+            }
+        }
+    }
+
+    // ----- the body to a file -----
+
+    fn saveBody(tab: RequestTab) {
+        let body = tab.response.body
+        let chosen = prompts.saveFile("Save response body", tab.response.suggestedName)
+        if chosen.isEmpty() { return }
+        match writeFile(chosen, body) {
+            Ok() => statusBar().showMessage("Saved {chosen}", 5000)
+            Err(why) => prompts.inform("Not saved", why)
+        }
+    }
+
+    // ----- the session -----
+
+    private fn restoreSession() {
+        let loaded = sessionStore.load()
+        keepSession = loaded.keep
+        if !loaded.problem.isEmpty() { problems.append(loaded.problem) }
+        for draft in loaded.session.drafts {
+            let tab = openRequest(draft.request, draft.path, draft.stamp)
+            tab.restored = draft.changed
+        }
+        choose(loaded.session.environment)
+        if tabs.count == 0 {
+            openRequest(Request())
+        } else {
+            tabs.setCurrentIndex(max(0, min(loaded.session.current, tabs.count - 1)))
+        }
+        changed()
+    }
+
+    fn session() -> Session {
+        var out = Session([], 0, if environmentBox.currentIndex > 0 { environmentBox.currentText } else { "" })
+        for i in 0..tabs.count {
+            if let tab = tabAt(i) {
+                let request = tab.collect()
+                if tab.path.isEmpty() && isBlank(request) { continue }
+                if i == tabs.currentIndex { out.current = out.drafts.size() }
+                out.drafts.append(Draft(scrubbed(request, secrets), tab.path, tab.stamp, tab.changed()))
+            }
+        }
+        out
+    }
+
+    fn writeSession() -> Bool {
+        autosave.stop()
+        if keepSession { return true }
+        match sessionStore.save(session()) {
+            Ok() => {
+                saveProblem = ""
+                true
+            }
+            Err(why) => {
+                if why != saveProblem { statusBar().showMessage("The open tabs are not saved: {why}") }
+                saveProblem = why
+                false
+            }
+        }
+    }
+
+    override fn closeEvent(event: QCloseEvent) {
+        commitTyping()
+        var kept = writeSession()
+        // With a session file that must not be touched, unsaved tabs would be
+        // lost.
+        if keepSession && session().drafts.filter(|d| d.changed).size() > 0 { kept = false }
+        if !kept && !prompts.confirm("Quit", "The open tabs cannot be saved. Quit and lose unsaved changes?") {
+            event.ignore()
+            return
+        }
+        for i in 0..tabs.count { tabAt(i)?.cancel() }
+        if historyTimer.isActive() { writeHistory() }
+        event.accept()
+    }
+}

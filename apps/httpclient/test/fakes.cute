@@ -1,0 +1,90 @@
+// Answers for the questions of the window, and a window on its own folders.
+
+import Qt.Widgets
+
+class FakePrompts: Prompts {
+    var file: String = ""
+    var texts: [String] = []
+    var long: String = ""
+    var yes: Bool = true
+    var choice: Unsaved = Unsaved.Discard
+    var told: [String] = []
+    var asked: [String] = []
+
+    fn openFile(title: String) -> String { file }
+    fn saveFile(title: String, suggested: String) -> String { file }
+    fn folder(title: String) -> String { file }
+
+    fn text(title: String, label: String, initial: String) -> String? {
+        if texts.isEmpty() { return null }
+        texts.takeAt(0)
+    }
+
+    fn longText(title: String, label: String) -> String? {
+        if long.isEmpty() { return null }
+        long
+    }
+
+    fn confirm(title: String, question: String) -> Bool {
+        asked.append(question)
+        yes
+    }
+
+    fn unsaved(title: String, question: String) -> Unsaved {
+        asked.append(question)
+        choice
+    }
+
+    fn inform(title: String, message: String) { told.append(message) }
+}
+
+struct Folders {
+    workspace: String = ""
+    data: String = ""
+}
+
+test fn folders() -> Folders {
+    let base = Test.tempDir()
+    Folders(base + "/workspace", base + "/data")
+}
+
+test fn windowOn(at: Folders, prompts: FakePrompts) -> owned MainWindow {
+    let window = MainWindow(at.workspace, at.data, parent: null)
+    window.prompts = prompts
+    window.start()
+    window.show()
+    window
+}
+
+test async fn until(@stored ready: fn() -> Bool, what: String) {
+    for i in 0..3000 {
+        if ready() { return }
+        await sleep(5)
+    }
+    assert false, "it did not happen: {what}"
+}
+
+test fn done(result: Result<Unit, String>) {
+    match result {
+        Ok() => {}
+        Err(why) => assert false, why
+    }
+}
+
+test fn bytesOf(path: String) -> String {
+    let file = QFile(path)
+    assert file.open(QIODevice.ReadOnly), "cannot read {path}"
+    String.fromUtf8(file.readAll())
+}
+
+test fn write(path: String, text: String) { done(writeFile(path, text.toUtf8())) }
+
+test fn saved(space: Workspace, path: String, r: Request, stamp: String = "") -> String {
+    match space.save(path, r, stamp) {
+        Ok(new) => new
+        Err(failure) => {
+            assert false, "not saved"
+            ""
+        }
+    }
+}

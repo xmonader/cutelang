@@ -1,0 +1,376 @@
+// JSON read as text: laid out without losing the order of keys or the digits of
+// numbers, and walked as a tree. Nothing recurses, so no depth of nesting can
+// end the program.
+
+/// Indentation stops growing here, or a deeply nested body would be mostly
+/// spaces.
+let deepestIndent: Int = 40
+
+/// A body that would take more than this when laid out is shown as it came.
+let largestLayout: Int = 150000000
+
+struct Laid {
+    text: QByteArray = QByteArray()
+    /// Empty when the body is JSON; else what is wrong and where.
+    problem: String = ""
+}
+
+private fn isSpace(c: Int) -> Bool { c == 32 || c == 10 || c == 13 || c == 9 }
+
+private fn skipSpace(data: QByteArray, from: Int) -> Int {
+    var i = from
+    let n = data.size()
+    while i < n && isSpace(data[i]) { i += 1 }
+    i
+}
+
+/// The position after the string that starts at `from`, or -1.
+private fn stringEnd(data: QByteArray, from: Int) -> Int {
+    var i = from + 1
+    let n = data.size()
+    while i < n {
+        let c = data[i]
+        if c == 92 {
+            i += 2
+            continue
+        }
+        if c == 34 { return i + 1 }
+        if c < 32 { return -1 }
+        i += 1
+    }
+    -1
+}
+
+private fn isDigit(c: Int) -> Bool { c >= 48 && c <= 57 }
+
+/// The position after the digits that start at `from`.
+private fn digitsEnd(data: QByteArray, from: Int) -> Int {
+    var i = from
+    let n = data.size()
+    while i < n && isDigit(data[i]) { i += 1 }
+    i
+}
+
+/// The end of the number that starts at `from`, or -1.
+private fn numberEnd(data: QByteArray, from: Int) -> Int {
+    var i = from
+    let n = data.size()
+    if i < n && data[i] == 45 { i += 1 }
+    if i >= n || !isDigit(data[i]) { return -1 }
+    i = if data[i] == 48 { i + 1 } else { digitsEnd(data, i) }
+    if i < n && data[i] == 46 {
+        let end = digitsEnd(data, i + 1)
+        if end == i + 1 { return -1 }
+        i = end
+    }
+    if i < n && (data[i] == 101 || data[i] == 69) {
+        i += 1
+        if i < n && (data[i] == 43 || data[i] == 45) { i += 1 }
+        let end = digitsEnd(data, i)
+        if end == i { return -1 }
+        i = end
+    }
+    i
+}
+
+private fn isWord(data: QByteArray, from: Int, word: QByteArray) -> Bool {
+    if from + word.size() > data.size() { return false }
+    for k in 0..word.size() {
+        if data[from + k] != word[k] { return false }
+    }
+    true
+}
+
+/// The end of a number or a word such as `true`, or -1.
+private fn scalarEnd(data: QByteArray, from: Int) -> Int {
+    let c = data[from]
+    var end = -1
+    if c == 116 {
+        if isWord(data, from, "true".toUtf8()) { end = from + 4 }
+    } else if c == 102 {
+        if isWord(data, from, "false".toUtf8()) { end = from + 5 }
+    } else if c == 110 {
+        if isWord(data, from, "null".toUtf8()) { end = from + 4 }
+    } else {
+        end = numberEnd(data, from)
+    }
+    if end < 0 || end >= data.size() { return end }
+    let after = data[end]
+    if isSpace(after) || after == 44 || after == 93 || after == 125 { end } else { -1 }
+}
+
+/// A line break with its indentation, for each depth.
+private fn lineBreaks() -> [QByteArray] {
+    var breaks: [QByteArray] = []
+    for depth in 0..=deepestIndent { breaks.append(("\n" + "  ".repeated(depth)).toUtf8()) }
+    breaks
+}
+
+/// The body laid out with one value a line. Checks it on the way. A job may run
+/// it; it stops early when cancelled.
+fn layJson(data: QByteArray, limit: Int = largestLayout) -> Laid {
+    var out = QByteArray()
+    out.reserve(data.size() + data.size() / 4)
+    // The containers that are open: true for an object.
+    var open: [Bool] = []
+    var i = skipSpace(data, 0)
+    let n = data.size()
+    // What may come next: 0 a value, 1 a key, 2 a comma or the end.
+    var expect = 0
+    var steps = 0
+    let breaks = lineBreaks()
+    let failed = |what: String, at: Int| Laid(QByteArray(), "{what} at byte {at + 1}")
+    while true {
+        steps += 1
+        if steps % 100000 == 0 && cancelled() { return failed("stopped", i) }
+        if out.size() > limit { return failed("too large to format", i) }
+        i = skipSpace(data, i)
+        if i >= n { break }
+        let c = data[i]
+        if expect == 2 {
+            if open.isEmpty() { return failed("more text after the value", i) }
+            let inObject = open[open.size() - 1]
+            if c == 44 {
+                out.append(",".toUtf8())
+                out.append(breaks[min(open.size(), deepestIndent)])
+                expect = if inObject { 1 } else { 0 }
+                i += 1
+                continue
+            }
+            if c != (if inObject { 125 } else { 93 }) { return failed("a comma or a closing bracket is missing", i) }
+            open.removeAt(open.size() - 1)
+            out.append(breaks[min(open.size(), deepestIndent)])
+            out.append(data.mid(i, 1))
+            i += 1
+            continue
+        }
+        if expect == 1 {
+            if c != 34 { return failed("a key is missing", i) }
+            let end = stringEnd(data, i)
+            if end < 0 { return failed("a string is not closed", i) }
+            out.append(data.mid(i, end - i))
+            i = skipSpace(data, end)
+            if i >= n || data[i] != 58 { return failed("a : is missing", i) }
+            out.append(": ".toUtf8())
+            i += 1
+            expect = 0
+            continue
+        }
+        if c == 123 || c == 91 {
+            out.append(data.mid(i, 1))
+            i = skipSpace(data, i + 1)
+            if i < n && data[i] == (if c == 123 { 125 } else { 93 }) {
+                out.append(data.mid(i, 1))
+                i += 1
+                expect = 2
+                continue
+            }
+            open.append(c == 123)
+            out.append(breaks[min(open.size(), deepestIndent)])
+            expect = if c == 123 { 1 } else { 0 }
+            continue
+        }
+        var end = -1
+        if c == 34 { end = stringEnd(data, i) } else { end = scalarEnd(data, i) }
+        if end < 0 { return failed(if c == 34 { "a string is not closed" } else { "not a JSON value" }, i) }
+        out.append(data.mid(i, end - i))
+        i = end
+        expect = 2
+    }
+    if !open.isEmpty() || expect != 2 { return failed("it ends too early", n) }
+    Laid(out)
+}
+
+/// Where each object and array of a checked body starts and ends, in the order
+/// of their starts, so that a tree can step over one without reading it.
+struct JsonIndex {
+    starts: [Int] = []
+    ends: [Int] = []
+
+    /// The position after the container that starts at `at`.
+    fn endOf(at: Int) -> Int {
+        var low = 0
+        var high = starts.size()
+        while low < high {
+            let middle = (low + high) / 2
+            if starts[middle] < at { low = middle + 1 } else { high = middle }
+        }
+        if low < starts.size() && starts[low] == at { ends[low] } else { at + 1 }
+    }
+}
+
+/// Only for a body that `layJson` accepted.
+fn indexJson(data: QByteArray) -> JsonIndex {
+    var starts: [Int] = []
+    var ends: [Int] = []
+    var open: [Int] = []
+    var i = 0
+    let n = data.size()
+    var steps = 0
+    while i < n {
+        steps += 1
+        if steps % 100000 == 0 && cancelled() { break }
+        let c = data[i]
+        if c == 34 {
+            i += 1
+            while i < n && data[i] != 34 {
+                if data[i] == 92 { i += 1 }
+                i += 1
+            }
+        } else if c == 123 || c == 91 {
+            open.append(starts.size())
+            starts.append(i)
+            ends.append(n)
+        } else if (c == 125 || c == 93) && !open.isEmpty() {
+            ends[open[open.size() - 1]] = i + 1
+            open.removeAt(open.size() - 1)
+        }
+        i += 1
+    }
+    JsonIndex(starts, ends)
+}
+
+enum JsonKind { JsonObject, JsonArray, JsonString, JsonNumber, JsonBool, JsonNull }
+
+/// One value inside a body: its key or index, and where it is.
+struct JsonNode {
+    label: String = ""
+    kind: JsonKind = JsonKind.JsonNull
+    start: Int = 0
+    end: Int = 0
+}
+
+private fn hexDigit(c: Int) -> Int {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    -1
+}
+
+/// The text of the string token from `start` to `end`. Written out, since
+/// `QJsonDocument.fromJson` may not run in a job.
+fn unescaped(data: QByteArray, start: Int, end: Int) -> String {
+    var out = ""
+    var from = start + 1
+    var i = start + 1
+    let last = end - 1
+    while i < last {
+        if data[i] != 92 || i + 1 >= last {
+            i += 1
+            continue
+        }
+        out.append(String.fromUtf8(data.mid(from, i - from)))
+        let c = data[i + 1]
+        i += 2
+        if c == 117 && i + 4 <= last {
+            var code = 0
+            for k in 0..4 { code = code * 16 + max(0, hexDigit(data[i + k])) }
+            i += 4
+            let low: UInt8 = code % 256
+            let high: UInt8 = code / 256
+            out.append(QChar(low, high))
+        } else if c == 98 {
+            out.append("\u{8}")
+        } else if c == 102 {
+            out.append("\u{c}")
+        } else if c == 110 {
+            out.append("\n")
+        } else if c == 114 {
+            out.append("\r")
+        } else if c == 116 {
+            out.append("\t")
+        } else {
+            out.append(String.fromUtf8(data.mid(i - 1, 1)))
+        }
+        from = i
+    }
+    out.append(String.fromUtf8(data.mid(from, max(0, last - from))))
+    out
+}
+
+fn nodeAt(data: QByteArray, index: JsonIndex, at: Int, label: String) -> JsonNode {
+    let start = skipSpace(data, at)
+    if start >= data.size() { return JsonNode(label, JsonKind.JsonNull, start, start) }
+    let c = data[start]
+    if c == 123 { return JsonNode(label, JsonKind.JsonObject, start, index.endOf(start)) }
+    if c == 91 { return JsonNode(label, JsonKind.JsonArray, start, index.endOf(start)) }
+    if c == 34 { return JsonNode(label, JsonKind.JsonString, start, max(start + 1, stringEnd(data, start))) }
+    let end = max(start + 1, scalarEnd(data, start))
+    let kind = if c == 116 || c == 102 { JsonKind.JsonBool } else if c == 110 { JsonKind.JsonNull } else { JsonKind.JsonNumber }
+    JsonNode(label, kind, start, end)
+}
+
+/// The values directly inside a container, `limit` of them from `skip` on.
+fn jsonChildren(data: QByteArray, index: JsonIndex, parent: JsonNode, limit: Int, skip: Int = 0) -> [JsonNode] {
+    var out: [JsonNode] = []
+    let isObject = parent.kind == JsonKind.JsonObject
+    if !isObject && parent.kind != JsonKind.JsonArray { return out }
+    var i = skipSpace(data, parent.start + 1)
+    var count = 0
+    while i < parent.end - 1 && out.size() < limit {
+        var label = "{count}"
+        if isObject {
+            let end = stringEnd(data, i)
+            if end < 0 { break }
+            label = unescaped(data, i, end)
+            i = skipSpace(data, end) + 1
+        }
+        let node = nodeAt(data, index, i, label)
+        if count >= skip { out.append(node) }
+        count += 1
+        i = skipSpace(data, node.end)
+        if i < data.size() && data[i] == 44 { i = skipSpace(data, i + 1) }
+    }
+    out
+}
+
+/// What a tree or a check shows for a value: a string without its quotes, a
+/// container as it is written, cut at `limit` bytes.
+fn jsonText(data: QByteArray, node: JsonNode, limit: Int) -> String {
+    if node.end - node.start > limit { return String.fromUtf8(data.mid(node.start, limit)) + "..." }
+    if node.kind == JsonKind.JsonString { return unescaped(data, node.start, node.end) }
+    String.fromUtf8(data.mid(node.start, node.end - node.start))
+}
+
+/// The steps of a path such as `$.items[0].name` or `a["b c"]`.
+fn pathSteps(path: String) -> Result<[String], String> {
+    var steps: [String] = []
+    var text = path.trimmed()
+    if text.startsWith("$") { text = text.mid(1) } else if !text.startsWith("[") && !text.startsWith(".") && !text.isEmpty() {
+        text = "." + text
+    }
+    let step = QRegularExpression(r"""\A(?:\.([^.\[\]]+)|\[([0-9]+)\]|\["((?:[^"\\]|\\.)*)"\])""")
+    while !text.isEmpty() {
+        let found = step.match(text)
+        if !found.hasMatch() { return Err("\"{path}\" is not a JSON path") }
+        var name = found.captured(1) + found.captured(2) + found.captured(3)
+        name.replace("\\\"", "\"")
+        name.replace("\\\\", "\\")
+        steps.append(name)
+        text = text.mid(found.capturedLength())
+    }
+    Ok(steps)
+}
+
+/// The value at `path`, or null when the body has none there.
+fn jsonAt(data: QByteArray, index: JsonIndex, steps: [String]) -> JsonNode? {
+    var node = nodeAt(data, index, 0, "$")
+    for step in steps {
+        var next: JsonNode? = null
+        var skip = 0
+        if node.kind == JsonKind.JsonArray {
+            let wanted = step.toInt()
+            if wanted == null { return null }
+            skip = wanted!
+            for child in jsonChildren(data, index, node, 1, skip) { next = child }
+        } else {
+            // The last of several equal keys counts, as in most readers.
+            for child in jsonChildren(data, index, node, data.size()) {
+                if child.label == step { next = child }
+            }
+        }
+        if next == null { return null }
+        node = next!
+    }
+    node
+}

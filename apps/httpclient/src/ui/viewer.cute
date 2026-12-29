@@ -1,0 +1,336 @@
+// A view of a body of any size: only the lines on screen are turned into text
+// and coloured. It shows text, coloured JSON, or the bytes.
+
+import Qt.Widgets
+
+enum ViewMode { PlainView, JsonView, HexView }
+
+/// The most lines that can be copied at once.
+private let copyLimit: Int = 100000
+
+/// One piece of a line in one colour.
+struct Span {
+    start: Int = 0
+    length: Int = 0
+    /// 0 text, 1 key, 2 string, 3 number, 4 true, false and null, 5 punctuation.
+    kind: Int = 0
+}
+
+private fn isWordCharacter(c: String) -> Bool {
+    QRegularExpression(r"[A-Za-z0-9_+\-.]").match(c).hasMatch()
+}
+
+/// The colours of one line of formatted JSON.
+fn jsonSpans(line: String) -> [Span] {
+    var spans: [Span] = []
+    var i = 0
+    let n = line.size()
+    while i < n {
+        let c = line.mid(i, 1)
+        if c == "\"" {
+            var end = i + 1
+            while end < n && line.mid(end, 1) != "\"" {
+                if line.mid(end, 1) == "\\" { end += 1 }
+                end += 1
+            }
+            end = min(n, end + 1)
+            var after = end
+            while after < n && line.mid(after, 1) == " " { after += 1 }
+            spans.append(Span(i, end - i, if line.mid(after, 1) == ":" { 1 } else { 2 }))
+            i = end
+        } else if c == " " {
+            i += 1
+        } else if isWordCharacter(c) {
+            var end = i + 1
+            while end < n && isWordCharacter(line.mid(end, 1)) { end += 1 }
+            let word = line.mid(i, end - i)
+            spans.append(Span(i, end - i, if word == "true" || word == "false" || word == "null" { 4 } else { 3 }))
+            i = end
+        } else {
+            spans.append(Span(i, 1, 5))
+            i += 1
+        }
+    }
+    spans
+}
+
+private fn colourOf(kind: Int) -> QColor {
+    if kind == 1 { return QColor("#0b4f9e") }
+    if kind == 2 { return QColor("#17692c") }
+    if kind == 3 { return QColor("#8a3b00") }
+    if kind == 4 { return QColor("#7a2a8f") }
+    if kind == 5 { return QColor("#57606a") }
+    QColor("#151515")
+}
+
+object BodyView: QWidget {
+    child var vertical: QScrollBar
+    child var horizontal: QScrollBar
+    var content: Shown = Shown()
+    var mode: ViewMode = ViewMode.PlainView
+    var top: Int = 0
+    var column: Int = 0
+    /// The line of the cursor, or -1, and where a selection began.
+    var current: Int = -1
+    var anchor: Int = -1
+    /// Where the searched text was found, as byte offsets, and its length.
+    var matches: [Int] = []
+    var matchLength: Int = 0
+    var currentMatch: Int = -1
+    private var lineHeight: Int = 16
+    private var charWidth: Int = 8
+    private var scrolling: Bool = false
+
+    init(@parent parent: QWidget? = null) {
+        super.init(parent)
+        setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        vertical = QScrollBar(Qt.Vertical, parent: self)
+        horizontal = QScrollBar(Qt.Horizontal, parent: self)
+        setFocusPolicy(Qt.StrongFocus)
+        setMinimumSize(200, 80)
+    }
+
+    on vertical.valueChanged(value) {
+        if !scrolling {
+            top = value
+            update()
+        }
+    }
+
+    on horizontal.valueChanged(value) {
+        if !scrolling {
+            column = value
+            update()
+        }
+    }
+
+    fn rows() -> Int {
+        if mode == ViewMode.HexView { return (content.text.size() + 15) / 16 }
+        max(0, content.starts.size() - 1)
+    }
+
+    fn lineText(row: Int) -> String {
+        if mode == ViewMode.HexView { return hexLine(content.text, row) }
+        var text = String.fromUtf8(lineBytes(content.text, content.starts, row))
+        text.replace("\t", "    ")
+        // A zero byte and its like would end or disturb the drawing.
+        text.replace(QRegularExpression(r"[\x00-\x1f]"), "·")
+        text
+    }
+
+    private fn rowOfOffset(offset: Int) -> Int {
+        if mode == ViewMode.HexView { return offset / 16 }
+        lineAt(content.starts, offset)
+    }
+
+    fn visibleRows() -> Int { max(1, (height - horizontal.sizeHint().height()) / lineHeight) }
+
+    fn show(content: Shown, mode: ViewMode) {
+        self.content = content
+        self.mode = mode
+        top = 0
+        column = 0
+        current = -1
+        anchor = -1
+        setMatches([], 0)
+    }
+
+    fn setMatches(found: [Int], length: Int) {
+        matches = found
+        matchLength = length
+        currentMatch = -1
+        refresh()
+    }
+
+    /// Makes match `number` the current one and scrolls to it.
+    fn showMatch(number: Int) {
+        if matches.isEmpty() { return }
+        currentMatch = ((number % matches.size()) + matches.size()) % matches.size()
+        let row = rowOfOffset(matches[currentMatch])
+        if row < top || row >= top + visibleRows() { top = max(0, row - visibleRows() / 2) }
+        current = row
+        anchor = row
+        refresh()
+    }
+
+    fn refresh() {
+        let metrics = QFontMetrics(self.font)
+        lineHeight = max(1, metrics.height())
+        charWidth = max(1, metrics.horizontalAdvance("0"))
+        let last = max(0, rows() - visibleRows())
+        top = max(0, min(top, last))
+        var longest = 0
+        for row in top..min(rows(), top + visibleRows()) { longest = max(longest, lineText(row).size()) }
+        let wide = max(0, longest + 10 - width / charWidth)
+        column = min(column, wide)
+        scrolling = true
+        vertical.setRange(0, last)
+        vertical.setPageStep(visibleRows())
+        vertical.setValue(top)
+        horizontal.setRange(0, wide)
+        horizontal.setValue(column)
+        scrolling = false
+        update()
+    }
+
+    fn moveTo(row: Int, extend: Bool = false) {
+        if rows() == 0 { return }
+        current = max(0, min(row, rows() - 1))
+        if !extend || anchor < 0 { anchor = current }
+        if current < top { top = current }
+        if current >= top + visibleRows() { top = current - visibleRows() + 1 }
+        refresh()
+    }
+
+    fn selectAll() {
+        if rows() == 0 { return }
+        anchor = 0
+        current = rows() - 1
+        update()
+    }
+
+    fn selectedText() -> String {
+        if current < 0 { return "" }
+        let first = min(anchor, current)
+        let last = min(max(anchor, current), first + copyLimit - 1)
+        var lines: [String] = []
+        for row in first..=last {
+            if mode == ViewMode.HexView {
+                lines.append(hexLine(content.text, row))
+            } else {
+                lines.append(String.fromUtf8(lineBytes(content.text, content.starts, row)))
+            }
+        }
+        lines.join("\n")
+    }
+
+    override fn paintEvent(event: QPaintEvent) {
+        let painter = QPainter(self)
+        painter.setFont(self.font)
+        painter.fillRect(self.rect, QColor("#ffffff"))
+        let count = rows()
+        let digits = max(3, "{count}".size())
+        let gutter = if mode == ViewMode.HexView { charWidth } else { (digits + 2) * charWidth }
+        if mode != ViewMode.HexView { painter.fillRect(0, 0, gutter - charWidth / 2, height, QColor("#f0f0f0")) }
+        let metrics = QFontMetrics(self.font)
+        let ascent = metrics.ascent()
+        let columns = width / charWidth + 2
+        var row = top
+        var y = 0
+        while row < count && y < height {
+            if current >= 0 && row >= min(anchor, current) && row <= max(anchor, current) {
+                painter.fillRect(gutter - charWidth / 2, y, width, lineHeight, QColor("#dbe9ff"))
+            }
+            let full = lineText(row)
+            let part = full.mid(column, columns)
+            paintMatches(painter, row, gutter, y)
+            if mode != ViewMode.HexView {
+                painter.setPen(QColor("#6e7781"))
+                let number = "{row + 1}"
+                painter.drawText(gutter - (number.size() + 1) * charWidth, y + ascent, number)
+            }
+            if mode == ViewMode.JsonView {
+                var x = gutter
+                var done = 0
+                for span in jsonSpans(part) {
+                    x += metrics.horizontalAdvance(part.mid(done, span.start - done))
+                    let piece = part.mid(span.start, span.length)
+                    painter.setPen(colourOf(span.kind))
+                    painter.drawText(x, y + ascent, piece)
+                    x += metrics.horizontalAdvance(piece)
+                    done = span.start + span.length
+                }
+            } else {
+                painter.setPen(colourOf(0))
+                painter.drawText(gutter, y + ascent, part)
+            }
+            row += 1
+            y += lineHeight
+        }
+    }
+
+    private fn paintMatches(painter: QPainter, row: Int, gutter: Int, y: Int) {
+        if matches.isEmpty() || mode == ViewMode.HexView { return }
+        // `value`, not `[]`, which would copy these long lists.
+        let from = content.starts.value(row) ?? 0
+        let to = content.starts.value(row + 1) ?? 0
+        // The first match at or after the start of the line.
+        var low = 0
+        var high = matches.size()
+        while low < high {
+            let middle = (low + high) / 2
+            if (matches.value(middle) ?? 0) < from { low = middle + 1 } else { high = middle }
+        }
+        let metrics = QFontMetrics(self.font)
+        let line = lineText(row)
+        var i = low
+        while i < matches.size() && matches[i] < to && i - low < 100 {
+            let start = String.fromUtf8(content.text.mid(from, matches[i] - from)).size()
+            let length = String.fromUtf8(content.text.mid(matches[i], matchLength)).size()
+            let x = gutter + metrics.horizontalAdvance(line.mid(column, max(0, start - column)))
+            let wide = metrics.horizontalAdvance(line.mid(max(column, start), length))
+            if start + length > column {
+                painter.fillRect(x, y, wide, lineHeight, QColor(if i == currentMatch { "#ffb020" } else { "#ffe066" }))
+            }
+            i += 1
+        }
+    }
+
+    override fn resizeEvent(event: QResizeEvent) {
+        super.resizeEvent(event)
+        let w = vertical.sizeHint().width()
+        let h = horizontal.sizeHint().height()
+        vertical.setGeometry(width - w, 0, w, height - h)
+        horizontal.setGeometry(0, height - h, width - w, h)
+        refresh()
+    }
+
+    override fn mousePressEvent(event: QMouseEvent) {
+        setFocus()
+        if event.button() != Qt.LeftButton { return }
+        let row = top + Int(event.position().y()) / lineHeight
+        if row < rows() { moveTo(row, (event.modifiers() & Qt.ShiftModifier) != Qt.NoModifier) }
+    }
+
+    override fn mouseMoveEvent(event: QMouseEvent) {
+        let row = top + Int(event.position().y()) / lineHeight
+        if (event.buttons() & Qt.LeftButton) != Qt.NoButton && row >= 0 && row < rows() { moveTo(row, true) }
+    }
+
+    override fn wheelEvent(event: QWheelEvent) {
+        let steps = Int(event.angleDelta.y()) * 3 / 120
+        if steps == 0 { return }
+        top = max(0, min(top - steps, max(0, rows() - visibleRows())))
+        refresh()
+    }
+
+    override fn keyPressEvent(event: QKeyEvent) {
+        let extend = (event.modifiers() & Qt.ShiftModifier) != Qt.NoModifier
+        let control = (event.modifiers() & Qt.ControlModifier) != Qt.NoModifier
+        let key = event.key()
+        let at = if current >= 0 { current } else { top }
+        if control && key == Qt.Key_C {
+            if current >= 0 { QGuiApplication.clipboard().setText(selectedText()) }
+        } else if control && key == Qt.Key_A {
+            selectAll()
+        } else if key == Qt.Key_Up {
+            moveTo(at - 1, extend)
+        } else if key == Qt.Key_Down {
+            moveTo(at + 1, extend)
+        } else if key == Qt.Key_PageUp {
+            moveTo(at - visibleRows(), extend)
+        } else if key == Qt.Key_PageDown {
+            moveTo(at + visibleRows(), extend)
+        } else if key == Qt.Key_Home {
+            moveTo(0, extend)
+        } else if key == Qt.Key_End {
+            moveTo(rows() - 1, extend)
+        } else if key == Qt.Key_Left {
+            horizontal.setValue(max(0, column - 8))
+        } else if key == Qt.Key_Right {
+            horizontal.setValue(column + 8)
+        } else {
+            super.keyPressEvent(event)
+        }
+    }
+}

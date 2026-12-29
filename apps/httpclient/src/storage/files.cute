@@ -1,0 +1,85 @@
+// Files are written whole or not at all, and never through a link that could
+// lead anywhere else.
+
+/// The bytes of a file, or null when there is none.
+fn readFile(path: String, limit: Int) -> Result<QByteArray?, String> {
+    let info = QFileInfo(path)
+    if info.isSymLink() { return Err("{path}: it is a link, which is not followed") }
+    if !info.exists() { return Ok(null) }
+    if !info.isFile() { return Err("{path}: it is not a file") }
+    let file = QFile(path)
+    if !file.open(QIODevice.ReadOnly) { return Err("{path}: {file.errorString()}") }
+    let bytes = file.read(limit + 1)
+    if bytes.size() > limit { return Err("{path}: larger than {limit / 1024} KB") }
+    Ok(bytes)
+}
+
+/// With `ownerOnly`, nobody but the user can read the file, at any moment.
+fn writeFile(path: String, bytes: QByteArray, ownerOnly: Bool = false) -> Result<Unit, String> {
+    let info = QFileInfo(path)
+    if info.isSymLink() { return Err("{path}: it is a link, which is not written through") }
+    if !QDir().mkpath(info.absolutePath()) { return Err("{path}: the folder cannot be made") }
+    let file = QSaveFile(path)
+    if !file.open(QIODevice.WriteOnly) { return Err("{path}: {file.errorString()}") }
+    if ownerOnly && !file.setPermissions(QFile.ReadOwner | QFile.WriteOwner) {
+        file.cancelWriting()
+        return Err("{path}: it cannot be made private")
+    }
+    if file.write(bytes) != bytes.size() || !file.commit() { return Err("{path}: {file.errorString()}") }
+    Ok()
+}
+
+/// A folder that only the user can enter.
+fn privateFolder(path: String) -> Result<Unit, String> {
+    if !QDir().mkpath(path) { return Err("{path}: the folder cannot be made") }
+    let folder = QFile(path)
+    if !folder.setPermissions(QFile.ReadOwner | QFile.WriteOwner | QFile.ExeOwner) {
+        return Err("{path}: it cannot be made private")
+    }
+    Ok()
+}
+
+/// Keeps a damaged file, so that the next save cannot destroy it, and says so.
+fn setAside(path: String, why: String, ownerOnly: Bool = false) -> String {
+    var aside = path + ".bad"
+    var number = 1
+    let now = readFile(path, 4194304)
+    while QFile.exists(aside) {
+        // It is kept already.
+        if now == readFile(aside, 4194304) { return "{path}: {why}. A copy is at {aside}" }
+        number += 1
+        aside = "{path}.bad{number}"
+    }
+    if !QFile.copy(path, aside) { return "{path}: {why}" }
+    if ownerOnly {
+        let copy = QFile(aside)
+        copy.setPermissions(QFile.ReadOwner | QFile.WriteOwner)
+    }
+    "{path}: {why}. A copy is at {aside}"
+}
+
+/// Whether `path` stays below `root` when links are followed.
+fn within(path: String, root: String) -> Bool {
+    var probe = QDir.cleanPath(QDir(path).absolutePath())
+    // The part that does not exist yet cannot lead anywhere.
+    while !QFileInfo(probe).exists() && !QFileInfo(probe).isSymLink() && probe.size() > 1 {
+        probe = QFileInfo(probe).path()
+    }
+    let real = QFileInfo(probe).canonicalFilePath()
+    let top = QFileInfo(root).canonicalFilePath()
+    // Nothing of the workspace exists yet.
+    if top.isEmpty() { return true }
+    real == top || real.startsWith(top + "/") || QDir.cleanPath(root).startsWith(probe + "/")
+}
+
+/// Why `name` cannot be the name of a file, or null.
+fn nameProblem(name: String) -> String? {
+    if name.trimmed().isEmpty() { return "the name is empty" }
+    if name != name.trimmed() { return "the name begins or ends with a space" }
+    if name.startsWith(".") { return "a name cannot begin with a dot" }
+    if name.size() > 100 { return "the name is longer than 100 characters" }
+    if QRegularExpression(r"""[\x00-\x1f/\\:*?"<>|]""").match(name).hasMatch() {
+        return "a name cannot hold / \\ : * ? \" < > | or a line break"
+    }
+    null
+}

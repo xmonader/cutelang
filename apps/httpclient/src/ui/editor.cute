@@ -1,0 +1,347 @@
+// One open request: what is typed, the send and cancel buttons, and the
+// response below.
+
+import Qt.Widgets
+
+/// The longest text of a one-line field.
+let largestField: Int = 50000000
+
+object RequestTab: QWidget {
+    /// The file the request belongs to, relative to the collections, or empty.
+    var path: String = ""
+    var stamp: String = ""
+    /// The request as JSON when it was last equal to its file.
+    var saved: QByteArray = QByteArray()
+    /// A restored tab that differs from its file.
+    var restored: Bool = false
+    var name: String = ""
+
+    child var method: QComboBox
+    child var address: QLineEdit
+    child var sendButton: QPushButton
+    child var cancelButton: QPushButton
+    child var parts: QTabWidget
+    child var params: PairTable
+    child var headers: PairTable
+    child var authKind: QComboBox
+    child var user: QLineEdit
+    child var password: QLineEdit
+    child var userLabel: QLabel
+    child var passwordLabel: QLabel
+    child var showPassword: QCheckBox
+    child var bodyKind: QComboBox
+    child var bodyPages: QStackedWidget
+    child var noBody: QLabel
+    child var filePage: QWidget
+    child var text: QPlainTextEdit
+    child var fields: PairTable
+    child var multipart: PairTable
+    child var fileField: QLineEdit
+    child var browseButton: QPushButton
+    child var checkTable: CheckTable
+    child var timeout: QSpinBox
+    child var follow: QCheckBox
+    child var badCertificate: QCheckBox
+    child var response: ResponsePanel
+    child var split: QSplitter
+
+    owned var exchange: Exchange? = null
+    private var loading: Bool = false
+    /// The body as it was loaded. The editor changes some characters (no-break
+    /// spaces, CR LF), so this is what counts until something is typed.
+    private var loadedText: String = ""
+    private var shownText: String = ""
+    /// Which send the checks that run belong to.
+    private var sends: Int = 0
+
+    signal edited()
+    signal sendRequested()
+    signal browseRequested()
+    /// A response arrived, with what the history keeps of it.
+    signal completed(sent: Sent)
+
+    init(@parent parent: QWidget? = null) {
+        super.init(parent)
+        let column = QVBoxLayout(self)
+        column.setContentsMargins(6, 6, 6, 6)
+
+        let top = QHBoxLayout()
+        method = QComboBox(parent: self)
+        method.setEditable(true)
+        method.addItems(methods)
+        method.setMinimumWidth(100)
+        address = QLineEdit(parent: self)
+        // The default of 32767 characters would cut a long address or token.
+        address.setMaxLength(largestField)
+        address.setPlaceholderText("https://host/path  (variables are written \{\{name\}\})")
+        sendButton = QPushButton("Send", parent: self)
+        sendButton.setToolTip("Send the request (Ctrl+Return)")
+        cancelButton = QPushButton("Cancel", parent: self)
+        cancelButton.setToolTip("Give up waiting (Esc)")
+        cancelButton.setEnabled(false)
+        top.addWidget(method)
+        top.addWidget(address, 1)
+        top.addWidget(sendButton)
+        top.addWidget(cancelButton)
+        column.addLayout(top)
+
+        split = QSplitter(Qt.Vertical, parent: self)
+        parts = QTabWidget(parent: self)
+        params = PairTable(parent: self)
+        parts.addTab(params, "Params")
+        headers = PairTable(parent: self)
+        parts.addTab(headers, "Headers")
+
+        let authPage = QWidget(parent: parts)
+        let form = QFormLayout(authPage)
+        authKind = QComboBox(parent: self)
+        authKind.addItems(["None", "Basic", "Bearer token"])
+        userLabel = QLabel("User", parent: self)
+        user = QLineEdit(parent: self)
+        user.setMaxLength(largestField)
+        passwordLabel = QLabel("Password", parent: self)
+        password = QLineEdit(parent: self)
+        password.setMaxLength(largestField)
+        password.setEchoMode(QLineEdit.Password)
+        password.setToolTip("Put a secret variable here, such as \{\{token\}\}, to keep it out of the collection")
+        showPassword = QCheckBox("Show", parent: self)
+        form.addRow("Kind", authKind)
+        form.addRow(userLabel, user)
+        form.addRow(passwordLabel, password)
+        form.addRow("", showPassword)
+        parts.addTab(authPage, "Auth")
+
+        let bodyPage = QWidget(parent: parts)
+        let bodyColumn = QVBoxLayout(bodyPage)
+        bodyKind = QComboBox(parent: self)
+        bodyKind.addItems(["No body", "Text", "JSON", "Form", "Multipart", "One file"])
+        bodyColumn.addWidget(bodyKind)
+        bodyPages = QStackedWidget(parent: self)
+        noBody = QLabel("This request has no body.", parent: self)
+        bodyPages.addWidget(noBody)
+        text = QPlainTextEdit(parent: self)
+        text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        text.setTabChangesFocus(true)
+        bodyPages.addWidget(text)
+        fields = PairTable(parent: self)
+        bodyPages.addWidget(fields)
+        multipart = PairTable(true, parent: self)
+        bodyPages.addWidget(multipart)
+        filePage = QWidget(parent: self)
+        let fileRow = QHBoxLayout(filePage)
+        fileField = QLineEdit(parent: self)
+        fileField.setMaxLength(largestField)
+        fileField.setPlaceholderText("File to send as the body")
+        browseButton = QPushButton("Browse...", parent: self)
+        fileRow.addWidget(fileField, 1)
+        fileRow.addWidget(browseButton)
+        fileRow.setAlignment(Qt.AlignTop)
+        bodyPages.addWidget(filePage)
+        bodyColumn.addWidget(bodyPages, 1)
+        parts.addTab(bodyPage, "Body")
+
+        checkTable = CheckTable(parent: self)
+        parts.addTab(checkTable, "Checks")
+
+        let options = QWidget(parent: parts)
+        let optionForm = QFormLayout(options)
+        timeout = QSpinBox(parent: self)
+        timeout.setRange(1, 3600)
+        timeout.setSuffix(" s")
+        timeout.setValue(defaultTimeout)
+        follow = QCheckBox("Follow redirects", parent: self)
+        follow.setChecked(true)
+        badCertificate = QCheckBox("Accept an invalid certificate for this tab (not saved)", parent: self)
+        badCertificate.setToolTip("The connection is then not proof of who answers. The warning stays on the response.")
+        optionForm.addRow("Time limit", timeout)
+        optionForm.addRow("", follow)
+        optionForm.addRow("", badCertificate)
+        parts.addTab(options, "Options")
+
+        split.addWidget(parts)
+        response = ResponsePanel(parent: self)
+        split.addWidget(response)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
+        split.setChildrenCollapsible(false)
+        column.addWidget(split, 1)
+        showAuth()
+        saved = requestJson(collect())
+    }
+
+    on sendButton.clicked { sendRequested() }
+    on address.returnPressed { sendRequested() }
+    on cancelButton.clicked { cancel() }
+    on browseButton.clicked { browseRequested() }
+    on authKind.currentIndexChanged(index) {
+        showAuth()
+        note()
+    }
+    on showPassword.toggled(on) { password.setEchoMode(if on { QLineEdit.Normal } else { QLineEdit.Password }) }
+    on bodyKind.currentIndexChanged(index) {
+        showBodyPage()
+        note()
+    }
+    on method.currentTextChanged(value) { note() }
+    on address.textChanged(value) { note() }
+    on user.textChanged(value) { note() }
+    on password.textChanged(value) { note() }
+    on text.textChanged { note() }
+    on fileField.textChanged(value) { note() }
+    on params.edited { note() }
+    on headers.edited { note() }
+    on fields.edited { note() }
+    on multipart.edited { note() }
+    on checkTable.edited { note() }
+    on timeout.valueChanged(value) { note() }
+    on follow.toggled(on) { note() }
+
+    private fn note() {
+        if !loading { edited() }
+    }
+
+    /// Text and JSON share one editor.
+    private fn showBodyPage() {
+        bodyPages.setCurrentWidget(match bodyKinds[max(0, bodyKind.currentIndex)] {
+            BodyKind.NoBody => noBody
+            BodyKind.TextBody => text
+            BodyKind.JsonBody => text
+            BodyKind.FormBody => fields
+            BodyKind.MultipartBody => multipart
+            BodyKind.FileBody => filePage
+        })
+    }
+
+    private fn showAuth() {
+        let kind = authKind.currentIndex
+        userLabel.setVisible(kind == 1)
+        user.setVisible(kind == 1)
+        passwordLabel.setVisible(kind != 0)
+        passwordLabel.text = if kind == 2 { "Token" } else { "Password" }
+        password.setVisible(kind != 0)
+        showPassword.setVisible(kind != 0)
+    }
+
+    fn load(request: Request) {
+        loading = true
+        name = request.name
+        method.setCurrentText(request.method)
+        address.text = request.url
+        params.setPairs(request.params)
+        headers.setPairs(request.headers)
+        authKind.setCurrentIndex(match request.auth {
+            AuthKind.NoAuth => 0
+            AuthKind.Basic => 1
+            AuthKind.Bearer => 2
+        })
+        user.text = request.user
+        password.text = request.password
+        bodyKind.setCurrentIndex(bodyKinds.indexOf(request.body))
+        showBodyPage()
+        loadedText = request.text
+        text.setPlainText(request.text)
+        shownText = text.toPlainText()
+        fields.setPairs(request.fields)
+        multipart.setRows(request.parts)
+        fileField.text = request.file
+        checkTable.setChecks(request.checks)
+        timeout.setValue(request.timeout)
+        follow.setChecked(request.follow)
+        showAuth()
+        loading = false
+    }
+
+    /// What the widgets hold. What the chosen kinds do not use is left out.
+    fn collect() -> Request {
+        var r = Request()
+        r.name = name
+        r.method = method.currentText.trimmed()
+        r.url = address.text
+        r.params = params.pairs()
+        r.headers = headers.pairs()
+        r.auth = if authKind.currentIndex == 1 {
+            AuthKind.Basic
+        } else if authKind.currentIndex == 2 {
+            AuthKind.Bearer
+        } else {
+            AuthKind.NoAuth
+        }
+        if r.auth == AuthKind.Basic { r.user = user.text }
+        if r.auth != AuthKind.NoAuth { r.password = password.text }
+        r.body = bodyKinds[max(0, bodyKind.currentIndex)]
+        match r.body {
+            BodyKind.TextBody => r.text = bodyText()
+            BodyKind.JsonBody => r.text = bodyText()
+            BodyKind.FormBody => r.fields = fields.pairs()
+            BodyKind.MultipartBody => r.parts = multipart.rows()
+            BodyKind.FileBody => r.file = fileField.text
+            BodyKind.NoBody => {}
+        }
+        r.checks = checkTable.checks()
+        r.timeout = timeout.value
+        r.follow = follow.isChecked()
+        r
+    }
+
+    private fn bodyText() -> String {
+        let now = text.toPlainText()
+        if now == shownText { loadedText } else { now }
+    }
+
+    fn changed() -> Bool { restored || requestJson(collect()) != saved }
+
+    /// The tab is equal to the file at `path` from now on.
+    fn isSaved(path: String, stamp: String) {
+        self.path = path
+        self.stamp = stamp
+        saved = requestJson(collect())
+        restored = false
+    }
+
+    fn title() -> String { titleOf(collect()) }
+
+    fn sending() -> Bool { if let e = exchange { !e.finished } else { false } }
+
+    fn cancel() { exchange?.cancel() }
+
+    fn send(environment: Environment, secrets: Secrets, folder: String) {
+        if sending() { return }
+        let request = collect()
+        match prepare(request, environment, secrets, folder) {
+            Err(why) => response.clear("Not sent: " + secrets.hide(why))
+            Ok(prepared) => {
+                var wire = prepared
+                wire.acceptBadCertificate = badCertificate.isChecked()
+                sends += 1
+                response.clear("Sending...")
+                let started = Exchange(wire, parent: null)
+                on started.done in self { answered(request, secrets) }
+                on started.progressed(bytes) in self { response.summary.text = "Receiving... {sizeText(bytes)}" }
+                exchange = started
+                sendButton.setEnabled(false)
+                cancelButton.setEnabled(true)
+                exchange!.start()
+            }
+        }
+    }
+
+    private async fn answered(request: Request, secrets: Secrets) {
+        sendButton.setEnabled(true)
+        cancelButton.setEnabled(false)
+        if let e = exchange {
+            let answer = e.answer
+            let mine = sends
+            completed(Sent(QDateTime.currentSecsSinceEpoch(), answer.status, answer.ms, answer.body.size(),
+                cleanedMessage(answer.failure), withoutCredentials(request, secrets)))
+            var results: [CheckResult] = []
+            if answer.status > 0 && !request.checks.isEmpty() {
+                response.summary.text = "Running the checks..."
+                // Off the event loop: a JSON check reads the whole body.
+                results = await background runChecks(request.checks,
+                    Seen(answer.status, answer.headers, answer.body, answer.truncated))
+                if mine != sends { return }
+            }
+            response.showAnswer(answer, results)
+        }
+    }
+}

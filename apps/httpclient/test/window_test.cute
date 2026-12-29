@@ -1,0 +1,404 @@
+// The main flows through the real widgets, against a server in the test.
+
+import Qt.Widgets
+
+/// Sends what the current tab holds and waits for the views of the answer.
+test async fn sendAndWait(tab: RequestTab) {
+    let spy = Test.spy(tab.response.prepared)
+    Test.click(tab.sendButton)
+    for i in 0..3000 {
+        if spy.count > 0 { return }
+        await sleep(5)
+    }
+    assert false, "no response: {tab.response.summary.text}"
+}
+
+/// Every file below `folder` with what it holds, to look for what must not be
+/// there.
+test fn everything(folder: String) -> [String: String] {
+    var out: [String: String] = [:]
+    var waiting: [String] = [folder]
+    while !waiting.isEmpty() {
+        let dir = QDir(waiting.takeAt(0))
+        for info in dir.entryInfoList(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.Hidden) {
+            if info.isDir() {
+                waiting.append(info.filePath())
+            } else {
+                let file = QFile(info.filePath())
+                assert file.open(QIODevice.ReadOnly)
+                out[info.filePath()] = String.fromUtf8(file.readAll())
+            }
+        }
+    }
+    out
+}
+
+/// An environment with a host and a secret token, saved through the dialog.
+test fn addEnvironment(window: MainWindow, prompts: FakePrompts, server: Server) {
+    let dialog = window.environmentDialog()
+    prompts.texts = ["dev"]
+    Test.click(dialog.newButton)
+    dialog.addRow(Variable("host", server.url("")))
+    dialog.addRow(Variable("token", "s3cr3t-token", true))
+    assert dialog.save(), prompts.told.join("; ")
+    window.environmentsChanged()
+    window.environmentBox.setCurrentIndex(1)
+}
+
+async test "type a request, send it, and see the answer" {
+    let server = Server()
+    server.other = say("\{\"name\":\"ann\",\"tags\":[1,2,3]\}", 200, "application/json")
+    let prompts = FakePrompts()
+    let window = windowOn(folders(), prompts)
+    let tab = window.current()!
+    Test.type(tab.address, server.url("/users"))
+    await sendAndWait(tab)
+    assert tab.response.summary.text.startsWith("200 Said"), tab.response.summary.text
+    assert tab.response.viewMode.currentIndex == 0
+    assert tab.response.view.rows() == 8, "{tab.response.view.rows()}"
+    assert tab.response.view.lineText(1) == "  \"name\": \"ann\","
+    assert tab.response.tree.topLevelItemCount == 1
+    let root = tab.response.tree.topLevelItem(0)!
+    assert root.childCount() == 2 && root.child(1)!.text(0) == "tags"
+    root.child(1)!.setExpanded(true)
+    assert root.child(1)!.childCount() == 3
+    assert window.history.size() == 1
+    assert window.historyList.count == 1
+    assert window.tabs.tabText(0).endsWith(" *"), window.tabs.tabText(0)
+
+    Test.type(tab.response.searchField, "ann")
+    Test.key(tab.response.searchField, Qt.Key_Return)
+    await until(|| tab.response.found.text == "1 of 1", "the search")
+    assert tab.response.view.current == 1
+
+    prompts.file = Test.tempDir() + "/body.json"
+    Test.click(tab.response.saveButton)
+    let saved = QFile(prompts.file)
+    assert saved.open(QIODevice.ReadOnly)
+    assert saved.readAll().contains("\"tags\":[1,2,3]".toUtf8()), "the bytes as they came"
+}
+
+async test "save, change, and keep a file that someone else changed" {
+    let at = folders()
+    let prompts = FakePrompts()
+    let window = windowOn(at, prompts)
+    prompts.texts = ["Users"]
+    window.newFolder()
+    window.collections.setCurrentItem(window.collections.topLevelItem(0)!)
+    let tab = window.current()!
+    tab.address.text = "http://127.0.0.1:1/list"
+    tab.method.setCurrentText("PATCH")
+    prompts.texts = ["list"]
+    assert window.save(), prompts.told.join("; ")
+    assert tab.path == "Users/list.json" && !tab.changed()
+    assert window.tabs.tabText(0) == "list", window.tabs.tabText(0)
+    assert window.collections.topLevelItem(0)!.child(0)!.text(0) == "PATCH  list"
+
+    tab.address.text = "http://127.0.0.1:1/mine"
+    assert tab.changed()
+    done(writeFile(window.workspace.filePath("Users/list.json"), "\{\"url\": \"http://pulled\"\}".toUtf8()))
+    prompts.yes = false
+    assert !window.save()
+    assert bytesOf(window.workspace.filePath("Users/list.json")).contains("pulled")
+    assert prompts.asked[0].contains("Replace"), prompts.asked[0]
+    prompts.yes = true
+    assert window.save()
+    assert bytesOf(window.workspace.filePath("Users/list.json")).contains("/mine")
+}
+
+async test "a secret value is used, and written nowhere but in its own file" {
+    let server = Server()
+    server.other = say("ok")
+    let at = folders()
+    let prompts = FakePrompts()
+    let window = windowOn(at, prompts)
+    addEnvironment(window, prompts, server)
+    let tab = window.current()!
+    tab.address.text = "\{\{host\}\}/x?access_token=\{\{token\}\}"
+    tab.headers.setPairs([Pair("X-Literal", "s3cr3t-token")])
+    tab.authKind.setCurrentIndex(2)
+    tab.password.text = "\{\{token\}\}"
+    await sendAndWait(tab)
+    assert server.asked[0].header("authorization") == "Bearer s3cr3t-token"
+    assert server.asked[0].path == "/x?access_token=s3cr3t-token"
+    assert !tab.response.summary.text.contains("s3cr3t"), tab.response.summary.text
+    for row in 0..tab.response.sent.rowCount {
+        assert !tab.response.sent.item(row, 1)!.text().contains("s3cr3t")
+    }
+    prompts.texts = ["x"]
+    assert window.save()
+    assert tab.headers.pairs()[0].value == "\{\{token\}\}", "shown as it was written"
+    // Typed again after the save: the draft must not keep it either.
+    tab.password.text = "s3cr3t-token"
+    window.writeSession()
+    window.writeHistory()
+    assert bytesOf(at.data + "/history.json").contains("access_token="), "the history is there to look at"
+    let secretFile = window.environmentStore.secretsPath()
+    for base in [at.workspace, at.data] {
+        let files = everything(base)
+        for path in files.keys() {
+            if path == secretFile { continue }
+            assert !files[path]!.contains("s3cr3t-token"), path
+        }
+    }
+    assert everything(at.data)[secretFile]!.contains("s3cr3t-token")
+
+    prompts.yes = false
+    window.exportCurl()
+    assert !QGuiApplication.clipboard().text().contains("s3cr3t-token")
+    assert QGuiApplication.clipboard().text().contains("Bearer \{\{token\}\}")
+    prompts.yes = true
+    window.exportCurl()
+    assert QGuiApplication.clipboard().text().contains("s3cr3t-token")
+}
+
+async test "an unknown variable is named and nothing is sent" {
+    let server = Server()
+    let window = windowOn(folders(), FakePrompts())
+    let tab = window.current()!
+    tab.address.text = server.url("/\{\{nothing\}\}")
+    Test.click(tab.sendButton)
+    assert tab.response.summary.text.contains("\{\{nothing\}\}"), tab.response.summary.text
+    assert server.asked.isEmpty()
+}
+
+async test "what was typed comes back after the program ends" {
+    let at = folders()
+    let first = windowOn(at, FakePrompts())
+    first.current()!.address.text = "http://one"
+    let second = first.openRequest(Request())
+    second.address.text = "http://two"
+    second.bodyKind.setCurrentIndex(2)
+    second.text.setPlainText("\{ half typed")
+    // A cell that is still being edited counts too.
+    second.parts.setCurrentIndex(1)
+    let table = second.headers.table
+    table.editItem(table.item(0, 1))
+    await sleep(20)
+    let editor = QApplication.focusWidget() as? QLineEdit
+    assert editor != null, "no editor"
+    Test.type(editor!, "X-Typed")
+    assert first.close()
+
+    let again = windowOn(at, FakePrompts())
+    assert again.tabs.count == 2 && again.tabs.currentIndex == 1
+    let tab = again.current()!
+    assert tab.address.text == "http://two"
+    assert tab.text.toPlainText() == "\{ half typed"
+    assert tab.headers.pairs()[0].name == "X-Typed", "the cell being edited"
+    assert tab.changed()
+}
+
+async test "closing a tab with changes asks" {
+    let prompts = FakePrompts()
+    let window = windowOn(folders(), prompts)
+    window.current()!.address.text = "http://keep"
+    prompts.choice = Unsaved.Cancel
+    window.closeTab(0)
+    assert window.current()!.address.text == "http://keep"
+    prompts.choice = Unsaved.Save
+    prompts.texts = []
+    window.closeTab(0)
+    assert window.current()!.address.text == "http://keep", "no name was given, so it stays"
+    prompts.choice = Unsaved.Discard
+    window.closeTab(0)
+    assert window.tabs.count == 1 && window.current()!.address.text == ""
+}
+
+async test "several tabs send at once, and each can be cancelled" {
+    let server = Server()
+    server.replies["/hang"] = Say(hang: true)
+    server.replies["/fast"] = say("fast")
+    let window = windowOn(folders(), FakePrompts())
+    let slow = window.current()!
+    slow.address.text = server.url("/hang")
+    Test.click(slow.sendButton)
+    let fast = window.openRequest(Request())
+    fast.address.text = server.url("/fast")
+    await sendAndWait(fast)
+    assert slow.sending() && !slow.sendButton.isEnabled()
+    Test.click(slow.cancelButton)
+    await until(|| !slow.sending() && slow.response.summary.text.startsWith("cancelled"), "cancel")
+    assert slow.sendButton.isEnabled()
+}
+
+async test "each kind of body shows its own editor, and keeps what is typed there" {
+    let window = windowOn(folders(), FakePrompts())
+    let tab = window.current()!
+    tab.parts.setCurrentIndex(3)
+    for i in 0..bodyKinds.size() {
+        tab.bodyKind.setCurrentIndex(i)
+        let shown = tab.bodyPages.currentWidget()!
+        match bodyKinds[i] {
+            BodyKind.TextBody => assert shown == tab.text
+            BodyKind.JsonBody => assert shown == tab.text
+            BodyKind.FormBody => assert shown == tab.fields
+            BodyKind.MultipartBody => assert shown == tab.multipart
+            BodyKind.FileBody => assert tab.fileField.isVisible()
+            BodyKind.NoBody => assert !tab.text.isVisible() && !tab.fileField.isVisible()
+        }
+    }
+}
+
+async test "a curl command opens as a request" {
+    let prompts = FakePrompts()
+    let window = windowOn(folders(), prompts)
+    prompts.long = "curl -X PUT http://127.0.0.1/a -H 'X-A: 1' -F f=@/tmp/x -k"
+    window.importCurl()
+    let tab = window.current()!
+    let request = tab.collect()
+    assert request.method == "PUT" && request.headers[0].name == "X-A"
+    assert request.body == BodyKind.MultipartBody && request.parts[0].isFile
+    assert prompts.told[0].contains("sends the file /tmp/x"), prompts.told[0]
+}
+
+async test "the checks of a folder" {
+    let server = Server()
+    server.replies["/good"] = say("\{\"id\":1\}", 200, "application/json")
+    server.replies["/bad"] = say("no", 500)
+    let at = folders()
+    let space = Workspace(at.workspace)
+    var good = Request()
+    good.url = server.url("/good")
+    good.checks = [Check(CheckKind.JsonCheck, "id", CheckOp.Equals, "1")]
+    var bad = Request()
+    bad.url = server.url("/bad")
+    bad.checks = [Check()]
+    saved(space, "api/a.json", good)
+    saved(space, "api/b.json", bad)
+    done(writeFile(space.filePath("api/c.json"), "half".toUtf8()))
+    let window = windowOn(at, FakePrompts())
+    let items: [RunItem] = [RunItem("a", good), RunItem("b", bad), RunItem("c", Request(), "unreadable")]
+    let dialog = RunDialog("run", parent: window)
+    dialog.show()
+    dialog.run(items, Environment(), Secrets(), at.workspace)
+    await until(|| dialog.complete, "the run")
+    assert dialog.passed == 1 && dialog.failed == 2
+    assert dialog.table.item(1, 3)!.text().contains("status is 200: it is 500")
+    assert dialog.summary.text == "1 passed, 2 failed, of 3 requests"
+}
+
+test "damaged files are reported and kept" {
+    let at = folders()
+    done(writeFile(at.data + "/session.json", "half".toUtf8()))
+    done(writeFile(at.data + "/history.json", "half".toUtf8()))
+    let window = windowOn(at, FakePrompts())
+    assert window.tabs.count == 1
+    assert window.problems.isEmpty() || window.problems.size() == 2
+    assert bytesOf(at.data + "/session.json.bad") == "half"
+    assert bytesOf(at.data + "/history.json.bad") == "half"
+}
+
+async test "a picture and bytes that are not text" {
+    let server = Server()
+    var image = QImage(20, 10, QImage.Format_RGB32)
+    image.fill(Qt.red)
+    let buffer = QBuffer()
+    buffer.open(QIODevice.WriteOnly)
+    assert image.save(buffer, "PNG")
+    server.replies["/png"] = Say(200, [Pair("Content-Type", "image/png")], buffer.data())
+    server.replies["/bin"] = Say(200, [], QByteArray.fromHex("000102ff".toUtf8()))
+    server.replies["/html"] = say("<img src=\"http://127.0.0.1:1/x\"><b>bold</b>", 200, "text/html")
+    let window = windowOn(folders(), FakePrompts())
+    let tab = window.current()!
+    tab.address.text = server.url("/png")
+    await sendAndWait(tab)
+    assert tab.response.tabs.currentIndex == 2
+    assert tab.response.picture.pixmap().width() == 20
+    tab.address.text = server.url("/bin")
+    await sendAndWait(tab)
+    assert tab.response.view.mode == ViewMode.HexView
+    assert tab.response.view.lineText(0).contains("00 01 02 ff")
+    tab.address.text = server.url("/html")
+    await sendAndWait(tab)
+    assert tab.response.view.lineText(0).startsWith("<img src=")
+}
+
+async test "long fields, special characters and many rows survive opening and saving" {
+    let at = folders()
+    let space = Workspace(at.workspace)
+    var r = Request()
+    r.url = "http://h/" + "a".repeated(40000)
+    r.auth = AuthKind.Bearer
+    r.password = "t".repeated(40000)
+    r.body = BodyKind.TextBody
+    r.text = "a\u{a0}b\u{2028}c\r\nd"
+    for i in 0..mostRows { r.params.append(Pair("p{i}", "v")) }
+    saved(space, "big.json", r)
+    let window = windowOn(at, FakePrompts())
+    var clock = QElapsedTimer()
+    clock.start()
+    window.openPath("big.json")
+    assert clock.elapsed() < 8000, "{clock.elapsed()} ms"
+    let back = window.current()!.collect()
+    assert back.url == r.url && back.password == r.password
+    assert back.text == r.text
+    assert back.params.size() == mostRows
+    assert !window.current()!.changed()
+}
+
+test "a linked folder does not let delete or save leave the workspace" {
+    let workspace = Test.tempDir()
+    let outside = Test.tempDir()
+    done(writeFile(outside + "/keep/a.json", "\{\"url\": \"u\"\}".toUtf8()))
+    assert QFile.link(outside, workspace + "/collections")
+    let space = Workspace(workspace)
+    assert space.entries().isEmpty()
+    match space.remove("keep") {
+        Ok() => assert false, "deleted"
+        Err(why) => assert why.contains("link"), why
+    }
+    match space.save("new.json", Request(), "", true) {
+        Ok(_) => assert false, "written"
+        Err(_) => {}
+    }
+    assert QFile.exists(outside + "/keep/a.json") && !QFile.exists(outside + "/new.json")
+}
+
+async test "a secret that is renamed and unticked is not written without asking" {
+    let server = Server()
+    let at = folders()
+    let prompts = FakePrompts()
+    let window = windowOn(at, prompts)
+    addEnvironment(window, prompts, server)
+    let dialog = window.environmentDialog()
+    dialog.reload("dev")
+    dialog.table.item(1, 0)!.setText("tok2")
+    (dialog.table.cellWidget(1, 2) as? QCheckBox)!.setChecked(false)
+    prompts.yes = false
+    assert !dialog.save()
+    assert !bytesOf(window.environmentStore.pathOf("dev")).contains("s3cr3t-token")
+    // Changed on disk meanwhile, as by a pull.
+    done(writeFile(window.environmentStore.pathOf("dev"), "\{\"variables\": []\}".toUtf8()))
+    (dialog.table.cellWidget(1, 2) as? QCheckBox)!.setChecked(true)
+    assert !dialog.save()
+    assert prompts.asked[prompts.asked.size() - 1].contains("not what was read")
+    assert bytesOf(window.environmentStore.pathOf("dev")).contains("[]")
+}
+
+async test "a token typed into the address is not in the history's message" {
+    let server = Server()
+    let gone = server.url("/x?api_key=sk-typed-123456")
+    server.tcp.close()
+    let at = folders()
+    let window = windowOn(at, FakePrompts())
+    let tab = window.current()!
+    tab.address.text = gone
+    Test.click(tab.sendButton)
+    await until(|| window.history.size() == 1, "the failure")
+    window.writeHistory()
+    assert !bytesOf(at.data + "/history.json").contains("sk-typed"), bytesOf(at.data + "/history.json")
+}
+
+test "a table of thousands of rows is filled at once" {
+    var parts: [Part] = []
+    for i in 0..mostRows { parts.append(Part("a{i}", "b")) }
+    let table = PairTable()
+    var clock = QElapsedTimer()
+    clock.start()
+    table.setRows(parts)
+    // One `setItem` per cell takes five seconds for these.
+    assert clock.elapsed() < 1000, "{clock.elapsed()} ms"
+    assert table.rows().size() == mostRows
+    assert table.rows()[7].name == "a7" && table.rows()[7].enabled
+}

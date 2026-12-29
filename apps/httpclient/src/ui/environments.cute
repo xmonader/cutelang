@@ -1,0 +1,267 @@
+// The environments and their variables. A secret value is typed into a field
+// that shows dots, and is stored apart from the rest.
+
+import Qt.Widgets
+
+object EnvironmentDialog: QDialog {
+    var store: EnvironmentStore
+    var prompts: Prompts
+    var environments: [Environment] = []
+    /// The name the shown environment had when it was loaded.
+    var shown: String = ""
+    var baseline: Environment = Environment()
+
+    child var names: QListWidget
+    child var table: QTableWidget
+    child var newButton: QPushButton
+    child var renameButton: QPushButton
+    child var deleteButton: QPushButton
+    child var addButton: QPushButton
+    child var removeButton: QPushButton
+    child var saveButton: QPushButton
+    child var closeButton: QPushButton
+    private var filling: Bool = false
+
+    init(store: EnvironmentStore, prompts: Prompts, @parent parent: QWidget? = null) {
+        super.init(parent)
+        self.store = store
+        self.prompts = prompts
+        setWindowTitle("Environments")
+        resize(720, 420)
+        let column = QVBoxLayout(self)
+        let row = QHBoxLayout()
+        let left = QVBoxLayout()
+        names = QListWidget(parent: self)
+        names.setMaximumWidth(180)
+        left.addWidget(names)
+        newButton = QPushButton("New...", parent: self)
+        renameButton = QPushButton("Rename...", parent: self)
+        deleteButton = QPushButton("Delete...", parent: self)
+        for b in [newButton, renameButton, deleteButton] { left.addWidget(b) }
+        row.addLayout(left)
+        let right = QVBoxLayout()
+        table = QTableWidget(parent: self)
+        table.setColumnCount(3)
+        table.setHorizontalHeaderLabels(["Variable", "Value", "Secret"])
+        table.verticalHeader().hide()
+        table.setColumnWidth(0, 180)
+        table.setColumnWidth(2, 60)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        right.addWidget(table)
+        let buttons = QHBoxLayout()
+        addButton = QPushButton("Add variable", parent: self)
+        removeButton = QPushButton("Remove variable", parent: self)
+        saveButton = QPushButton("Save", parent: self)
+        closeButton = QPushButton("Close", parent: self)
+        buttons.addWidget(addButton)
+        buttons.addWidget(removeButton)
+        buttons.addStretch(1)
+        buttons.addWidget(saveButton)
+        buttons.addWidget(closeButton)
+        right.addLayout(buttons)
+        row.addLayout(right, 1)
+        column.addLayout(row)
+        let hint = QLabel("A secret value is kept in a file only you can read, not in the workspace.", parent: self)
+        column.addWidget(hint)
+        reload("")
+    }
+
+    on newButton.clicked { create() }
+    on renameButton.clicked { rename() }
+    on deleteButton.clicked { discard() }
+    on addButton.clicked { addRow(Variable()) }
+    on removeButton.clicked {
+        if table.currentRow() >= 0 { table.removeRow(table.currentRow()) }
+    }
+    on saveButton.clicked { save() }
+    on closeButton.clicked { reject() }
+    on names.currentRowChanged(row) { choose(row) }
+
+    fn reload(select: String) {
+        filling = true
+        let loaded = store.load()
+        environments = loaded.list
+        names.clear()
+        for e in environments { names.addItem(e.name) }
+        var at = 0
+        for i in 0..environments.size() {
+            if environments[i].name == select { at = i }
+        }
+        filling = false
+        if environments.isEmpty() {
+            display(Environment())
+        } else {
+            filling = true
+            names.setCurrentRow(at)
+            filling = false
+            display(environments[at])
+        }
+        if !loaded.problems.isEmpty() { prompts.inform("Environments", loaded.problems.join("\n")) }
+    }
+
+    private fn display(environment: Environment) {
+        shown = environment.name
+        table.setRowCount(0)
+        for v in environment.variables { addRow(v) }
+        let any = !shown.isEmpty()
+        for w in [renameButton, deleteButton, addButton, removeButton, saveButton] { w.setEnabled(any) }
+        table.setEnabled(any)
+        baseline = current()
+        baseline.stamp = environment.stamp
+    }
+
+    fn addRow(variable: Variable) {
+        let row = table.rowCount
+        table.setRowCount(row + 1)
+        setText(table, row, 0, variable.name)
+        let value = QLineEdit(parent: table)
+        value.setMaxLength(largestField)
+        value.setFrame(false)
+        value.setText(variable.value)
+        value.setEchoMode(if variable.secret { QLineEdit.Password } else { QLineEdit.Normal })
+        table.setCellWidget(row, 1, value)
+        let secret = QCheckBox(parent: table)
+        secret.setChecked(variable.secret)
+        secret.setToolTip("Keep the value out of the workspace and off the screen")
+        on secret.toggled(on) in value { value.setEchoMode(if on { QLineEdit.Password } else { QLineEdit.Normal }) }
+        table.setCellWidget(row, 2, secret)
+    }
+
+    /// The environment as the table holds it.
+    fn current() -> Environment {
+        var out = Environment(shown, [], baseline.stamp)
+        for row in 0..table.rowCount {
+            var name = ""
+            if let item = table.item(row, 0) { name = item.text().trimmed() }
+            var value = ""
+            if let edit = table.cellWidget(row, 1) as? QLineEdit { value = edit.text }
+            var secret = false
+            if let box = table.cellWidget(row, 2) as? QCheckBox { secret = box.isChecked() }
+            if name.isEmpty() && value.isEmpty() { continue }
+            out.variables.append(Variable(name, value, secret))
+        }
+        out
+    }
+
+    fn changed() -> Bool {
+        let now = current()
+        if now.variables.size() != baseline.variables.size() { return true }
+        for i in 0..now.variables.size() {
+            let a = now.variables[i]
+            let b = baseline.variables[i]
+            if a.name != b.name || a.value != b.value || a.secret != b.secret { return true }
+        }
+        false
+    }
+
+    private fn problemOf(environment: Environment) -> String? {
+        var seen: Set<String> = []
+        let pattern = QRegularExpression(r"\A[A-Za-z0-9_.\-]+\z")
+        for v in environment.variables {
+            if !pattern.match(v.name).hasMatch() {
+                return "\"{v.name}\" is not a variable name: letters, digits, _ . - are allowed"
+            }
+            if seen.contains(v.name) { return "the variable {v.name} is there twice" }
+            seen.insert(v.name)
+        }
+        null
+    }
+
+    fn save() -> Bool {
+        if shown.isEmpty() { return true }
+        let environment = current()
+        if let why = problemOf(environment) {
+            prompts.inform("Not saved", why)
+            return false
+        }
+        // By value too: a renamed variable holds the same secret.
+        let exposed = environment.variables.filter(|v| !v.secret && !v.value.isEmpty() &&
+                baseline.variables.filter(|b| b.secret && (b.name == v.name || b.value == v.value)).size() > 0).map(|v| v.name)
+        if !exposed.isEmpty() && !prompts.confirm("No longer secret",
+            "The values of {exposed.join(", ")} will be written into the workspace folder, where others may see them. Go on?") {
+                return false
+            }
+        var replace = false
+        if store.changedOnDisk(environment, shown) {
+            if !prompts.confirm("File has changed",
+                "{store.pathOf(shown)} is not what was read. Replace it with what is shown here?") {
+                    return false
+                }
+            replace = true
+        }
+        match store.save(environment, shown, replace) {
+            Ok() => {
+                baseline = environment
+                for e in store.load().list {
+                    if e.name == environment.name { baseline.stamp = e.stamp }
+                }
+                true
+            }
+            Err(why) => {
+                prompts.inform("Not saved", why)
+                false
+            }
+        }
+    }
+
+    /// Asks before unsaved changes are left behind. False to stay.
+    private fn settle() -> Bool {
+        if !changed() { return true }
+        match prompts.unsaved("Unsaved variables", "Save the changes to \"{shown}\"?") {
+            Unsaved.Save => save()
+            Unsaved.Discard => true
+            Unsaved.Cancel => false
+        }
+    }
+
+    private fn choose(row: Int) {
+        if filling || row < 0 || row >= environments.size() { return }
+        let wanted = environments[row].name
+        if wanted == shown { return }
+        if !settle() {
+            filling = true
+            for i in 0..environments.size() {
+                if environments[i].name == shown { names.setCurrentRow(i) }
+            }
+            filling = false
+            return
+        }
+        reload(wanted)
+    }
+
+    fn create() {
+        if !settle() { return }
+        if let name = prompts.text("New environment", "Name:", "") {
+            match store.save(Environment(name), "") {
+                Ok() => reload(name)
+                Err(why) => prompts.inform("Not created", why)
+            }
+        }
+    }
+
+    private fn rename() {
+        if shown.isEmpty() || !settle() { return }
+        if let name = prompts.text("Rename environment", "Name:", shown) {
+            if name == shown { return }
+            var environment = current()
+            environment.name = name
+            match store.save(environment, shown) {
+                Ok() => reload(name)
+                Err(why) => prompts.inform("Not renamed", why)
+            }
+        }
+    }
+
+    private fn discard() {
+        if shown.isEmpty() { return }
+        if !prompts.confirm("Delete environment", "Delete \"{shown}\" and its secret values?") { return }
+        match store.remove(shown) {
+            Ok() => reload("")
+            Err(why) => prompts.inform("Not deleted", why)
+        }
+    }
+
+    override fn reject() {
+        if settle() { super.reject() }
+    }
+}

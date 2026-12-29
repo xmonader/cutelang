@@ -1,0 +1,151 @@
+// A body as lines: where each starts, so that a view can show any part of it
+// and a search can name the line it found something on. All of it runs in jobs.
+
+/// A longer line is shown in pieces.
+let longestLine: Int = 2000
+
+/// The most lines a view holds; what follows is not shown.
+let lineLimit: Int = 8000000
+
+/// The most places a search marks.
+let matchLimit: Int = 10000
+
+/// Where each line of `data` starts, and then the end.
+fn lineStarts(data: QByteArray, limit: Int = lineLimit) -> [Int] {
+    var starts: [Int] = [0]
+    let n = data.size()
+    var from = 0
+    var steps = 0
+    while from < n && starts.size() <= limit {
+        steps += 1
+        if steps % 100000 == 0 && cancelled() { break }
+        var end = data.indexOf("\n".toUtf8(), from)
+        if end < 0 { end = n }
+        while end - from > longestLine {
+            var cut = from + longestLine
+            // Not inside a character of several bytes.
+            while cut > from + 1 && data[cut] >= 128 && data[cut] < 192 { cut -= 1 }
+            starts.append(cut)
+            from = cut
+        }
+        from = end + 1
+        if from < n { starts.append(from) }
+    }
+    // The end of the last line that is shown.
+    if from < n && starts.size() > limit { return starts }
+    starts.append(n)
+    starts
+}
+
+/// The bytes of one line, without the line break.
+fn lineBytes(data: QByteArray, starts: [Int], line: Int) -> QByteArray {
+    if line < 0 || line + 1 >= starts.size() { return QByteArray() }
+    // `value`, not `[]`: the compiler's `[]` on a list that was passed in
+    // copies the whole list first, and this one has millions of entries.
+    let from = starts.value(line) ?? 0
+    var end = starts.value(line + 1) ?? 0
+    if end > from && data[end - 1] == 10 { end -= 1 }
+    if end > from && data[end - 1] == 13 { end -= 1 }
+    data.mid(from, end - from)
+}
+
+/// The line that holds the byte at `offset`.
+fn lineAt(starts: [Int], offset: Int) -> Int {
+    var low = 0
+    var high = starts.size() - 1
+    while low < high {
+        let middle = (low + high + 1) / 2
+        if (starts.value(middle) ?? 0) <= offset { low = middle } else { high = middle - 1 }
+    }
+    low
+}
+
+/// Where `needle` occurs. Without case, only the letters A to Z are folded,
+/// which keeps every position where it was.
+fn findAll(data: QByteArray, needle: String, matchCase: Bool) -> [Int] {
+    var found: [Int] = []
+    var wanted = needle.toUtf8()
+    if wanted.isEmpty() { return found }
+    var text = data
+    if !matchCase {
+        wanted = wanted.toLower()
+        text = data.toLower()
+    }
+    var at = text.indexOf(wanted)
+    while at >= 0 && found.size() < matchLimit {
+        if found.size() % 1000 == 0 && cancelled() { break }
+        found.append(at)
+        at = text.indexOf(wanted, at + wanted.size())
+    }
+    found
+}
+
+/// A line of the view of raw bytes: the offset, 16 bytes and what they spell.
+fn hexLine(data: QByteArray, line: Int) -> String {
+    let from = line * 16
+    if from >= data.size() { return "" }
+    let part = data.mid(from, 16)
+    var numbers = ""
+    var letters = ""
+    for i in 0..16 {
+        if i < part.size() {
+            let c = part[i]
+            numbers += String.fromLatin1(part.mid(i, 1).toHex()) + " "
+            letters += if c >= 32 && c < 127 { String.fromLatin1(part.mid(i, 1)) } else { "." }
+        } else {
+            numbers += "   "
+        }
+        if i == 7 { numbers += " " }
+    }
+    var offset = String.number(from, 16)
+    offset = "00000000".left(max(0, 8 - offset.size())) + offset
+    "{offset}  {numbers} {letters}"
+}
+
+/// How a body can be shown.
+enum BodyType { JsonData, PictureData, TextData, BinaryData }
+
+private fn startsWithBytes(data: QByteArray, hex: String) -> Bool {
+    let magic = QByteArray.fromHex(hex.toUtf8())
+    data.left(magic.size()) == magic
+}
+
+/// Only formats that cannot name files or addresses count as pictures.
+fn isPicture(data: QByteArray) -> Bool {
+    startsWithBytes(data, "89504e470d0a1a0a") || startsWithBytes(data, "ffd8ff") ||
+        startsWithBytes(data, "474946383761") || startsWithBytes(data, "474946383961") ||
+        (startsWithBytes(data, "424d") && data.size() > 26) ||
+        (startsWithBytes(data, "52494646") && data.mid(8, 4) == "WEBP".toUtf8())
+}
+
+fn bodyType(data: QByteArray, contentType: String) -> BodyType {
+    if isPicture(data) { return BodyType.PictureData }
+    let start = data.left(4096)
+    if start.contains("\u{0}".toUtf8()) { return BodyType.BinaryData }
+    let type = contentType.toLower()
+    if type.contains("json") { return BodyType.JsonData }
+    let first = start.trimmed().left(1)
+    if (first == "\{".toUtf8() || first == "[".toUtf8()) && !type.contains("html") { return BodyType.JsonData }
+    BodyType.TextData
+}
+
+/// What the view needs to show a body.
+struct Shown {
+    text: QByteArray = QByteArray()
+    starts: [Int] = []
+}
+
+fn shownRaw(data: QByteArray) -> Shown { Shown(data, lineStarts(data)) }
+
+struct Formatted {
+    view: Shown = Shown()
+    index: JsonIndex = JsonIndex()
+    problem: String = ""
+}
+
+/// The formatted form of a JSON body, with what its tree needs.
+fn shownJson(data: QByteArray) -> Formatted {
+    let laid = layJson(data)
+    if !laid.problem.isEmpty() { return Formatted(Shown(), JsonIndex(), laid.problem) }
+    Formatted(shownRaw(laid.text), indexJson(data), "")
+}

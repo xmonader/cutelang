@@ -1,0 +1,466 @@
+// The model: variables, stored requests, what is sent, curl, JSON and checks.
+
+private fn env() -> Environment {
+    Environment("dev", [Variable("host", "127.0.0.1:8080"), Variable("token", "s3cr3t-token", true),
+        Variable("who", "ann")])
+}
+
+private fn secrets() -> Secrets {
+    var s = Secrets()
+    s.add("token", "s3cr3t-token")
+    s
+}
+
+private fn request() -> Request {
+    var r = Request()
+    r.url = "http://{"\{\{host\}\}"}/users"
+    r
+}
+
+private fn prepared(r: Request) -> Result<Wire, String> { prepare(r, env(), secrets(), "") }
+
+test fn wireOf(r: Request) -> Wire {
+    match prepared(r) {
+        Ok(w) => w
+        Err(why) => {
+            assert false, why
+            Wire()
+        }
+    }
+}
+
+test fn refusal(r: Request) -> String {
+    match prepared(r) {
+        Ok(_) => {
+            assert false, "it was not refused"
+            ""
+        }
+        Err(why) => why
+    }
+}
+
+test "variables are filled in everywhere" {
+    var r = request()
+    r.params = [Pair("q", "\{\{who\}\} & co"), Pair("off", "1", false)]
+    r.headers = [Pair("X-Who", "\{\{ who \}\}")]
+    r.auth = AuthKind.Bearer
+    r.password = "\{\{token\}\}"
+    r.body = BodyKind.JsonBody
+    r.text = "\{\"name\": \"\{\{who\}\}\"\}"
+    let wire = wireOf(r)
+    assert wire.url == "http://127.0.0.1:8080/users?q=ann%20%26%20co"
+    assert wire.header("x-who") == "ann"
+    assert wire.header("Authorization") == "Bearer s3cr3t-token"
+    assert wire.header("Content-Type") == "application/json"
+    assert String.fromUtf8(wire.body) == "\{\"name\": \"ann\"\}"
+}
+
+test "every unknown variable is named" {
+    var r = request()
+    r.url = "http://\{\{nope\}\}/\{\{missing\}\}"
+    r.headers = [Pair("A", "\{\{nope\}\}")]
+    let why = refusal(r)
+    assert why.contains("\{\{nope\}\}, \{\{missing\}\}"), why
+}
+
+test "headers with line breaks are refused, also from variables" {
+    var r = request()
+    r.headers = [Pair("X", "a\r\nInjected: 1")]
+    assert refusal(r).contains("line break")
+    r.headers = [Pair("X\nY", "a")]
+    assert refusal(r).contains("line break")
+    r.headers = [Pair("X Y", "a")]
+    assert refusal(r).contains("not a header name")
+    r.headers = []
+    r.auth = AuthKind.Bearer
+    r.password = "a\nb"
+    assert refusal(r).contains("line break")
+}
+
+test "a refusal does not show a secret" {
+    var r = request()
+    r.url = "ftp://x/\{\{token\}\}"
+    let why = refusal(r)
+    assert !why.contains("s3cr3t-token"), why
+    assert why.contains(mask), why
+}
+
+test "basic authentication, also from the address" {
+    var r = request()
+    r.url = "http://ann:p%40ss@127.0.0.1/x"
+    let wire = wireOf(r)
+    assert wire.url == "http://127.0.0.1/x"
+    assert wire.header("Authorization") == "Basic " + String.fromLatin1("ann:p@ss".toUtf8().toBase64())
+}
+
+test "a form and a multipart body with a file" {
+    var r = request()
+    r.method = "POST"
+    r.body = BodyKind.FormBody
+    r.fields = [Pair("a b", "x=y&z"), Pair("é", "1")]
+    assert String.fromUtf8(wireOf(r).body) == "a%20b=x%3Dy%26z&%C3%A9=1"
+
+    let folder = Test.tempDir()
+    let file = QFile(folder + "/a.bin")
+    assert file.open(QIODevice.WriteOnly)
+    file.write(QByteArray.fromHex("000102".toUtf8()))
+    file.close()
+    r.body = BodyKind.MultipartBody
+    r.parts = [Part("note", "hi \"there\""), Part("up\"load", folder + "/a.bin", true)]
+    let wire = wireOf(r)
+    let type = wire.header("content-type") ?? ""
+    assert type.startsWith("multipart/form-data; boundary=httpclient-"), type
+    assert wire.body.contains("name=\"up%22load\"; filename=\"a.bin\"".toUtf8())
+    assert wire.body.contains(QByteArray.fromHex("0d0a0d0a0001020d0a".toUtf8()))
+    r.parts = [Part("x", folder + "/none", true)]
+    assert refusal(r).contains("no such file")
+}
+
+test "a request comes back from its JSON" {
+    var r = request()
+    r.name = "Make a user"
+    r.method = "POST"
+    r.params = [Pair("a", "1", false)]
+    r.headers = [Pair("X", "y")]
+    r.auth = AuthKind.Basic
+    r.user = "ann"
+    r.password = "\{\{token\}\}"
+    r.body = BodyKind.JsonBody
+    r.text = "\{\n  \"a\": 1\n\}\n"
+    r.checks = [Check(CheckKind.JsonCheck, "$.id", CheckOp.Exists, "")]
+    r.timeout = 5
+    r.follow = false
+    let bytes = requestJson(r)
+    assert bytes.contains("\"  \\\"a\\\": 1\",\n".toUtf8()), "the body is a list of lines"
+    match parseRequest(bytes) {
+        Ok(back) => {
+            assert requestJson(back) == bytes
+            assert back.text == r.text
+            assert back.checks.size() == 1
+        }
+        Err(why) => assert false, why
+    }
+}
+
+test "a damaged request file is an error" {
+    for text in ["", "[1]", "\{\"url\": \"x\"", "\{\"name\": 1\}",
+        "\{\"url\": \"x\", \"auth\": \{\"kind\": \"magic\"\}\}"] {
+            match parseRequest(text.toUtf8()) {
+                Ok(_) => assert false, "accepted {text}"
+                Err(why) => assert !why.isEmpty()
+            }
+        }
+}
+
+test "what goes to the history has no credentials" {
+    var r = request()
+    r.url = "http://ann:hunter2@h/x?api_key=abc123&page=2&token=\{\{token\}\}"
+    r.headers = [Pair("Authorization", "Bearer literal-abc"), Pair("Cookie", "a=b"), Pair("X-Ok", "s3cr3t-token")]
+    r.auth = AuthKind.Basic
+    r.password = "literal-pass"
+    r.body = BodyKind.JsonBody
+    r.text = "\{\"password\": \"hunter2\", \"a\": \"s3cr3t-token\"\}"
+    let text = String.fromUtf8(requestJson(withoutCredentials(r, secrets())))
+    for secret in ["hunter2", "abc123", "literal-abc", "literal-pass", "s3cr3t-token", "a=b\""] {
+        assert !text.contains(secret), "{secret} is in {text}"
+    }
+    assert text.contains("page=2")
+    assert text.contains("\{\{token\}\}")
+}
+
+test fn imported(command: String) -> Imported {
+    match parseCurl(command) {
+        Ok(i) => i
+        Err(why) => {
+            assert false, why
+            Imported()
+        }
+    }
+}
+
+test "a curl command with quotes and continuations" {
+    let i = imported(r"""
+        curl -sS -X PUT 'http://127.0.0.1/a?b=1' \
+          -H "X-A: say \"hi\"" -H 'X-B: it'\''s' \
+          --data-raw $'line\nnext' -u ann:pw -m 2.5
+        """)
+    let r = i.request
+    assert r.method == "PUT"
+    assert r.url == "http://127.0.0.1/a?b=1"
+    assert r.headers[0].value == "say \"hi\""
+    assert r.headers[1].value == "it's"
+    assert r.body == BodyKind.TextBody
+    assert r.text == "line\nnext"
+    assert r.auth == AuthKind.Basic && r.user == "ann" && r.password == "pw"
+    assert r.timeout == 3
+    assert !r.follow
+}
+
+test "curl data, forms and files" {
+    let a = imported("curl http://h -d a=1 -d b=2")
+    assert a.request.method == "POST" && a.request.text == "a=1&b=2"
+    let b = imported("curl -G http://h -d q=1 --data-urlencode 'x=a b'")
+    assert b.request.url == "http://h?q=1&x=a%20b" && b.request.method == "GET"
+    let c = imported("curl http://h -F 'f=@\"/tmp/a b\";type=x' --form-string n=@v")
+    assert c.request.parts.size() == 2
+    assert c.request.parts[0].isFile && c.request.parts[0].value == "/tmp/a b"
+    assert !c.request.parts[1].isFile && c.request.parts[1].value == "@v"
+    assert c.warnings.join(" ").contains("sends the file /tmp/a b")
+    let d = imported("curl --json '\{\}' http://h -k --tlsv1.3")
+    assert d.request.body == BodyKind.JsonBody
+    assert d.warnings.size() == 2, d.warnings.join("; ")
+    let e = imported("curl -XDELETE -HX:1 http://h")
+    assert e.request.method == "DELETE" && e.request.headers[0].value == "1"
+}
+
+test "what is not a curl command is refused" {
+    for command in ["", "wget http://h", "curl", "curl 'http://h", "curl -H", "curl \"x"] {
+        match parseCurl(command) {
+            Ok(_) => assert false, "accepted {command}"
+            Err(why) => assert !why.isEmpty()
+        }
+    }
+}
+
+test "shell syntax is taken as text" {
+    let i = imported("curl http://h/$(id) -H \"A: `id`\"")
+    assert i.request.url == "http://h/$(id)"
+    assert i.warnings[0].contains("shell")
+}
+
+test "an exported command reads back the same, without secrets unless asked" {
+    var r = request()
+    r.method = "POST"
+    r.params = [Pair("q", "a'b \{\}")]
+    r.headers = [Pair("X-A", "it's $HOME \"x\""), Pair("X-Empty", "")]
+    r.auth = AuthKind.Bearer
+    r.password = "\{\{token\}\}"
+    r.body = BodyKind.JsonBody
+    r.text = "@not a file\n'"
+    var command = ""
+    match curlCommand(r, env(), false) {
+        Ok(c) => command = c
+        Err(why) => assert false, why
+    }
+    assert !command.contains("s3cr3t-token"), command
+    assert command.contains("Bearer \{\{token\}\}"), command
+    let back = imported(command).request
+    assert back.url == "http://127.0.0.1:8080/users?q=a%27b%20%7B%7D"
+    assert back.method == "POST"
+    assert back.headers[0].value == "it's $HOME \"x\""
+    assert back.headers[1].name == "X-Empty" && back.headers[1].value == ""
+    assert back.text == r.text
+    match curlCommand(r, env(), true) {
+        Ok(c) => assert c.contains("Bearer s3cr3t-token")
+        Err(why) => assert false, why
+    }
+}
+
+test "JSON is laid out without changing keys or numbers" {
+    let data = r"""{"b":1.50,"a":[12345678901234567890,true,null,{},[]],"s":"{[,:\"}"}""".toUtf8()
+    let laid = layJson(data)
+    assert laid.problem.isEmpty(), laid.problem
+    assert String.fromUtf8(laid.text) == r"""
+        {
+          "b": 1.50,
+          "a": [
+            12345678901234567890,
+            true,
+            null,
+            {},
+            []
+          ],
+          "s": "{[,:\"}"
+        }
+        """
+}
+
+test "what is not JSON is said with its place" {
+    for text in ["", "\{", "[1,]", "[01]", "\{a:1\}", "\{\"a\" 1\}", "1 2", "\"x", "tru", "[1]]", "\{\"a\":1,\}"] {
+        assert !layJson(text.toUtf8()).problem.isEmpty(), "accepted {text}"
+    }
+}
+
+test "a hundred thousand levels do not end the program" {
+    let data = ("[".repeated(100000) + "]".repeated(100000)).toUtf8()
+    let laid = layJson(data)
+    assert laid.problem.isEmpty()
+    assert laid.text.size() < 20000000
+    let index = indexJson(data)
+    assert jsonAt(data, index, ["0", "0", "0"]) != null
+}
+
+test "paths and the tree" {
+    let data = r"""{"items":[{"name":"a"},{"name":"b\u0041","n":[1,2]}],"a b":{"x":-2.5e3},"d":1,"d":2}""".toUtf8()
+    let index = indexJson(data)
+    let at = |path: String| {
+        match pathSteps(path) {
+            Ok(steps) => {
+                if let node = jsonAt(data, index, steps) { return jsonText(data, node, 100) }
+                "-"
+            }
+            Err(_) => "bad"
+        }
+    }
+    assert at("$.items[1].name") == "bA"
+    assert at("items[1].n") == "[1,2]"
+    assert at("[\"a b\"].x") == "-2.5e3"
+    assert at("$.d") == "2"
+    assert at("$.items[2]") == "-"
+    assert at("$.items.name") == "-"
+    assert at("$..x") == "bad"
+    let text = r"""["q\"\\\/\n\t\u00e9\ud83d\ude00z"]""".toUtf8()
+    assert unescaped(text, 1, text.size() - 1) == "q\"\\/\n\t\u{e9}\u{1F600}z"
+}
+
+test "lines, long lines and search" {
+    let data = "one\r\ntwo\n\nfour".toUtf8()
+    let starts = lineStarts(data)
+    assert starts.size() == 5
+    assert String.fromUtf8(lineBytes(data, starts, 0)) == "one"
+    assert String.fromUtf8(lineBytes(data, starts, 2)) == ""
+    assert lineAt(starts, data.indexOf("our".toUtf8())) == 3
+    let long = ("é".repeated(3000) + "\nx").toUtf8()
+    let pieces = lineStarts(long)
+    assert pieces.size() == 5, "{pieces.size()} starts"
+    assert String.fromUtf8(lineBytes(long, pieces, 0)) == "é".repeated(1000)
+    assert findAll(data, "O", false) == [0, 7, 11]
+    assert findAll(data, "O", true) == []
+    assert hexLine("AB\n".toUtf8(), 0).startsWith("00000000  41 42 0a ")
+    assert hexLine("AB\n".toUtf8(), 0).endsWith(" AB.")
+}
+
+test "a line of millions is found without copying the list of starts" {
+    let data = "x\n".repeated(3000000).toUtf8()
+    let starts = lineStarts(data)
+    var clock = QElapsedTimer()
+    clock.start()
+    var total = 0
+    for i in 0..500 { total += lineBytes(data, starts, 2000000 + i).size() + lineAt(starts, 4000000 + 2 * i) }
+    assert total > 0
+    assert clock.elapsed() < 200, "{clock.elapsed()} ms for 500 lines"
+}
+
+test "checks" {
+    let seen = Seen(201, [Pair("Content-Type", "application/json")], r"""{"id":7,"tags":["a"]}""".toUtf8())
+    let results = runChecks([
+        Check(CheckKind.StatusCheck, "", CheckOp.Equals, "201"),
+        Check(CheckKind.HeaderCheck, "content-type", CheckOp.Contains, "json"),
+        Check(CheckKind.HeaderCheck, "X-None", CheckOp.Exists, ""),
+        Check(CheckKind.JsonCheck, "$.id", CheckOp.Equals, "7"),
+        Check(CheckKind.JsonCheck, "$.tags", CheckOp.Contains, "\"a\""),
+        Check(CheckKind.JsonCheck, "$.id", CheckOp.Equals, "8")], seen)
+    assert results.map(|r| r.passed) == [true, true, false, true, true, false]
+    assert results[5].text == "body $.id is 8: it is 7"
+    let broken = runChecks([Check(CheckKind.JsonCheck, "$.id", CheckOp.Exists, "")], Seen(200, [], "<p>".toUtf8()))
+    assert !broken[0].passed && broken[0].text.contains("not JSON")
+}
+
+test "an option that is not known cannot take the address's place" {
+    for command in ["curl --unknown-thing 5 http://h", "curl -! x http://h", "curl --unknown=1 http://h"] {
+        match parseCurl(command) {
+            Ok(i) => assert false, "{command} went to {i.request.url}"
+            Err(why) => assert why.contains("not known"), why
+        }
+    }
+    let i = imported("curl --retry-delay 5 --limit-rate 100k --noproxy h2 -H 'A: 1' http://h")
+    assert i.request.url == "http://h", i.request.url
+    assert imported("curl --max-time 1e30 http://h").request.timeout == 3600
+}
+
+test "long commands and many variables take no time to speak of" {
+    var clock = QElapsedTimer()
+    clock.start()
+    imported("curl http://h -d \"{"a".repeated(400000)}\"")
+    match parseCurl("curl http://h -" + "s".repeated(500000)) {
+        Ok(_) => {}
+        Err(why) => assert false, why
+    }
+    let environment = Environment("e", [Variable("a", "x".repeated(100))])
+    let vars = Expander(environment)
+    assert vars.expand("\{\{a\}\}".repeated(20000)).size() == 2000000
+    assert clock.elapsed() < 8000, "{clock.elapsed()} ms"
+    let big = Expander(Environment("e", [Variable("a", "x".repeated(500000))]))
+    assert big.expand("\{\{a\}\}".repeated(1000)) == "" && big.tooLarge
+}
+
+test "a secret in an address is neither sent wrong nor shown" {
+    for value in ["Zx9 100% \"Q\"", "50% of it", "a b\"c\\d", "pa%41ss-word", "a&b#c d"] {
+        var secret = Secrets()
+        secret.add("t", value)
+        var r = Request()
+        r.url = "http://127.0.0.1:1/p?k=\{\{t\}\}"
+        match prepare(r, Environment("e", [Variable("t", value, true)]), secret, "") {
+            Ok(wire) => {
+                assert wire.url == "http://127.0.0.1:1/p?k=" + String.fromUtf8(QUrl.toPercentEncoding(value)), wire.url
+                let address = QUrl.fromEncoded(wire.url.toUtf8())
+                for shown in [address.toString(), wire.url, "x: {address.toString()}: refused"] {
+                    let hidden = secret.hide(shown)
+                    assert hidden.contains(mask) || hidden.contains("left out"), "{value}: {hidden}"
+                }
+            }
+            Err(why) => assert false, why
+        }
+    }
+}
+
+test "saving does not rewrite words that only contain a short secret" {
+    var s = Secrets()
+    s.add("password", "test")
+    s.add("long", "Pr0d-S3cret")
+    assert s.scrub("http://latest.invalid/contest") == "http://latest.invalid/contest"
+    assert s.scrub("?p=test&q=xPr0d-S3cretx") == "?p=\{\{password\}\}&q=x\{\{long\}\}x"
+    s.add("api_key", "word")
+    assert s.scrub("\{\{password\}\} word") == "\{\{password\}\} \{\{api_key\}\}"
+}
+
+test "credentials that only the form of the address or body shows stay out of the history" {
+    for url in ["alice:hunter2pw@127.0.0.1/x", "http://alice:p@hunter2pw@127.0.0.1/x"] {
+        var r = Request()
+        r.url = url
+        assert !withoutCredentials(r, Secrets()).url.contains("hunter2pw"), url
+    }
+    var r = Request()
+    r.body = BodyKind.TextBody
+    r.text = "password=hunter2pw&client_secret=cs-99887766&page=1"
+    assert withoutCredentials(r, Secrets()).text == "password=&client_secret=&page=1"
+    let message = cleanedMessage("http://h/x?api_key=sk-typed-123456&a=1: Connection refused (?token=t9)")
+    assert !message.contains("sk-typed") && !message.contains("t9"), message
+    assert message.contains("a=1: Connection refused")
+}
+
+test "a file that would lose something on the next save is unreadable" {
+    for text in [r"""{"url":"x","description":"d"}""", r"""{"url":"x","params":[{"name":"a","value":2}]}""",
+        r"""{"url":"x","checks":[{"kind":"status","op":"equals","expected":201}]}""",
+        r"""{"url":"x","headers":{}}"""] {
+            match parseRequest(text.toUtf8()) {
+                Ok(_) => assert false, "accepted {text}"
+                Err(_) => {}
+            }
+        }
+    var many = Request()
+    many.url = "u"
+    for i in 0..mostRows + 1 { many.params.append(Pair("a", "b")) }
+    match parseRequest(requestJson(many)) {
+        Ok(_) => assert false, "too many rows"
+        Err(why) => assert why.contains("more than"), why
+    }
+}
+
+test "a body that would grow without bound when laid out stays as it came" {
+    // Small limits: the real ones take minutes under a sanitizer.
+    let data = ("[".repeated(40) + "1,".repeated(30000) + "1" + "]".repeated(40)).toUtf8()
+    assert layJson(data, 1000000).problem.contains("too large"), layJson(data, 1000000).problem
+    assert layJson(data).problem.isEmpty()
+    assert lineStarts("\n".repeated(9000).toUtf8(), 8000).size() == 8001
+}
+
+test "a tab with only a check or a method is worth keeping" {
+    var r = Request()
+    assert isBlank(r)
+    r.method = "DELETE"
+    assert !isBlank(r)
+    r = Request()
+    r.checks = [Check()]
+    assert !isBlank(r)
+}
