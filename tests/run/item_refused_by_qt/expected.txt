@@ -1,0 +1,15 @@
+freed set negative row
+freed set negative column
+freed set negative
+freed header
+freed vheader
+freed insert past
+freed row list
+freed column list
+freed child negative
+freed item insert past
+freed top past
+freed child past
+freed occupied
+freed negative
+end

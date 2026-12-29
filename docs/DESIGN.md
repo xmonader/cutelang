@@ -337,6 +337,10 @@ through C++ keep the check, and all references to one item share the record:
   ties it to the new owner, also for references made before. Qt ignores an item
   that is already in a widget without saying so, which is why adding one does
   not tie it to the receiver.
+  It also ignores an item for a place that does not exist (a negative row, a
+  row past the end of an insert, a cell outside a table) or, in a
+  `QFormLayout`, one that is taken. Cute gave the item away, so the call deletes
+  it (`Dropping::refuses`, `refused_by_layout`).
 - `takeAt` of the box, grid, form and stacked layouts gives an `owned
   QLayoutItem?`, so a result that is dropped deletes the item. A nested layout
   is such an item and also a QObject: once another layout has become its Qt

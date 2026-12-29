@@ -795,14 +795,18 @@ private:
 /// The same for a list, of pointers or of references.
 template <class E> class MovingList {
 public:
-    explicit MovingList(QList<E> items) : items_(std::move(items)) {}
-    ~MovingList() {
+    explicit MovingList(QList<E> items) : items_(std::move(items)) {
         for (const E &item : std::as_const(items_)) {
-            if constexpr (std::is_pointer_v<E>) {
-                settle(item);
-            } else {
-                settle(item.get());
-            }
+            auto *pointer = pointer_of(item);
+            const Token life = pointer == nullptr ? Token() : Registry::instance().find(start_of(pointer));
+            lives_.push_back(life);
+        }
+    }
+    ~MovingList() {
+        for (qsizetype i = 0; i < items_.size(); ++i) {
+            // What the call deleted is not looked at.
+            const Token &life = lives_[static_cast<std::size_t>(i)];
+            if (life == nullptr || !life->gone()) settle(pointer_of(items_.at(i)));
         }
     }
     MovingList(const MovingList &) = delete;
@@ -811,7 +815,15 @@ public:
     operator const QList<E> &() const { return items_; }
 
 private:
+    static auto *pointer_of(const E &item) {
+        if constexpr (std::is_pointer_v<E>) {
+            return item;
+        } else {
+            return item.get();
+        }
+    }
     QList<E> items_;
+    std::vector<Token> lives_;
 };
 template <class T> Moving<T> moving(T *item) { return Moving<T>(item); }
 /// Into a layout, which cannot be asked for afterwards.
@@ -1192,6 +1204,8 @@ struct addTopLevelItem {};
 struct addTopLevelItems {};
 struct insertTopLevelItem {};
 struct insertTopLevelItems {};
+struct insertChild {};
+struct insertChildren {};
 struct insertRow {};
 struct insertColumn {};
 struct appendRow {};
@@ -1247,8 +1261,13 @@ private:
 template <class What, class O> class Dropping {
 public:
     template <class... A> explicit Dropping(O *owner, const A &...args) : owner_(owner), deleting_(owner) {
-        if constexpr (!adds) {
-            if (!Registry::instance().empty()) before(args...);
+        if constexpr (std::is_same_v<What, drops::setItem> && requires { owner->itemAt(0)->layout(); }) {
+            refused_by_layout(args...);
+        } else {
+            if (refuses(args...)) return;
+            if constexpr (!adds) {
+                if (!Registry::instance().empty()) before(args...);
+            }
         }
     }
     ~Dropping() {
@@ -1308,10 +1327,99 @@ private:
         }
         return item;
     }
-    /// Qt ignores an item for a cell that the table does not have.
-    template <class I> void ignored(I *item) {
-        if (item == nullptr) return;
-        after_ = [item] { delete_item(item); };
+    /// Deletes what Qt ignores: it was given away, and nothing would delete it.
+    /// Which items those are is decided before the call, because a table notes
+    /// itself in an item also when it does not take it.
+    template <class A> static void gather(const A &, std::vector<std::function<void()>> &) {}
+    template <class I> static void gather(I *const &item, std::vector<std::function<void()>> &out) {
+        if constexpr (std::is_class_v<I>) {
+            if (item != nullptr && !has_owner(item)) out.push_back([item] { delete_item(item); });
+        }
+    }
+    template <class I> static void gather(const QList<I *> &items, std::vector<std::function<void()>> &out) {
+        std::unordered_set<const void *> seen;
+        for (I *item : items) {
+            if (seen.insert(item).second) gather(item, out);
+        }
+    }
+
+    /// The calls that do nothing with an item when the place they are given does
+    /// not exist. Says whether this is one of them, which then deletes the items
+    /// after the call.
+    template <class A0, class... A> bool refuses(const A0 &first, const A &...rest) {
+        if constexpr (!std::is_convertible_v<A0, int>) {
+            return false;
+        } else {
+            const int at = static_cast<int>(first);
+            constexpr bool cell = std::is_same_v<What, drops::setItem> || std::is_same_v<What, drops::setChild>;
+            constexpr bool header = std::is_same_v<What, drops::setHorizontalHeaderItem> ||
+                                    std::is_same_v<What, drops::setVerticalHeaderItem>;
+            constexpr bool row = std::is_same_v<What, drops::insertRow> || std::is_same_v<What, drops::insertRows>;
+            constexpr bool column = std::is_same_v<What, drops::insertColumn>;
+            bool bad = false;
+            if constexpr (requires { owner_->setRowCount(0); owner_->horizontalHeaderItem(0); owner_->item(0, 0); }) {
+                if constexpr (requires { owner_->invisibleRootItem(); }) {
+                    // A model grows to what a cell or a header asks for.
+                    if constexpr (cell) bad = at < 0 || column_of(rest...) < 0;
+                    if constexpr (header) bad = at < 0;
+                    if constexpr (row) bad = at < 0 || at > owner_->rowCount();
+                    if constexpr (column) bad = at < 0 || at > owner_->columnCount();
+                } else {
+                    // A table does not.
+                    if constexpr (cell) {
+                        const int across = column_of(rest...);
+                        bad = at < 0 || at >= owner_->rowCount() || across < 0 || across >= owner_->columnCount();
+                    }
+                    if constexpr (std::is_same_v<What, drops::setHorizontalHeaderItem>) {
+                        bad = at < 0 || at >= owner_->columnCount();
+                    }
+                    if constexpr (std::is_same_v<What, drops::setVerticalHeaderItem>) {
+                        bad = at < 0 || at >= owner_->rowCount();
+                    }
+                }
+            } else if constexpr (requires { owner_->setChild(0, nullptr); }) {
+                if constexpr (cell) bad = at < 0 || column_of(rest...) < 0;
+                if constexpr (row) bad = at < 0 || at > owner_->rowCount();
+                if constexpr (column) bad = at < 0 || at > owner_->columnCount();
+            } else if constexpr (std::is_same_v<What, drops::insertTopLevelItem> ||
+                                 std::is_same_v<What, drops::insertTopLevelItems>) {
+                if constexpr (requires { owner_->topLevelItemCount(); }) {
+                    bad = at < 0 || at > owner_->topLevelItemCount();
+                }
+            } else if constexpr (std::is_same_v<What, drops::insertChild> ||
+                                 std::is_same_v<What, drops::insertChildren>) {
+                if constexpr (requires { owner_->childCount(); }) bad = at < 0 || at > owner_->childCount();
+            }
+            if (!bad) return false;
+            std::vector<std::function<void()>> given;
+            (gather(rest, given), ...);
+            after_ = [given = std::move(given)] {
+                for (const auto &one : given) one();
+            };
+            return true;
+        }
+    }
+    bool refuses() { return false; }
+    /// The column of `setItem(row, column, item)`, or 0 without one.
+    template <class A0, class... A> static int column_of(const A0 &first, [[maybe_unused]] const A &...rest) {
+        if constexpr (sizeof...(A) > 0 && std::is_convertible_v<A0, int>) {
+            return static_cast<int>(first);
+        } else {
+            return 0;
+        }
+    }
+    /// A layout keeps an item only for a cell that is free. It runs no code of
+    /// the program, so what it took can be looked at afterwards.
+    template <class A0, class A1, class I> void refused_by_layout(const A0 &, const A1 &, I *item) {
+        if constexpr (requires { owner_->itemAt(0)->layout(); }) {
+            if (item == nullptr) return;
+            after_ = [layout = owner_, item] {
+                for (int i = 0; i < layout->count(); ++i) {
+                    if (layout->itemAt(i) == item) return;
+                }
+                delete_item(item);
+            };
+        }
     }
     /// What cannot be told from the arguments: everything, as before and after.
     void everything() {
@@ -1350,7 +1458,8 @@ private:
         std::is_same_v<What, drops::insertRow> || std::is_same_v<What, drops::insertColumn> ||
         std::is_same_v<What, drops::appendRow> || std::is_same_v<What, drops::appendRows> ||
         std::is_same_v<What, drops::appendColumn> || std::is_same_v<What, drops::insertRows> ||
-        std::is_same_v<What, drops::insertColumns>;
+        std::is_same_v<What, drops::insertColumns> || std::is_same_v<What, drops::insertChild> ||
+        std::is_same_v<What, drops::insertChildren>;
     static constexpr bool row_count = std::is_same_v<What, drops::setRowCount>;
     static constexpr bool column_count = std::is_same_v<What, drops::setColumnCount>;
     static constexpr bool rows = row_count || std::is_same_v<What, drops::removeRow> ||
@@ -1405,18 +1514,15 @@ private:
             if constexpr (std::is_same_v<What, drops::setItem>) {
                 const auto both = std::forward_as_tuple(rest...);
                 const int column = static_cast<int>(std::get<0>(both));
-                auto *given = check_free(t->item(at, column), std::get<1>(both));
-                if (at < 0 || at >= t->rowCount() || column < 0 || column >= t->columnCount()) return ignored(given);
+                check_free(t->item(at, column), std::get<1>(both));
                 note(t->item(at, column), old);
                 replaced([q, at, column] { return q ? q->item(at, column) : nullptr; }, std::move(old));
             } else if constexpr (std::is_same_v<What, drops::setHorizontalHeaderItem>) {
-                auto *given = check_free(t->horizontalHeaderItem(at), std::get<0>(std::forward_as_tuple(rest...)));
-                if (at < 0 || at >= t->columnCount()) return ignored(given);
+                check_free(t->horizontalHeaderItem(at), std::get<0>(std::forward_as_tuple(rest...)));
                 note(t->horizontalHeaderItem(at), old);
                 replaced([q, at] { return q ? q->horizontalHeaderItem(at) : nullptr; }, std::move(old));
             } else if constexpr (std::is_same_v<What, drops::setVerticalHeaderItem>) {
-                auto *given = check_free(t->verticalHeaderItem(at), std::get<0>(std::forward_as_tuple(rest...)));
-                if (at < 0 || at >= t->rowCount()) return ignored(given);
+                check_free(t->verticalHeaderItem(at), std::get<0>(std::forward_as_tuple(rest...)));
                 note(t->verticalHeaderItem(at), old);
                 replaced([q, at] { return q ? q->verticalHeaderItem(at) : nullptr; }, std::move(old));
             } else if constexpr (rows) {

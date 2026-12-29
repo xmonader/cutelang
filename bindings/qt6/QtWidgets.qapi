@@ -3501,7 +3501,7 @@ extern object QFormLayout: QLayout {
     @releases_all fn takeRow(row: Int32) -> QFormLayout.TakeRowResult
     @releases_all fn takeRow(widget: QWidget?) -> QFormLayout.TakeRowResult
     @releases_all fn takeRow(layout: QLayout?) -> QFormLayout.TakeRowResult
-    fn setItem(row: Int32, role: QFormLayout.ItemRole, @transfer @releases item: QLayoutItem?)
+    @drops fn setItem(row: Int32, role: QFormLayout.ItemRole, @transfer @releases item: QLayoutItem?)
     fn setWidget(row: Int32, role: QFormLayout.ItemRole, @transfer widget: QWidget?)
     fn setLayout(row: Int32, role: QFormLayout.ItemRole, @transfer layout: QLayout?)
     fn setRowVisible(row: Int32, on: Bool)
@@ -8091,11 +8091,11 @@ extern object QTreeWidgetItem {
     @const fn columnCount() -> Int32
     @const fn indexOfChild(child: QTreeWidgetItem?) -> Int32
     fn addChild(@transfer @releases child: QTreeWidgetItem?)
-    fn insertChild(index: Int32, @transfer @releases child: QTreeWidgetItem?)
+    @drops fn insertChild(index: Int32, @transfer @releases child: QTreeWidgetItem?)
     @hands_back fn removeChild(@releases child: QTreeWidgetItem?)
     @owned fn takeChild(index: Int32) -> QTreeWidgetItem?
     fn addChildren(@ref @transfer @releases children: [QTreeWidgetItem])
-    fn insertChildren(index: Int32, @ref @transfer @releases children: [QTreeWidgetItem])
+    @drops fn insertChildren(index: Int32, @ref @transfer @releases children: [QTreeWidgetItem])
     @releases @owned fn takeChildren() -> [QTreeWidgetItem]
     @const fn type() -> Int32
     fn sortChildren(column: Int32, order: Qt.SortOrder)

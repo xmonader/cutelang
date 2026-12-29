@@ -1,0 +1,56 @@
+// Qt ignores an item for a place that does not exist or is taken. The item was
+// given away, so the call deletes it.
+import Qt.Widgets
+import Qt.Gui
+
+object R: QStandardItem {
+    var what: String = ""
+    init(what: String) {
+        super.init(what)
+        self.what = what
+    }
+    deinit { print("freed {what}") }
+}
+object T: QTreeWidgetItem {
+    var what: String = ""
+    init(what: String) {
+        super.init([what])
+        self.what = what
+    }
+    deinit { print("freed {what}") }
+}
+object F: QSpacerItem {
+    var what: String = ""
+    init(what: String) {
+        super.init(1, 1)
+        self.what = what
+    }
+    deinit { print("freed {what}") }
+}
+
+fn main() {
+    let app = QApplication([])
+    let m = QStandardItemModel()
+    m.setItem(-1, 0, R("set negative row"))
+    m.setItem(0, -1, R("set negative column"))
+    m.setItem(-1, R("set negative"))
+    m.setHorizontalHeaderItem(-1, R("header"))
+    m.setVerticalHeaderItem(-1, R("vheader"))
+    m.insertRow(7, R("insert past"))
+    m.insertRow(-1, [R("row list")])
+    m.insertColumn(-1, [R("column list")])
+    let parent = QStandardItem("p")
+    parent.setChild(-1, 0, R("child negative"))
+    parent.insertRow(9, R("item insert past"))
+    let tree = QTreeWidget()
+    tree.insertTopLevelItem(5, T("top past"))
+    let top = QTreeWidgetItem(["t"])
+    top.insertChild(5, T("child past"))
+    let host = QWidget()
+    let form = QFormLayout(host)
+    form.addRow("a", QLineEdit())
+    form.setItem(0, QFormLayout.ItemRole.FieldRole, F("occupied"))
+    form.setItem(-1, QFormLayout.ItemRole.FieldRole, F("negative"))
+    form.setWidget(0, QFormLayout.ItemRole.FieldRole, QLabel("x"))
+    print("end")
+}
