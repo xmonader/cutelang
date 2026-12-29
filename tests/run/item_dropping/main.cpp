@@ -5,7 +5,10 @@
 
 #include <QtGui/QStandardItemModel>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QFormLayout>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QTableWidget>
+#include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QTreeWidget>
 
 #include <cstdio>
@@ -154,12 +157,48 @@ static void tree() {
     CHECK(head.data() == nullptr);
 }
 
+/// A layout is asked only for the items that go.
+static void layouts() {
+    const int n = 200;
+    QWidget host;
+    auto *box = new QVBoxLayout(&host);
+    QList<QWidget *> widgets;
+    for (int i = 0; i < n; ++i) {
+        widgets.append(new QWidget);
+        box->addWidget(widgets.last());
+    }
+    QTableWidgetItem recorded;
+    const auto any = seen(&host, &recorded);
+    auto item = seen(box, box->itemAt(0));
+    const auto stays = seen(box, box->itemAt(1));
+    std::uint64_t then = cute::dropping_looked();
+    DROPPING(box, removeWidget, widgets[0]);
+    CHECK(item.data() == nullptr && stays.data() != nullptr);
+    CHECK(looked_since(then) == 1);
+
+    QWidget other;
+    auto *form = new QFormLayout(&other);
+    for (int i = 0; i < n; ++i) form->addRow("a", new QLineEdit);
+    const auto label = seen(form, form->itemAt(0, QFormLayout::LabelRole));
+    const auto kept = seen(form, form->itemAt(1, QFormLayout::LabelRole));
+    then = cute::dropping_looked();
+    DROPPING(form, removeRow, 0);
+    CHECK(label.data() == nullptr && kept.data() != nullptr);
+    CHECK(looked_since(then) == 2);
+    auto *field = form->itemAt(5, QFormLayout::FieldRole)->widget();
+    const auto gone = seen(form, form->itemAt(5, QFormLayout::FieldRole));
+    DROPPING(form, removeRow, field);
+    CHECK(gone.data() == nullptr && kept.data() != nullptr);
+    CHECK(looked_since(then) == 2);
+}
+
 int main(int argc, char **argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     table();
     model();
     tree();
+    layouts();
     std::printf(failures == 0 ? "ok\n" : "%d failures\n", failures);
     return failures == 0 ? 0 : 1;
 }

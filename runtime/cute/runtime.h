@@ -1483,7 +1483,7 @@ private:
                 replaced([q = watched(owner_)] { return q ? q->headerItem() : nullptr; }, std::move(old));
             }
         } else if constexpr (requires { owner_->itemAt(0); }) {
-            everything();
+            layout(first, rest...);
         } else {
 #ifdef QT_GUI_LIB
             // A model reached as a `QAbstractItemModel`.
@@ -1501,6 +1501,45 @@ private:
             }
 #endif
         }
+    }
+
+    /// `removeWidget` and `QFormLayout.removeRow` say which items go, so only
+    /// those are looked for: asking the whole layout before and after made
+    /// emptying a large one far slower than Qt is.
+    template <class A0, class... A> void layout(const A0 &first, const A &...rest) {
+        std::vector<const void *> old;
+        // The argument is a pointer or a checked reference to one.
+        if constexpr (std::is_same_v<What, drops::removeWidget> &&
+                      requires { static_cast<decltype(owner_->itemAt(0)->widget())>(first); }) {
+            const auto *widget = static_cast<decltype(owner_->itemAt(0)->widget())>(first);
+            for (int i = 0; i < owner_->count(); ++i) {
+                auto *item = owner_->itemAt(i);
+                if (item != nullptr && item->widget() == widget) old.push_back(item);
+            }
+        } else if constexpr (std::is_same_v<What, drops::removeRow> && requires { owner_->rowCount(); }) {
+            int row = -1;
+            if constexpr (std::is_convertible_v<A0, int>) {
+                row = static_cast<int>(first);
+            } else if constexpr (requires { owner_->getWidgetPosition(first, &row, nullptr); }) {
+                owner_->getWidgetPosition(first, &row, nullptr);
+            } else {
+                owner_->getLayoutPosition(first, &row, nullptr);
+            }
+            if (row < 0 || row >= owner_->rowCount()) return;
+            using Role = typename O::ItemRole;
+            std::unordered_set<const void *> held;
+            for (const Role role : {O::LabelRole, O::FieldRole, O::SpanningRole}) {
+                if (auto *item = owner_->itemAt(row, role)) {
+                    held.insert(item);
+                    if (auto *inner = item->layout()) held_in_layout(inner, held);
+                }
+            }
+            old.assign(held.begin(), held.end());
+        } else {
+            return everything();
+        }
+        dropping_looked() += old.size();
+        removed(std::move(old));
     }
 
     template <class A0, class... A> void table(const A0 &first, const A &...rest) {
