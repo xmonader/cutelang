@@ -214,16 +214,18 @@ An element read by `?.` is copied when the arguments run code.
 
 The copy shares the struct's lists and texts until one of them changes, so such a
 method that appends to a list of its own struct copies that list: the call takes
-time in proportion to the struct, not to the container the struct is in. Methods
-are matched by name, so a method that writes elsewhere makes every method of the
-same name copy. Measured with 1,000,000 calls on a list of 1,000,000 elements:
+time in proportion to the struct, not to the container the struct is in. A call
+on a struct is matched with the method of that struct; calls inside bodies are
+matched by name, so a struct method that calls `add` copies when any `add` of
+the module writes elsewhere. Measured with 1,000,000 calls on a list of 1,000,000 elements:
 32 ms in place, 39 ms on a copy of a struct with one short list, 7 ms in place and
 1.5 s on a copy when the calls go to 1,000 elements that each grow to 1,000.
 
 Letting go of a value can run a `deinit`, which can change the container that is
 letting go. Assignments to storage that others reach move the old value out first
 (`cute::put`), and removing calls keep what they remove until they are done
-(`cute::remove_at`, `cute::pin`).
+(`cute::remove_at`, `cute::remove_held`, `cute::clear_held`), without a copy of
+the container.
 
 A `?.` call that changes its receiver emits one `if` for each step that can find
 nothing and then changes the value in place, as `!` does.
