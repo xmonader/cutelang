@@ -924,13 +924,16 @@ impl<'a> Parser<'a> {
     fn handler(&mut self) -> PResult<Handler> {
         let start = self.bump().span;
         let mut sender: Option<Expr> = None;
-        let mut part = if self.at_word("self") {
-            self.bump();
+        // `self.` before the path says that its first name is a field or a
+        // method, also where a local has the same name.
+        let own = if self.at_word("self") {
+            let at = self.bump().span;
             self.expect(".")?;
-            self.member_name()?
+            Some(at)
         } else {
-            self.member_name()?
+            None
         };
+        let mut part = self.member_name()?;
         loop {
             // `on view.selectionModel()!.currentRowChanged(a, b)`: parentheses
             // that a `.` or `!` follows are a call, not the parameters.
@@ -939,7 +942,18 @@ impl<'a> Parser<'a> {
                 break;
             }
             let mut span = sender.as_ref().map_or(part.span, |s| s.span.to(part.span));
-            let kind = match sender.take() {
+            let first = sender.is_none();
+            let receiver = match sender.take() {
+                Some(obj) => Some(obj),
+                None => own.filter(|_| first).map(|at| {
+                    span = at.to(span);
+                    Expr {
+                        kind: ExprKind::SelfExpr,
+                        span: at,
+                    }
+                }),
+            };
+            let kind = match receiver {
                 None => ExprKind::Ident(part.text.clone(), Vec::new()),
                 Some(obj) => ExprKind::Member {
                     obj: Box::new(obj),
