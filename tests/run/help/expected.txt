@@ -1,0 +1,8 @@
+generated 0
+setup true
+registered true
+namespace org.cute.manual
+Kettles: true
+contents Manual > Kettles kettle.html Manual
+found 1
+hit Kettles
