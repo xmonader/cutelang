@@ -76,10 +76,13 @@ fn wholeNumber(text: String) -> Int? {
     null
 }
 
+// `qIsFinite` is not marked for background jobs; infinity and NaN fail this.
+private fn isFinite(n: Float) -> Bool { n - n == 0.0 }
+
 /// A finite number with a point or an exponent, or a whole number.
 fn realNumber(text: String) -> Float? {
     if let n = text.toFloat() {
-        if qIsFinite(n) && text.trimmed() == text {
+        if isFinite(n) && text.trimmed() == text {
             return n
         }
     }
@@ -94,7 +97,7 @@ fn looksNumeric(text: String) -> Bool {
         return false
     }
     if let n = trimmed.toFloat() {
-        return qIsFinite(n)
+        return isFinite(n)
     }
     false
 }
@@ -149,10 +152,16 @@ fn bytesFromHex(text: String) -> QByteArray? {
             return null
         }
     }
-    if digits.isEmpty() {
+    // `QByteArray.fromHex` is not marked for background jobs. Percent encoding
+    // names a byte by the same two digits.
+    var encoded = ""
+    for i in 0..digits.size() / 2 {
+        encoded = encoded + "%" + digits.mid(i * 2, 2)
+    }
+    if encoded.isEmpty() {
         return "".toUtf8()
     }
-    QByteArray.fromHex(digits.toUtf8())
+    encoded.toUtf8().percentDecoded()
 }
 
 /// The value as text that `typed` reads back into the same value.
