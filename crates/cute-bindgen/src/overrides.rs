@@ -43,7 +43,12 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
     let member = parts.next();
     let part = parts.next();
     if member.is_none() && attrs == ["skip"] {
-        return api.classes.remove(class).is_some();
+        let Some(removed) = api.classes.remove(class) else {
+            return false;
+        };
+        api.skipped
+            .insert((removed.module, format!("class {}", removed.cpp)), "override rule @skip".into());
+        return true;
     }
     let Some(class) = api.classes.get_mut(class) else {
         return false;
@@ -58,7 +63,13 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
         class.methods.retain(|m| m.name != member);
         class.signals.retain(|m| m.name != member);
         class.props.retain(|m| m.name != member);
-        return before != class.methods.len() + class.signals.len() + class.props.len();
+        let removed = before != class.methods.len() + class.signals.len() + class.props.len();
+        if removed {
+            let signature = format!("{}::{member}", class.cpp);
+            api.skipped
+                .insert((class.module.clone(), signature), "override rule @skip".into());
+        }
+        return removed;
     }
     if attrs == ["nonnull"] && part.is_none() {
         for p in class

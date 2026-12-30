@@ -20,8 +20,9 @@ use crate::extract::{Config, Properties};
 const USAGE: &str = "\
 usage: cute-bindgen --out-dir DIR [--overrides DIR] [--qt-headers DIR] [--metatypes DIR] [--report FILE]
 
-`--report` writes each public function left without a binding, one per line:
-module, reason and signature, separated by tabs.
+`--report` writes each public function, class and enum left without a binding,
+one per line: module, reason and signature (or `class X`, `enum Y`), separated
+by tabs. Private and deprecated functions are not listed.
 
 Paths default to what `qmake6` reports.";
 

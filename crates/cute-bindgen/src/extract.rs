@@ -244,12 +244,22 @@ impl Extractor<'_> {
                 }
                 continue;
             }
-            if !c.is_public() || self.location(c).is_none() {
+            if !c.is_public() {
+                if kind == CXCursor_EnumDecl {
+                    self.skip_type(c, "enum", "not public: only a subclass may name it");
+                }
+                continue;
+            }
+            if self.location(c).is_none() {
                 continue;
             }
             let name = c.name();
             if kind == CXCursor_FunctionTemplate {
                 self.templates.insert(name);
+                continue;
+            }
+            if kind == CXCursor_ClassTemplate {
+                self.skip_type(c, "class", "class template");
                 continue;
             }
             // Unnamed declarations are spelled like "(unnamed enum at ...)".
@@ -259,13 +269,22 @@ impl Extractor<'_> {
                 CXCursor_Namespace if at_top && !name.contains("Private") && name.starts_with('Q') => self.collect(c),
                 CXCursor_ClassDecl | CXCursor_StructDecl if named && c.is_definition() && !c.is_specialization() => {
                     let is_qt = !at_top || name.starts_with('Q');
-                    if is_qt && !name.contains("Private") && !c.is_deprecated() && name != "QtMetaTypePrivate" {
-                        self.classes.insert(c.qualified(), c);
-                        self.collect(c);
+                    if !is_qt || name.contains("Private") || name == "QtMetaTypePrivate" {
+                        continue;
                     }
+                    if c.is_deprecated() {
+                        self.skip_type(c, "class", "deprecated");
+                        continue;
+                    }
+                    self.classes.insert(c.qualified(), c);
+                    self.collect(c);
                 }
-                CXCursor_EnumDecl if named && c.is_definition() && !c.is_deprecated() => {
-                    self.enums.insert(c.qualified(), c);
+                CXCursor_EnumDecl if named && c.is_definition() => {
+                    if c.is_deprecated() {
+                        self.skip_type(c, "enum", "deprecated");
+                    } else {
+                        self.enums.insert(c.qualified(), c);
+                    }
                 }
                 CXCursor_TypedefDecl | CXCursor_TypeAliasDecl => {
                     let target = c.ty().canonical();
@@ -278,6 +297,20 @@ impl Extractor<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// Remembers that the class or enum `c` has no binding.
+    fn skip_type(&self, c: Cursor, what: &str, why: &str) {
+        let Some((module, _)) = self.location(c) else { return };
+        let name = c.name();
+        let cpp = c.qualified();
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || name.contains(' ') || cpp.contains("Private") {
+            return;
+        }
+        self.skipped
+            .borrow_mut()
+            .entry((module, format!("{what} {cpp}")))
+            .or_insert_with(|| why.into());
     }
 
     /// Remembers that `c` has no binding. What Cute is not meant to call does

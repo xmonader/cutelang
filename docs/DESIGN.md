@@ -949,7 +949,9 @@ The generated `.qapi` files are committed, so users of Cute do not need libclang
 `make bindings` regenerates them and `make check-bindings` compares them with the
 installed Qt. A function is left out when Cute cannot spell one of its required
 parameters or its result (raw buffers, function pointers, templates).
-`cute-bindgen --report FILE` lists what was left out and why.
+`cute-bindgen --report FILE` lists what was left out and why, one line each with
+module, reason and signature: functions, classes, enums, and what an override
+rule removed. Private and deprecated functions are not listed.
 
 C++ passes some values in ways Cute has no types for, so the binding says how:
 
