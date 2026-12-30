@@ -7149,7 +7149,10 @@ impl<'a> Lowerer<'a> {
                 }
                 _ => match s.function_value(arg, Want::Elements(types)) {
                     Some(val) => val,
-                    None => s.expr(arg, None),
+                    None => {
+                        s.acts.direct = true;
+                        s.expr(arg, None)
+                    }
                 },
             };
             match val.ty.clone() {
@@ -7789,6 +7792,9 @@ impl<'a> Lowerer<'a> {
             s.to_change = param.ty.object().is_some() && matches!(s.probe(&a.value), Ty::Struct(_));
             let val = s.expr(&a.value, Some(&param.ty));
             s.to_change = false;
+            // A function that is called here, but was not written here: it may
+            // do anything.
+            s.acts.direct |= is_extern && param.ty.is_local_fn() && !matches!(a.value.kind, ExprKind::Closure(..));
             val
         });
         self.keeper = keeper;

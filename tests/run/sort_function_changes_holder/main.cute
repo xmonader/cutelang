@@ -1,0 +1,47 @@
+// `sort` and `map` call what they are given at once. A method of a struct that
+// runs a closure or a function value through them can lose the list that holds
+// it, so it works on a copy.
+struct P {
+    var tags: [String] = ["a"]
+    fn sorting(c: C) {
+        var xs = [3, 2, 1]
+        xs.sort(|a, b| {
+            c.refill()
+            return a < b
+        })
+        tags.append("s")
+    }
+    fn sortingWith(c: C) {
+        let less: fn(Int, Int) -> Bool = |a, b| {
+            c.refill()
+            return a < b
+        }
+        var xs = [2, 1]
+        xs.sort(less)
+        tags.append("v")
+    }
+    fn mapping(f: fn(Int) -> Int) {
+        let r = [1, 2].map(f)
+        tags.append("m{r.size()}")
+    }
+}
+class C {
+    var ps: [P] = [P()]
+    fn refill() {
+        ps.clear()
+        for i in 0..20 { ps.append(P()) }
+    }
+}
+fn main() {
+    let c = C()
+    c.ps[0].sorting(c)
+    print("sort {c.ps.size()} {c.ps[0].tags.size()}")
+    c.ps[0].sortingWith(c)
+    print("value {c.ps.size()} {c.ps[0].tags.size()}")
+    let f: fn(Int) -> Int = |x| {
+        c.refill()
+        return x
+    }
+    c.ps[0].mapping(f)
+    print("map {c.ps.size()} {c.ps[0].tags.size()}")
+}

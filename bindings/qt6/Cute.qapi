@@ -47,8 +47,8 @@ extern struct List<T> {
     @call("cute::swap_at") fn swapItemsAt(i: Int, j: Int)
     @call("cute::replace") fn replace(index: Int, value: T) -> T
     @call("cute::move_item") fn move(from: Int, to: Int)
-    @call("cute::sort") fn sort(less: fn(T, T) -> Bool)
-    @call("cute::remove_if") fn removeIf(doomed: fn(T) -> Bool) -> Int
+    @call("cute::sort") fn sort(@called less: fn(T, T) -> Bool)
+    @call("cute::remove_if") fn removeIf(@called doomed: fn(T) -> Bool) -> Int
     fn clear()
     fn reserve(size: Int)
 }

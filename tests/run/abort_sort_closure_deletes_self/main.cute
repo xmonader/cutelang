@@ -1,0 +1,25 @@
+// A closure given to `sort` deletes the object whose method sorts. The method
+// stops at its next use of `self`.
+object Row: QObject {
+    var panel: weak Panel? = null
+    var name: String = "row"
+
+    fn sorting() {
+        var xs = [2, 1]
+        xs.sort(|a, b| {
+            panel!.rows.clear()
+            return a < b
+        })
+        print("sorted")
+        print(name)
+    }
+}
+object Panel: QObject {
+    var rows: [owned Row] = []
+}
+fn main() {
+    let panel = Panel()
+    panel.rows.append(Row())
+    panel.rows[0].panel = panel
+    panel.rows[0].sorting()
+}
