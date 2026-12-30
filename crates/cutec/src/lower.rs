@@ -4904,14 +4904,23 @@ impl<'a> Lowerer<'a> {
         (Some(name), Box::new(map))
     }
 
-    /// `obj as? Class`, which is `qobject_cast`. The result is the object it
-    /// was given, or `null`, so it is borrowed from the same owner.
-    fn find_child(&mut self, parent: &Expr, args: &[Arg], class: &TypeRef) -> Val {
+    /// `parent.findChild<Class>(..)`, or with `?.` when `optional`.
+    fn find_child(&mut self, parent: &Expr, optional: bool, args: &[Arg], class: &TypeRef) -> Val {
         let val = self.expr(parent, None);
+        if val.ty == Ty::Error {
+            return val;
+        }
+        if optional {
+            return self.optional_chain(val, parent, |s, inner| s.child_of(inner, parent, args, class));
+        }
         let val = self.require_non_null(val, parent);
         if val.ty == Ty::Error {
             return val;
         }
+        self.child_of(val, parent, args, class)
+    }
+
+    fn child_of(&mut self, val: Val, parent: &Expr, args: &[Arg], class: &TypeRef) -> Val {
         let from = val.ty.object().map(str::to_string);
         let Some(from) = from.filter(|name| self.sym.is_qobject(name)) else {
             let message = format!(
@@ -4951,11 +4960,17 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// `obj as? Class`, which is `qobject_cast`. The result is the object it
+    /// was given, or `null`, so it is borrowed from the same owner.
     fn checked_cast(&mut self, obj: &Expr, class: &TypeRef, span: Span) -> Val {
         if let ExprKind::Call(callee, args) = &obj.kind {
             match &callee.kind {
-                ExprKind::Member { obj: parent, name, .. } if name.text == FIND_CHILD => {
-                    return self.find_child(parent, args, class);
+                ExprKind::Member {
+                    obj: parent,
+                    name,
+                    optional,
+                } if name.text == FIND_CHILD => {
+                    return self.find_child(parent, *optional, args, class);
                 }
                 _ => {}
             }

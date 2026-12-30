@@ -1398,7 +1398,8 @@ than `e`, `E`, `f`, `F`, `g` or `G` ends the program with a message.
 **Finding a child.** `w.findChild<QPushButton>("ok")` looks among the children
 of a QObject, and among theirs, for one of that class with that object name, and
 gives a `QPushButton?`, borrowed like the result of `as?`. Without a name,
-`w.findChild<QPushButton>()` takes the first of the class.
+`w.findChild<QPushButton>()` takes the first of the class. On a `QWidget?`,
+`w?.findChild<QPushButton>("ok")` is `null` when `w` is.
 
 **Properties by name.** Every QObject has `property(name)` and
 `setProperty(name, value)`, which use `QVariant`.
