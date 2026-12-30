@@ -1,0 +1,147 @@
+// What runs in the background: what it is, for how long, and the button that
+// stops it. Shown at the foot of the window while something runs.
+
+import Qt.Widgets
+
+// Work that ends sooner is not worth showing.
+private let showAfter: Int = 150
+
+struct Task {
+    token: Int = 0
+    title: String = ""
+    // Nothing else that is exclusive may start while this runs.
+    exclusive: Bool = false
+    // It changes the database, so nothing reads it for the window meanwhile.
+    writes: Bool = false
+    // The table will be read anew at its end, so no cell is edited meanwhile.
+    locks: Bool = false
+    since: Int = 0
+    stopping: Bool = false
+}
+
+object Activity: QWidget {
+    child var bar: QProgressBar
+    child var label: QLabel
+    child var cancel: QPushButton
+    child var timer: QTimer
+
+    private var tasks: [Task] = []
+    private var stopSignal: StopSignal = StopSignal()
+    private var clock: QElapsedTimer = QElapsedTimer()
+    private var last: Int = 0
+
+    // Something started, ended or was asked to stop.
+    signal changed()
+    // Emitted from the event loop, after the code that ran the work has gone on.
+    signal finished()
+
+    init(@parent parent: QWidget? = null) {
+        bar = QProgressBar(parent: self)
+        label = QLabel(parent: self)
+        cancel = QPushButton("Cancel", parent: self)
+        timer = QTimer(parent: self)
+        bar.setRange(0, 0)
+        bar.setTextVisible(false)
+        bar.setMaximumWidth(90)
+        cancel.setToolTip("Stop what is running (Esc)")
+        setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        let layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(label)
+        layout.addWidget(bar)
+        layout.addWidget(cancel)
+        timer.setInterval(100)
+        clock.start()
+        on timer.timeout { showState() }
+        on cancel.clicked { stopAll() }
+        hide()
+    }
+
+    // Also a window that is dropped without being closed leaves nothing running.
+    deinit {
+        for task in tasks {
+            stopSignal.request(task.token)
+        }
+    }
+
+    fn running() -> Bool { !tasks.isEmpty() }
+
+    /// The work that no other may run beside.
+    fn exclusive() -> Task? {
+        for task in tasks {
+            if task.exclusive {
+                return task
+            }
+        }
+        null
+    }
+
+    fn writing() -> Bool { !tasks.filter(|t| t.writes).isEmpty() }
+
+    fn locked() -> Bool { !tasks.filter(|t| t.locks).isEmpty() }
+
+    /// Gives the number by which the work is stopped and ended.
+    fn begin(title: String, exclusive: Bool = false, writes: Bool = false, locks: Bool = false) -> Int {
+        last += 1
+        tasks.append(Task(last, title, exclusive, writes, writes || locks, clock.elapsed()))
+        timer.start()
+        showState()
+        changed()
+        last
+    }
+
+    /// Takes the work off the list. True when it had been asked to stop.
+    fn end(token: Int) -> Bool {
+        var asked = false
+        for i in 0..tasks.size() {
+            if tasks[i].token == token {
+                asked = tasks[i].stopping
+                tasks.removeAt(i)
+                break
+            }
+        }
+        if asked {
+            stopSignal.forget(token)
+        }
+        showState()
+        changed()
+        QTimer.singleShot(0, self, || finished())
+        asked
+    }
+
+    fn stop(token: Int) {
+        for i in 0..tasks.size() {
+            if tasks[i].token == token && !tasks[i].stopping {
+                tasks[i].stopping = true
+                stopSignal.request(token)
+            }
+        }
+        showState()
+    }
+
+    fn stopAll() {
+        for task in tasks {
+            stop(task.token)
+        }
+    }
+
+    /// What the label says now.
+    fn showState() {
+        var shown = exclusive()
+        if shown == null && !tasks.isEmpty() {
+            shown = tasks[0]
+        }
+        if let task = shown {
+            let ms = clock.elapsed() - task.since
+            if ms >= showAfter {
+                show()
+            }
+            let seconds = "{ms / 1000}.{ms % 1000 / 100}"
+            label.setText(if task.stopping { "Stopping: {task.title}... {seconds} s" } else { "{task.title}... {seconds} s" })
+            cancel.setEnabled(!task.stopping)
+        } else {
+            timer.stop()
+            hide()
+        }
+    }
+}

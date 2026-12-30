@@ -35,16 +35,15 @@ class Answers: Prompts {
     fn showError(parent: QWidget, text: String) { errors.append(text) }
     fn editValue(parent: QWidget, column: String, value: Value) -> Value? { self.value }
     fn newTable(parent: QWidget) -> TableDefinition? { definition }
-    fn importOptions(parent: QWidget, file: String, tables: [String], current: String,
-        @stored look: fn(Bool) -> Result<ImportPreview, String>) -> ImportOptions? {
-            match look(true) {
-                Ok(preview) => ImportOptions(file, importInto, preview.separator, true, !tables.contains(importInto))
-                Err(reason) => {
-                    errors.append(reason)
-                    null
-                }
+    fn importOptions(parent: QWidget, file: String, tables: [String], current: String) -> ImportOptions? {
+        match previewCsv(file, true, || true) {
+            Ok(preview) => ImportOptions(file, importInto, preview.separator, true, !tables.contains(importInto))
+            Err(reason) => {
+                errors.append(reason)
+                null
             }
         }
+    }
 }
 
 let shop: String = """
@@ -64,7 +63,7 @@ object Rig: QObject {
     init(path: String, folder: String) {
         self.path = path
         self.folder = folder
-        window = MainWindow(SqliteStore(), answers, folder + "/history.json")
+        window = MainWindow(answers, folder + "/history.json")
         window!.show()
         window!.openPath(path)
     }
@@ -76,9 +75,30 @@ object Rig: QObject {
     }
 }
 
+/// Runs the event loop until nothing runs in the background.
+test fn settle(w: MainWindow, within: Int = 30000) {
+    var clock = QElapsedTimer()
+    clock.start()
+    // What one job starts when it ends may only start a turn or two later, as
+    // when work waits for other work to have stopped.
+    var idle = 0
+    while idle < 5 && clock.elapsed() < within {
+        QCoreApplication.processEvents()
+        if w.activity.running() {
+            idle = 0
+            QThread.msleep(1)
+        } else {
+            idle += 1
+        }
+    }
+    assert !w.activity.running(), "still running after {within} ms: {w.activity.label.text}"
+}
+
 test fn rig(script: String = shop) -> owned Rig {
     let path = database(script)
-    Rig(path, Test.tempDir())
+    let made = Rig(path, Test.tempDir())
+    settle(made.window!)
+    made
 }
 
 /// Opens the line edit of the current cell, types over it and presses Enter.
@@ -97,3 +117,37 @@ test fn typeInCell(r: Rig, row: Int, column: Int, text: String) {
 }
 
 test fn stored(r: Rig, query: String) -> [Value] { column(opened(r.path), query) }
+
+/// Runs the event loop for a while.
+test fn pump(ms: Int) {
+    var clock = QElapsedTimer()
+    clock.start()
+    while clock.elapsed() < ms {
+        QCoreApplication.processEvents()
+        QThread.msleep(2)
+    }
+}
+
+/// A table and a CSV file of `rows` lines.
+test fn many(rows: Int) -> String {
+    var text = "a,b\n"
+    var block = ""
+    for i in 0..1000 {
+        block = block + "{i},a line of text that fills the file\n"
+    }
+    for i in 0..rows / 1000 {
+        text = text + block
+    }
+    let path = Test.tempDir() + "/many.csv"
+    write(path, text)
+    path
+}
+
+/// How long the window took to be idle again after Cancel was pressed.
+test fn pressCancel(w: MainWindow) -> Int {
+    var clock = QElapsedTimer()
+    clock.start()
+    Test.click(w.activity.cancel)
+    settle(w)
+    clock.elapsed()
+}

@@ -1,6 +1,7 @@
 // A SQLite file through Qt SQL. The file is read on a connection that cannot
 // write, so that looking at it changes nothing. A connection that can write is
-// opened for one change and closed again.
+// opened for one change and closed again. An instance belongs to the thread
+// that made it, as its connection does.
 
 import Qt.Sql
 
@@ -52,7 +53,14 @@ private fn valueOf(v: QVariant) -> Value {
     Value.Text(v.toString())
 }
 
+/// What a statement that was stopped fails with.
+let stoppedReason: String = "stopped before it finished"
+
 private fn explain(error: QSqlError) -> String {
+    // SQLITE_INTERRUPT
+    if error.nativeErrorCode() == "9" {
+        return stoppedReason
+    }
     var text = error.databaseText()
     if text.isEmpty() {
         text = error.driverText()
@@ -72,15 +80,22 @@ private fn explain(error: QSqlError) -> String {
     text
 }
 
-object SqliteStore: QObject, Store, SqlRunner {
+class SqliteStore: SqlRunner {
     // How long a locked file is waited for, in milliseconds.
     var busyWait: Int = 2000
+    // Stop requests for this number reach the connection; 0 for none.
+    var token: Int = 0
     private var file: String = ""
+    // The name of the connection, which no other in the program may have.
     private var connection: String = ""
     private var mode: Mode = Mode.Closed
+    // Holds the connection; emptied before the connection is removed.
+    private var database: QSqlDatabase = QSqlDatabase()
 
-    init(@parent parent: QObject? = null) {
-        connection = "sqlview-" + QUuid.createUuid().toString()
+    init(connection: String, busyWait: Int = 2000, token: Int = 0) {
+        self.connection = connection
+        self.busyWait = busyWait
+        self.token = token
     }
 
     deinit { disconnect() }
@@ -116,7 +131,7 @@ object SqliteStore: QObject, Store, SqlRunner {
     /// Whether a writer died and left a journal that only a writing connection
     /// can undo.
     fn needsRecovery(path: String) -> Bool {
-        QFileInfo.exists(path + "-journal") && QFileInfo(path + "-journal").size() > 0
+        QFileInfo(path + "-journal").exists() && QFileInfo(path + "-journal").size() > 0
     }
 
     fn recover(path: String) -> Result<Unit, String> {
@@ -134,7 +149,7 @@ object SqliteStore: QObject, Store, SqlRunner {
 
     fn create(path: String) -> Result<Unit, String> {
         close()
-        if QFileInfo.exists(path) {
+        if QFileInfo(path).exists() {
             return Err("there is already a file with this name")
         }
         file = QFileInfo(path).absoluteFilePath()
@@ -177,14 +192,17 @@ object SqliteStore: QObject, Store, SqlRunner {
             return Mode.Reading
         }
         let header = hexOf(source.read(20))
-        if header.mid(36, 2) == "02" && !QFileInfo.exists(file + "-wal") {
+        if header.mid(36, 2) == "02" && !QFileInfo(file + "-wal").exists() {
             return Mode.Frozen
         }
         Mode.Reading
     }
 
     private fn uri(wanted: Mode, create: Bool) -> String {
-        let base = QVariant(QUrl.fromLocalFile(file).toEncoded()).toString()
+        var url = QUrl()
+        url.setScheme("file")
+        url.setPath(file)
+        let base = String.fromUtf8(url.toEncoded())
         if wanted == Mode.Writing {
             return base + if create { "?mode=rwc" } else { "?mode=rw" }
         }
@@ -195,15 +213,11 @@ object SqliteStore: QObject, Store, SqlRunner {
         if mode == Mode.Closed {
             return
         }
-        closeConnection()
-        // The database value of `closeConnection` has ended by now.
+        database.close()
+        // No value may name the connection when it is removed.
+        database = QSqlDatabase()
         QSqlDatabase.removeDatabase(connection)
         mode = Mode.Closed
-    }
-
-    private fn closeConnection() {
-        var db = QSqlDatabase.database(connection, false)
-        db.close()
     }
 
     private fn openConnection(wanted: Mode, create: Bool) -> Result<Unit, String> {
@@ -211,15 +225,40 @@ object SqliteStore: QObject, Store, SqlRunner {
         db.setDatabaseName(uri(wanted, create))
         let readOnly = if wanted == Mode.Writing { "" } else { ";QSQLITE_OPEN_READONLY" }
         db.setConnectOptions("QSQLITE_OPEN_URI;QSQLITE_BUSY_TIMEOUT={busyWait}{readOnly}")
-        if !db.open() {
+        let opened = db.open()
+        database = db
+        if !opened {
             return Err(explain(db.lastError()))
+        }
+        // Fails with a SQLite that is not the system's, which then keeps Qt's
+        // own busy timeout and can only be stopped between rows.
+        var watch = QSqlQuery(db)
+        if watch.prepare("SELECT sqlview_watch(?, ?)") {
+            watch.addBindValue(QVariant(token))
+            watch.addBindValue(QVariant(busyWait))
+            watch.exec()
         }
         Ok()
     }
 
+    private fn ask(function: String) -> Bool {
+        var said = false
+        let ran = run("SELECT {function}()", [], |cells| {
+            said = cells[0] == Value.Integer(1)
+            true
+        })
+        match ran {
+            Ok(_) => said
+            Err(_) => false
+        }
+    }
+
+    /// Whether the work of this connection was asked to stop.
+    fn halted() -> Bool { mode != Mode.Closed && ask("sqlview_stopped") }
+
     private fn connect(wanted: Mode, create: Bool = false) -> Result<Unit, String> {
         disconnect()
-        if !create && !QFileInfo.exists(file) {
+        if !create && !QFileInfo(file).exists() {
             return Err("the file is no longer there")
         }
         mode = wanted
@@ -278,7 +317,7 @@ object SqliteStore: QObject, Store, SqlRunner {
     }
 
     fn run(sql: String, params: [Value], visit: fn([Value]) -> Bool) -> Result<Ran, String> {
-        var query = QSqlQuery(QSqlDatabase.database(connection, false))
+        var query = QSqlQuery(database)
         query.setForwardOnly(true)
         if !query.prepare(sql) {
             return Err(explain(query.lastError()))
@@ -524,6 +563,7 @@ object SqliteStore: QObject, Store, SqlRunner {
                 report.cancelled = true
                 break
             }
+            let wasOpen = ask("sqlview_in_transaction")
             var result = runStatement(statement.text, limit, keepGoing)
             // A PRAGMA that writes was taken for one that reads.
             if result.failure.contains("read only") && !report.wrote {
@@ -531,6 +571,15 @@ object SqliteStore: QObject, Store, SqlRunner {
                 if writing() == Ok() {
                     result = runStatement(statement.text, limit, keepGoing)
                 }
+            }
+            if result.failure == stoppedReason {
+                report.cancelled = true
+                report.log.append("Statement {number}: {stoppedReason}; it changed nothing")
+                // SQLite rolls a whole transaction back when it interrupts a write in it.
+                if wasOpen && !ask("sqlview_in_transaction") {
+                    report.log.append("The open transaction was rolled back, so nothing written in it was kept.")
+                }
+                break
             }
             if !result.failure.isEmpty() {
                 report.failed = true
@@ -556,13 +605,17 @@ object SqliteStore: QObject, Store, SqlRunner {
             }
         }
         if report.cancelled {
-            report.log.append("Cancelled. Statements that had finished stay in effect.")
+            report.log.append("Cancelled. Statements that had finished outside a transaction stay in effect.")
         }
         if report.wrote {
             // Succeeds only when the script left a transaction open.
             if rollback() {
-                report.failed = true
-                report.log.append("The script left a transaction open, so it was rolled back. End it with COMMIT.")
+                if report.cancelled {
+                    report.log.append("The open transaction was rolled back, so nothing written in it was kept.")
+                } else {
+                    report.failed = true
+                    report.log.append("The script left a transaction open, so it was rolled back. End it with COMMIT.")
+                }
             }
             doneWriting()
         }
@@ -632,12 +685,10 @@ object SqliteStore: QObject, Store, SqlRunner {
         writeTable(self, table, request, path, exact, keepGoing)
     }
 
-    fn previewImport(path: String, header: Bool) -> Result<ImportPreview, String> { previewCsv(path, header) }
-
     fn importCsv(options: ImportOptions, keepGoing: fn() -> Bool) -> Result<Int, String> {
         var definition: TableDefinition? = null
         if options.create {
-            let preview = previewCsv(options.path, options.header)?
+            let preview = previewCsv(options.path, options.header, keepGoing)?
             definition = newTable(options.table, preview)
         }
         var result: Result<Int, String> = Err("")

@@ -12,6 +12,7 @@ test "opening shows the objects, the first table and its statement" {
     assert w.structure.toPlainText().contains("CREATE TABLE goods")
     assert w.objects.size() == 4
     w.selectObject("goods_name")
+    settle(w)
     assert w.tabs.currentIndex == 1
     assert w.structure.toPlainText().contains("CREATE INDEX")
     assert w.data.tableName() == "goods", "an index keeps the table in the data page"
@@ -21,11 +22,13 @@ test "typing into a cell is written only when applied" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 1, "rye bread")
     assert w.pendingCount() == 1
     assert w.pending.text == "1 unwritten changes"
     assert stored(r, "select name from goods where id = 1") == [Value.Text("bread")]
     w.applyAction.trigger()
+    settle(w)
     assert w.pendingCount() == 0
     assert stored(r, "select name from goods where id = 1") == [Value.Text("rye bread")]
     assert r.answers.errors.isEmpty(), r.answers.errors.join("; ")
@@ -35,8 +38,10 @@ test "applying takes over the cell that is still being typed in" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     r.select(1, 3)
     Test.key(w.data.table, Qt.Key_F2)
+    settle(w)
     if let edit = w.data.table.indexWidget(w.data.table.currentIndex()) as? QLineEdit {
         edit.selectAll()
         Test.type(edit, "42")
@@ -44,13 +49,15 @@ test "applying takes over the cell that is still being typed in" {
         assert false, "no line edit opened for the cell"
     }
     w.apply()
+    settle(w)
     assert stored(r, "select stock from goods where id = 2") == [Value.Integer(42)]
 }
 
-test "NULL, a chosen value, a new row and a deleted row" {
+async test "NULL, a chosen value, a new row and a deleted row" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     r.select(0, 2)
     w.setNull()
     r.select(1, 1)
@@ -58,12 +65,13 @@ test "NULL, a chosen value, a new row and a deleted row" {
     w.editCell()
     assert w.data.model.flags(w.data.model.index(1, 1)) == (Qt.ItemIsEnabled | Qt.ItemIsSelectable), "not edited in a line edit"
     w.addRow()
+    settle(w)
     assert w.data.model.rowCount() == 4
     typeInCell(r, 3, 1, "jam")
     r.select(2, 0)
     w.deleteRows()
     assert w.pendingCount() == 4
-    assert w.apply()
+    assert await w.apply()
     assert stored(r, "select price from goods where id = 1") == [Value.Null]
     assert stored(r, "select name from goods order by id") == [Value.Text("bread"), Value.Text("two\nlines"), Value.Text("jam")]
 }
@@ -72,12 +80,14 @@ test "discarding and reverting write nothing" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 1, "x")
     typeInCell(r, 1, 1, "y")
     r.select(0, 1)
     w.data.model.revertRows(w.data.selectedRows())
     assert w.pendingCount() == 1
     w.discardAction.trigger()
+    settle(w)
     assert w.pendingCount() == 0
     assert r.cell(1, 1) == Value.Text("milk")
 }
@@ -86,8 +96,10 @@ test "leaving a table with edits asks first" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 1, "x")
     w.selectObject("staff")
+    settle(w)
     QCoreApplication.processEvents()
     assert r.answers.asked == 1
     assert w.data.tableName() == "goods", "staying keeps the table and the edit"
@@ -95,6 +107,7 @@ test "leaving a table with edits asks first" {
     assert w.tree.currentItem()?.text(0) == "goods"
     r.answers.pendingChoice = PendingChoice.ApplyThem
     w.selectObject("staff")
+    settle(w)
     assert w.data.tableName() == "staff"
     assert stored(r, "select name from goods where id = 1") == [Value.Text("x")]
 }
@@ -103,6 +116,7 @@ test "closing with unwritten changes can be cancelled, applied or discarded" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 1, "kept")
     assert !w.close()
     assert w.isVisible() && w.pendingCount() == 1
@@ -111,41 +125,44 @@ test "closing with unwritten changes can be cancelled, applied or discarded" {
     assert stored(r, "select name from goods where id = 1") == [Value.Text("bread")]
 }
 
-test "a row changed by another program is only overwritten on request" {
+async test "a row changed by another program is only overwritten on request" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 1, "mine")
     assert !opened(r.path).execute("update goods set stock = 99 where id = 1", 1, || true).failed
     r.answers.yes = false
-    assert !w.apply()
+    assert !await w.apply()
     assert r.answers.questions[0].contains("changed by another program")
     assert stored(r, "select name from goods where id = 1") == [Value.Text("bread")]
     assert w.pendingCount() == 1, "the edit is still there"
     assert r.cell(0, 3) == Value.Integer(99), "their values are shown under it"
     r.answers.yes = true
-    assert w.apply()
+    assert await w.apply()
     assert stored(r, "select name from goods where id = 1") == [Value.Text("mine")]
     assert stored(r, "select stock from goods where id = 1") == [Value.Integer(99)]
 }
 
-test "a row deleted by another program is dropped on request" {
+async test "a row deleted by another program is dropped on request" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 1, "mine")
     typeInCell(r, 1, 1, "other")
     assert !opened(r.path).execute("delete from goods where id = 1", 1, || true).failed
-    assert w.apply()
+    assert await w.apply()
     assert stored(r, "select name from goods order by id") == [Value.Text("other"), Value.Text("eggs")]
 }
 
-test "a refused write keeps the edits and names the file" {
+async test "a refused write keeps the edits and names the file" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 0, "2")
-    assert !w.apply()
+    assert !await w.apply()
     assert r.answers.errors[0].contains(r.path)
     assert r.answers.errors[0].contains("UNIQUE"), r.answers.errors[0]
     assert w.pendingCount() == 1
@@ -155,8 +172,10 @@ test "a view cannot be edited" {
     let r = rig()
     let w = r.window!
     w.selectObject("cheap")
+    settle(w)
     assert !w.data.note.isHidden()
     w.addRow()
+    settle(w)
     r.select(0, 0)
     w.setNull()
     w.deleteRows()
@@ -173,21 +192,29 @@ test "filters, sorting and pages" {
     let data = w.data
     assert data.position.text == "Rows 1 to 500 of 1,200" || data.position.text == "Rows 1 to 500 of 1200"
     Test.click(data.lastButton)
+    settle(w)
     assert r.cell(0, 0) == Value.Integer(701) && !data.nextButton.isEnabled()
     Test.click(data.previousButton)
+    settle(w)
     assert r.cell(0, 0) == Value.Integer(201)
     data.goTo.setText("1100")
     Test.key(data.goTo, Qt.Key_Return)
+    settle(w)
     assert r.cell(0, 0) == Value.Integer(1100)
     Test.click(data.firstButton)
+    settle(w)
     data.sortBy(0)
+    settle(w)
     data.sortBy(0)
+    settle(w)
     assert r.cell(0, 0) == Value.Integer(1200)
     let filter = data.filters.edits[1]
     Test.type(filter, "item 12")
     Test.key(filter, Qt.Key_Return)
+    settle(w)
     assert data.total == 12, "item 12, items 120 to 129 and item 1200"
     filter.clear()
+    settle(w)
     assert data.total == 1200
 }
 
@@ -197,15 +224,17 @@ test "a query shows its rows, its errors with their place, and is remembered" {
     w.tabs.setCurrentIndex(2)
     w.query.editor.setPlainText("select name, price from goods order by price;")
     Test.click(w.query.runButton)
+    settle(w)
     assert w.query.results.rowCount() == 3
     assert w.query.tabs.currentIndex == 0
     w.query.editor.setPlainText("select 1;\nselect * form goods;")
     Test.click(w.query.runButton)
+    settle(w)
     assert w.query.log.toPlainText().contains("line 2"), w.query.log.toPlainText()
     assert w.query.tabs.currentIndex == 1
     assert w.query.editor.textCursor().position() == 19
     assert w.history.entries.size() == 2
-    let again = MainWindow(SqliteStore(), r.answers, r.folder + "/history.json")
+    let again = MainWindow(r.answers, r.folder + "/history.json")
     assert again.history.entries.size() == 2
     assert again.query.editor.toPlainText() == "select 1;\nselect * form goods;"
 }
@@ -214,6 +243,7 @@ test "only the selection is run, and writing shows in the table" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     w.tabs.setCurrentIndex(2)
     w.query.editor.setPlainText("delete from goods;\nupdate goods set stock = 5 where id = 2;")
     var cursor = w.query.editor.textCursor()
@@ -221,6 +251,7 @@ test "only the selection is run, and writing shows in the table" {
     cursor.setPosition(w.query.editor.toPlainText().size(), QTextCursor.KeepAnchor)
     w.query.editor.setTextCursor(cursor)
     Test.click(w.query.runButton)
+    settle(w)
     assert stored(r, "select stock from goods order by id") == [Value.Integer(10), Value.Integer(5), Value.Integer(7)]
     assert w.data.tableName() == "goods"
     assert r.cell(1, 3) == Value.Integer(5)
@@ -231,21 +262,23 @@ test "a running query can be stopped" {
     let w = r.window!
     w.tabs.setCurrentIndex(2)
     w.query.editor.setPlainText("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(x) FROM (SELECT x FROM c LIMIT 100) ;\nWITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c")
-    QTimer.singleShot(0, w, || Test.click(w.query.stopButton))
     Test.click(w.query.runButton)
+    Test.click(w.query.stopButton)
+    settle(w)
+    settle(w)
     assert w.statusBar().currentMessage() == "Cancelled", w.statusBar().currentMessage()
-    assert !w.busy && w.query.runButton.isEnabled()
+    assert !w.activity.running() && w.query.runButton.isEnabled()
     assert w.query.log.toPlainText().contains("Cancelled")
 }
 
-test "a file that is no database is reported" {
+async test "a file that is no database is reported" {
     let r = rig()
     let w = r.window!
     var file = QFile(r.folder + "/letter.db")
     assert file.open(QIODevice.WriteOnly)
     file.write("Dear reader, this is a letter and not a database.".toUtf8())
     file.close()
-    assert !w.openPath(r.folder + "/letter.db")
+    assert !await w.openPath(r.folder + "/letter.db")
     assert r.answers.errors[0].contains("letter.db") && r.answers.errors[0].contains("not a SQLite database")
     assert w.objects.isEmpty() && w.data.tableName() == ""
     assert w.windowTitle == "sqlview"
@@ -256,9 +289,11 @@ test "a new database gets a table and imported rows, and they are exported" {
     let w = r.window!
     r.answers.path = r.folder + "/fresh.db"
     w.newDatabase()
+    settle(w)
     assert w.objects.isEmpty()
     r.answers.definition = TableDefinition("people", [NewColumn("id", "INTEGER", true), NewColumn("name", "TEXT")])
     w.newTable()
+    settle(w)
     assert w.data.tableName() == "people"
     var file = QFile(r.folder + "/in.csv")
     assert file.open(QIODevice.WriteOnly)
@@ -267,10 +302,12 @@ test "a new database gets a table and imported rows, and they are exported" {
     r.answers.csv = r.folder + "/in.csv"
     r.answers.importInto = "people"
     w.importCsv()
+    settle(w)
     assert w.data.model.rowCount() == 3, r.answers.errors.join("; ")
     assert r.cell(1, 1) == Value.Text("") && r.cell(2, 1) == Value.Null
     r.answers.csv = r.folder + "/out.csv"
     w.exportTable()
+    settle(w)
     var out = QFile(r.folder + "/out.csv")
     assert out.open(QIODevice.ReadOnly)
     assert QVariant(out.readAll()).toString() == "id,name\r\n1,ann\r\n2,\"\"\r\n3,\r\n"
@@ -280,11 +317,17 @@ test "a cancelled file question does nothing" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     w.chooseDatabase()
+    settle(w)
     w.newDatabase()
+    settle(w)
     w.importCsv()
+    settle(w)
     w.exportTable()
+    settle(w)
     w.newTable()
+    settle(w)
     assert w.data.tableName() == "goods" && r.answers.errors.isEmpty()
 }
 

@@ -9,56 +9,105 @@ object ImportDialog: QDialog {
     child var header: QCheckBox
     child var sample: QTableWidget
     child var note: QLabel
+    child var busy: QProgressBar
+    child var elapsed: QTimer
     child var buttons: QDialogButtonBox
     private var file: String = ""
     private var tables: [String] = []
-    private var look: fn(Bool) -> Result<ImportPreview, String>
+    private var running: Job<Result<ImportPreview, String>>? = null
+    // Counts the readings asked for; only the last one is shown.
+    private var latest: Int = 0
+    private var clock: QElapsedTimer = QElapsedTimer()
     private var preview: ImportPreview = ImportPreview()
 
-    init(file: String, tables: [String], current: String, @stored look: fn(Bool) -> Result<ImportPreview, String>,
-        @parent parent: QWidget? = null) {
-            self.file = file
-            self.tables = tables
-            self.look = look
-            target = QComboBox(parent: self)
-            tableName = QLineEdit(parent: self)
-            header = QCheckBox("The first line holds the column names", parent: self)
-            sample = QTableWidget(parent: self)
-            note = QLabel(parent: self)
-            note.setWordWrap(true)
-            buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
-            for t in tables {
-                target.addItem(t)
-            }
-            target.addItem("New table")
-            let at = tables.indexOf(current)
-            target.setCurrentIndex(if at >= 0 { at } else { tables.size() })
-            tableName.setText(QFileInfo(file).completeBaseName())
-            header.setChecked(true)
-            sample.setEditTriggers(QAbstractItemView.NoEditTriggers)
-            setWindowTitle("Import {QFileInfo(file).fileName()}")
-            let layout = QVBoxLayout(self)
-            let form = QFormLayout()
-            form.addRow("Into", target)
-            form.addRow("Name", tableName)
-            layout.addLayout(form)
-            layout.addWidget(header)
-            layout.addWidget(sample)
-            layout.addWidget(note)
-            layout.addWidget(buttons)
-            resize(600, 420)
-            on target.currentIndexChanged { update() }
-            on tableName.textChanged { update() }
-            on header.toggled { read() }
-            on buttons.accepted { accept() }
-            on buttons.rejected { reject() }
-            read()
+    init(file: String, tables: [String], current: String, @parent parent: QWidget? = null) {
+        self.file = file
+        self.tables = tables
+        target = QComboBox(parent: self)
+        tableName = QLineEdit(parent: self)
+        header = QCheckBox("The first line holds the column names", parent: self)
+        sample = QTableWidget(parent: self)
+        note = QLabel(parent: self)
+        note.setWordWrap(true)
+        busy = QProgressBar(parent: self)
+        busy.setRange(0, 0)
+        busy.setTextVisible(false)
+        elapsed = QTimer(parent: self)
+        elapsed.setInterval(100)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent: self)
+        for t in tables {
+            target.addItem(t)
         }
+        target.addItem("New table")
+        let at = tables.indexOf(current)
+        target.setCurrentIndex(if at >= 0 { at } else { tables.size() })
+        tableName.setText(QFileInfo(file).completeBaseName())
+        header.setChecked(true)
+        sample.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        setWindowTitle("Import {QFileInfo(file).fileName()}")
+        let layout = QVBoxLayout(self)
+        let form = QFormLayout()
+        form.addRow("Into", target)
+        form.addRow("Name", tableName)
+        layout.addLayout(form)
+        layout.addWidget(header)
+        layout.addWidget(sample)
+        layout.addWidget(note)
+        layout.addWidget(busy)
+        layout.addWidget(buttons)
+        resize(600, 420)
+        on target.currentIndexChanged { update() }
+        on tableName.textChanged { update() }
+        on header.toggled { read() }
+        on buttons.accepted { accept() }
+        on buttons.rejected { reject() }
+        on elapsed.timeout { showElapsed() }
+        read()
+    }
 
     private fn creates() -> Bool { target.currentIndex == tables.size() }
 
-    private fn read() {
-        match look(header.isChecked()) {
+    /// Whether the file is still being read.
+    fn reading() -> Bool { running != null }
+
+    private fn showElapsed() {
+        let ms = clock.elapsed()
+        note.setText("Reading the file... {ms / 1000}.{ms % 1000 / 100} s")
+    }
+
+    private fn stopReading() {
+        running?.cancel()
+        running = null
+        latest += 1
+        elapsed.stop()
+        busy.hide()
+    }
+
+    private async fn read() {
+        stopReading()
+        preview = ImportPreview()
+        sample.setRowCount(0)
+        sample.setColumnCount(0)
+        note.setText("Reading the file...")
+        busy.show()
+        clock.start()
+        elapsed.start()
+        update()
+        let mine = latest
+        let job = background previewJob(file, header.isChecked())
+        running = job
+        let result = await job
+        if mine != latest {
+            return
+        }
+        stopReading()
+        if let answer = result {
+            showPreview(answer)
+        }
+    }
+
+    private fn showPreview(answer: Result<ImportPreview, String>) {
+        match answer {
             Ok(found) => {
                 preview = found
                 note.setText("")
@@ -75,14 +124,14 @@ object ImportDialog: QDialog {
                     }
                 }
             }
-            Err(reason) => {
-                preview = ImportPreview()
-                sample.setRowCount(0)
-                sample.setColumnCount(0)
-                note.setText("{file}: {reason}")
-            }
+            Err(reason) => note.setText("{file}: {reason}")
         }
         update()
+    }
+
+    override fn done(result: Int32) {
+        stopReading()
+        super.done(result)
     }
 
     private fn update() {

@@ -19,8 +19,7 @@ interface Prompts {
     fn showError(parent: QWidget, text: String)
     fn editValue(parent: QWidget, column: String, value: Value) -> Value?
     fn newTable(parent: QWidget) -> TableDefinition?
-    fn importOptions(parent: QWidget, file: String, tables: [String], current: String,
-        @stored look: fn(Bool) -> Result<ImportPreview, String>) -> ImportOptions?
+    fn importOptions(parent: QWidget, file: String, tables: [String], current: String) -> ImportOptions?
 }
 
 private let databaseFilter: String = "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)"
@@ -84,12 +83,11 @@ class DialogPrompts: Prompts {
         null
     }
 
-    fn importOptions(parent: QWidget, file: String, tables: [String], current: String,
-        @stored look: fn(Bool) -> Result<ImportPreview, String>) -> ImportOptions? {
-            let dialog = ImportDialog(file, tables, current, look, parent: parent)
-            if dialog.exec() == QDialog.Accepted {
-                return dialog.options()
-            }
-            null
+    fn importOptions(parent: QWidget, file: String, tables: [String], current: String) -> ImportOptions? {
+        let dialog = ImportDialog(file, tables, current, parent: parent)
+        if dialog.exec() == QDialog.Accepted {
+            return dialog.options()
         }
+        null
+    }
 }

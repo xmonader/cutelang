@@ -1,6 +1,5 @@
-// What the window asks of a database. Every call returns before it gives its
-// answer, so a long query holds the window; a later version can move the
-// implementation to a job behind the same interface.
+// What a database is asked and what it answers. The values go to the jobs in
+// `jobs.cute` and back.
 
 /// Rows that a statement returned, up to the limit that was asked for.
 struct ResultTable {
@@ -66,35 +65,4 @@ struct ImportPreview {
     sample: [[String]] = []
     // The types a new table would get.
     types: [String] = []
-}
-
-interface Store {
-    fn path() -> String
-    fn open(file: String) -> Result<Unit, String>
-    /// Makes a new database. An existing file is left alone.
-    fn create(file: String) -> Result<Unit, String>
-    fn close()
-    /// Whether opening failed, or would, for want of undoing an unfinished
-    /// change, and the undoing of it, which writes.
-    fn needsRecovery(file: String) -> Bool
-    fn recover(file: String) -> Result<Unit, String>
-
-    fn schema() -> Result<[SchemaObject], String>
-    fn tableInfo(name: String) -> Result<TableInfo, String>
-    fn count(table: TableInfo, filters: [Int: String]) -> Result<Int, String>
-    fn rows(table: TableInfo, request: PageRequest, total: Int) -> Result<[Row], String>
-    fn row(table: TableInfo, key: [Value]) -> Result<Row?, String>
-    /// Writes all changes in one transaction, or none of them.
-    fn apply(table: TableInfo, changes: ChangeSet) -> Result<ApplyReport, ApplyError>
-    fn createTable(definition: TableDefinition) -> Result<Unit, String>
-
-    /// Runs the statements of a script one after another and stops at the first
-    /// that fails. `keepGoing` is asked between statements and between rows.
-    fn execute(script: String, limit: Int, keepGoing: fn() -> Bool) -> ScriptReport
-    fn plan(statement: String) -> Result<[PlanStep], String>
-    fn checkIntegrity() -> Result<[String], String>
-
-    fn exportTable(table: TableInfo, request: PageRequest, file: String, keepGoing: fn() -> Bool) -> Result<Int, String>
-    fn previewImport(file: String, header: Bool) -> Result<ImportPreview, String>
-    fn importCsv(options: ImportOptions, keepGoing: fn() -> Bool) -> Result<Int, String>
 }

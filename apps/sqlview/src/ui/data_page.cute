@@ -6,7 +6,10 @@ import Qt.Widgets
 let pageSizes: [Int] = [100, 500, 1000, 5000]
 
 object DataPage: QWidget {
-    var store: Store
+    // A child of the window, which outlives the page.
+    weak var activity: Activity? = null
+    // The open database, empty when there is none.
+    var file: String = ""
     child var model: PageModel
     child var table: QTableView
     child var filters: FilterRow
@@ -22,11 +25,21 @@ object DataPage: QWidget {
     var request: PageRequest = PageRequest()
     // Rows that pass the filters.
     var total: Int = 0
+    // The table asked for. Its columns are there once the first page is.
+    private var wanted: String = ""
+    // The request whose rows are shown.
+    private var shown: PageRequest = PageRequest()
+    // Counts the reads asked for; only the last one is shown.
+    private var latest: Int = 0
+    private var reading: Int = 0
 
     signal failed(reason: String)
+    signal stopped()
+    // Nothing may be read now.
+    signal refused()
 
-    init(store: Store, @parent parent: QWidget? = null) {
-        self.store = store
+    init(activity: Activity, @parent parent: QWidget? = null) {
+        self.activity = activity
         model = PageModel(parent: self)
         table = QTableView(parent: self)
         filters = FilterRow(table, parent: self)
@@ -82,13 +95,31 @@ object DataPage: QWidget {
         updateBar()
     }
 
-    fn tableName() -> String { model.info.name }
+    /// The table that is shown or is being read.
+    fn tableName() -> String { wanted }
 
-    /// Forgets the table, and with it the edits.
+    /// Whether the columns of the table have been read.
+    fn loaded() -> Bool { !model.info.name.isEmpty() }
+
+    /// Takes over what a line edit in a cell still holds. Moving the focus alone
+    /// would do nothing in a window that is not the active one.
+    fn commitEditor() {
+        let index = table.currentIndex()
+        if let edit = table.indexWidget(index) as? QLineEdit {
+            model.setData(index, QVariant(edit.text), Qt.EditRole)
+        }
+    }
+
+    /// Forgets the table, and with it the edits and the read that is running.
     fn closeTable() {
+        latest += 1
+        activity!.stop(reading)
+        reading = 0
+        wanted = ""
         model.discard()
         model.load(TableInfo(), [], 0)
         request = PageRequest(0, request.limit)
+        shown = request
         total = 0
         filters.build([])
         note.hide()
@@ -103,71 +134,117 @@ object DataPage: QWidget {
 
     /// Shows a table from its start. The edits of the table before are dropped,
     /// so the window asks about them first.
-    fn showTable(name: String) -> Bool {
+    async fn showTable(name: String) -> Bool {
         closeTable()
-        match store.tableInfo(name) {
-            Ok(info) => {
-                request = PageRequest(0, request.limit)
-                if let reason = info.readOnlyReason() {
-                    note.setText("Read only. {reason}")
-                    note.show()
-                }
-                model.load(info, [], 0)
-                filters.build(info.columnNames())
-                table.horizontalHeader().setSortIndicatorShown(false)
-                reload()
-            }
-            Err(reason) => {
-                failed("{name}: {reason}")
-                false
-            }
-        }
+        wanted = name
+        updateBar()
+        await fetch(true)
     }
 
     /// Counts and reads the page again. The edits stay.
-    fn reload() -> Bool {
-        if model.info.name.isEmpty() {
+    async fn reload() -> Bool {
+        if wanted.isEmpty() {
             return true
         }
-        match store.count(model.info, request.filters) {
-            Ok(n) => {
-                total = n
-                goToOffset(request.offset)
-            }
-            Err(reason) => {
-                failed("{model.info.name}: {reason}")
-                false
-            }
-        }
+        await fetch(true)
     }
 
-    fn goToOffset(wanted: Int) -> Bool {
-        if model.info.name.isEmpty() {
+    async fn goToOffset(offset: Int) -> Bool {
+        if !loaded() {
             return true
         }
-        request.offset = max(min(wanted, total - 1), 0)
-        match store.rows(model.info, request, total) {
-            Ok(rows) => {
-                model.load(model.info, rows, request.offset)
+        request.offset = max(min(offset, total - 1), 0)
+        await fetch(false)
+    }
+
+    /// Reads the page that `request` names. A read that is running gives way.
+    private async fn fetch(recount: Bool) -> Bool {
+        if activity!.writing() {
+            restore()
+            refused()
+            return false
+        }
+        activity!.stop(reading)
+        latest += 1
+        let mine = latest
+        let token = activity!.begin("Reading {wanted}")
+        reading = token
+        let info: TableInfo? = if loaded() { model.info } else { null }
+        let rows = if recount || info == null { -1 } else { total }
+        let ticket = Ticket(file, newConnectionName(), token)
+        let result = await background pageJob(ticket, wanted, request, info, rows)
+        let halted = activity!.end(token)
+        if mine != latest {
+            return false
+        }
+        reading = 0
+        if halted {
+            restore()
+            if !loaded() {
+                hint("Reading `{wanted}` was stopped. Press F5 to read it.")
+            }
+            stopped()
+            return false
+        }
+        match result {
+            Ok(page) => {
+                commitEditor()
+                if !loaded() {
+                    if let reason = page.info.readOnlyReason() {
+                        hint("Read only. {reason}")
+                    }
+                    model.load(page.info, [], 0)
+                    filters.build(page.info.columnNames())
+                }
+                total = page.total
+                request.offset = page.request.offset
+                shown = page.request
+                model.load(page.info, page.rows, page.request.offset)
                 updateBar()
                 true
             }
             Err(reason) => {
-                model.load(model.info, [], request.offset)
+                if loaded() {
+                    model.load(model.info, [], request.offset)
+                }
                 updateBar()
-                failed("{model.info.name}: {reason}")
+                failed("{wanted}: {reason}")
                 false
             }
         }
     }
 
+    /// Goes back to the request whose rows are on the screen.
+    private fn restore() {
+        if !loaded() {
+            return
+        }
+        request = shown
+        showSortIndicator()
+        updateBar()
+    }
+
+    private fn showSortIndicator() {
+        let header = table.horizontalHeader()
+        header.setSortIndicatorShown(request.sortColumn >= 0)
+        if request.sortColumn >= 0 {
+            let order = if request.descending { Qt.DescendingOrder } else { Qt.AscendingOrder }
+            header.setSortIndicator(request.sortColumn, order)
+        }
+    }
+
     private fn jump() {
-        let number = goTo.text.trimmed().toInt()
-        if let n = number {
-            if n >= 1 && goToOffset(n - 1) {
-                table.selectRow(0)
-                goTo.clear()
+        if let n = goTo.text.trimmed().toInt() {
+            if n >= 1 {
+                jumpTo(n - 1)
             }
+        }
+    }
+
+    private async fn jumpTo(offset: Int) {
+        if await goToOffset(offset) {
+            table.selectRow(0)
+            goTo.clear()
         }
     }
 
@@ -181,16 +258,12 @@ object DataPage: QWidget {
             request.sortColumn = -1
             request.descending = false
         }
-        let header = table.horizontalHeader()
-        header.setSortIndicatorShown(request.sortColumn >= 0)
-        if request.sortColumn >= 0 {
-            header.setSortIndicator(column, if request.descending { Qt.DescendingOrder } else { Qt.AscendingOrder })
-        }
+        showSortIndicator()
         goToOffset(0)
     }
 
     fn setFilter(column: Int, text: String) {
-        if (request.filters[column] ?? "") == text {
+        if !loaded() || (request.filters[column] ?? "") == text {
             return
         }
         if text.isEmpty() {
@@ -205,8 +278,10 @@ object DataPage: QWidget {
     private fn updateBar() {
         let shown = model.rows.size()
         let locale = QLocale()
-        if model.info.name.isEmpty() {
+        if wanted.isEmpty() {
             position.setText("No table")
+        } else if !loaded() {
+            position.setText("")
         } else if total == 0 {
             position.setText(if request.filters.isEmpty() { "No rows" } else { "No rows pass the filters" })
         } else {

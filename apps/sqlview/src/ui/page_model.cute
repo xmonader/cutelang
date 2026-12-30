@@ -39,6 +39,8 @@ object PageModel: QAbstractTableModel {
     var changes: ChangeSet = ChangeSet()
     // The position of the first row among all rows, counted from 0.
     var first: Int = 0
+    // No edits while something writes to the database.
+    var frozen: Bool = false
 
     signal edited()
 
@@ -68,7 +70,7 @@ object PageModel: QAbstractTableModel {
 
     fn isNew(row: Int) -> Bool { row >= rows.size() }
 
-    fn editable() -> Bool { info.readOnlyReason() == null }
+    fn editable() -> Bool { !frozen && info.readOnlyReason() == null }
 
     private fn changeAt(row: Int) -> RowChange? {
         if isNew(row) || rows[row].key.isEmpty() {

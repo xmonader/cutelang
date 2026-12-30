@@ -90,4 +90,13 @@ class ChangeSet {
     }
 
     fn pending() -> [RowChange] { order.map(|key| rows[key]!) }
+
+    /// Takes the changes that `pending` and `added` of another set gave.
+    fn restore(changed: [RowChange], new: [NewRow]) {
+        clear()
+        for change in changed {
+            put(change)
+        }
+        added = new
+    }
 }

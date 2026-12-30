@@ -136,10 +136,15 @@ private fn headerNames(record: CsvRecord, header: Bool) -> [String] {
 
 /// Reads the whole file, so that a broken line is found before anything is
 /// written and the suggested types hold for every record.
-fn previewCsv(path: String, header: Bool) -> Result<ImportPreview, String> {
+fn previewCsv(path: String, header: Bool, keepGoing: fn() -> Bool) -> Result<ImportPreview, String> {
     var preview = ImportPreview(separatorOf(path)?)
     var first = true
+    var count = 0
     readRecords(path, preview.separator, |record| {
+        count += 1
+        if count % 256 == 0 && !keepGoing() {
+            return Err("cancelled")
+        }
         if first {
             first = false
             preview.names = headerNames(record, header)

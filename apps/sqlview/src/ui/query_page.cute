@@ -45,7 +45,7 @@ object QueryPage: QWidget {
         history.setPlaceholderText("History")
         history.setToolTip("Statements that were run; choosing one puts it into the editor")
         runButton.setToolTip("Run the selection, or everything (Ctrl+Return)")
-        stopButton.setToolTip("Stop after the statement or row that is running (Esc)")
+        stopButton.setToolTip("Stop what is running (Esc)")
         explainButton.setToolTip("How SQLite would run the first statement (Ctrl+E)")
         stopButton.setEnabled(false)
         exportButton.setEnabled(false)
@@ -87,12 +87,10 @@ object QueryPage: QWidget {
         Script(start, text.mid(start, cursor.selectionEnd() - start))
     }
 
+    /// The editor stays usable while its statements run.
     fn setRunning(running: Bool) {
         runButton.setEnabled(!running)
         explainButton.setEnabled(!running)
-        history.setEnabled(!running)
-        stopButton.setEnabled(running)
-        editor.setReadOnly(running)
     }
 
     fn showReport(script: Script, report: ScriptReport) {
@@ -106,7 +104,9 @@ object QueryPage: QWidget {
         }
         exportButton.setEnabled(report.hasResult)
         tabs.setCurrentIndex(if report.hasResult && !report.failed { 0 } else { 1 })
-        if report.errorPosition >= 0 {
+        // The place is only right in the text that was run.
+        let unchanged = exactText(editor.document()).mid(script.start, script.text.size()) == script.text
+        if report.errorPosition >= 0 && unchanged {
             var cursor = editor.textCursor()
             cursor.setPosition(script.start + report.errorPosition)
             editor.setTextCursor(cursor)

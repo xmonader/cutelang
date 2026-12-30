@@ -6,9 +6,11 @@ import Qt.Widgets
 private let groupNames: [String] = ["Tables", "Views", "Indexes", "Triggers"]
 
 object MainWindow: QMainWindow {
-    var store: Store
+    // The open database, empty when there is none.
+    var file: String = ""
     var prompts: Prompts
     var history: QueryHistory
+    child var activity: Activity
     child var tree: QTreeWidget
     child var tabs: QTabWidget
     child var data: DataPage
@@ -22,18 +24,17 @@ object MainWindow: QMainWindow {
     child var discardAction: QAction
 
     var objects: [SchemaObject] = []
-    // Whether a statement, an import or an export is running.
-    var busy: Bool = false
-    var cancelRequested: Bool = false
     private var rebuilding: Bool = false
+    // Counts the reads of the list of objects; only the last one is shown.
+    private var latestSchema: Int = 0
 
-    init(store: Store, prompts: Prompts, historyFile: String, @parent parent: QWidget? = null) {
-        self.store = store
+    init(prompts: Prompts, historyFile: String, @parent parent: QWidget? = null) {
         self.prompts = prompts
         history = QueryHistory(historyFile)
+        activity = Activity(parent: self)
         tree = QTreeWidget(parent: self)
         tabs = QTabWidget(parent: self)
-        data = DataPage(store, parent: self)
+        data = DataPage(activity, parent: self)
         structure = QPlainTextEdit(parent: self)
         query = QueryPage(parent: self)
         pending = QLabel(parent: self)
@@ -54,12 +55,19 @@ object MainWindow: QMainWindow {
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([220, 880])
         setCentralWidget(splitter)
+        statusBar().addPermanentWidget(activity)
         statusBar().addPermanentWidget(pending)
         buildMenus()
         resize(1100, 700)
 
         on tree.currentItemChanged(current, previous) { chosen(current) }
         on data.failed(reason) { report(reason) }
+        on data.stopped { statusBar().showMessage("Stopped. The rows shown are from before.") }
+        on data.refused { statusBar().showMessage(waitText()) }
+        on activity.changed {
+            data.model.frozen = activity.locked()
+            showState()
+        }
         on data.model.edited { showState() }
         on data.table.doubleClicked(index) { opened(index) }
         on query.runButton.clicked { runScript() }
@@ -162,72 +170,86 @@ object MainWindow: QMainWindow {
     private fn showState() {
         let count = pendingCount()
         pending.setText(if count == 0 { "" } else { "{count} unwritten changes" })
-        applyAction.setEnabled(count > 0 && !busy)
-        discardAction.setEnabled(count > 0 && !busy)
-        let path = store.path()
-        let title = if path.isEmpty() { "sqlview" } else { "{QFileInfo(path).fileName()}[*] - sqlview" }
+        let free = activity.exclusive() == null
+        applyAction.setEnabled(count > 0 && free)
+        discardAction.setEnabled(count > 0 && !activity.writing())
+        stopAction.setEnabled(activity.running())
+        query.stopButton.setEnabled(activity.running())
+        let title = if file.isEmpty() { "sqlview" } else { "{QFileInfo(file).fileName()}[*] - sqlview" }
         setWindowTitle(title)
         setWindowModified(count > 0)
     }
 
-    private fn setBusy(running: Bool) {
-        busy = running
-        cancelRequested = false
-        for a in actions {
-            a.setEnabled(!running)
-        }
-        stopAction.setEnabled(running)
-        tree.setEnabled(!running)
-        data.setEnabled(!running)
-        query.setRunning(running)
-        if running {
-            QApplication.setOverrideCursor(QCursor(Qt.BusyCursor))
-        } else {
-            QApplication.restoreOverrideCursor()
-        }
-        showState()
-    }
-
-    /// Lets the window answer between rows, so that Stop can be pressed.
-    private fn keepGoing() -> Bool {
-        QCoreApplication.processEvents()
-        !cancelRequested
-    }
-
     fn stop() {
-        if busy {
-            cancelRequested = true
+        if activity.running() {
+            activity.stopAll()
             statusBar().showMessage("Stopping...")
         }
     }
 
-    // ----- the database -----
-
-    /// Takes over what a line edit in a cell still holds. Moving the focus alone
-    /// would do nothing in a window that is not the active one.
-    private fn commitEditor() {
-        let index = data.table.currentIndex()
-        if let edit = data.table.indexWidget(index) as? QLineEdit {
-            data.model.setData(index, QVariant(edit.text), Qt.EditRole)
-        }
-        data.table.setFocus()
+    private fn waitText() -> String {
+        let title = activity.exclusive()?.title ?? "Other work"
+        "{title} is still running. Wait for it, or press Esc."
     }
+
+    /// Starts work that no other may run beside, or says why not.
+    private fn claim(title: String, writes: Bool = false) -> Int? {
+        if activity.exclusive() != null {
+            statusBar().showMessage(waitText())
+            return null
+        }
+        if writes {
+            data.commitEditor()
+        }
+        activity.begin(title, true, writes)
+    }
+
+    /// True when the work was asked to stop.
+    private fn release(token: Int) -> Bool { activity.end(token) }
+
+    private fn ticket(token: Int, path: String) -> Ticket { Ticket(path, newConnectionName(), token) }
+
+    /// Whether what runs may be left behind: it was stopped on request, or
+    /// there is nothing.
+    async fn stopWork() -> Bool {
+        while let task = activity.exclusive() {
+            if !prompts.confirm(self, "Still running", "{task.title} is still running. Stop it?") {
+                return false
+            }
+            // It may have ended while the question was open.
+            if activity.exclusive() == null {
+                break
+            }
+            activity.stopAll()
+            await activity.finished
+        }
+        true
+    }
+
+    // ----- the database -----
 
     /// Whether the edits may be left behind: written, dropped on request, or
     /// there are none.
-    fn mayLeave() -> Bool {
-        commitEditor()
-        if data.model.changes.isEmpty() {
-            return true
+    async fn mayLeave() -> Bool {
+        if activity.writing() {
+            statusBar().showMessage(waitText())
+            return false
         }
-        match prompts.askPending(self, pendingCount()) {
-            PendingChoice.ApplyThem => apply()
-            PendingChoice.DiscardThem => {
-                data.model.discard()
-                true
+        data.commitEditor()
+        // A cell can be edited while the written rows are read again, so ask
+        // until there is nothing left.
+        while !data.model.changes.isEmpty() {
+            match prompts.askPending(self, pendingCount()) {
+                PendingChoice.ApplyThem => {
+                    if !await apply() {
+                        return false
+                    }
+                }
+                PendingChoice.DiscardThem => data.model.discard()
+                PendingChoice.StayHere => return false
             }
-            PendingChoice.StayHere => false
         }
+        true
     }
 
     fn chooseDatabase() {
@@ -236,66 +258,118 @@ object MainWindow: QMainWindow {
         }
     }
 
-    fn openPath(path: String) -> Bool {
-        if busy || !mayLeave() {
+    /// Closes the database, so that nothing of it is shown or read.
+    private fn closeDatabase() {
+        latestSchema += 1
+        data.closeTable()
+        activity.stopAll()
+        file = ""
+        data.file = ""
+        showSchema([], "")
+    }
+
+    async fn openPath(path: String) -> Bool {
+        if !await stopWork() || !await mayLeave() {
             return false
         }
-        data.closeTable()
-        var result = store.open(path)
-        if failureOf(result) != null && store.needsRecovery(path) {
+        closeDatabase()
+        let tokenClaim = claim("Opening {QFileInfo(path).fileName()}", writes: true)
+        if tokenClaim == null {
+            return false
+        }
+        let token = tokenClaim!
+        var opened = await background openJob(ticket(token, path), false)
+        var halted = release(token)
+        if !halted && opened.needsRecovery {
             let text = "{path} holds a change that another program did not finish. Undo that change now? This writes to the file."
             if prompts.confirm(self, "Unfinished change", text) {
-                result = store.recover(path)
+                let againClaim = claim("Recovering {QFileInfo(path).fileName()}", writes: true)
+                if againClaim == null {
+                    return false
+                }
+                let again = againClaim!
+                opened = await background openJob(ticket(again, path), true)
+                halted = release(again)
             }
         }
-        refreshSchema("")
-        if let reason = failureOf(result) {
-            report("Cannot open {path}: {reason}")
+        if halted {
+            statusBar().showMessage("Stopped. No database is open.")
+            return false
+        }
+        use(opened)
+        if opened.file.isEmpty() {
+            report("Cannot open {path}: {opened.problem}")
             return false
         }
         statusBar().showMessage(path)
         true
     }
 
-    fn newDatabase() {
-        if busy {
-            return
+    /// Shows what opening or creating gave.
+    private fn use(opened: Opened) {
+        file = opened.file
+        data.file = file
+        showSchema(opened.objects, "")
+        if !file.isEmpty() && !opened.problem.isEmpty() {
+            report("{file}: {opened.problem}")
         }
+    }
+
+    async fn newDatabase() {
         if let path = prompts.newDatabase(self) {
-            if !mayLeave() {
+            if !await stopWork() || !await mayLeave() {
                 return
             }
-            data.closeTable()
-            let result = store.create(path)
-            refreshSchema("")
-            if let reason = failureOf(result) {
-                report("Cannot create {path}: {reason}")
+            closeDatabase()
+            let tokenClaim = claim("Creating {QFileInfo(path).fileName()}", writes: true)
+            if tokenClaim == null {
+                return
+            }
+            let token = tokenClaim!
+            let made = await background createJob(ticket(token, path))
+            release(token)
+            use(made)
+            if made.file.isEmpty() {
+                report("Cannot create {path}: {made.problem}")
                 return
             }
             statusBar().showMessage("Created {path}. Add a table with File, New table.")
         }
     }
 
-    fn reloadAll() {
-        if busy || store.path().isEmpty() || !mayLeave() {
+    async fn reloadAll() {
+        if file.isEmpty() {
             return
         }
-        refreshSchema(data.tableName())
+        if activity.writing() {
+            statusBar().showMessage(waitText())
+            return
+        }
+        if await mayLeave() {
+            await refreshSchema(data.tableName())
+        }
     }
 
     /// Reads the list of objects again and shows `wanted`, or the first table.
-    fn refreshSchema(wanted: String) {
-        objects = []
-        if !store.path().isEmpty() {
-            match store.schema() {
-                Ok(found) => {
-                    objects = found
-                }
-                Err(reason) => {
-                    report("{store.path()}: {reason}")
-                }
-            }
+    async fn refreshSchema(wanted: String) {
+        latestSchema += 1
+        let mine = latestSchema
+        data.commitEditor()
+        let token = activity.begin("Reading the database", locks: true)
+        let found = await background schemaJob(ticket(token, file))
+        let halted = activity.end(token)
+        if halted || mine != latestSchema {
+            return
         }
+        showSchema(found.objects, wanted)
+        if !found.problem.isEmpty() {
+            report("{file}: {found.problem}")
+        }
+    }
+
+    /// Lists the objects and shows `wanted`, or the first table.
+    private fn showSchema(found: [SchemaObject], wanted: String) {
+        objects = found
         data.closeTable()
         structure.setPlainText("")
         rebuilding = true
@@ -326,7 +400,7 @@ object MainWindow: QMainWindow {
             header.setExpanded(true)
         }
         rebuilding = false
-        if store.path().isEmpty() {
+        if file.isEmpty() {
             data.hint("No database is open. Open one with Ctrl+O, or make a new one with Ctrl+N.")
         } else if first == null {
             data.hint("This database has no tables yet. Make one with Ctrl+T, or import a CSV file with Ctrl+I.")
@@ -372,17 +446,20 @@ object MainWindow: QMainWindow {
         }
     }
 
-    fn showData(name: String) {
+    async fn showData(name: String) {
         if name == data.tableName() {
             return
         }
-        if !mayLeave() {
+        if activity.writing() || !await mayLeave() {
+            if activity.writing() {
+                statusBar().showMessage(waitText())
+            }
             // The tree cannot be changed from inside its own signal.
             let previous = data.tableName()
             QTimer.singleShot(0, self, || selectObject(previous))
             return
         }
-        data.showTable(name)
+        await data.showTable(name)
         showState()
     }
 
@@ -415,9 +492,6 @@ object MainWindow: QMainWindow {
     }
 
     fn editCell() {
-        if busy {
-            return
-        }
         commitEditor()
         let index = data.table.currentIndex()
         if !index.isValid() {
@@ -425,7 +499,9 @@ object MainWindow: QMainWindow {
             return
         }
         if !data.model.canEdit(index.row(), index.column()) {
-            statusBar().showMessage(data.model.info.readOnlyReason() ?? "This cell cannot be edited.")
+            statusBar().showMessage(if data.model.frozen { waitText() } else {
+                data.model.info.readOnlyReason() ?? "This cell cannot be edited."
+            })
             return
         }
         let row = index.row()
@@ -448,7 +524,9 @@ object MainWindow: QMainWindow {
     fn addRow() {
         commitEditor()
         if !data.model.addRow() {
-            statusBar().showMessage(data.model.info.readOnlyReason() ?? "Open a table first.")
+            statusBar().showMessage(if data.model.frozen { waitText() } else {
+                data.model.info.readOnlyReason() ?? "Open a table first."
+            })
             return
         }
         tabs.setCurrentIndex(0)
@@ -467,25 +545,36 @@ object MainWindow: QMainWindow {
 
     /// Writes all edits in one transaction. Rows that somebody else changed are
     /// overwritten only after asking.
-    fn apply() -> Bool {
+    async fn apply() -> Bool {
         commitEditor()
         let changes = data.model.changes
         while !changes.isEmpty() {
-            match store.apply(data.model.info, changes) {
+            let tokenClaim = claim("Writing changes", writes: true)
+            if tokenClaim == null {
+                return false
+            }
+            let token = tokenClaim!
+            let result = await background applyJob(ticket(token, file), data.model.info, changes.pending(), changes.added)
+            let halted = release(token)
+            match result {
                 Ok(done) => {
                     changes.clear()
-                    data.reload()
+                    await data.reload()
                     showState()
                     let others = if done.others > 0 { ", {done.others} more by triggers and foreign keys" } else { "" }
                     statusBar().showMessage("Written: {done.updated} changed, {done.inserted} added, {done.deleted} deleted{others}")
                     return true
                 }
                 Err(Failed(reason)) => {
-                    report("Nothing was written to {store.path()}: {reason}")
+                    if halted {
+                        statusBar().showMessage("Stopped. Nothing was written; the changes are still here.")
+                    } else {
+                        report("Nothing was written to {file}: {reason}")
+                    }
                     return false
                 }
                 Err(Conflict(key, reason)) => {
-                    if !resolve(key, reason) {
+                    if !await resolve(key, reason) {
                         showState()
                         return false
                     }
@@ -497,14 +586,23 @@ object MainWindow: QMainWindow {
     }
 
     /// Asks what to do about a row that is not what it was. True to try again.
-    private fn resolve(key: [Value], reason: String) -> Bool {
+    private async fn resolve(key: [Value], reason: String) -> Bool {
         let name = describeKey(data.model.info.keyNames(), key)
-        match store.row(data.model.info, key) {
+        let tokenClaim = claim("Reading the row again", writes: true)
+        if tokenClaim == null {
+            return false
+        }
+        let token = tokenClaim!
+        let read = await background rowJob(ticket(token, file), data.model.info, key)
+        if release(token) {
+            return false
+        }
+        match read {
             Ok(found) => {
                 if let now = found {
                     let text = "The row with {name} {reason}. Nothing has been written. Write your changes over theirs?"
                     if !prompts.confirm(self, "The row has changed", text) {
-                        data.reload()
+                        await data.reload()
                         return false
                     }
                     data.model.changes.rebase(now)
@@ -515,7 +613,7 @@ object MainWindow: QMainWindow {
                     return false
                 }
                 data.model.changes.revert(key)
-                data.reload()
+                await data.reload()
                 true
             }
             Err(problem) => {
@@ -546,12 +644,13 @@ object MainWindow: QMainWindow {
         }
     }
 
-    fn runScript() {
-        if busy {
+    async fn runScript() {
+        if file.isEmpty() {
+            query.showMessage("Open a database first.")
             return
         }
-        if store.path().isEmpty() {
-            query.showMessage("Open a database first.")
+        if activity.exclusive() != null {
+            statusBar().showMessage(waitText())
             return
         }
         tabs.setCurrentIndex(2)
@@ -559,66 +658,105 @@ object MainWindow: QMainWindow {
         remember(script.text)
         let writes = !splitStatements(script.text).filter(|s| !onlyReads(s.text)).isEmpty()
         // A script may change the rows or columns that the edits refer to.
-        if writes && !mayLeave() {
+        if writes && !await mayLeave() {
             return
         }
         let shown = data.tableName()
-        setBusy(true)
+        let ran = file
+        let tokenClaim = claim(if writes { "Running statements that write" } else { "Running query" }, writes: writes)
+        if tokenClaim == null {
+            return
+        }
+        let token = tokenClaim!
+        query.setRunning(true)
         query.showMessage("Running...")
-        let done = store.execute(script.text, resultLimit, || keepGoing())
-        setBusy(false)
+        let done = await background scriptJob(ticket(token, ran), script.text, resultLimit)
+        let halted = release(token)
+        query.setRunning(false)
         query.showReport(script, done)
+        // A wait for a lock that was stopped fails like one that ran out.
+        let stopped = done.cancelled || (halted && done.failed)
+        statusBar().showMessage(if stopped { "Cancelled" } else if done.failed { "Failed" } else { "Done" })
         // Reading the objects again closes the table. Edits that are still there,
         // after a statement that was not seen to write, stay; applying them
         // checks the columns again.
         if done.wrote && data.model.changes.isEmpty() {
-            refreshSchema(shown)
-            tabs.setCurrentIndex(2)
+            let tab = tabs.currentIndex
+            await refreshSchema(shown)
+            tabs.setCurrentIndex(tab)
         }
-        statusBar().showMessage(if done.failed { "Failed" } else if done.cancelled { "Cancelled" } else { "Done" })
     }
 
-    fn explain() {
-        if busy || store.path().isEmpty() {
+    async fn explain() {
+        if file.isEmpty() {
             return
         }
+        let tokenClaim = claim("Explaining")
+        if tokenClaim == null {
+            return
+        }
+        let token = tokenClaim!
         tabs.setCurrentIndex(2)
-        match store.plan(query.script().text) {
-            Ok(steps) => query.showPlan(steps)
+        let steps = await background planJob(ticket(token, file), query.script().text)
+        if release(token) {
+            query.showMessage("Stopped.")
+            return
+        }
+        match steps {
+            Ok(found) => query.showPlan(found)
             Err(reason) => query.showMessage(reason)
         }
     }
 
     // ----- files -----
 
-    fn exportTable() {
-        if busy || data.tableName().isEmpty() {
+    async fn exportTable() {
+        if !data.loaded() {
             return
         }
         commitEditor()
         if let path = prompts.saveCsv(self, data.tableName() + ".csv") {
-            setBusy(true)
-            let result = store.exportTable(data.model.info, data.request, path, || keepGoing())
-            setBusy(false)
+            let info = data.model.info
+            let request = data.request
+            let tokenClaim = claim("Exporting {info.name}")
+            if tokenClaim == null {
+                return
+            }
+            let token = tokenClaim!
+            let result = await background exportJob(ticket(token, file), info, request, path)
+            let halted = release(token)
             match result {
                 Ok(count) => {
                     let unwritten = pendingCount()
                     let note = if unwritten > 0 { "; {unwritten} unwritten changes are not in it" } else { "" }
                     statusBar().showMessage("Wrote {count} rows to {path}{note}")
                 }
-                Err(reason) => report("Cannot export to {path}: {reason}")
+                Err(reason) => {
+                    if halted {
+                        statusBar().showMessage("Stopped. No file was written.")
+                    } else {
+                        report("Cannot export to {path}: {reason}")
+                    }
+                }
             }
         }
     }
 
-    fn exportResult() {
+    async fn exportResult() {
         if let path = prompts.saveCsv(self, "result.csv") {
-            if isDatabaseFile(path, store.path()) {
+            if isDatabaseFile(path, file) {
                 report("Cannot write {path}: it is the open database")
                 return
             }
             let table = query.results.table
-            match writeRows(path, table.columns, table.rows) {
+            let tokenClaim = claim("Exporting the result")
+            if tokenClaim == null {
+                return
+            }
+            let token = tokenClaim!
+            let result = await background resultExportJob(table.columns, table.rows, path)
+            release(token)
+            match result {
                 Ok(count) => {
                     let part = if table.truncated { " (the result was cut off at these)" } else { "" }
                     statusBar().showMessage("Wrote {count} rows to {path}{part}")
@@ -628,78 +766,147 @@ object MainWindow: QMainWindow {
         }
     }
 
-    fn importCsv() {
-        if busy || store.path().isEmpty() {
+    async fn importCsv() {
+        if file.isEmpty() {
+            return
+        }
+        if activity.exclusive() != null {
+            statusBar().showMessage(waitText())
             return
         }
         commitEditor()
         if let path = prompts.openCsv(self) {
             let tables = objects.filter(|o| o.kind == ObjectKind.TableObject).map(|o| o.name)
-            let source = store
-            let options = prompts.importOptions(self, path, tables, data.tableName(), |header| source.previewImport(path, header))
-            if let chosenOptions = options {
-                if !mayLeave() {
+            if let chosenOptions = prompts.importOptions(self, path, tables, data.tableName()) {
+                if !await mayLeave() {
                     return
                 }
                 let shown = data.tableName()
-                setBusy(true)
-                let result = store.importCsv(chosenOptions, || keepGoing())
-                setBusy(false)
+                let tokenClaim = claim("Importing {QFileInfo(path).fileName()}", writes: true)
+                if tokenClaim == null {
+                    return
+                }
+                let token = tokenClaim!
+                let result = await background importJob(ticket(token, file), chosenOptions)
+                let halted = release(token)
                 match result {
                     Ok(count) => {
-                        refreshSchema(chosenOptions.table)
                         statusBar().showMessage("Imported {count} rows into {chosenOptions.table}")
+                        await refreshSchema(chosenOptions.table)
                     }
                     Err(reason) => {
-                        refreshSchema(shown)
-                        report("Cannot import {path}: {reason}")
+                        await refreshSchema(shown)
+                        if halted {
+                            statusBar().showMessage("Stopped. Nothing was imported.")
+                        } else {
+                            report("Cannot import {path}: {reason}")
+                        }
                     }
                 }
             }
         }
     }
 
-    fn newTable() {
-        if busy || store.path().isEmpty() {
+    async fn newTable() {
+        if file.isEmpty() {
+            return
+        }
+        if activity.exclusive() != null {
+            statusBar().showMessage(waitText())
             return
         }
         commitEditor()
         if let definition = prompts.newTable(self) {
-            if !mayLeave() {
+            if !await mayLeave() {
                 return
             }
             let shown = data.tableName()
-            let result = store.createTable(definition)
-            if let reason = failureOf(result) {
-                refreshSchema(shown)
-                report("Cannot create the table `{definition.name}`: {reason}")
+            let tokenClaim = claim("Creating {definition.name}", writes: true)
+            if tokenClaim == null {
                 return
             }
-            refreshSchema(definition.name)
+            let token = tokenClaim!
+            let result = await background createTableJob(ticket(token, file), definition)
+            let halted = release(token)
+            if let reason = failureOf(result) {
+                await refreshSchema(shown)
+                if !halted {
+                    report("Cannot create the table `{definition.name}`: {reason}")
+                }
+                return
+            }
+            await refreshSchema(definition.name)
         }
     }
 
-    fn checkIntegrity() {
-        if busy || store.path().isEmpty() {
+    async fn checkIntegrity() {
+        if file.isEmpty() {
             return
         }
+        let path = file
+        let tokenClaim = claim("Checking integrity")
+        if tokenClaim == null {
+            return
+        }
+        let token = tokenClaim!
         tabs.setCurrentIndex(2)
-        match store.checkIntegrity() {
-            Ok(lines) => query.showMessage("Integrity check of {store.path()}:\n" + lines.join("\n"))
+        query.showMessage("Checking...")
+        let lines = await background integrityJob(ticket(token, path))
+        if release(token) {
+            query.showMessage("Integrity check stopped.")
+            return
+        }
+        match lines {
+            Ok(found) => query.showMessage("Integrity check of {path}:\n" + found.join("\n"))
             Err(reason) => query.showMessage("Integrity check failed: {reason}")
         }
     }
 
+    // ----- closing -----
+
+    private fn commitEditor() {
+        data.commitEditor()
+        data.table.setFocus()
+    }
+
+    private async fn closeWhenStopped() {
+        if await stopWork() {
+            QTimer.singleShot(0, self, || {
+                close()
+            })
+        }
+    }
+
+    private async fn closeWhenApplied() {
+        if await apply() {
+            QTimer.singleShot(0, self, || {
+                close()
+            })
+        }
+    }
+
     override fn closeEvent(event: QCloseEvent) {
-        if busy {
-            stop()
+        if activity.exclusive() != null {
             event.ignore()
+            closeWhenStopped()
             return
         }
-        if !mayLeave() {
-            event.ignore()
-            return
+        commitEditor()
+        if !data.model.changes.isEmpty() {
+            match prompts.askPending(self, pendingCount()) {
+                PendingChoice.ApplyThem => {
+                    event.ignore()
+                    closeWhenApplied()
+                    return
+                }
+                PendingChoice.DiscardThem => data.model.discard()
+                PendingChoice.StayHere => {
+                    event.ignore()
+                    return
+                }
+            }
         }
+        activity.stopAll()
         history.draft = exactText(query.editor.document())
         if !history.save() {
             statusBar().showMessage(history.problem)

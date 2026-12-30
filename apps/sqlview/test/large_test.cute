@@ -35,7 +35,7 @@ test "a large table opens, jumps, sorts and filters" {
 
     var timer = QElapsedTimer()
     timer.start()
-    let maker = SqliteStore()
+    let maker = newStore()
     assert maker.create(path) == Ok()
     let report = maker.execute("""
         BEGIN;
@@ -50,55 +50,70 @@ test "a large table opens, jumps, sorts and filters" {
     print("rows: {wanted}, file: {QFileInfo(path).size()} bytes")
     timed("make", timer.restart())
 
-    let window = MainWindow(SqliteStore(), DialogPrompts(), "")
+    let answers = Answers()
+    let window = MainWindow(answers, "")
     window.show()
-    assert window.openPath(path)
-    QCoreApplication.processEvents()
+    window.openPath(path)
+    settle(window, 600000)
     timed("open and show the first page", timer.restart())
     let data = window.data
     assert data.total == wanted
 
     data.goToOffset(data.total - data.request.limit)
+    settle(window, 600000)
     timed("jump to the end", timer.restart())
     assert window.data.model.valueAt(499, 0) == Value.Integer(wanted)
 
     data.sortBy(1)
+    settle(window, 600000)
     timed("sort by an indexed column, first page", timer.restart())
     assert data.model.valueAt(0, 1) == Value.Integer(0)
     data.goToOffset(data.total - 500)
+    settle(window, 600000)
     timed("its last page", timer.restart())
     data.goToOffset(data.total / 2 - 250)
+    settle(window, 600000)
     timed("its middle page", timer.restart())
 
     data.request.sortColumn = -1
     data.sortBy(2)
+    settle(window, 600000)
     timed("sort by an unindexed column, first page", timer.restart())
     assert data.model.valueAt(0, 2) == Value.Text("customer 1")
     data.goToOffset(data.total - 500)
+    settle(window, 600000)
     timed("its last page", timer.restart())
     data.goToOffset(data.total / 2 - 250)
+    settle(window, 600000)
     timed("its middle page", timer.restart())
 
     data.request.sortColumn = -1
     data.goToOffset(0)
+    settle(window, 600000)
     timer.restart()
     data.setFilter(2, "999")
+    settle(window, 600000)
     timed("filter by part of a text ({data.total} rows pass)", timer.restart())
     data.setFilter(2, "")
+    settle(window, 600000)
     timer.restart()
     data.setFilter(1, "=1")
+    settle(window, 600000)
     timed("filter by an indexed number", timer.restart())
     assert data.total == 1
     data.setFilter(1, "")
+    settle(window, 600000)
 
     timer.restart()
     let out = folder + "/sqlview-large.csv"
-    assert window.store.exportTable(data.model.info, data.request, out, || true) == Ok(wanted)
+    answers.csv = out
+    window.exportTable()
+    settle(window, 600000)
+    assert QFileInfo(out).size() > wanted
     timed("export all rows as CSV", timer.restart())
 
     print("peak memory of the process: {peakMemory()}")
     window.close()
     assert QFile.remove(out)
-    window.store.close()
     assert QFile.remove(path)
 }

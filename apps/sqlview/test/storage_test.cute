@@ -182,7 +182,7 @@ test "opening and reading changes nothing and leaves no files" {
 test "files that are no database are reported" {
     let folder = Test.tempDir()
     write(folder + "/text.db", "this is not a database at all, not even close")
-    let store = SqliteStore()
+    let store = newStore()
     assert message(store.open(folder + "/text.db")).contains("not a SQLite database")
     assert message(store.open(folder + "/missing.db")).contains("no such file")
     assert message(store.open(folder)).contains("not a file")
