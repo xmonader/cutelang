@@ -37,7 +37,8 @@ async test "opening reads the repository and says when history is stale" {
     assert loaded.count == 2
     await commitAll(repo, "two")
     await session.refresh()
-    assert stale.count == 2
+    // The watcher may have started a newer read, which this one gave way to.
+    await until(|| stale.count == 2)
     assert (await session.open(Test.tempDir())).contains("not a git repository")
     assert session.root() == QFileInfo(repo.dir).canonicalFilePath(), "the open one stays"
 }
