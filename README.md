@@ -59,6 +59,11 @@ cmake -G Ninja -B build -DCMAKE_PREFIX_PATH=/path/to/cutelang/cmake
 cmake --build build
 ```
 
+To build against an installed copy instead, run `make install
+PREFIX=/path/to/prefix` and give `-DCMAKE_PREFIX_PATH=/path/to/prefix`.
+[docs/INSTALL.md](docs/INSTALL.md) has the steps, the uninstall and a complete
+project.
+
 Add `-DCUTE_CHECKED=ON` to stop at the first use of a deleted object or an `Int`
 that does not fit the `int` a Qt function takes. Programs with `async fn` link
 `QCoro::Core` as well; see `examples/11-async`. CMake downloads a pinned QCoro
@@ -103,3 +108,18 @@ diagnostics, go-to-definition and formatting.
 `docs/SYNTAX.md` is the language reference, `docs/DESIGN.md` explains the
 ownership model and the compiler, and `examples/` has eleven programs in
 increasing difficulty. `make verify` runs every test.
+
+[docs/INSTALL.md](docs/INSTALL.md) covers the requirements, installing and
+uninstalling, and using an install from CMake. [docs/TUTORIAL.md](docs/TUTORIAL.md)
+and [docs/GUIDE.md](docs/GUIDE.md) are the tutorial and the guide.
+
+## License
+
+Cute is free software under the MIT license; see [LICENSE](LICENSE).
+
+Qt and QCoro have their own licenses, and Cute does not change them. The
+Qt base modules are under LGPL 3 or GPL 2, and some modules under GPL 3 with
+the Qt exception; `/usr/share/doc/qt6-base-dev/copyright` lists them on Debian
+and Ubuntu. QCoro, which `async fn`
+programs link when CMake downloads it, is under the MIT license; its text is in
+the `LICENSE` file of its source tree.
