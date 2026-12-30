@@ -116,13 +116,14 @@ object TaskWindow: QWidget {
                 on itemDoubleClicked(item) { store.complete(list.row(item)) }
             }
             QLabel as status {
+                text: "{store.remaining} left"
             }
         }
     }
 
-    init(taskStore: owned TaskStore) {
-        self.store = taskStore
-        on store.changed { refresh() }
+    init(store: owned TaskStore) {
+        self.store = store
+        on self.store.changed { refresh() }
         refresh()
     }
 
@@ -131,7 +132,6 @@ object TaskWindow: QWidget {
         for t in store.tasks {
             list.addItem(t.label())
         }
-        status.text = "{store.remaining} left"
     }
 
     fn add() {
@@ -146,7 +146,7 @@ object TaskWindow: QWidget {
 
 fn main(args: [String]) -> Int {
     let app = QApplication(args)
-    let w = TaskWindow(taskStore: TaskStore(path: "todo.txt"))
+    let w = TaskWindow(store: TaskStore(path: "todo.txt"))
     if args.contains("--selftest") {
         w.input.text = "buy milk"
         w.addButton.click()
@@ -154,7 +154,7 @@ fn main(args: [String]) -> Int {
         w.addButton.click()
         w.store.complete(0)
         print("items: {w.list.count}, status: {w.status.text}")
-        let again = TaskWindow(taskStore: TaskStore(path: "todo.txt"))
+        let again = TaskWindow(store: TaskStore(path: "todo.txt"))
         print("reloaded: {again.list.count} items, status: {again.status.text}")
         return 0
     }

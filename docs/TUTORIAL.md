@@ -795,13 +795,16 @@ Some new points in the code:
   that the window deletes the store when the window goes away. `init` receives
   the store with `owned` too, so the store passes from its creator to the
   window.
-- `init(...)` runs when an object is created, and sets the fields. The parameter
-  of the window's `init` is called `taskStore`, not `store`. With the name
-  `store`, the compiler wrongly reports `store` as moved at
-  `on self.store.changed`, a bug in the compiler. The different name avoids it.
+- `init(...)` runs when an object is created, and sets the fields. In
+  `self.store = store` the name after `self.` is the field, and the other one is
+  the parameter. The parameter gives its object to the field and is empty
+  afterwards, so the next line says `self.store` again.
+- `text: "{store.remaining} left"` follows the store: when `remaining` changes,
+  Cute sets the text of the label again.
 
-The store writes the file in `commit`, which the add and complete methods call.
-The window's handler `on store.changed { refresh() }` runs after each commit.
+The store writes the file in `commit`, which `add` and `complete` call. The
+handler `on self.store.changed { refresh() }` fills the list again after each
+change.
 
 ```cute sample=t09_app
 // The to-do app: tasks are kept in a file and shown in a window.
@@ -922,13 +925,14 @@ object TaskWindow: QWidget {
                 on itemDoubleClicked(item) { store.complete(list.row(item)) }
             }
             QLabel as status {
+                text: "{store.remaining} left"
             }
         }
     }
 
-    init(taskStore: owned TaskStore) {
-        self.store = taskStore
-        on store.changed { refresh() }
+    init(store: owned TaskStore) {
+        self.store = store
+        on self.store.changed { refresh() }
         refresh()
     }
 
@@ -937,7 +941,6 @@ object TaskWindow: QWidget {
         for t in store.tasks {
             list.addItem(t.label())
         }
-        status.text = "{store.remaining} left"
     }
 
     fn add() {
@@ -952,7 +955,7 @@ object TaskWindow: QWidget {
 
 fn main(args: [String]) -> Int {
     let app = QApplication(args)
-    let w = TaskWindow(taskStore: TaskStore(path: "todo.txt"))
+    let w = TaskWindow(store: TaskStore(path: "todo.txt"))
     if args.contains("--selftest") {
         w.input.text = "buy milk"
         w.addButton.click()
@@ -960,7 +963,7 @@ fn main(args: [String]) -> Int {
         w.addButton.click()
         w.store.complete(0)
         print("items: {w.list.count}, status: {w.status.text}")
-        let again = TaskWindow(taskStore: TaskStore(path: "todo.txt"))
+        let again = TaskWindow(store: TaskStore(path: "todo.txt"))
         print("reloaded: {again.list.count} items, status: {again.status.text}")
         return 0
     }
@@ -983,10 +986,23 @@ shows what the file held.
 ### Exercise 9.1
 
 Show the number of finished tasks in the status line, as well as the number
-left. Change the line in `refresh` that sets `status.text` to this:
+left. A binding can read only values that announce a change, so give `TaskStore`
+a second property next to `remaining`:
 
 ```cute
-        status.text = "{store.remaining} left, {store.tasks.size() - store.remaining} done"
+    prop finished: Int = 0
+```
+
+Set it at the end of `load` and in `commit`, on the line after `remaining = ...`:
+
+```cute
+        finished = tasks.size() - remaining
+```
+
+Then change the label:
+
+```cute
+                text: "{store.remaining} left, {store.finished} done"
 ```
 
 The `--selftest` output then reads `items: 2, status: 1 left, 1 done`.
@@ -1311,11 +1327,11 @@ t11_moved.cute:10:17: error: `s` was moved and can no longer be used
 Read what you need from `s` before the store moves into the field. The fixed
 version reads `s.count` first, then stores `s`, and its program prints `0` twice.
 
-### A value on screen cannot read a value that can change
+### A binding needs an object that stays the same
 
-A binding is a property that is recomputed when the values it reads change. The
-compiler refuses this binding, because it reads `store.remaining` through a
-reference that can change:
+A binding is a property that is recomputed when the values it reads change. This
+label reads `store.remaining`, but `store` is a `var`, so the window could get
+another store, and the label would not notice:
 
 ```cute sample=t11_binding
 import Qt.Widgets
@@ -1325,33 +1341,33 @@ object Store: QObject {
 }
 
 object Window: QWidget {
-    owned let store: Store
+    owned var store: Store = Store()
 
     tree {
         QLabel as status {
             text: "{store.remaining} left"
         }
     }
-
-    init(s: owned Store) {
-        self.store = s
-    }
 }
 
-fn main() {
-    let w = Window(s: Store())
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = Window()
     print(w.status.text)
 }
 ```
 
 ```text error=t11_binding
+t11_binding.cute:12:21: error: binding reads `store`, which has no change signal
+  12 |             text: "{store.remaining} left"
+     |                     ^^^^^
 t11_binding.cute:12:21: error: binding reads `store.remaining` through a reference that can change
   12 |             text: "{store.remaining} left"
      |                     ^^^^^^^^^^^^^^^
 ```
 
-Chapter 9 sets the label text in `refresh` instead, which runs when the store
-changes.
+Write `owned let store: Store = Store()`. A `let` field keeps its object, so the
+binding is allowed, and the program prints `0 left`.
 
 ### A weak reference reads null after its object is gone
 

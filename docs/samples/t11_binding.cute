@@ -5,20 +5,17 @@ object Store: QObject {
 }
 
 object Window: QWidget {
-    owned let store: Store
+    owned var store: Store = Store()
 
     tree {
         QLabel as status {
             text: "{store.remaining} left"
         }
     }
-
-    init(s: owned Store) {
-        self.store = s
-    }
 }
 
-fn main() {
-    let w = Window(s: Store())
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = Window()
     print(w.status.text)
 }

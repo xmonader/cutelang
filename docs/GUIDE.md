@@ -1303,8 +1303,9 @@ muted: 0 Volume 0
 slider: 70 Volume 70
 ```
 
-Common mistake: a label bound to a value that another object owns. The binding
-is refused. Set the text in a handler instead, as the tutorial does in chapter 9:
+Common mistake: a label bound to a property of an object in a `var` field. The
+field could get another object, which the label would not notice, so the binding
+is refused. Declare the field `owned let`:
 
 ```cute sample=t11_binding
 import Qt.Widgets
@@ -1314,26 +1315,26 @@ object Store: QObject {
 }
 
 object Window: QWidget {
-    owned let store: Store
+    owned var store: Store = Store()
 
     tree {
         QLabel as status {
             text: "{store.remaining} left"
         }
     }
-
-    init(s: owned Store) {
-        self.store = s
-    }
 }
 
-fn main() {
-    let w = Window(s: Store())
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let w = Window()
     print(w.status.text)
 }
 ```
 
 ```text error=t11_binding
+t11_binding.cute:12:21: error: binding reads `store`, which has no change signal
+  12 |             text: "{store.remaining} left"
+     |                     ^^^^^
 t11_binding.cute:12:21: error: binding reads `store.remaining` through a reference that can change
   12 |             text: "{store.remaining} left"
      |                     ^^^^^^^^^^^^^^^
