@@ -392,8 +392,7 @@ Known holes, where a deleted object can be used without a message:
 
 - An item that Qt created is deleted while its owner lives by something other
   than a `clear()` or `@drops` call written in Cute: the layout item of a widget
-  that is destroyed, a row removed through the model of a `QTableWidget` or by
-  Qt itself, `delete` in C++. So is one deleted by such a call when it is made
+  that is destroyed, a row Qt removes by itself, `delete` in C++. So is one deleted by such a call when it is made
   through a connection or closure.
 - Such a deleted item leaves its record behind. If Qt puts a new item at that
   address and it reaches Cute other than from a lending method (a signal, say),
@@ -404,7 +403,7 @@ Known holes, where a deleted object can be used without a message:
 - An item that C++ code of the program moves without a binding Cute knows about
   stays tied to the old owner.
 - An item that was taken out or passed to another object is not checked until it
-  is lent again, also when Qt refused it.
+  is lent again.
 - An object from a factory such as `clone()` has a token, which only Cute's own
   deletion marks dead. Qt deleting it after a transfer is noticed only if a
   lending method returned it and its owner goes.
@@ -421,25 +420,23 @@ Known holes, where a deleted object can be used without a message:
 - A list passed to Qt is a copy of plain pointers. A deleted object in it stops
   the program before the call for `[T]` and is null for `[T?]`; an object that
   Qt itself deletes during the call is not noticed.
-- A local closure that captures a reference and is called after an `await`.
+- A local closure that captures a reference and is called after an `await` is
+  not refused as a direct use is. It is checked like any other use, so what the
+  checks above miss stays.
 - A generic class whose methods compare elements may be used with a function
   type: two function values are then equal when they are the same value.
 - A cycle of stored closures that is longer than one statement, or goes through
   `let me = self`, is not detected and leaks.
-- A closure, `async fn`, slot, invokable method or override of a Qt method that
-  returns an object which a `deinit` deletes as it returns.
-- A method of a `struct` that deletes what holds the struct (a field of an
-  object, an element of a list) and then uses its own fields. So can an `init`
-  that deletes what it is building.
+- A slot, invokable method or override of a Qt method that returns an object
+  which a `deinit` deletes as it returns. A closure checks its result where it
+  is used, and an `async fn` as it ends (`cute::Returning`).
 - What an object owns goes while its fields are there. A field of a `class`
   instance, interface or function type that is not nullable reads as nothing
   during that time, after it went, and using it then crashes without a message.
   Only a `deinit` that the object set off itself, reaching back through a
   `weak` reference, can see that.
-- An object that a Qt call was given to take over, and that Qt then refused
-  (an item that is already in a widget, `setItem` outside the table), has no
-  owner left and leaks. So does a widget added to a layout that no widget ever
-  gets, and an item that `removeItem` hands back after a helper had passed it
+- A widget added to a layout that no widget ever gets has no owner and leaks.
+  So does an item that `removeItem` hands back after a helper had passed it
   on.
 
 ### A method that deletes the object it runs on

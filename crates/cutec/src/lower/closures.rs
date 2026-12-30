@@ -245,7 +245,11 @@ impl Lowerer<'_> {
             let acts = std::mem::replace(&mut self.acts, around);
             if connection {
                 deletes::wrap(&mut lines, self.frames.len());
-                self.frames.push(Framed { acts, this: "this" });
+                self.frames.push(Framed {
+                    acts,
+                    this: "this",
+                    building: false,
+                });
             }
         }
         self.loop_flows = loops;

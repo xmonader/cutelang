@@ -360,6 +360,15 @@ private:
     T *object_;
 };
 
+/// Around the body of an `init` that can delete: the object that goes to the
+/// caller must still be there.
+template <class T> class Building : public Running<T> {
+public:
+    using Running<T>::Running;
+    ~Building() { static_cast<void>(this->get()); }
+};
+template <class T> Building(T *) -> Building<T>;
+
 // ----- which objects are still there -----
 
 /// The base of every item class of a program.

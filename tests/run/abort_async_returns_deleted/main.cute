@@ -1,0 +1,22 @@
+// What an `async fn` returns and a `deinit` of a local deletes as the body
+// ends stops the program there, not where the caller uses it.
+object Box: QObject {
+    var tag: String = "tag"
+}
+class Store {
+    var box: owned Box? = Box()
+}
+class Ender {
+    var store: Store
+    init(store: Store) { self.store = store }
+    deinit { store.box = null }
+}
+async fn give(store: Store) -> Box {
+    let e = Ender(store: store)
+    store.box!
+}
+async fn main() {
+    let store = Store()
+    let b = await give(store)
+    print(b.tag)
+}

@@ -37,6 +37,9 @@ pub struct Framed {
     pub acts: Acts,
     /// `this`, or what stands for it in a default method.
     pub this: &'static str,
+    /// The body of an `init`, which also checks as it ends: the caller is
+    /// given the object.
+    pub building: bool,
 }
 
 /// The names of the functions and methods that can delete something.
@@ -148,9 +151,10 @@ pub fn resolve(code: &mut Vec<String>, frames: &[Framed], checks: &[bool]) {
             if let Ok(id) = mark.parse::<usize>() {
                 open.push((id, out.len(), false));
             } else if let Some((id, start, named)) = open.pop() {
-                if checks[id] && named {
-                    let this = frames[id].this;
-                    out.insert(start, format!("const cute::Running cute_me({this});"));
+                let Framed { this, building, .. } = frames[id];
+                if checks[id] && (named || building) {
+                    let guard = if building { "Building" } else { "Running" };
+                    out.insert(start, format!("const cute::{guard} cute_me({this});"));
                 }
             }
             continue;

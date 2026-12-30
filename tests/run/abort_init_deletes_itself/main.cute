@@ -1,0 +1,20 @@
+// An `init` that deletes what it is building stops the program before the
+// caller is given it.
+class Reg {
+    var root: owned QObject = QObject()
+}
+object Node: QObject {
+    var tag: String = "tag"
+    init(reg: Reg) {
+        super.init(reg.root)
+        reg.root = QObject()
+        tag += "x"
+        print("after {tag}")
+    }
+}
+fn main() {
+    let r = Reg()
+    let n = Node(r)
+    print("made")
+    print(n.tag)
+}

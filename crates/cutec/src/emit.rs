@@ -2258,28 +2258,37 @@ impl<'a> Emitter<'a> {
         } else {
             Vec::new()
         };
-        // `init` and `deinit` cannot delete what they are building or ending.
+        // A `deinit` cannot delete what it is ending, and nothing has an
+        // instance whose `init` runs. An object may have a parent already.
         let kind = self.lw.ctx.self_ty.as_ref().map(|t| self.sym.types[t].kind);
+        let building = self.lw.ctx.in_init && kind == Some(TypeKind::Object);
         let in_method = matches!(kind, Some(TypeKind::Object | TypeKind::Class | TypeKind::Interface))
             && !self.lw.ctx.in_init
             && !self.lw.ctx.in_deinit;
         self.lw.ctx.running = in_method;
+        // Names `self` through the check, without the rest of what a method does.
+        self.lw.ctx.building = building;
         let around = std::mem::take(&mut self.lw.acts);
         let mut lines = self.lw.body(body, end);
         self.lw.ctx.running = false;
         let acts = std::mem::replace(&mut self.lw.acts, around);
         self.lw.bodies.push((std::mem::take(&mut self.body_name), acts.clone()));
-        if in_method {
+        self.lw.ctx.building = false;
+        if in_method || building {
             let this = if kind == Some(TypeKind::Interface) {
                 "cute_this"
             } else {
                 "this"
             };
             deletes::wrap(&mut lines, self.lw.frames.len());
-            self.lw.frames.push(Framed { acts, this });
+            self.lw.frames.push(Framed { acts, this, building });
         }
         self.lw.ctx.guarded = false;
         lines.splice(0..0, guards);
+        if std::mem::take(&mut self.lw.ctx.returning) {
+            // First, so that it ends after the other locals.
+            lines.insert(0, "cute::Returning cute_returning;".into());
+        }
         let mut params = self.lw.finish_params();
         for (text, info) in params.iter_mut().zip(infos) {
             // Callers pass a plain pointer; the body checks it when it is used.

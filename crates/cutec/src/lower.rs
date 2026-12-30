@@ -234,6 +234,9 @@ pub struct Ctx {
     pub gives_ret: bool,
     /// The C++ function returns a borrowed object as a checked reference.
     pub checked_ret: bool,
+    /// An `async` body hands out a plain pointer while a local of it can still
+    /// delete the object, so it declares a `cute::Returning`.
+    pub returning: bool,
     /// The C++ function returns containers with plain pointers.
     pub raw_ret: bool,
     pub is_async: bool,
@@ -246,6 +249,8 @@ pub struct Ctx {
     /// The body of a method or handler that can check whether `self` is still
     /// there, which `self` as `SELF` stands for until `frame_self` decides.
     pub running: bool,
+    /// The body of an object's `init`, which can delete what it builds.
+    pub building: bool,
     /// A handler that Qt does not disconnect when `self` goes: it holds `self`
     /// as a checked reference, `cute_self`.
     pub self_checked: bool,
@@ -1921,7 +1926,7 @@ impl<'a> Lowerer<'a> {
         let Some(at) = stored else {
             return match () {
                 _ if self.ctx.self_checked => "cute_self.get()",
-                _ if self.ctx.running => SELF,
+                _ if self.ctx.running || self.ctx.building => SELF,
                 _ if interface => "cute_this",
                 _ => "this",
             };
@@ -2842,6 +2847,19 @@ impl<'a> Lowerer<'a> {
                     .any(|v| v.part_of.is_some() && Some(&*v.cname) == moved);
                 let is_name = |c: &&str| !is_reference && is_word(c);
                 let code = moved.filter(is_name).unwrap_or(plain_literal(&val.code));
+                // What a `deinit` of a local can delete as the body ends is
+                // looked at again then.
+                let code = match ty.object().map(str::to_string) {
+                    Some(object)
+                        if self.ctx.is_async && !self.ctx.in_closure && !ty.is_owner() && self.locals_run_code() =>
+                    {
+                        self.ctx.returning = true;
+                        let class = self.use_type(&object);
+                        format!("cute_returning.keep(static_cast<{class} *>({code}))")
+                    }
+                    _ => code.to_string(),
+                };
+                let code = code.as_str();
                 if self.ctx.is_async && !val.code.starts_with("std::move(") && !self.ends_here(code, limit) {
                     self.emit(format!("{word} cute::returned({code});"));
                 } else {
@@ -5858,6 +5876,12 @@ impl<'a> Lowerer<'a> {
             out = format!("std::move({out})");
         }
         Val::new(out, ty)
+    }
+
+    /// Whether a variable in scope runs code of the program when it ends.
+    fn locals_run_code(&self) -> bool {
+        let mut vars = self.scopes.iter().flat_map(|s| &s.vars);
+        vars.any(|v| self.drop_runs_code(&v.ty, &mut HashSet::new()))
     }
 
     fn check_guard(&mut self) {
