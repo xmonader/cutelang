@@ -24,6 +24,19 @@ pub fn apply(api: &mut Api, file: &str, text: &str) -> Result<(), String> {
             unused.push(format!("{file}:{}: `{path}` matches nothing", i + 1));
         }
     }
+    // `@uses` records the object that keeps the argument, which `cutec` does
+    // for a new object and for a method of one that takes nothing else.
+    for class in api.classes.values() {
+        let uses = |f: &&Func| f.params.iter().any(|p| p.attrs.iter().any(|a| a == "uses"));
+        let value = class.kind != Kind::Object && class.inits.iter().chain(&class.methods).any(|f| uses(&f));
+        let many = class.methods.iter().filter(uses).any(|f| f.params.len() != 1);
+        if value || many {
+            unused.push(format!(
+                "{file}: `{}`: `@uses` needs an object, and a method with one argument",
+                class.name
+            ));
+        }
+    }
     if unused.is_empty() {
         Ok(())
     } else {
