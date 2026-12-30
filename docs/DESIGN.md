@@ -208,16 +208,19 @@ own struct: it deletes (see "A method that deletes the object it runs on"), or
 writes to a field or list reached through a reference. Such a method, `const` or
 not, is called on a copy when others can reach its receiver (`lower/places.rs`):
 `cute::on_copy` puts the copy back into the same place, and a place that is gone
-stops the program. A receiver that only the caller can reach, a local variable or
+stops the program. An object on the way to the place is read once, so the copy
+goes back into that object also when the method gave its name another one. A
+function value that `sort`, `map` or a Qt method marked as calling it at once is
+given, and was not written there as a closure, counts as code that may do
+anything. A receiver that only the caller can reach, a local variable or
 `self` of a struct, is left in place unless an argument is a closure or reads it.
 An element read by `?.` is copied when the arguments run code.
 
 The copy shares the struct's lists and texts until one of them changes, so such a
 method that appends to a list of its own struct copies that list: the call takes
 time in proportion to the struct, not to the container the struct is in. A call
-on a struct is matched with the method of that struct; calls inside bodies are
-matched by name, so a struct method that calls `add` copies when any `add` of
-the module writes elsewhere. Measured with 1,000,000 calls on a list of 1,000,000 elements:
+on a struct, also inside a method, is matched with the method of that struct;
+calls on anything else are matched by name. Measured with 1,000,000 calls on a list of 1,000,000 elements:
 32 ms in place, 39 ms on a copy of a struct with one short list, 7 ms in place and
 1.5 s on a copy when the calls go to 1,000 elements that each grow to 1,000.
 

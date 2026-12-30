@@ -1,0 +1,7 @@
+7 left | 0 0 0
+3 left | 4 4 5 | 3
+window dies 3 left
+store app dies
+store given dies
+store  dies
+end

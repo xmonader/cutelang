@@ -1,0 +1,45 @@
+// `self.x.y` names the field `x`, also where a parameter of that name was moved
+// into it, or a local has that name.
+object Inner: QObject {
+    prop n: Int = 0
+    signal hit()
+    var items: [Int] = []
+    fn ping() { print("ping {n}") }
+}
+object Store: QObject {
+    prop count: Int = 0
+    owned let inner: Inner = Inner()
+    fn get() -> Inner { return inner }
+}
+object Window: QObject {
+    owned let store: Store
+    signal done()
+    on self.store.countChanged { print("decl {self.store.count}") }
+    init(store: owned Store) {
+        self.store = store
+        on self.store.countChanged { print("on {self.store.count}") }
+        on self.store.inner.hit { print("nested on") }
+        on self.store.inner.nChanged { print("nChanged {self.store.inner.n}") }
+        on self.store.get().hit { print("call on") }
+        self.store.countChanged.connect(|| { print("connect") })
+        self.store.inner.hit.connect(|| { print("nested connect") })
+        on self.done { print("done") }
+        self.store.inner.n = 3
+        self.store.inner.items.append(1)
+        self.store.inner.ping()
+        self.store.count = 1
+        self.store.inner.hit()
+        self.done()
+    }
+    fn local() {
+        let store = Store()
+        store.count = 9
+        on self.store.countChanged { print("self one {self.store.count}") }
+        self.store.count = 5
+        print("{store.count} {self.store.count}")
+    }
+}
+fn main() {
+    let w = Window(store: Store())
+    w.local()
+}

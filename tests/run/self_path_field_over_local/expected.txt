@@ -1,0 +1,13 @@
+nChanged 3
+ping 3
+on 1
+connect
+nested on
+call on
+nested connect
+done
+on 5
+connect
+decl 5
+self one 5
+9 5

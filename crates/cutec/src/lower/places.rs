@@ -147,8 +147,14 @@ impl<'a> Lowerer<'a> {
     /// `obj.name(args)` where the method changes the value that `obj` names.
     pub(super) fn change_value(&mut self, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
         let held = std::mem::replace(&mut self.hold_index, true);
+        // Only a method of a struct of the program can give the object on the
+        // way another name while it runs on the value.
+        let own = self.probe(obj);
+        let own = self.is_own_value(&own);
+        let held_object = std::mem::replace(&mut self.hold_object, own);
         let place = self.place(obj);
         self.hold_index = held;
+        self.hold_object = held_object;
         let Some((code, ty, after)) = place else {
             return Val::error();
         };
@@ -226,8 +232,12 @@ impl<'a> Lowerer<'a> {
                     _ => self.place(e)?,
                 }
             }
-            ExprKind::Member { obj, name, .. } => {
+            ExprKind::Member { obj, name, optional } => {
                 let ty = self.probe(obj);
+                // Only `?.` may skip a value that is null.
+                if !optional && ty.non_null().is_some() {
+                    self.receiver_non_null(Val::new("", ty.clone()), obj);
+                }
                 let ty = ty.non_null().unwrap_or(ty);
                 if let Ty::Struct(n) = &ty {
                     let Some(field) = self.sym.field_of(n, &name.text) else {
@@ -246,10 +256,12 @@ impl<'a> Lowerer<'a> {
                     }
                     let nullable = recv.ty.non_null();
                     // The same object when the change is written back.
-                    self.spill(&mut recv);
+                    self.hold(&mut recv, obj);
                     if let Some(inner) = nullable {
-                        self.emit(format!("if ({}) {{", recv.code));
-                        *opens += 1;
+                        if *optional {
+                            self.emit(format!("if ({}) {{", recv.code));
+                            *opens += 1;
+                        }
                         recv.ty = inner;
                     }
                     let (class, map) = self.member_owner(&recv.ty);

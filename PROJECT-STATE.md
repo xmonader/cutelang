@@ -8,7 +8,7 @@ References to all objects are checked at run time; remaining holes are listed in
 Now: milestone 2, docs/MILESTONE-2.md with designs in docs/design/. All phases A to F are merged (checked and owned
 collections, function values, test framework, generic functions, interfaces, modules). Phase G, proof by real apps: `apps/editor`,
 `feeds`, `habits`, `ledger`, `tracker` (in modules), `gitview`, `diagram`, `sqlview`, `logview` and `httpclient` are done, `make run` and `make test` in each. The defects the
-tracker found are fixed. `background` jobs are done
+tracker found are fixed. Struct methods that can reach what holds them work on a copy (`lower/places.rs`). `background` jobs are done
 (docs/design/background.md; a job walks a directory with `QDir.entryInfoList`). The compiler findings of the
 last four apps are fixed, and generated code no longer copies lists and strings when it only reads them.
 Classes over Qt classes that are not QObjects (graphics, list, tree, table and standard items, undo commands) are done:

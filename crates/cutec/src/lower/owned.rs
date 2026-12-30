@@ -525,7 +525,10 @@ impl Lowerer<'_> {
             }
             _ => match self.function_value(arg, Want::Elements(types)) {
                 Some(val) => val,
-                None => self.expr(arg, None),
+                None => {
+                    self.acts.direct = true;
+                    self.expr(arg, None)
+                }
             },
         };
         match val.ty {

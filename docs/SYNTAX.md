@@ -891,7 +891,7 @@ object that a value takes over and that holds that value again.
   is called on. When the method can change something outside its own struct (it
   writes through an object or class, calls a function value, emits a signal, or
   calls something that does), it works on a copy, which is put back into the same
-  index, key or field when it returns. A program that reads the element meanwhile
+  index, key or field of the same object when it returns. A program that reads the element meanwhile
   sees the value from before the call, and a change it makes to that element
   meanwhile is replaced by the method's result. If the index, key or object is
   gone by then, the program stops.
@@ -1095,6 +1095,14 @@ tree {
     }
 }
 ```
+
+A binding is re-evaluated when a `prop` it reads changes, so the path to the
+`prop` has to keep naming the same object. A `child` field and an `owned let`
+field that is not nullable do, at every step of a longer path such as
+`app.store.remaining`, also when `init` sets the field: bindings start after
+`init`. A binding that goes through a `var`, `weak` or nullable field is an
+error. A `child var` field is accepted as a step, but giving it another object
+does not move the binding to it.
 
 The root of a `tree` is `self`. A nested object attaches through the method its
 container's bindings mark `@tree_child` (`QBoxLayout.addWidget`,

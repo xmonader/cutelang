@@ -27,7 +27,8 @@ pub struct Acts {
     /// It changes something that is not a local value of its own: a field
     /// reached through a reference, or a list in such a field.
     pub writes: bool,
-    /// The functions and methods of the module that it calls, by name.
+    /// The functions and methods of the module that it calls, by name, a method
+    /// of a struct as `Struct.method`.
     pub calls: BTreeSet<String>,
 }
 
@@ -64,13 +65,22 @@ pub fn can_delete(bodies: &[(String, Acts)], foreign: HashSet<String>) -> HashSe
     }
 }
 
+/// A `Struct.method` without a body here is looked up by the method alone.
+fn resolved<'a>(name: &'a str, known: &HashSet<&str>) -> &'a str {
+    match known.contains(name) {
+        true => name,
+        false => name.rsplit('.').next().unwrap_or(name),
+    }
+}
+
 /// A call of a name without a body is taken to delete.
 pub fn may_delete(acts: &Acts, deleting: &HashSet<String>, known: &HashSet<&str>) -> bool {
     acts.direct
         || acts
             .calls
             .iter()
-            .any(|c| deleting.contains(c) || !known.contains(c.as_str()))
+            .map(|c| resolved(c, known))
+            .any(|c| deleting.contains(c) || !known.contains(c))
 }
 
 /// The names of the functions and methods that can change something outside
@@ -129,11 +139,7 @@ fn chosen(rest: &mut &str, touching: &HashSet<String>, known: &HashSet<&str>) ->
         *rest = after;
         let first = chosen(rest, touching, known);
         let second = chosen(rest, touching, known);
-        // `Struct.method` without a body here is looked up by the method alone.
-        let name = match known.contains(name) {
-            true => name,
-            false => name.rsplit('.').next().unwrap_or(name),
-        };
+        let name = resolved(name, known);
         let takes = touching.contains(name) || !known.contains(name);
         out.push_str(if takes { &first } else { &second });
     }

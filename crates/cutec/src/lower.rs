@@ -411,6 +411,9 @@ pub struct Lowerer<'a> {
     pub frames: Vec<Framed>,
     /// Spill the arguments too when one of them has effects.
     hold_args: bool,
+    /// The object on the way to a place is read once: a method that changes
+    /// the place may give the name of that object another one.
+    hold_object: bool,
     /// The span of the call that is a whole statement, whose result nothing
     /// reads.
     discarded: Option<Span>,
@@ -648,6 +651,7 @@ impl<'a> Lowerer<'a> {
             struct_bodies: Vec::new(),
             frames: Vec::new(),
             hold_args: false,
+            hold_object: false,
             discarded: None,
             elements: None,
             member_of_self: false,
@@ -3638,7 +3642,9 @@ impl<'a> Lowerer<'a> {
                     return None;
                 }
                 let mut recv = self.require_non_null(recv, obj);
-                if self.effects != effects {
+                if self.hold_object {
+                    self.hold(&mut recv, obj);
+                } else if self.effects != effects {
                     self.spill(&mut recv);
                 }
                 let (class, map) = self.member_owner(&recv.ty);
@@ -4381,6 +4387,16 @@ impl<'a> Lowerer<'a> {
             || self.scopes.iter().flat_map(|s| &s.vars).any(immutable)
     }
 
+    /// `spill` for the object that a changed value is written back into. An
+    /// owner is read as the object it owns, not by the name of its field or
+    /// variable, which may get another one meanwhile.
+    fn hold(&mut self, val: &mut Val, e: &Expr) {
+        if let Ty::Owned(object) = val.ty.clone() {
+            *val = self.coerce(val.clone(), &object, e.span);
+        }
+        self.spill(val);
+    }
+
     fn spill(&mut self, val: &mut Val) {
         if self.is_fixed(val) || matches!(val.ty, Ty::Unit | Ty::Never | Ty::Error | Ty::Null) {
             return;
@@ -4831,11 +4847,17 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// A path made of `self` and children keeps naming the same object.
+    /// A path made of `self`, children and `owned let` objects keeps naming the
+    /// same object.
     fn stable_sender(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::SelfExpr => true,
-            ExprKind::Ident(..) => self.own_field(e).is_some_and(|f| f.ref_kind == RefKind::Child),
+            // `init`, which may set such a `let`, is over when bindings start.
+            ExprKind::Ident(..) => self.own_field(e).is_some_and(|f| match f.ref_kind {
+                RefKind::Child => true,
+                RefKind::Owned => f.kind == FieldKind::Let && f.ty.non_null().is_none(),
+                _ => false,
+            }),
             ExprKind::Member { obj, .. } => matches!(obj.kind, ExprKind::SelfExpr) || self.stable_sender(obj),
             _ => false,
         }
@@ -5060,7 +5082,11 @@ impl<'a> Lowerer<'a> {
                     Ty::Owned(_) | Ty::Class(..) => self.keep_temporary(recv),
                     _ => recv,
                 };
-                let sender = self.stable_sender(obj).then(|| recv.code.clone());
+                let sender = self.stable_sender(obj).then(|| match recv.ty {
+                    // `connect` takes a plain pointer.
+                    Ty::Owned(_) => format!("{}.get()", recv.op()),
+                    _ => recv.code.clone(),
+                });
                 if (field.ref_kind == RefKind::Owned || field.ty.owns_elements()) && self.sym.owns(&recv.ty) {
                     let anchor = self.anchor(obj);
                     self.borrow.add(&anchor);
@@ -7149,7 +7175,10 @@ impl<'a> Lowerer<'a> {
                 }
                 _ => match s.function_value(arg, Want::Elements(types)) {
                     Some(val) => val,
-                    None => s.expr(arg, None),
+                    None => {
+                        s.acts.direct = true;
+                        s.expr(arg, None)
+                    }
                 },
             };
             match val.ty.clone() {
@@ -7290,7 +7319,12 @@ impl<'a> Lowerer<'a> {
         let cute = !method.is_extern || method.is_const && self.sym.const_overrides.contains(name);
         if cute {
             self.after_call(name, at);
-            self.acts.calls.insert(name.to_string());
+            // Which body a call on a struct reaches is known.
+            let owner = self.sym.types.get(&method.owner);
+            self.acts.calls.insert(match owner {
+                Some(t) if t.kind == TypeKind::Struct => format!("{}.{name}", method.owner),
+                _ => name.to_string(),
+            });
         } else {
             // A `const` method only reads, and a method of a value of Qt
             // reaches no object unless it is given a function.
@@ -7789,6 +7823,9 @@ impl<'a> Lowerer<'a> {
             s.to_change = param.ty.object().is_some() && matches!(s.probe(&a.value), Ty::Struct(_));
             let val = s.expr(&a.value, Some(&param.ty));
             s.to_change = false;
+            // A function that is called here, but was not written here: it may
+            // do anything.
+            s.acts.direct |= is_extern && param.ty.is_local_fn() && !matches!(a.value.kind, ExprKind::Closure(..));
             val
         });
         self.keeper = keeper;
