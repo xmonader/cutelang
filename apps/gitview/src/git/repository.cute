@@ -46,6 +46,20 @@ async fn findRoot(runner: GitRunner, folder: String, job: Job) -> Result<String,
     Ok(root)
 }
 
+// Where a branch is pushed to, as it was last fetched.
+struct Upstream {
+    remote: String = ""
+    // The full name of the branch on the remote.
+    branch: String = ""
+    // The commit it was at when last fetched, and the branch's own.
+    theirs: String = ""
+    mine: String = ""
+    // Commits there that the branch does not have.
+    dropped: Int = 0
+
+    fn name() -> String { "{remote}/{branch.mid("refs/heads/".size())}" }
+}
+
 object Repository: QObject {
     var runner: GitRunner
     var root: String
@@ -440,8 +454,52 @@ object Repository: QObject {
         await change(args, job)
     }
 
+    // What a forced push of `branch` would replace.
+    async fn upstreamOf(branch: String, job: Job) -> Result<Upstream, String> {
+        let remote = await read(["config", "--get", "branch.{branch}.remote"], job)
+        let merge = await read(["config", "--get", "branch.{branch}.merge"], job)
+        let there = utf8(remote.out).trimmed()
+        if !remote.ok() || !merge.ok() || there == "." {
+            return Err("{branch} follows no branch of a remote. Push it first.")
+        }
+        let theirs = await read(["rev-parse", "--verify", "-q", "{branch}@\{upstream\}"], job)
+        if !theirs.ok() {
+            return Err("It is not known what {there} has for {branch}. Fetch first.")
+        }
+        let mine = (await output(["rev-parse", "--verify", "refs/heads/{branch}"], job))?
+        var target = Upstream(remote: there, branch: utf8(merge.out).trimmed(), theirs: utf8(theirs.out).trimmed(), mine: utf8(mine).trimmed())
+        let count = (await output(["rev-list", "--count", "{target.mine}..{target.theirs}", "--"], job))?
+        target.dropped = utf8(count).trimmed().toInt() ?? 0
+        Ok(target)
+    }
+
+    // Replaces the branch on the remote, only while it is still at the commit
+    // that was last fetched. The caller has asked.
+    async fn forcePush(target: Upstream, job: Job) -> Result<Unit, String> {
+        let result = await change(["push", "--progress", "--force-with-lease={target.branch}:{target.theirs}", "--", target.remote, "{target.mine}:{target.branch}"], job)
+        match result {
+            Ok() => Ok()
+            Err(reason) => {
+                if reason.contains("stale info") {
+                    Err("{target.name()} has changed since it was last fetched. Nothing was pushed. Fetch, look at the new commits, and try again.\n\n{reason}")
+                } else {
+                    Err(reason)
+                }
+            }
+        }
+    }
+
     async fn abortMerge(job: Job) -> Result<Unit, String> {
         await change(["merge", "--abort"], job)
+    }
+
+    // `operation` is "rebase", "cherry-pick", "revert" or "am".
+    async fn resume(operation: String, job: Job) -> Result<Unit, String> {
+        await change([operation, "--continue"], job)
+    }
+
+    async fn abort(operation: String, job: Job) -> Result<Unit, String> {
+        await change([operation, "--abort"], job)
     }
 }
 
@@ -485,6 +543,23 @@ fn hasConflictMarkers(path: String) -> Bool {
     var data = "\n".toUtf8()
     data.append(file.read(diffLimit * 4))
     data.indexOf("\n<<<<<<< ".toUtf8()) >= 0 && data.indexOf("\n>>>>>>> ".toUtf8()) >= 0
+}
+
+// The operation that stopped in this repository, or nothing: git leaves a
+// file or a folder behind for each.
+fn stoppedOperation(gitDir: String) -> String {
+    let there = |name: String| QFileInfo("{gitDir}/{name}").exists()
+    if there("rebase-merge") {
+        "rebase"
+    } else if there("rebase-apply") {
+        if there("rebase-apply/applying") { "am" } else { "rebase" }
+    } else if there("CHERRY_PICK_HEAD") {
+        "cherry-pick"
+    } else if there("REVERT_HEAD") {
+        "revert"
+    } else {
+        ""
+    }
 }
 
 // Whether a pull failed only because both sides have new commits.

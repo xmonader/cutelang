@@ -41,4 +41,5 @@ cute_add_test(gitview TARGET gitview HELPERS test/repos.cute FILES
     test/lines_test.cute
     test/session_test.cute
     test/window_test.cute
-    test/select_test.cute)
+    test/select_test.cute
+    test/remote_test.cute)

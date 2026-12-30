@@ -36,6 +36,13 @@ repository in a folder.
   file, by hunk and by line; commit and amend.
 - Branches (create, switch, rename, delete), check out a remote branch or a
   commit, stash (push, apply, pop, drop), fetch, pull, push, abort a merge.
+- Force push (Remote menu): the question names the branch, the remote and how
+  many commits the remote loses. Git is given the commit the branch was at
+  there when last fetched (`--force-with-lease`), so the push is refused when
+  someone else has pushed since.
+- A rebase, cherry-pick, revert or `git am` that stopped is named under the
+  window, and can be continued or aborted (Branch menu). Continuing commits
+  with the message git proposes.
 - Blame of a file, from the changes or from a commit (right click a file).
 
 | Key | Action |
@@ -103,7 +110,7 @@ either; a folder that was copied or unpacked from somewhere does.
 
 - Clean, smudge and process filters named in `.gitattributes`: already when the
   status or a diff is read, and again when lines or hunks are discarded.
-- Hooks: on commit (`pre-commit`, `prepare-commit-msg`, `commit-msg`,
+- Hooks: on continuing a stopped operation, on commit (`pre-commit`, `prepare-commit-msg`, `commit-msg`,
   `post-commit`), push (`pre-push`), switch, merge and pull, and others.
 - On fetch, pull and push: `core.sshCommand`, credential helpers, remote
   helpers. On a merge: merge drivers. On a signed commit: the gpg program.
@@ -118,8 +125,9 @@ helper.
   discarded. They cannot be blamed, and a new one cannot be previewed, because
   Qt passes process arguments as text.
 - A change of the file mode is staged only with the whole file.
-- A rebase or cherry-pick that stopped is not shown as such. There is no force
-  push.
+- A rebase cannot be started here, only continued or aborted, and a commit of
+  it cannot be skipped.
+- Force push replaces the branch the current one follows, no other.
 - A change made outside is noticed when git's folder changes. An edit of a
   file in the working tree is seen when the window gets the focus or on F5.
 - Cancel and closing end `git`. A program that a hook or ssh started may go on.

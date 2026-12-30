@@ -1,0 +1,187 @@
+// Force push and stopped operations, through the window's actions and dialogs.
+
+import Qt.Widgets
+
+setup { isolateGit() }
+
+object Seen: QObject {
+    owned var window: MainWindow = MainWindow(ProcessRunner())
+}
+
+test async fn quiet(window: MainWindow) {
+    await sleep(10)
+    await until(|| window.session.busy.isEmpty() && window.session.isIdle() && !window.history.model.loading)
+    await sleep(10)
+    await until(|| window.session.isIdle())
+}
+
+test async fn reply(window: MainWindow, button: String) -> String {
+    await until(|| window.dialogs.shown?.isVisible() ?? false)
+    let box = (window.dialogs.shown! as? QMessageBox)!
+    let text = box.text
+    for one in box.buttons() {
+        var label = one.text
+        label.replace("&", "")
+        if label == button {
+            Test.click(one)
+            await sleep(10)
+            return text
+        }
+    }
+    assert false, "no button {button} in {text}"
+    text
+}
+
+// A repository whose `main` was pushed to a bare one, and then rewritten.
+test async fn rewritten(server: String) -> TestRepo {
+    let repo = await newRepo()
+    await git(repo, ["init", "-q", "--bare", "-b", "main", server])
+    repo.write("f", "1\n")
+    await commitAll(repo, "one")
+    repo.write("f", "2\n")
+    await commitAll(repo, "two")
+    await git(repo, ["remote", "add", "origin", server])
+    await git(repo, ["push", "-q", "-u", "origin", "main"])
+    await git(repo, ["reset", "-q", "--hard", "HEAD~1"])
+    repo.write("f", "other\n")
+    await commitAll(repo, "another two")
+    repo
+}
+
+test async fn subjects(repo: TestRepo, server: String) -> String {
+    await git(repo, ["--git-dir", server, "log", "--format=%s", "main"])
+}
+
+async test "force push names the branch and the remote, and cancel keeps it" {
+    let server = Test.tempDir()
+    let repo = await rewritten(server)
+    let seen = Seen()
+    let w = seen.window
+    w.show()
+    await w.openFolder(repo.dir)
+    await quiet(w)
+    assert w.forcePushAction.isEnabled()
+    w.forcePushAction.trigger()
+    let asked = await reply(w, "Cancel")
+    assert asked.contains("branch main on the remote origin"), asked
+    assert asked.contains("1 commit(s) that are on origin/main"), asked
+    await quiet(w)
+    assert (await subjects(repo, server)) == "two\none\n"
+    w.forcePushAction.trigger()
+    await reply(w, "Force push")
+    await quiet(w)
+    assert (await subjects(repo, server)) == "another two\none\n"
+    assert w.session.status.ahead == 0 && w.session.status.behind == 0
+}
+
+async test "force push is refused when the remote has moved since the fetch" {
+    let server = Test.tempDir()
+    let repo = await rewritten(server)
+    let other = TestRepo(Test.tempDir())
+    await git(other, ["clone", "-q", server, "."])
+    other.write("g", "g\n")
+    await commitAll(other, "from another person")
+    await git(other, ["push", "-q"])
+    let seen = Seen()
+    let w = seen.window
+    w.show()
+    await w.openFolder(repo.dir)
+    await quiet(w)
+    w.forcePushAction.trigger()
+    await reply(w, "Force push")
+    let why = await reply(w, "OK")
+    assert why.contains("has changed since it was last fetched. Nothing was pushed"), why
+    await quiet(w)
+    assert (await subjects(repo, server)) == "from another person\ntwo\none\n"
+}
+
+async test "a branch that follows nothing is not force pushed" {
+    let repo = await newRepo()
+    repo.write("f", "1\n")
+    await commitAll(repo, "one")
+    let seen = Seen()
+    let w = seen.window
+    w.show()
+    await w.openFolder(repo.dir)
+    await quiet(w)
+    w.forcePushAction.trigger()
+    let why = await reply(w, "OK")
+    assert why.contains("follows no branch of a remote"), why
+}
+
+// Two branches that change the same line.
+test async fn twoSides() -> TestRepo {
+    let repo = await newRepo()
+    repo.write("f", "base\n")
+    await commitAll(repo, "base")
+    await git(repo, ["switch", "-q", "-c", "side"])
+    repo.write("f", "side\n")
+    await commitAll(repo, "on side")
+    await git(repo, ["switch", "-q", "main"])
+    repo.write("f", "main\n")
+    await commitAll(repo, "on main")
+    repo
+}
+
+// Runs a command of git that is expected to stop with a conflict.
+test async fn stops(repo: TestRepo, args: [String]) {
+    let result = await repo.runner.run(GitCommand(args: args, directory: repo.dir), Job())
+    assert !result.ok(), args.join(" ")
+}
+
+async test "a stopped rebase, cherry-pick and revert are shown and can be aborted" {
+    for operation in ["rebase", "cherry-pick", "revert"] {
+        let repo = await twoSides()
+        if operation == "rebase" {
+            await git(repo, ["switch", "-q", "side"])
+            await stops(repo, ["rebase", "main"])
+        } else if operation == "cherry-pick" {
+            await stops(repo, ["cherry-pick", "side"])
+        } else {
+            repo.write("f", "later\n")
+            await commitAll(repo, "later")
+            await stops(repo, ["revert", "--no-edit", "HEAD~1"])
+        }
+        let seen = Seen()
+        let w = seen.window
+        w.show()
+        await w.openFolder(repo.dir)
+        await quiet(w)
+        assert w.branchLabel.text.contains("{operation} in progress"), w.branchLabel.text
+        assert w.branchLabel.text.contains("1 conflicts"), w.branchLabel.text
+        assert w.abortAction.text == "&Abort the {operation}..."
+        assert w.abortAction.isEnabled() && w.continueAction.isEnabled()
+        w.abortAction.trigger()
+        await reply(w, "Cancel")
+        await quiet(w)
+        assert w.session.stopped == operation
+        w.abortAction.trigger()
+        await reply(w, "Abort the {operation}")
+        await quiet(w)
+        assert w.session.stopped.isEmpty() && w.session.status.conflicts().isEmpty()
+        assert !w.continueAction.isEnabled() && !w.abortAction.isEnabled()
+    }
+}
+
+async test "a resolved rebase is continued" {
+    let repo = await twoSides()
+    await git(repo, ["switch", "-q", "side"])
+    await stops(repo, ["rebase", "main"])
+    let seen = Seen()
+    let w = seen.window
+    w.show()
+    await w.openFolder(repo.dir)
+    await quiet(w)
+    // Not resolved yet: git says so and the rebase stays.
+    w.continueAction.trigger()
+    let why = await reply(w, "OK")
+    assert !why.isEmpty()
+    await quiet(w)
+    assert w.session.stopped == "rebase"
+    repo.write("f", "both\n")
+    await git(repo, ["add", "f"])
+    w.continueAction.trigger()
+    await quiet(w)
+    assert w.session.stopped.isEmpty(), w.session.stopped
+    assert (await git(repo, ["log", "--format=%s", "-2"])) == "on side\non main\n"
+}
