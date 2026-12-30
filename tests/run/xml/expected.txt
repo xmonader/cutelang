@@ -1,0 +1,6 @@
+1965:Dune, 1984:Neuromancer
+<library><book year="1984"><title>Neuromancer</title></book><book year="1992"><title>Snow Crash &lt;&amp;></title></book></library>
+1984:Neuromancer, 1992:Snow Crash <&>
+from file true
+error at line 1: Opening and ending tag mismatch.
+a kept true
