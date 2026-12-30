@@ -29,7 +29,7 @@ Paths default to what `qmake6` reports.";
 /// Every module with bindings. All but Qt Core may be missing on a machine;
 /// their committed bindings are then left as they are.
 const MODULES: &[&str] = &[
-    "QtCore", "QtGui", "QtWidgets", "QtNetwork", "QtQml", "QtQuick", "QtSql", "QtSvg", "QtSvgWidgets", "QtPrintSupport", "QtXml", "QtQuickControls2", "QtQuickWidgets",
+    "QtCore", "QtGui", "QtWidgets", "QtNetwork", "QtQml", "QtQuick", "QtSql", "QtSvg", "QtSvgWidgets", "QtPrintSupport", "QtXml", "QtQuickControls2", "QtQuickWidgets", "QtUiTools",
 ];
 
 /// The modules whose headers and metatypes are installed.

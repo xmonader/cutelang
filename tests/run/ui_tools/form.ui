@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Greeting</class>
+ <widget class="QWidget" name="Greeting">
+  <property name="windowTitle">
+   <string>Greeting</string>
+  </property>
+  <layout class="QVBoxLayout" name="layout">
+   <item>
+    <widget class="QLineEdit" name="name">
+     <property name="text">
+      <string>Ada</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPushButton" name="greet">
+     <property name="text">
+      <string>Greet</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="answer"/>
+   </item>
+  </layout>
+ </widget>
+</ui>
