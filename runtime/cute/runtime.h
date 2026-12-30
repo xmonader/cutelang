@@ -2428,6 +2428,10 @@ public:
     template <class U>
         requires std::is_convertible_v<U *, T *>
     Child(U *object) : object_(object), watch_(object) {}
+    /// What a method gives the field is a checked reference.
+    template <class U>
+        requires std::is_convertible_v<U *, T *>
+    Child(const Checked<U> &object) : Child(static_cast<U *>(object)) {}
     /// Null when the object is gone.
     T *data() const { return watch_.gone() ? nullptr : object_; }
     T *get() const {
