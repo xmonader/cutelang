@@ -1,0 +1,21 @@
+// A method of a struct gives the `owned` field on the way to it a new object,
+// which deletes the old one. The changed copy has no place to go back to.
+struct P {
+    var tags: [String] = ["a"]
+    fn renew(h: H) {
+        h.own = N()
+        tags.append("s")
+    }
+}
+object N: QObject {
+    var ps: [P] = [P()]
+}
+object H: QObject {
+    var own: owned N? = N()
+}
+fn main() {
+    let h = H()
+    print("before")
+    h.own!.ps[0].renew(h)
+    print("after {h.own!.ps[0].tags.size()}")
+}

@@ -252,7 +252,7 @@ impl<'a> Lowerer<'a> {
                     }
                     let nullable = recv.ty.non_null();
                     // The same object when the change is written back.
-                    self.spill(&mut recv);
+                    self.hold(&mut recv, obj);
                     if let Some(inner) = nullable {
                         if *optional {
                             self.emit(format!("if ({}) {{", recv.code));

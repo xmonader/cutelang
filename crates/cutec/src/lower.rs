@@ -3642,7 +3642,9 @@ impl<'a> Lowerer<'a> {
                     return None;
                 }
                 let mut recv = self.require_non_null(recv, obj);
-                if self.effects != effects || self.hold_object {
+                if self.hold_object {
+                    self.hold(&mut recv, obj);
+                } else if self.effects != effects {
                     self.spill(&mut recv);
                 }
                 let (class, map) = self.member_owner(&recv.ty);
@@ -4383,6 +4385,16 @@ impl<'a> Lowerer<'a> {
                 "true" | "false" | "nullptr" | "this" | SELF | "cute_self.get()" | "{}"
             )
             || self.scopes.iter().flat_map(|s| &s.vars).any(immutable)
+    }
+
+    /// `spill` for the object that a changed value is written back into. An
+    /// owner is read as the object it owns, not by the name of its field or
+    /// variable, which may get another one meanwhile.
+    fn hold(&mut self, val: &mut Val, e: &Expr) {
+        if let Ty::Owned(object) = val.ty.clone() {
+            *val = self.coerce(val.clone(), &object, e.span);
+        }
+        self.spill(val);
     }
 
     fn spill(&mut self, val: &mut Val) {
