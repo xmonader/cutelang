@@ -7297,7 +7297,12 @@ impl<'a> Lowerer<'a> {
         let cute = !method.is_extern || method.is_const && self.sym.const_overrides.contains(name);
         if cute {
             self.after_call(name, at);
-            self.acts.calls.insert(name.to_string());
+            // Which body a call on a struct reaches is known.
+            let owner = self.sym.types.get(&method.owner);
+            self.acts.calls.insert(match owner {
+                Some(t) if t.kind == TypeKind::Struct => format!("{}.{name}", method.owner),
+                _ => name.to_string(),
+            });
         } else {
             // A `const` method only reads, and a method of a value of Qt
             // reaches no object unless it is given a function.

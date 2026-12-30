@@ -1,0 +1,40 @@
+// A call on a struct reaches the method of that struct. A method of the same
+// name elsewhere that writes through an object does not make the callers of
+// this one work on a copy.
+struct Tally {
+    var seen: [String] = []
+
+    fn add(word: String) {
+        seen.append(word)
+    }
+
+    fn addBoth(a: String, b: String) {
+        add(a)
+        self.add(b)
+    }
+}
+
+class Log {
+    var lines: [String] = []
+}
+
+object Screen: QObject {
+    var log: Log? = null
+
+    fn add(word: String) {
+        log!.lines.append(word)
+    }
+}
+
+class Book {
+    var tallies: [Tally] = [Tally()]
+}
+
+fn main() {
+    let book = Book()
+    book.tallies[0].addBoth("a", "b")
+    let screen = Screen()
+    screen.log = Log()
+    screen.add("c")
+    print("{book.tallies[0].seen.size()} {screen.log!.lines.size()}")
+}
