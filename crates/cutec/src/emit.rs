@@ -8,7 +8,7 @@ use crate::ast::*;
 use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
-use crate::lower::{
+use crate::lower::{Cycle, Link, 
     case_name, grows_in_place, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT,
     FUNCTIONS, LINE_MARK,
 };
@@ -92,6 +92,36 @@ fn moved_bound_children(
     found.into_iter()
 }
 
+/// The cycles of closures that nothing in the module ends: no field of one is
+/// given anything else, `null` included.
+fn lasting_cycles(cycles: Vec<Cycle>, assigns: &[(String, String, Span)]) -> Vec<Diagnostic> {
+    let closing: HashSet<Span> = cycles.iter().flat_map(|Cycle(links)| links.iter().map(|l| l.at)).collect();
+    let lasting = cycles.into_iter().filter(|Cycle(links)| {
+        links.iter().all(|link| {
+            let mut to_field = assigns.iter().filter(|(c, f, _)| *c == link.class && *f == link.field);
+            to_field.all(|(_, _, at)| closing.contains(at))
+        })
+    });
+    let mut said = HashSet::new();
+    lasting
+        .filter(|Cycle(links)| said.insert(links[0].at))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|Cycle(links)| {
+            let mut written: Vec<&Link> = links.iter().collect();
+            written.sort_by_key(|l| (l.at.file, l.at.start));
+            let mut places: Vec<String> = written.iter().map(|l| format!("`{}`", l.place)).collect();
+            let last = places.pop().unwrap_or_default();
+            let what = match places.is_empty() {
+                true => format!("{last} would keep its own instance alive forever"),
+                false => format!("{} and {last} would keep each other's instances alive forever", places.join(", ")),
+            };
+            let message = format!("{what}; capture a `weak` reference, or set the field to `null` when done");
+            Diagnostic::new(message, links[0].at)
+        })
+        .collect()
+}
+
 /// Checks and emits the module. `programs[i]` was parsed from the `i`th of its
 /// own files.
 pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Checked, Facts) {
@@ -132,6 +162,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     let mut summaries = Vec::new();
     let mut launches = Vec::new();
     let (mut bound_through, mut child_moves) = (Vec::new(), Vec::new());
+    let (mut cycles, mut fn_assigns) = (Vec::new(), Vec::new());
     let mut bodies = Vec::new();
     let mut app_bodies = Vec::new();
     let (mut struct_bodies, mut app_struct_bodies) = (Vec::new(), Vec::new());
@@ -185,6 +216,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         launches.append(&mut em.lw.launches);
         bound_through.append(&mut em.lw.bound_through);
         child_moves.append(&mut em.lw.child_moves);
+        cycles.append(&mut em.lw.cycles);
+        fn_assigns.append(&mut em.lw.fn_assigns);
         if em.lw.uses_jobs {
             decl_headers.insert("cute/background.h".into());
         }
@@ -203,6 +236,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         });
     }
     out.errors.extend(moved_bound_children(sym, &bound_through, child_moves));
+    out.errors.extend(lasting_cycles(cycles, &fn_assigns));
     launches.extend(marked_roots(sym, programs));
     let overrides = job_overrides(sym, programs);
     let jobs = crate::background::analyse(&summaries, &launches, &overrides);

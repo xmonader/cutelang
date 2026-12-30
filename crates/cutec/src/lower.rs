@@ -184,6 +184,35 @@ pub enum Sink {
     Slot(usize),
 }
 
+/// An instance of a class as one body names it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Who {
+    Me,
+    /// By where the local is declared.
+    Local(Span),
+}
+
+/// `keeper.field = closure` where the closure keeps `kept` alive.
+#[derive(Clone)]
+struct Hold {
+    keeper: Who,
+    kept: Who,
+    link: Link,
+}
+
+/// The assignment behind one `Hold`.
+#[derive(Clone)]
+pub struct Link {
+    pub class: String,
+    pub field: String,
+    pub at: Span,
+    /// As the source writes it.
+    pub place: String,
+}
+
+/// Assignments that together keep instances alive for good.
+pub struct Cycle(pub Vec<Link>);
+
 struct Slot {
     name: String,
     ty: Option<Ty>,
@@ -400,6 +429,14 @@ pub struct Lowerer<'a> {
     /// The `child var` fields that a binding reads through, and the places that
     /// give one another object once bindings run: class, field and where.
     pub bound_through: Vec<(String, String, Span)>,
+    /// Who is another name of whom, and which instance a stored closure in a
+    /// field keeps alive, in the body being lowered.
+    aliases: HashMap<Who, Who>,
+    holds: Vec<Hold>,
+    /// Instances whose function fields keep each other alive, and every
+    /// assignment to a function field, which may end such a cycle.
+    pub cycles: Vec<Cycle>,
+    pub fn_assigns: Vec<(String, String, Span)>,
     pub child_moves: Vec<(String, String, Span)>,
     /// The call that is being lowered.
     call_at: Span,
@@ -644,6 +681,10 @@ impl<'a> Lowerer<'a> {
             summaries: Vec::new(),
             launches: Vec::new(),
             bound_through: Vec::new(),
+            aliases: HashMap::new(),
+            holds: Vec::new(),
+            cycles: Vec::new(),
+            fn_assigns: Vec::new(),
             child_moves: Vec::new(),
             call_at: Span {
                 file: 0,
@@ -2317,6 +2358,8 @@ impl<'a> Lowerer<'a> {
 
     /// Lowers a whole function body and returns its lines.
     pub fn body(&mut self, block: &Block, end: Span) -> Vec<String> {
+        self.aliases.clear();
+        self.holds.clear();
         let errors = self.errors.len();
         let ret = self.ctx.ret.clone().unwrap_or(Ty::Unit);
         let sink = if ret == Ty::Unit { Sink::Discard } else { Sink::Return };
@@ -2330,6 +2373,7 @@ impl<'a> Lowerer<'a> {
                 lines.push("co_return;".into());
             }
         }
+        self.find_cycles();
         lines
     }
 
@@ -2516,6 +2560,9 @@ impl<'a> Lowerer<'a> {
         let cname = self.declare(name, ty.clone(), mutable);
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
             var.captures_nothing = val.captures_nothing;
+        }
+        if !mutable && matches!(ty, Ty::Class(..)) {
+            self.note_alias(name.span, init);
         }
         if !ty.is_owner() && self.depends(&ty) {
             // A closure or call may use temporaries; its result is checked.
@@ -4049,6 +4096,7 @@ impl<'a> Lowerer<'a> {
             self.kept_by(value, &mut strong);
             self.check_cycle(keeper.as_deref(), &strong, &expr_text(target), value.span);
         }
+        self.note_hold(target, value, &val.strong);
         if let Some(field) = self.own_field(target).filter(|_| op == "=") {
             self.field_is_set(&field.name);
         }
@@ -4187,6 +4235,128 @@ impl<'a> Lowerer<'a> {
             ExprKind::Ident(name, _) => self.var_mut(name).map(|v| v.cname.clone()),
             ExprKind::Force(obj) | ExprKind::Cast(obj, _) => self.local_of(obj),
             _ => None,
+        }
+    }
+
+    /// `let b = a` and `let me = self` give an instance another name.
+    fn note_alias(&mut self, name: Span, init: &Expr) {
+        let other = match &init.kind {
+            ExprKind::SelfExpr => Some(Who::Me),
+            // A `var` may name another instance by the time it matters.
+            ExprKind::Ident(other, _) => {
+                let var = self.var_mut(other).filter(|v| !v.mutable);
+                var.map(|v| v.def).map(|def| self.instance_of(Who::Local(def)))
+            }
+            _ => None,
+        };
+        if let Some(other) = other {
+            self.aliases.insert(Who::Local(name), other);
+        }
+    }
+
+    fn instance_of(&self, who: Who) -> Who {
+        self.aliases.get(&who).copied().unwrap_or(who)
+    }
+
+    /// Records what a closure that goes into a function field keeps alive.
+    /// `strong` has the C++ names of the instances it was just seen to keep.
+    fn note_hold(&mut self, target: &Expr, value: &Expr, strong: &[String]) {
+        let own_class = self.ctx.self_ty.as_ref();
+        let own_class = own_class.filter(|t| self.sym.types.get(*t).is_some_and(|t| t.kind == TypeKind::Class));
+        let (keeper, class, name) = match &target.kind {
+            ExprKind::Member { obj, name, .. } => match &obj.kind {
+                ExprKind::SelfExpr => (Some(Who::Me), own_class.cloned(), name),
+                ExprKind::Ident(local, _) => {
+                    let var = self.var_mut(local).map(|v| (v.def, v.ty.clone()));
+                    let Some((def, Ty::Class(class, _))) = var else { return };
+                    (Some(self.instance_of(Who::Local(def))), Some(class), name)
+                }
+                _ => return,
+            },
+            ExprKind::Ident(..) if self.own_field(target).is_some() => {
+                let ExprKind::Ident(text, _) = &target.kind else { return };
+                let name = Name {
+                    text: text.clone(),
+                    span: target.span,
+                };
+                return self.note_own_hold(&name, value, strong, target);
+            }
+            _ => return,
+        };
+        let (Some(keeper), Some(class)) = (keeper, class) else {
+            return;
+        };
+        self.add_holds(keeper, class, &name.text, target, value, strong);
+    }
+
+    fn note_own_hold(&mut self, name: &Name, value: &Expr, strong: &[String], target: &Expr) {
+        let class = self.ctx.self_ty.clone();
+        let class = class.filter(|t| self.sym.types.get(t).is_some_and(|t| t.kind == TypeKind::Class));
+        if let Some(class) = class {
+            self.add_holds(Who::Me, class, &name.text, target, value, strong);
+        }
+    }
+
+    fn add_holds(&mut self, keeper: Who, class: String, field: &str, target: &Expr, value: &Expr, strong: &[String]) {
+        let is_fn = self.sym.field_of(&class, field).is_some_and(|f| {
+            let ty = f.ty.non_null().unwrap_or_else(|| f.ty.clone());
+            matches!(ty, Ty::Fn(_))
+        });
+        if !is_fn {
+            return;
+        }
+        self.fn_assigns.push((class.clone(), field.to_string(), target.span));
+        let mut names = strong.to_vec();
+        self.kept_by(value, &mut names);
+        // `a.f = || a` is refused where it stands.
+        let written = match &target.kind {
+            ExprKind::Member { obj, .. } => self.local_of(obj),
+            _ => None,
+        };
+        for name in names {
+            if written.as_ref() == Some(&name) {
+                continue;
+            }
+            let vars = self.scopes.iter().flat_map(|s| &s.vars);
+            let Some(def) = vars.into_iter().find(|v| v.cname == name).map(|v| v.def) else {
+                continue;
+            };
+            let kept = self.instance_of(Who::Local(def));
+            let link = Link {
+                class: class.clone(),
+                field: field.to_string(),
+                at: target.span,
+                place: expr_text(target),
+            };
+            self.holds.push(Hold { keeper, kept, link });
+        }
+    }
+
+    /// Each set of assignments of the body that closes a cycle, once: found at
+    /// the assignment that comes last.
+    fn find_cycles(&mut self) {
+        let holds = std::mem::take(&mut self.holds);
+        for (i, last) in holds.iter().enumerate() {
+            // The shortest way back from what is kept to the keeper.
+            let mut ways: Vec<(Who, Vec<Link>)> = vec![(last.kept, vec![last.link.clone()])];
+            let mut seen: Vec<Who> = vec![last.kept];
+            let mut next = 0;
+            while next < ways.len() {
+                let (at, links) = ways[next].clone();
+                if at == last.keeper {
+                    self.cycles.push(Cycle(links));
+                    break;
+                }
+                for hold in holds[..i].iter().filter(|h| h.keeper == at) {
+                    if !seen.contains(&hold.kept) {
+                        seen.push(hold.kept);
+                        let mut way = links.clone();
+                        way.push(hold.link.clone());
+                        ways.push((hold.kept, way));
+                    }
+                }
+                next += 1;
+            }
         }
     }
 

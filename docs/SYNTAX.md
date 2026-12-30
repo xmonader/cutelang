@@ -1029,8 +1029,15 @@ stored closure that keeps `x` and is then put into a field of `x`, or given to a
 error. A method is let off when it only calls the parameter (an `async fn` has
 to mark such a parameter `@stored` too): it calls it, compares it with `null`,
 binds it with `if let`, or passes it on to a function or a method of `self` that
-does no more. Any other use counts as keeping it. Longer cycles (A holds a closure over B, and B one over A, or one made
-through `let me = self`) are not detected and leak.
+does no more. Any other use counts as keeping it.
+
+The same is an error through another name of the instance (`let b = a`,
+`let me = self`) and for instances whose closures hold each other, when the
+assignments are in one function and nothing in the module gives any of those
+fields another value. Setting the field to `null` in the closure or elsewhere
+says that the cycle ends, and allows it. Other cycles (through a list, a method
+that stores its parameter, several functions, or fields that are no closures)
+leak; a `--checked` build names what is left at exit.
 
 A closure takes the types of its parameters, its result, and whether it is
 `async` from the expected type. `return` returns from the closure. `?` works
