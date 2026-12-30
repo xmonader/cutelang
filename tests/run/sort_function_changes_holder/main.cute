@@ -24,6 +24,11 @@ struct P {
         let r = [1, 2].map(f)
         tags.append("m{r.size()}")
     }
+    fn removing(doomed: fn(Int) -> Bool) {
+        var xs = [1, 2]
+        xs.removeIf(doomed)
+        tags.append("r{xs.size()}")
+    }
 }
 class C {
     var ps: [P] = [P()]
@@ -44,4 +49,9 @@ fn main() {
     }
     c.ps[0].mapping(f)
     print("map {c.ps.size()} {c.ps[0].tags.size()}")
+    c.ps[0].removing(|x| {
+        c.refill()
+        return x == 1
+    })
+    print("remove {c.ps.size()} {c.ps[0].tags.size()}")
 }
