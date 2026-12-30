@@ -23,6 +23,7 @@ object TaskWindow: QWidget {
             QListWidget as list {
             }
             QLabel as status {
+                text: "{remaining} left"
             }
         }
     }
@@ -35,13 +36,11 @@ object TaskWindow: QWidget {
         list.addItem(title)
         input.clear()
         remaining += 1
-        status.text = "{remaining} left"
     }
 
     fn clear() {
         list.clear()
         remaining = 0
-        status.text = "{remaining} left"
     }
 }
 

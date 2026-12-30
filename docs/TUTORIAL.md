@@ -9,7 +9,7 @@ the C++ into a program. You write Cute, and Qt does the window drawing, the file
 access and the event loop.
 
 Each step gives the complete program or the exact change, the command that runs
-it, and the output the program printed when I ran it. The programs are in
+it, and the output it prints. The programs are in
 `docs/samples`, and the test suite checks that the text here matches those files.
 
 Install Cute first. `INSTALL.md` describes how.
@@ -54,7 +54,16 @@ cmake --build build
 ```
 
 The first command configures the build in the `build` folder. The second one
-compiles the Cute file and links the program. The output:
+compiles the Cute file and links the program.
+
+If CMake says that it cannot find `Cute`, tell it where Cute is installed. For an
+install in `~/.local`:
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH=$HOME/.local
+```
+
+The program prints:
 
 ```text output=t01_hello
 Hello from Cute
@@ -614,9 +623,18 @@ the parent goes away, so the window does not delete its buttons itself.
 `placeholderText: "..."` sets a property of the widget. `on clicked { add() }`
 is a handler: when the button sends `clicked`, the block calls `add`.
 
+Widgets are in another part of Qt. In `CMakeLists.txt`, change `Core` to `Widgets`
+in two lines:
+
+```cmake
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+target_link_libraries(todo PRIVATE Qt6::Widgets)
+```
+
 The window in this chapter has one check that does not need a screen. Run with
 `--selftest`, and the program adds items through the same buttons a user would
-press, then prints what it found, and exits.
+press, then prints what it found, and exits: `./build/todo --selftest`. Without
+the flag, `./build/todo` opens the window.
 
 ```cute sample=t08_window
 import Qt.Widgets
@@ -711,6 +729,7 @@ object TaskWindow: QWidget {
             QListWidget as list {
             }
             QLabel as status {
+                text: "{remaining} left"
             }
         }
     }
@@ -723,13 +742,11 @@ object TaskWindow: QWidget {
         list.addItem(title)
         input.clear()
         remaining += 1
-        status.text = "{remaining} left"
     }
 
     fn clear() {
         list.clear()
         remaining = 0
-        status.text = "{remaining} left"
     }
 }
 
@@ -761,13 +778,19 @@ the tasks into an object, `TaskStore`, that reads the file when it starts and
 writes it after each change. The window only shows the store.
 
 The file holds one line per task, such as `buy milk|open`. The store reads a
-line with the `parseLine` function from chapter 6.
+line with `parseLine`, which is `parseTask` from chapter 6 under a new name.
 
 Some new points in the code:
 
 - `QFile(path)` names a file. `file.open(QIODevice.ReadOnly | QIODevice.Text)`
   opens it, and returns `false` when that fails, for example when the file does
   not exist yet.
+- `QSaveFile(path)` writes a file in one step. The new text replaces the old file
+  only when `commit()` is called and everything was written, so a crash or a full
+  disk leaves the old file as it was. `commit()` returns `false` when it failed.
+- `title.replace("|", "/")` changes the text in place. A `|` in a title would
+  otherwise be read as the start of the status, and the task would be skipped
+  at the next start.
 - `owned let store: TaskStore` is a field that the window owns. Owning means
   that the window deletes the store when the window goes away. `init` receives
   the store with `owned` too, so the store passes from its creator to the
@@ -830,7 +853,9 @@ object TaskStore: QObject {
         load()
     }
 
-    fn add(title: String) {
+    fn add(name: String) {
+        var title = name
+        title.replace("|", "/")     // `|` separates title and status in the file
         tasks.append(Task(title: title))
         commit()
     }
@@ -849,7 +874,7 @@ object TaskStore: QObject {
     }
 
     fn save() -> Bool {
-        let file = QFile(path)
+        let file = QSaveFile(path)
         if !file.open(QIODevice.WriteOnly | QIODevice.Text) {
             return false
         }
@@ -858,10 +883,8 @@ object TaskStore: QObject {
             let status = if t.done { "done" } else { "open" }
             text += "{t.title}|{status}\n"
         }
-        let bytes = text.toUtf8()
-        let written = file.write(bytes) == bytes.size()
-        file.close()
-        written
+        file.write(text.toUtf8())
+        file.commit()
     }
 
     fn load() {
@@ -900,7 +923,6 @@ object TaskWindow: QWidget {
             }
             QLabel as status {
             }
-
         }
     }
 
@@ -989,6 +1011,15 @@ test "a task added and completed is saved and loaded again" {
     assert again.tasks[1].title == "write report"
 }
 
+test "a title with the separator in it is not lost" {
+    let path = "{Test.tempDir()}/todo.txt"
+    let store = TaskStore(path: path)
+    store.add("tea | coffee")
+    let again = TaskStore(path: path)
+    assert again.tasks.size() == 1
+    assert again.tasks[0].title == "tea / coffee"
+}
+
 test "a bad line in the file is skipped and the others load" {
     let path = "{Test.tempDir()}/todo.txt"
     let file = QFile(path)
@@ -1043,10 +1074,11 @@ test: build
 Run `make test`. The output below is cut to the lines that show the tests:
 
 ```text
-1/2 Test #1: todo.todo_test.a_task_added_and_completed_is_saved_and_loaded_again ....   Passed    0.05 sec
-2/2 Test #2: todo.todo_test.a_bad_line_in_the_file_is_skipped_and_the_others_load ...   Passed    0.04 sec
+1/3 Test #1: todo.todo_test.a_task_added_and_completed_is_saved_and_loaded_again ....   Passed    0.05 sec
+2/3 Test #2: todo.todo_test.a_title_with_the_separator_in_it_is_not_lost ............   Passed    0.04 sec
+3/3 Test #3: todo.todo_test.a_bad_line_in_the_file_is_skipped_and_the_others_load ...   Passed    0.04 sec
 
-100% tests passed, 0 tests failed out of 2
+100% tests passed, 0 tests failed out of 3
 ```
 
 When a test fails, CTest prints the assertion. This is the output when the test
@@ -1062,13 +1094,6 @@ FAIL!  : CuteTests::a_task_added_and_completed_is_saved_and_loaded_again() asser
 The `Loc` line shows the path of the test file. The output above has the path
 replaced by `<project>`.
 
-The tests in `test/todo_test.cute` have these names:
-
-```text output=t09_app_test
-sample_t09_app.t09_app_test.a_task_added_and_completed_is_saved_and_loaded_again
-sample_t09_app.t09_app_test.a_bad_line_in_the_file_is_skipped_and_the_others_load
-```
-
 ### Exercise 10.1
 
 Add a test that a store for a file that does not exist has no tasks. Add this
@@ -1081,7 +1106,7 @@ test "a file that does not exist gives no tasks" {
 }
 ```
 
-`make test` then lists three tests, and all three pass.
+`make test` then lists four tests, and all four pass.
 
 ## 11. Errors you will meet
 
@@ -1248,8 +1273,8 @@ t11_null.cute:3:11: error: expected `String`, found `Int`
     |           ^^^^^^^^^^^^^
 ```
 
-The first message is the one to read. The second line is a follow-on error from
-the same call. Write `print("{note?.length() ?? 0}")` for a number that is `0` when
+There are two mistakes in one line. `note` may be `null`, and `print` takes a
+`String` while `length()` gives an `Int`. Write `print("{note?.length() ?? 0}")` for a number that is `0` when
 `note` is `null`. That version prints `0`.
 
 ### A name cannot be used after it was given away

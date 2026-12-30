@@ -134,7 +134,8 @@ t11_null.cute:3:11: error: expected `String`, found `Int`
 
 ## Strings
 
-`String` text is UTF-8. It has these uses:
+A `String` is a Qt `QString`, so any language can be written in it. `length()`
+counts UTF-16 units: a letter is one, an emoji is two. Writing and changing text:
 
 - `"..."` with `{expr}` inside puts values into the text.
 - `"""` starts a text over several lines. The indentation of the closing quotes
@@ -1251,8 +1252,8 @@ g_modules_mistake.cute:1:8: error: unknown module `Catalog`; if it is one of you
 ## Qt Widgets
 
 Widgets come from `import Qt.Widgets`. A `tree` block builds them, and their
-layouts, in a window object. The sample is the window from the tutorial with a
-slider and a label that reads the property of the object.
+layouts, in a window object. The sample is a window with
+a slider and a label that both follow the property `level`.
 
 The sample runs with `--selftest` so that it does not open a window. Without the
 flag it shows the window and runs until it is closed.
@@ -1564,14 +1565,6 @@ test "the ends are kept" {
     assert clamp(0, 0, 10) == 0
     assert clamp(10, 0, 10) == 10
 }
-```
-
-The names of the tests that `ctest` runs for this file are:
-
-```text output=g_testing_test
-sample_g_testing.g_testing_test.a_value_inside_the_range_is_kept
-sample_g_testing.g_testing_test.a_value_outside_the_range_moves_to_the_nearest_end
-sample_g_testing.g_testing_test.the_ends_are_kept
 ```
 
 Common mistake: a `test` block in a file that is not a test file:

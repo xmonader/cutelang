@@ -47,7 +47,9 @@ object TaskStore: QObject {
         load()
     }
 
-    fn add(title: String) {
+    fn add(name: String) {
+        var title = name
+        title.replace("|", "/")     // `|` separates title and status in the file
         tasks.append(Task(title: title))
         commit()
     }
@@ -66,7 +68,7 @@ object TaskStore: QObject {
     }
 
     fn save() -> Bool {
-        let file = QFile(path)
+        let file = QSaveFile(path)
         if !file.open(QIODevice.WriteOnly | QIODevice.Text) {
             return false
         }
@@ -75,10 +77,8 @@ object TaskStore: QObject {
             let status = if t.done { "done" } else { "open" }
             text += "{t.title}|{status}\n"
         }
-        let bytes = text.toUtf8()
-        let written = file.write(bytes) == bytes.size()
-        file.close()
-        written
+        file.write(text.toUtf8())
+        file.commit()
     }
 
     fn load() {
@@ -117,7 +117,6 @@ object TaskWindow: QWidget {
             }
             QLabel as status {
             }
-
         }
     }
 

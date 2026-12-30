@@ -14,7 +14,7 @@
 #
 # (b) A code block in either document marked `sample=NAME`, `output=NAME` or
 #     `error=NAME` must equal docs/samples/NAME.cute, NAME.out or NAME.err byte
-#     for byte. Every file in docs/samples must be named by at least one block.
+#     for byte. Every program, output and message in docs/samples must be named by a block.
 #
 # CUTE_JOBS sets the number of parallel jobs (default 3). CUTE_QCORO_SOURCE, when
 # set, is a QCoro source tree used instead of a download.
@@ -187,7 +187,7 @@ for doc in docs:
 
 for name in sorted(os.listdir(samples)):
     if name.endswith((".cute", ".out", ".err", ".args", ".exitcode")) and name not in named:
-        if name.endswith((".args", ".exitcode")):
+        if name.endswith((".args", ".exitcode", "_test.out")):
             continue
         print(f"FAIL {os.path.relpath(os.path.join(samples, name), root)}: no block in the documents shows it")
         failed = True

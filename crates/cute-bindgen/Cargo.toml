@@ -2,6 +2,7 @@
 name = "cute-bindgen"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 [dependencies]
 # `runtime` loads libclang when the tool starts, so nothing links against it.

@@ -11,6 +11,15 @@ test "a task added and completed is saved and loaded again" {
     assert again.tasks[1].title == "write report"
 }
 
+test "a title with the separator in it is not lost" {
+    let path = "{Test.tempDir()}/todo.txt"
+    let store = TaskStore(path: path)
+    store.add("tea | coffee")
+    let again = TaskStore(path: path)
+    assert again.tasks.size() == 1
+    assert again.tasks[0].title == "tea / coffee"
+}
+
 test "a bad line in the file is skipped and the others load" {
     let path = "{Test.tempDir()}/todo.txt"
     let file = QFile(path)
