@@ -1800,6 +1800,16 @@ private:
     std::shared_ptr<std::function<R(A...)>> f_;
 };
 
+/// A field of an object that holds an instance of a `class` and is not
+/// nullable. It is empty only once the object, which is being deleted, has let
+/// go of it.
+template <class T> const std::shared_ptr<T> &there(const std::shared_ptr<T> &field) {
+    if (field == nullptr) [[unlikely]] {
+        fail("used a field of an object that is being deleted, after the object let go of it");
+    }
+    return field;
+}
+
 /// `self` of a `class` in a stored closure, which does not keep it alive.
 template <class T> std::shared_ptr<T> alive(const std::weak_ptr<T> &object) {
     auto shared = object.lock();
@@ -2542,6 +2552,17 @@ template <class I> class Any {
 public:
     Any() = default;
     Any(std::nullptr_t) {}
+    Any(const Any &) = default;
+    Any &operator=(const Any &) = default;
+    /// What it was moved out of holds nothing, and says so when it is used.
+    Any(Any &&other) noexcept
+        : object_(std::exchange(other.object_, nullptr)), keep_(std::move(other.keep_)), watch_(std::move(other.watch_)) {}
+    Any &operator=(Any &&other) noexcept {
+        object_ = std::exchange(other.object_, nullptr);
+        keep_ = std::move(other.keep_);
+        watch_ = std::move(other.watch_);
+        return *this;
+    }
     template <class T>
         requires std::is_convertible_v<T *, I *>
     Any(std::shared_ptr<T> instance) : object_(instance.get()), keep_(std::move(instance)) {}

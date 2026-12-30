@@ -436,11 +436,11 @@ Known holes, where a deleted object can be used without a message:
   type: two function values are then equal when they are the same value.
 - A cycle of stored closures that is longer than one statement, or goes through
   `let me = self`, is not detected and leaks.
-- What an object owns goes while its fields are there. A field of a `class`
-  instance, interface or function type that is not nullable reads as nothing
-  during that time, after it went, and using it then crashes without a message.
-  Only a `deinit` that the object set off itself, reaching back through a
-  `weak` reference, can see that.
+- A `deinit` that an object set off itself by being deleted, reaching back
+  through a `weak` reference, finds the fields that hold code empty once the
+  object has let go of them. Using one stops the program with a message. Inside
+  an enum case or a `Result` such a field is not checked and the use crashes:
+  a test there would have to be made at every `match`.
 - A widget added to a layout that no widget ever gets has no owner and leaks.
   So does an item that `removeItem` hands back after a helper had passed it
   on.

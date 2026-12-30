@@ -4770,6 +4770,13 @@ impl<'a> Lowerer<'a> {
             // A field of a generic class that holds what `T` is.
             code = self.element(code, &ty);
         }
+        // An object moves such a field out as it goes, after its `owned` ones,
+        // and a `deinit` that this runs may reach back through a `weak`
+        // reference. The field then holds nothing.
+        // The same for a struct that an object holds in a field.
+        if field.ref_kind == RefKind::Plain && matches!(ty, Ty::Class(..)) && self.can_be_let_go(&field.owner) {
+            code = format!("cute::there({code})");
+        }
         let val = Val::place(code, ty);
         let owner = field.ref_kind == RefKind::Owned || field.ty.owns_elements();
         if owner {
@@ -5928,6 +5935,35 @@ impl<'a> Lowerer<'a> {
     fn locals_run_code(&self) -> bool {
         let mut vars = self.scopes.iter().flat_map(|s| &s.vars);
         vars.any(|v| self.drop_runs_code(&v.ty, &mut HashSet::new()))
+    }
+
+    /// Whether a field of `owner` can be empty because an object that is being
+    /// deleted let go of it: `owner` is an object, or a struct that an object
+    /// holds, directly or in another struct.
+    fn can_be_let_go(&self, owner: &str) -> bool {
+        fn holds(sym: &Symbols, ty: &Ty, owner: &str, seen: &mut HashSet<String>) -> bool {
+            match ty {
+                Ty::Optional(t) => holds(sym, t, owner, seen),
+                Ty::Struct(name) => {
+                    let fields = sym.types.get(name).map(|t| &t.fields);
+                    name == owner
+                        || seen.insert(name.clone())
+                            && fields.into_iter().flatten().any(|f| holds(sym, &f.ty, owner, seen))
+                }
+                _ => false,
+            }
+        }
+        let Some(info) = self.sym.types.get(owner).filter(|t| !t.is_extern) else {
+            return false;
+        };
+        match info.kind {
+            TypeKind::Object => true,
+            TypeKind::Struct => {
+                let mut objects = self.sym.types.values().filter(|t| t.kind == TypeKind::Object);
+                objects.any(|t| t.fields.iter().any(|f| holds(self.sym, &f.ty, owner, &mut HashSet::new())))
+            }
+            _ => false,
+        }
     }
 
     fn check_guard(&mut self) {
