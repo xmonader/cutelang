@@ -166,7 +166,7 @@ extern object QAbstractPrintDialog: QDialog {
 
 @cpp(header: "QtPrintSupport/QPageSetupDialog")
 extern object QPageSetupDialog: QDialog {
-    init(printer: QPrinter?, @parent parent: QWidget? = null)
+    init(@uses printer: QPrinter?, @parent parent: QWidget? = null)
     init(@parent parent: QWidget? = null)
     @virtual fn exec() -> Int32
     @virtual fn open()
@@ -176,7 +176,7 @@ extern object QPageSetupDialog: QDialog {
 
 @cpp(header: "QtPrintSupport/QPrintDialog")
 extern object QPrintDialog: QAbstractPrintDialog {
-    init(printer: QPrinter?, @parent parent: QWidget? = null)
+    init(@uses printer: QPrinter?, @parent parent: QWidget? = null)
     init(@parent parent: QWidget? = null)
     prop options: QAbstractPrintDialog.PrintDialogOptions
     signal accepted()
@@ -204,7 +204,7 @@ extern object QPrintEngine {
 @cpp(header: "QtPrintSupport/QPrintPreviewDialog")
 extern object QPrintPreviewDialog: QDialog {
     init(@parent parent: QWidget? = null, @optional flags: Qt.WindowFlags)
-    init(printer: QPrinter?, @parent parent: QWidget? = null, @optional flags: Qt.WindowFlags)
+    init(@uses printer: QPrinter?, @parent parent: QWidget? = null, @optional flags: Qt.WindowFlags)
     signal paintRequested(printer: QPrinter)
     @virtual fn open()
     fn printer() -> QPrinter
@@ -214,7 +214,7 @@ extern object QPrintPreviewDialog: QDialog {
 
 @cpp(header: "QtPrintSupport/QPrintPreviewWidget")
 extern object QPrintPreviewWidget: QWidget {
-    init(printer: QPrinter?, @parent parent: QWidget? = null, @optional flags: Qt.WindowFlags)
+    init(@uses printer: QPrinter?, @parent parent: QWidget? = null, @optional flags: Qt.WindowFlags)
     init(@parent parent: QWidget? = null, @optional flags: Qt.WindowFlags)
     signal paintRequested(printer: QPrinter)
     signal previewChanged()

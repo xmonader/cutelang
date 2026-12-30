@@ -3,7 +3,9 @@
 //!
 //! One rule per line: `Class.member @attr`, `Class.member.param @attr`,
 //! `Class.member.return @nonnull`, `Class.member.param @nullable` (a text),
-//! `Class.property @nonnull` or `Class @skip`. A rule applies to every
+//! `Class.property @nonnull` or `Class @skip`. `Class.member.param @uses`
+//! says that the object goes on using an argument that Qt does not watch: its
+//! owner does not delete it while the object lives. A rule applies to every
 //! overload it fits. A rule that fits nothing is an error, so the file cannot
 //! drift away from the Qt version in use.
 

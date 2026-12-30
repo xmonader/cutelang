@@ -76,6 +76,9 @@ pub struct ParamInfo {
     /// An item passed here leaves whatever it was borrowed from.
     pub releases: bool,
     pub parent: bool,
+    /// The new object, or the receiver, goes on using the argument, which Qt
+    /// does not watch: it is not deleted before that object.
+    pub uses: bool,
     /// Passed as `const T &` in C++; overrides must repeat it.
     pub by_ref: bool,
     /// A `@stored` parameter that the function only calls.
@@ -2114,6 +2117,7 @@ impl Symbols {
                 transfer: attr(&p.attrs, "transfer").is_some(),
                 releases: attr(&p.attrs, "releases").is_some(),
                 parent: attr(&p.attrs, "parent").is_some(),
+                uses: attr(&p.attrs, "uses").is_some(),
                 by_ref: attr(&p.attrs, "ref").is_some(),
                 only_called: self.only_called.contains(&p.name.span),
                 pass: Pass::of(&p.attrs),

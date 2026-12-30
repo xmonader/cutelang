@@ -49,6 +49,57 @@ fn addTab(dialog: QPrintDialog, hits: Hits) {
     dialog.setOptionTabs([tab])
 }
 
+// The dialogs and the preview keep the printer they are given and do not
+// notice that it is deleted, so it stays while one of them lives.
+
+fn named(name: String) -> owned QPrinter {
+    let printer = QPrinter()
+    printer.setDocName(name)
+    printer
+}
+
+fn previewIn(box: QWidget) {
+    let printer = named("preview")
+    let preview = QPrintPreviewWidget(printer, parent: box)
+}
+
+fn dialogsIn(box: QWidget) {
+    let first = named("print")
+    let second = named("page")
+    let third = named("window")
+    let plain = QPrintDialog(first, parent: box)
+    let page = QPageSetupDialog(second, parent: box)
+    let window = QPrintPreviewDialog(third, parent: box)
+}
+
+object OwnPreview: QPrintPreviewWidget {
+    init(printer: QPrinter, parent: QWidget) {
+        super.init(printer, parent: parent)
+    }
+}
+
+fn ownIn(box: QWidget) {
+    let printer = named("own")
+    let preview = OwnPreview(printer, box)
+}
+
+fn kept() {
+    let box = QWidget()
+    previewIn(box)
+    dialogsIn(box)
+    ownIn(box)
+    let preview = box.findChild<QPrintPreviewWidget>()
+    preview?.updatePreview()
+    preview?.print()
+    print("preview kept")
+    let plain = box.findChild<QPrintDialog>()
+    print("print kept {plain?.printer()?.docName() ?? ""}")
+    let page = box.findChild<QPageSetupDialog>()
+    print("page kept {page?.printer()?.docName() ?? ""}")
+    let window = box.findChild<QPrintPreviewDialog>()
+    print("window kept {window?.printer()?.docName() ?? ""}")
+}
+
 fn main(args: [String]) {
     let app = QApplication(args)
     let folder = QTemporaryDir()
@@ -75,4 +126,5 @@ fn main(args: [String]) {
     let dialog = QPrintDialog(printer)
     addTab(dialog, hits)
     print("dialog {dialog.printer().outputFileName() == printer.outputFileName()} {!hits.gone}")
+    kept()
 }
