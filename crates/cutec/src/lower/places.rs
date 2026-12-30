@@ -228,8 +228,12 @@ impl<'a> Lowerer<'a> {
                     _ => self.place(e)?,
                 }
             }
-            ExprKind::Member { obj, name, .. } => {
+            ExprKind::Member { obj, name, optional } => {
                 let ty = self.probe(obj);
+                // Only `?.` may skip a value that is null.
+                if !optional && ty.non_null().is_some() {
+                    self.receiver_non_null(Val::new("", ty.clone()), obj);
+                }
                 let ty = ty.non_null().unwrap_or(ty);
                 if let Ty::Struct(n) = &ty {
                     let Some(field) = self.sym.field_of(n, &name.text) else {
@@ -250,8 +254,10 @@ impl<'a> Lowerer<'a> {
                     // The same object when the change is written back.
                     self.spill(&mut recv);
                     if let Some(inner) = nullable {
-                        self.emit(format!("if ({}) {{", recv.code));
-                        *opens += 1;
+                        if *optional {
+                            self.emit(format!("if ({}) {{", recv.code));
+                            *opens += 1;
+                        }
                         recv.ty = inner;
                     }
                     let (class, map) = self.member_owner(&recv.ty);

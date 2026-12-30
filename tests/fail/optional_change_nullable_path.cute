@@ -1,0 +1,10 @@
+class Node {
+    var xs: [Int]? = [1]
+    var next: Node? = null
+}
+fn main() {
+    var o: Node? = null
+    o.xs?.append(1) // error: `o` may be null
+    let n = Node()
+    n.next.xs?.append(2) // error: `n.next` may be null
+}
