@@ -280,6 +280,48 @@ template <class T, class U> QList<U> taken(const QList<U> &objects) {
     return objects;
 }
 
+// ----- instances still alive at the end (`--checked`) -----
+
+/// How many instances of each `class` there are. Never destroyed: an instance
+/// may be, after the statics.
+struct Living {
+    std::mutex mutex;
+    std::map<std::string, long> count;
+    static Living &instance() {
+        static Living *const living = new Living;
+        return *living;
+    }
+};
+
+/// A member of every `class` in a checked build.
+class Counted {
+public:
+    explicit Counted(const char *name) : name_(name) { add(1); }
+    ~Counted() { add(-1); }
+    Counted(const Counted &) = delete;
+    Counted &operator=(const Counted &) = delete;
+
+private:
+    void add(long by) {
+        const std::lock_guard<std::mutex> lock(Living::instance().mutex);
+        Living::instance().count[name_] += by;
+    }
+    const char *name_;
+};
+
+/// The first local of `main`: says which instances outlived everything else,
+/// which is what closures or fields that hold each other do.
+struct LeftOver {
+    ~LeftOver() {
+        const std::lock_guard<std::mutex> lock(Living::instance().mutex);
+        for (const auto &[name, count] : Living::instance().count) {
+            if (count <= 0) continue;
+            std::fprintf(stderr, "cute: %ld of `%s` never freed; closures or fields may hold each other\n", count,
+                         name.c_str());
+        }
+    }
+};
+
 // ----- methods whose object may be deleted while they run -----
 
 class Frame;

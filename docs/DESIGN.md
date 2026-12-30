@@ -438,8 +438,10 @@ Known holes, where a deleted object can be used without a message:
   checks above miss stays.
 - A generic class whose methods compare elements may be used with a function
   type: two function values are then equal when they are the same value.
-- A cycle of stored closures that is longer than one statement, or goes through
-  `let me = self`, is not detected and leaks.
+- A cycle of instances that the compiler does not see (through a list, a
+  method that stores its parameter, several functions or a field that is no
+  closure) leaks, as with any reference counting. A `--checked` build counts the
+  instances of each `class` and names what is left when `main` returns.
 - A `deinit` that an object set off itself by being deleted, reaching back
   through a `weak` reference, finds the fields that hold code empty once the
   object has let go of them. Using one stops the program with a message. Inside

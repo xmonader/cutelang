@@ -364,7 +364,7 @@ pub struct Lowerer<'a> {
     pub uses_qml_runtime: bool,
     /// The methods and signals that have another name for Cute code.
     pub qml: Option<&'a crate::qml::Interface>,
-    checked: bool,
+    pub checked: bool,
     /// Type parameters of generic classes that are used as keys somewhere in
     /// the class, also in a method body.
     pub key_uses: HashSet<(String, String)>,

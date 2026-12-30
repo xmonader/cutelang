@@ -2732,6 +2732,10 @@ impl<'a> Emitter<'a> {
         self.defs.push(String::new());
         self.defs.push("int main(int argc, char **argv) {".into());
         self.defs.push("cute::init_args(argc, argv);".into());
+        if self.lw.checked {
+            // Made first, so it looks after the locals of `main` are gone.
+            self.defs.push("const cute::LeftOver cute_left_over;".into());
+        }
         let call = format!("cute_main({})", if takes_args { "cute::args()" } else { "" });
         match (info.is_async, &info.ret) {
             (true, _) => self.defs.push(format!(
@@ -2929,6 +2933,10 @@ impl<'a> Emitter<'a> {
         }
         let forwards = self.forward_decls(t);
         self.decls.extend(forwards);
+        if self.lw.checked {
+            let name = resolve::local(&t.name.text);
+            self.decls.push(format!("cute::Counted cute_counted{{\"{name}\"}};"));
+        }
         // Says to running methods that the instance is gone.
         self.decls.push("cute::Selves cute_selves;".into());
         self.decls.push("};".into());
