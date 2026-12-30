@@ -276,6 +276,11 @@ impl Extractor<'_> {
                         self.skip_type(c, "class", "deprecated");
                         continue;
                     }
+                    // Qt's tables of functions per OpenGL version.
+                    if name.ends_with("Backend") && name.starts_with("QOpenGL") {
+                        self.skip_type(c, "class", "internal to Qt");
+                        continue;
+                    }
                     self.classes.insert(c.qualified(), c);
                     self.collect(c);
                 }

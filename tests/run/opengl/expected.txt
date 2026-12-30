@@ -1,0 +1,9 @@
+context true true
+framebuffer true true
+cleared #ff0000
+compiled true true true
+shaders 3
+shaders left 3
+drawn #0000ff #0000ff
+compiled true true true
+widget painted 1 #00ff00
