@@ -348,6 +348,8 @@ impl Extractor<'_> {
             let wanted = name.len() > 1
                 && name.starts_with('q')
                 && !name.starts_with("qt_")
+                // What moc and the QML type registrar declare for themselves.
+                && !name.starts_with("qml_")
                 && !["qHash", "qSwap", "qRegisterNormalizedMetaType", "qRegisterResourceData"].contains(&name.as_str())
                 && !name.starts_with("qRegister")
                 // Casts, C string functions over buffers, and internals.
