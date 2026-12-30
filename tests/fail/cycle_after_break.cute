@@ -1,0 +1,19 @@
+class Node {
+    var f: fn() -> Int = || 0
+    var n: Int = 1
+}
+
+fn main() {
+    let a = Node()
+    let b = Node()
+    var k = 0
+    while k < 3 {
+        if k == 1 {
+            a.f = || b.n
+            break
+        }
+        k += 1
+    }
+    b.f = || a.n // error: would keep each other's instances alive forever
+    print("{a.f() + b.f()}")
+}

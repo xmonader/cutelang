@@ -457,6 +457,9 @@ pub struct Lowerer<'a> {
     holds: Vec<Hold>,
     /// The branches of each `if` and `match` of the body.
     branches: Vec<Branches>,
+    /// How many `break` and `continue` were seen: they leave a branch for what
+    /// stands after it.
+    jumps: usize,
     /// Instances whose function fields keep each other alive, and every
     /// assignment to a function field, which may end such a cycle.
     pub cycles: Vec<Cycle>,
@@ -708,6 +711,7 @@ impl<'a> Lowerer<'a> {
             aliases: HashMap::new(),
             holds: Vec::new(),
             branches: Vec::new(),
+            jumps: 0,
             cycles: Vec::new(),
             fn_assigns: Vec::new(),
             child_moves: Vec::new(),
@@ -2499,6 +2503,7 @@ impl<'a> Lowerer<'a> {
             StmtKind::Return(value) => return self.return_stmt(value.as_ref(), stmt.span),
             StmtKind::Break | StmtKind::Continue => {
                 let is_break = matches!(stmt.kind, StmtKind::Break);
+                self.jumps += 1;
                 let word = if is_break { "break" } else { "continue" };
                 match self.ctx.loops.last_mut() {
                     Some(broken) => *broken |= is_break,
@@ -3163,19 +3168,21 @@ impl<'a> Lowerer<'a> {
             let cpp = self.cpp_local(&ty);
             self.emit(format!("{cpp} {cname} = {code};"));
         }
+        let jumps = self.jumps;
         let mut diverges = self.block(then, sink);
+        let then_ends = diverges && self.jumps == jumps;
         // The variable belongs to the `then` branch only.
         self.pop_scope();
         let after_then = (!diverges).then(|| self.flow());
-        let then_ends = diverges;
         let mut else_ends = false;
         self.set_flow(Some(before));
         match otherwise {
             Some(e) => {
                 self.emit("} else {");
+                let jumps = self.jumps;
                 let ends = self.into(e, sink);
                 diverges &= ends;
-                else_ends = ends;
+                else_ends = ends && self.jumps == jumps;
                 let after_else = (!ends).then(|| self.flow());
                 self.set_flow(join(after_then, after_else));
             }
@@ -3326,9 +3333,10 @@ impl<'a> Lowerer<'a> {
                 }
             }
             self.emit(format!("{LINE_MARK}{}", arm.body.span.start));
+            let jumps = self.jumps;
             let ends = self.into(&arm.body, sink);
             diverges &= ends;
-            branches.push((arm.body.span, ends));
+            branches.push((arm.body.span, ends && self.jumps == jumps));
             self.pop_scope();
             after = join(after, (!ends).then(|| self.flow()));
             self.set_flow(Some(before.clone()));
@@ -4220,6 +4228,10 @@ impl<'a> Lowerer<'a> {
                 self.buf.extend(after);
             }
             Target::Place { code, after, .. } => {
+                let painted = self.sym.is_picture(&ty).then(|| self.fresh());
+                if let Some(painted) = &painted {
+                    self.emit(format!("const bool {painted} = cute::painting({code});"));
+                }
                 // Clang warns about `x = x`.
                 if val.code == code {
                     val.code = format!("cute::id({code})");
@@ -4230,8 +4242,8 @@ impl<'a> Lowerer<'a> {
                 } else {
                     self.emit(format!("{code} = {};", plain_literal(&val.code)));
                 }
-                if self.sym.is_picture(&ty) {
-                    self.emit(format!("cute::repainted({code});"));
+                if let Some(painted) = painted {
+                    self.emit(format!("cute::repainted({code}, {painted});"));
                 }
                 self.buf.extend(after);
             }
@@ -6521,7 +6533,8 @@ impl<'a> Lowerer<'a> {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
             let sender = self.watched_sender(sender, signal, &reference);
-            format!("QObject::connect({sender}, {reference}, {receiver}, {})", lambda.code)
+            let connect = self.connect_function(signal);
+            format!("{connect}({sender}, {reference}, {receiver}, {})", lambda.code)
         };
         Some(match links {
             Some(links) => format!("{links}.add({connect})"),
@@ -6539,6 +6552,17 @@ impl<'a> Lowerer<'a> {
             format!("cute::watch_sent(cute::pointer({sender}), {reference})")
         } else {
             sender.to_string()
+        }
+    }
+
+    /// A handler may let go of the sender. A method of the program that emits a
+    /// signal checks for that; what Qt does after one of its own signals does not.
+    pub(super) fn connect_function(&self, signal: &Signal) -> &'static str {
+        let is_extern = self.sym.types.get(&signal.owner).is_some_and(|t| t.is_extern);
+        if is_extern && signal.name != "destroyed" {
+            "cute::connect"
+        } else {
+            "QObject::connect"
         }
     }
 

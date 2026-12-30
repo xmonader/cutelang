@@ -1,0 +1,25 @@
+// The generator refuses another device while it is painted on, and keeps the first.
+
+import Qt.Widgets
+import Qt.Svg
+
+fn buffer() -> owned QBuffer {
+    let b = QBuffer()
+    b.open(QIODevice.ReadWrite)
+    b
+}
+
+fn main() {
+    let app = QApplication([])
+    let gen = QSvgGenerator()
+    let painter = QPainter()
+    if true {
+        let a = buffer()
+        gen.setOutputDevice(a)
+    }
+    print("begun {painter.begin(gen)}")
+    let other = buffer()
+    gen.setOutputDevice(other)
+    painter.drawLine(0, 0, 5, 5)
+    print("end {painter.end()}")
+}

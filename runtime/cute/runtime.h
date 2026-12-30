@@ -17,6 +17,7 @@
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
 #include <QtCore/QString>
+#include <QtCore/QThread>
 #ifdef QT_GUI_LIB
 #include <QtGui/QPaintDevice>
 #include <QtGui/QPaintEngine>
@@ -589,6 +590,12 @@ template <class User, class Used, class Call> auto uses_now(User *user, Used *us
     const void *now = used == nullptr ? nullptr : used_at(used);
     if constexpr (std::is_void_v<decltype(call())>) {
         call();
+        // Qt may have refused, as `QSvgGenerator` does while it is painted on.
+        if constexpr (requires { user->outputDevice(); }) {
+            if (user->outputDevice() != used) return;
+        } else if constexpr (requires { user->device(); }) {
+            if (user->device() != used) return;
+        }
         Uses::instance().only(now, used_at(user));
     } else {
         auto result = call();
@@ -2272,6 +2279,64 @@ inline InItem::~InItem() {
     if (!waiting().items.empty()) post_waiting();
 }
 
+/// While a handler of a signal of Qt runs. The code of Qt that sent it goes on
+/// with the sender afterwards, so an owner that lets go of the sender, or of an
+/// object above it, has it deleted when the event loop runs next.
+class Sending {
+public:
+    explicit Sending(QObject *sender) : previous_(top()), sender_(sender) { top() = this; }
+    Sending(const Sending &) = delete;
+    Sending &operator=(const Sending &) = delete;
+    ~Sending() {
+        top() = previous_;
+        if (!waiting().items.empty()) post_waiting();
+    }
+
+    static bool covers(const QObject *object) {
+        for (const Sending *frame = top(); frame != nullptr; frame = frame->previous_) {
+            for (const QObject *at = frame->sender_; at != nullptr; at = at->parent()) {
+                if (at == object) return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    static Sending *&top() {
+        static thread_local Sending *frame = nullptr;
+        return frame;
+    }
+
+    Sending *previous_;
+    QPointer<QObject> sender_;
+};
+
+template <class Function> struct Handler {
+    QObject *sender;
+    Function call;
+
+    template <class... A>
+        requires std::is_invocable_v<Function &, A...>
+    void operator()(A &&...arguments) {
+        const Sending sending(sender);
+        static_cast<void>(call(std::forward<A>(arguments)...));
+    }
+};
+
+/// `QObject::connect` for a signal of Qt.
+template <class C, class... A, class Function>
+QMetaObject::Connection connect(std::type_identity_t<const C *> sender, void (C::*signal)(A...),
+                                const QObject *receiver, Function call) {
+    auto *from = const_cast<C *>(sender);
+    return QObject::connect(sender, signal, receiver, Handler<Function>{from, std::move(call)});
+}
+template <class C, class... A, class Function>
+QMetaObject::Connection connect(std::type_identity_t<const C *> sender, void (C::*signal)(A...) const,
+                                const QObject *receiver, Function call) {
+    auto *from = const_cast<C *>(sender);
+    return QObject::connect(sender, signal, receiver, Handler<Function>{from, std::move(call)});
+}
+
 inline std::vector<Token> Clearing::take(const QObject *owner) {
     if (owner->inherits("QGraphicsScene")) check_not_painting(true);
     return Registry::instance().take_cleared(owner);
@@ -2458,10 +2523,23 @@ private:
     const Picture &picture_;
 };
 
-/// After an assignment to `picture`.
-template <class Picture> void repainted(const Picture &picture) {
+/// Whether a painter paints on `picture`, which may be null.
+template <class Picture> bool painting(const Picture &picture) {
     if constexpr (requires { picture.has_value(); }) {
-        if (picture) repainted(*picture);
+        return picture.has_value() && picture->paintingActive();
+    } else {
+        return picture.paintingActive();
+    }
+}
+
+/// After an assignment to `picture`, on which a painter was painting or not.
+template <class Picture> void repainted(const Picture &picture, bool painted) {
+    if constexpr (requires { picture.has_value(); }) {
+        if (picture) {
+            repainted(*picture, painted);
+        } else if (painted) {
+            fail("a picture becomes null while a painter is painting on it: call `end` on the painter first");
+        }
     } else {
         const Repainted<Picture> check(picture);
     }
@@ -2524,6 +2602,15 @@ public:
             // event filter or `itemChange` has just removed.
             if (InItem::covers(start) || (handed_back && InItem::any())) {
                 waiting().items.push_back(std::make_shared<Owned<T>>(object, later));
+                return;
+            }
+            const QCoreApplication *app = QCoreApplication::instance();
+            if (app != nullptr && side != nullptr && Sending::covers(side)) {
+                if (app->thread() == QThread::currentThread()) {
+                    waiting().items.push_back(std::make_shared<Owned<T>>(object, later));
+                } else {
+                    side->deleteLater();
+                }
                 return;
             }
             if (later && side != nullptr) {

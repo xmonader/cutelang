@@ -1,0 +1,29 @@
+// A function that waits for a signal goes on after Qt is done with the sender,
+// so what it lets go of is deleted at once.
+
+object Noisy: QBuffer {
+    deinit { print("buffer gone") }
+}
+
+object H: QObject { owned var t: QTimer? = null
+    owned var b: Noisy? = null
+    async fn go() { t = QTimer()
+        t?.start(1)
+        await t!.timeout
+        t = null
+        print("timer let go")
+        b = Noisy()
+        b?.open(QIODevice.ReadWrite)
+        later()
+        await b!.aboutToClose
+        b = null
+        print("buffer let go") }
+    async fn later() { await sleep(5)
+        b?.close()
+        print("closed") }
+    deinit { print("H gone") } }
+async fn main() { let app = QCoreApplication([])
+    let h = H()
+    await h.go()
+    await sleep(10)
+    print("end") }

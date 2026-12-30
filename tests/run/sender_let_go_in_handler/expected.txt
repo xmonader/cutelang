@@ -1,0 +1,5 @@
+clicked true
+after false
+dialog gone
+later true
+end

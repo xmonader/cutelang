@@ -1,0 +1,15 @@
+// Null takes the picture away as leaving its block does.
+
+import Qt.Widgets
+
+fn main() {
+    let app = QApplication([])
+    let painter = QPainter()
+    var img: QImage? = QImage(20, 20, QImage.Format_ARGB32)
+    if let i = img { print("x {i.width()}") }
+    var other: QImage? = QImage(20, 20, QImage.Format_ARGB32)
+    print("begun {painter.begin(img!)}")
+    img = null
+    painter.drawLine(0, 0, 15, 15)
+    painter.end()
+}

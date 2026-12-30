@@ -457,8 +457,8 @@ stays:
   is a value (`QImage`, `QPixmap`, `QPicture`) cannot be kept that way: the
   program stops with a message when one that is a variable, a parameter, a name
   of a loop or pattern or a field of an object goes away while a painter is
-  painting on it, and when it is assigned or gets other data in place, as by
-  `load`. Still not tracked: a device or printer that a Qt object deletes, such
+  painting on it, and when it is assigned, also null, or gets other data in
+  place, as by `load`. Still not tracked: a device or printer that a Qt object deletes, such
   as the printer of another dialog; and a picture that is a field of a `struct`
   that goes away or is assigned as a whole.
 - Where Qt keeps such a pointer to something it is handed, the argument is
@@ -484,6 +484,14 @@ that has to check links a `cute::Running` into that list and reads `self`
 through it: each use stops the program when the object is gone. Deleting and
 then not touching `self` is fine, and `removeLater` is still the way to remove
 an element that goes on working.
+
+The code of Qt that sends a signal has no such list, and often goes on with the
+sender after its handlers. So while a handler of a signal of Qt runs
+(`cute::Sending`), an owner that lets go of the sender, or of a QObject above it,
+hands it to the event loop, which deletes it when it runs next: until then a
+`weak` reference still reads the object, and its `deinit` has not run. Without
+an application object it is deleted at once. A function that waits for a signal
+goes on when Qt is done with it, so it needs none of this.
 
 Only a method that can delete something checks (`crates/cutec/src/deletes.rs`,
 `can_delete`): one that assigns or removes anything but plain data, emits a

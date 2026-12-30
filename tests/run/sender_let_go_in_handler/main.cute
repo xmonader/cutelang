@@ -1,0 +1,23 @@
+// A handler that lets go of the object that sent the signal, or of one above it:
+// Qt goes on with the sender afterwards, so it is deleted when the loop runs.
+
+import Qt.Widgets
+object Dlg: QDialog { child var ok: QPushButton
+    prop n: Int = 5
+    init() { super.init()
+        ok = QPushButton("ok", self) }
+    deinit { print("dialog gone") } }
+object App: QObject { owned var d: Dlg? = null
+    weak var seen: Dlg? = null
+    fn run() { d = Dlg()
+        seen = d
+        on d!.ok.clicked { d = null
+            print("clicked {d == null}") }
+        d!.ok.click()
+        print("after {seen == null}")
+        QCoreApplication.processEvents()
+        print("later {seen == null}") } }
+fn main() { let app = QApplication([])
+    let a = App()
+    a.run()
+    print("end") }

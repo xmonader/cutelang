@@ -1039,7 +1039,8 @@ impl Lowerer<'_> {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
             let sender = self.watched_sender(sender, signal, &reference);
-            format!("QObject::connect({sender}, {reference}, {receiver}, {lambda})")
+            let connect = self.connect_function(signal);
+            format!("{connect}({sender}, {reference}, {receiver}, {lambda})")
         };
         let code = match links {
             Some(links) => format!("{links}.add({connect})"),
