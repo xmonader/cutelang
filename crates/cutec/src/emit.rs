@@ -2986,7 +2986,7 @@ impl<'a> Emitter<'a> {
         let name = decl_name(&t.name.text);
         let class = qualified(t);
         // What the `deinit` and the fields do must not reach what deletes this.
-        if object && t.deinit.is_some() {
+        if t.deinit.is_some() {
             lines.insert(0, "const cute::Dying cute_dying(this);".into());
         }
         if ends_early {
