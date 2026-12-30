@@ -149,7 +149,16 @@ QImageReader.supportedImageFormats @background
 
 First set: the `@sendable` types, `String` and the containers, `QFile`, `QSaveFile`, `QFileDevice`, `QIODevice`, the few `QObject` members a job needs, `QDirIterator`, `QDir`, `QFileInfo`, `QTextStream`, `QImageReader`, `QImageWriter`, `QPainter`, `QElapsedTimer`, `QCryptographicHash`, `QLocale`, and `QThread.msleep`.
 
-`QSqlDatabase` is not in the bindings today. When it is, the connection API can be marked so that a job opens, uses and removes its own connection. The handle never crosses.
+### SQL connections
+
+A job opens, uses and removes its own connection: `QSqlDatabase`, `QSqlQuery`, `QSqlError` and `QSqlRecord` are `@background` and not `@sendable`, so no handle crosses. The names of connections are process-wide all the same. Adding a name that is in use removes the connection that has it, and removing deletes the driver at once, under a query that another thread may be running on it. Types cannot see a name, so this is checked at run time. `addDatabase`, `removeDatabase` and `cloneDatabase` go through `cute/sql.h` on every thread (`@call` in `overrides/QtSql.txt`). Under one lock it records which job added a name and ends the program, naming the connection, when:
+
+- a job adds or removes a name that another thread added,
+- the main thread adds, removes or clones a name that a job added.
+
+A name that no connection has is anyone's to add. A job removes what it adds: a name it leaves behind stays its own after it has ended. In a job, `addDatabase` without a connection name is a compile error (`@named_in_job`), because it stands for the default connection.
+
+Not covered: connections that C++ or QML adds or removes without these calls. A job cannot take such a name, but C++ can remove a job's connection under it.
 
 ## Progress and streams
 

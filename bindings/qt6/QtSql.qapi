@@ -157,12 +157,12 @@ extern struct QSqlDatabase: QSqlDatabaseDefaultConnectionName {
     @main fn moveToThread(targetThread: QThread?) -> Bool
     @const fn thread() -> QThread?
     @const fn driver() -> QSqlDriver?
-    @static @background fn addDatabase(@ref type: String, @optional @ref connectionName: String) -> QSqlDatabase
-    @static @background fn addDatabase(@transfer driver: QSqlDriver?, @optional @ref connectionName: String) -> QSqlDatabase
-    @static fn cloneDatabase(@ref other: QSqlDatabase, @ref connectionName: String) -> QSqlDatabase
-    @static fn cloneDatabase(@ref other: String, @ref connectionName: String) -> QSqlDatabase
+    @static @background @named_in_job @cpp(header: "cute/sql.h") @call("cute::sql::add") fn addDatabase(@ref type: String, @optional @ref connectionName: String) -> QSqlDatabase
+    @static @background @named_in_job @cpp(header: "cute/sql.h") @call("cute::sql::add") fn addDatabase(@transfer driver: QSqlDriver?, @optional @ref connectionName: String) -> QSqlDatabase
+    @static @cpp(header: "cute/sql.h") @call("cute::sql::clone") fn cloneDatabase(@ref other: QSqlDatabase, @ref connectionName: String) -> QSqlDatabase
+    @static @cpp(header: "cute/sql.h") @call("cute::sql::clone") fn cloneDatabase(@ref other: String, @ref connectionName: String) -> QSqlDatabase
     @static fn database(@optional @ref connectionName: String, open: Bool = true) -> QSqlDatabase
-    @static @background fn removeDatabase(@ref connectionName: String)
+    @static @background @cpp(header: "cute/sql.h") @call("cute::sql::remove") fn removeDatabase(@ref connectionName: String)
     @static fn contains(@optional @ref connectionName: String) -> Bool
     @static fn drivers() -> [String]
     @static fn connectionNames() -> [String]

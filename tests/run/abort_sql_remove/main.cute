@@ -1,0 +1,16 @@
+// Removing a connection deletes its driver under whoever uses it, so a job may
+// only remove what it added.
+
+import Qt.Sql
+
+fn drop(name: String) -> Bool {
+    QSqlDatabase.removeDatabase(name)
+    true
+}
+
+async fn main() {
+    let app = QCoreApplication([])
+    let db = QSqlDatabase.addDatabase("QSQLITE", "shared")
+    print("added")
+    print("{await background drop("shared")}")
+}
