@@ -37,7 +37,10 @@ struct Shape {
     style: Style = Style()
     group: Int = 0
     z: Int = 0
+    // Degrees clockwise about the middle of the box, from 0 up to 360.
+    angle: Float = 0.0
 
+    // The box before it is turned. What is drawn is `outerRect(shape)`.
     fn rect() -> QRectF { QRectF(x, y, w, h) }
 }
 

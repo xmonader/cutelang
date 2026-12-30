@@ -194,8 +194,16 @@ fn toSvg(doc: Document, measure: Measure) -> String {
     ]
     for id in doc.stacked() {
         if let s = doc.shapes[id] {
+            // A turned shape and its text are turned as one.
+            if s.angle != 0.0 {
+                let c = centre(s.rect())
+                parts.append("<g transform=\"rotate({s.angle} {c.x()} {c.y()})\">")
+            }
             parts.append(shapeSvg(s))
             parts = textSvg(labelLines(s.text, s.style, s.rect(), measure), s.style, parts)
+            if s.angle != 0.0 {
+                parts.append("</g>")
+            }
         } else {
             let c = doc.connectors[id]!
             let points = pointsOf(doc, c)

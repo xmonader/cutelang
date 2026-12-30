@@ -8,11 +8,86 @@ fn distance(a: QPointF, b: QPointF) -> Float {
     QLineF(a, b).length()
 }
 
+private let quarter: Float = 1.5707963267948966
+
+// The same direction from 0 up to 360, without the noise of repeated adding.
+fn normalDegrees(degrees: Float) -> Float {
+    var turn = degrees - 360.0 * Float(qFloor(degrees / 360.0))
+    let whole = Float(qRound64(turn * 1000000.0)) / 1000000.0
+    turn = if whole >= 360.0 { whole - 360.0 } else { whole }
+    turn
+}
+
+// `p` turned clockwise on the screen about `about`. Quarter turns are exact.
+fn turned(p: QPointF, about: QPointF, degrees: Float) -> QPointF {
+    let turn = normalDegrees(degrees)
+    if turn == 0.0 {
+        return p
+    }
+    var c = 0.0
+    var s = 0.0
+    if turn == 90.0 {
+        s = 1.0
+    } else if turn == 180.0 {
+        c = -1.0
+    } else if turn == 270.0 {
+        s = -1.0
+    } else {
+        c = qCos(turn * quarter / 90.0)
+        s = qSin(turn * quarter / 90.0)
+    }
+    let dx = p.x() - about.x()
+    let dy = p.y() - about.y()
+    QPointF(about.x() + dx * c - dy * s, about.y() + dx * s + dy * c)
+}
+
+// The four corners of the box as it is turned, clockwise from the top left.
+fn cornersOf(shape: Shape) -> [QPointF] {
+    let r = shape.rect()
+    let c = centre(r)
+    [turned(QPointF(r.x(), r.y()), c, shape.angle), turned(QPointF(r.x() + r.width(), r.y()), c, shape.angle),
+        turned(QPointF(r.x() + r.width(), r.y() + r.height()), c, shape.angle),
+        turned(QPointF(r.x(), r.y() + r.height()), c, shape.angle)]
+}
+
+// The box, along the axes, around the outline of the turned shape.
+fn outerRect(shape: Shape) -> QRectF {
+    let r = shape.rect()
+    if shape.angle == 0.0 {
+        return r
+    }
+    let c = centre(r)
+    let a = shape.w / 2.0
+    let b = shape.h / 2.0
+    // How far the turned x and y axes of the shape reach along the page's.
+    let along = turned(QPointF(1.0, 0.0), QPointF(), shape.angle)
+    let cs = fabs(along.x())
+    let sn = fabs(along.y())
+    var halfX = a * cs + b * sn
+    var halfY = a * sn + b * cs
+    if shape.kind == ShapeKind.Ellipse {
+        halfX = qHypot(a * cs, b * sn)
+        halfY = qHypot(a * sn, b * cs)
+    } else if shape.kind == ShapeKind.Diamond {
+        halfX = max(a * cs, b * sn)
+        halfY = max(a * sn, b * cs)
+    } else if shape.kind == ShapeKind.Rounded {
+        let radius = cornerRadius(r)
+        halfX = (a - radius) * cs + (b - radius) * sn + radius
+        halfY = (a - radius) * sn + (b - radius) * cs + radius
+    } else if shape.kind == ShapeKind.Note {
+        return boundsOfPoints(notePoints(r).map(|p| turned(p, c, shape.angle)))
+    }
+    QRectF(c.x() - halfX, c.y() - halfY, halfX * 2.0, halfY * 2.0)
+}
+
 // Where the line from the middle of the shape towards `toward` leaves its outline.
 fn boundaryPoint(shape: Shape, toward: QPointF) -> QPointF {
     let c = centre(shape.rect())
-    let dx = toward.x() - c.x()
-    let dy = toward.y() - c.y()
+    // Worked out as the shape stands unturned, then turned with it.
+    let aim = turned(toward, c, -shape.angle)
+    let dx = aim.x() - c.x()
+    let dy = aim.y() - c.y()
     if fabs(dx) < 0.000001 && fabs(dy) < 0.000001 {
         return c
     }
@@ -28,7 +103,7 @@ fn boundaryPoint(shape: Shape, toward: QPointF) -> QPointF {
         let ty = if fabs(dy) > 0.000001 { b / fabs(dy) } else { 1000000.0 }
         t = if tx < ty { tx } else { ty }
     }
-    QPointF(c.x() + dx * t, c.y() + dy * t)
+    turned(QPointF(c.x() + dx * t, c.y() + dy * t), c, shape.angle)
 }
 
 // The points a connector goes through, from the first shape to the second.
@@ -41,20 +116,29 @@ fn routePoints(route: Route, from: Shape, to: Shape) -> [QPointF] {
     let dx = b.x() - a.x()
     let dy = b.y() - a.y()
     // Leave by the sides that face each other, along the axis with more room.
-    let gapX = fabs(dx) - (from.w + to.w) / 2.0
-    let gapY = fabs(dy) - (from.h + to.h) / 2.0
+    let first = outerRect(from)
+    let second = outerRect(to)
+    let gapX = fabs(dx) - (first.width() + second.width()) / 2.0
+    let gapY = fabs(dy) - (first.height() + second.height()) / 2.0
     if gapX >= gapY {
         let right = dx >= 0.0
-        let start = QPointF(if right { from.x + from.w } else { from.x }, a.y())
-        let end = QPointF(if right { to.x } else { to.x + to.w }, b.y())
+        let start = sideOf(from, if right { 1.0 } else { -1.0 }, 0.0)
+        let end = sideOf(to, if right { -1.0 } else { 1.0 }, 0.0)
         let mid = (start.x() + end.x()) / 2.0
         return withoutRepeats([start, QPointF(mid, start.y()), QPointF(mid, end.y()), end])
     }
     let down = dy >= 0.0
-    let start = QPointF(a.x(), if down { from.y + from.h } else { from.y })
-    let end = QPointF(b.x(), if down { to.y } else { to.y + to.h })
+    let start = sideOf(from, 0.0, if down { 1.0 } else { -1.0 })
+    let end = sideOf(to, 0.0, if down { -1.0 } else { 1.0 })
     let mid = (start.y() + end.y()) / 2.0
     withoutRepeats([start, QPointF(start.x(), mid), QPointF(end.x(), mid), end])
+}
+
+// Where the outline is straight left, right, above or below of the middle:
+// the middle of a side while the shape is not turned.
+fn sideOf(shape: Shape, x: Float, y: Float) -> QPointF {
+    let c = centre(shape.rect())
+    boundaryPoint(shape, QPointF(c.x() + x * mostCoordinate * 4.0, c.y() + y * mostCoordinate * 4.0))
 }
 
 private fn withoutRepeats(points: [QPointF]) -> [QPointF] {
@@ -98,7 +182,8 @@ fn segmentDistance(p: QPointF, a: QPointF, b: QPointF) -> Float {
     distance(p, QPointF(a.x() + t * dx, a.y() + t * dy))
 }
 
-fn shapeContains(shape: Shape, p: QPointF) -> Bool {
+fn shapeContains(shape: Shape, at: QPointF) -> Bool {
+    let p = turned(at, centre(shape.rect()), -shape.angle)
     if p.x() < shape.x || p.x() > shape.x + shape.w || p.y() < shape.y || p.y() > shape.y + shape.h {
         return false
     }
@@ -205,7 +290,7 @@ fn shapeAt(doc: Document, p: QPointF) -> Int {
 fn elementsIn(doc: Document, area: QRectF) -> [Int] {
     var found: [Int] = []
     for s in doc.shapes.values() {
-        if encloses(area, s.rect()) {
+        if encloses(area, outerRect(s)) {
             found.append(s.id)
         }
     }

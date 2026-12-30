@@ -1,0 +1,415 @@
+// Turned shapes: what they cover, what joins them, the file, and turning them
+// with the handle, the menu and the angle field of the real window.
+
+import Qt.Widgets
+
+test fn near(a: Float, b: Float, slack: Float = 0.001) -> Bool { fabs(a - b) <= slack }
+
+test fn nearPoint(p: QPointF, x: Float, y: Float, slack: Float = 0.001) -> Bool {
+    near(p.x(), x, slack) && near(p.y(), y, slack)
+}
+
+test fn nearRect(r: QRectF, x: Float, y: Float, w: Float, h: Float, slack: Float = 0.001) -> Bool {
+    near(r.x(), x, slack) && near(r.y(), y, slack) && near(r.width(), w, slack) && near(r.height(), h, slack)
+}
+
+test fn rectAt(e: Editor, x: Float, y: Float, w: Float, h: Float, kind: ShapeKind = ShapeKind.Rectangle) -> Int {
+    e.addShape(kind, QRectF(x, y, w, h))
+}
+
+test fn turn(e: Editor, ids: [Int], degrees: Float) {
+    e.select(ids)
+    e.rotateBy(degrees)
+}
+
+test fn outer(e: Editor, id: Int) -> QRectF { outerRect(e.doc.shapes[id]!) }
+
+test "degrees are brought into one turn, quarter turns are exact" {
+    assert normalDegrees(-90.0) == 270.0
+    assert normalDegrees(720.0) == 0.0
+    assert normalDegrees(359.9999999) == 0.0
+    let p = turned(QPointF(10.0, 0.0), QPointF(), 90.0)
+    assert p.x() == 0.0 && p.y() == 10.0
+    let q = turned(QPointF(10.0, 0.0), QPointF(), -90.0)
+    assert q.x() == 0.0 && q.y() == -10.0
+    let back = turned(turned(QPointF(7.0, 3.0), QPointF(1.0, 1.0), 33.0), QPointF(1.0, 1.0), -33.0)
+    assert nearPoint(back, 7.0, 3.0)
+}
+
+test "the box around a turned shape follows its outline" {
+    let e = Editor()
+    let r = rectAt(e, 0.0, 0.0, 100.0, 40.0)
+    turn(e, [r], 90.0)
+    assert nearRect(outer(e, r), 30.0, -30.0, 40.0, 100.0)
+    for kind in [ShapeKind.Rectangle, ShapeKind.Ellipse, ShapeKind.Diamond] {
+        let id = rectAt(e, 200.0, 200.0, 120.0, 40.0, kind)
+        e.select([id])
+        e.setAngle(30.0)
+        let s = e.doc.shapes[id]!
+        // Against the outline itself, found in every direction.
+        let c = centre(s.rect())
+        var found: [QPointF] = []
+        for i in 0..3600 {
+            let toward = turned(QPointF(c.x() + 1000.0, c.y()), c, Float(i) / 10.0)
+            found.append(boundaryPoint(s, toward))
+        }
+        let traced = boundsOfPoints(found)
+        let box = outerRect(s)
+        assert nearRect(box, traced.x(), traced.y(), traced.width(), traced.height(), 0.1), "{kindName(kind)}: {box.width()} {traced.width()}"
+    }
+    // Round corners and the folded one reach less far than the box would.
+    let plain = rectAt(e, 0.0, 300.0, 100.0, 60.0)
+    let round = rectAt(e, 0.0, 300.0, 100.0, 60.0, ShapeKind.Rounded)
+    let note = rectAt(e, 0.0, 300.0, 100.0, 60.0, ShapeKind.Note)
+    turn(e, [plain], 45.0)
+    turn(e, [round], 45.0)
+    turn(e, [note], 45.0)
+    assert outer(e, round).width() < outer(e, plain).width() - 5.0
+    assert outer(e, note).width() < outer(e, plain).width() - 1.0, "the cut corner is on the right"
+}
+
+test "hits, the rubber band and connectors use the turned outline" {
+    let e = Editor()
+    let a = rectAt(e, 0.0, 0.0, 100.0, 20.0)
+    turn(e, [a], 90.0)
+    // The box now stands from (40, -40) to (60, 60).
+    assert elementAt(e.doc, QPointF(50.0, 55.0), 1.0) == a
+    assert elementAt(e.doc, QPointF(5.0, 10.0), 1.0) == 0
+    assert elementsIn(e.doc, QRectF(30.0, -50.0, 40.0, 120.0)) == [a]
+    assert elementsIn(e.doc, QRectF(-5.0, -5.0, 110.0, 30.0)).isEmpty()
+    let b = rectAt(e, 300.0, 0.0, 100.0, 20.0)
+    let c = e.connect(a, b)
+    var points = pointsOf(e.doc, e.doc.connectors[c]!)
+    assert nearPoint(points[0], 60.0, 10.0), "{points[0].x()} {points[0].y()}"
+    e.select([c])
+    e.setRoute(Route.Elbow)
+    points = pointsOf(e.doc, e.doc.connectors[c]!)
+    assert nearPoint(points[0], 60.0, 10.0) && nearPoint(points[points.size() - 1], 300.0, 10.0)
+    // At an odd angle the end still lies on the outline.
+    e.select([a])
+    e.setAngle(30.0)
+    for route in [Route.Straight, Route.Elbow] {
+        e.select([c])
+        e.setRoute(route)
+        let s = e.doc.shapes[a]!
+        let end = pointsOf(e.doc, e.doc.connectors[c]!)[0]
+        let mid = centre(s.rect())
+        let inside = QPointF(end.x() + (mid.x() - end.x()) * 0.02, end.y() + (mid.y() - end.y()) * 0.02)
+        let outside = QPointF(end.x() - (mid.x() - end.x()) * 0.02, end.y() - (mid.y() - end.y()) * 0.02)
+        assert shapeContains(s, inside) && !shapeContains(s, outside), "{end.x()} {end.y()}"
+    }
+}
+
+object Said: QObject {
+    var all: [String] = []
+}
+
+test "several shapes turn about their common middle, as one step" {
+    let e = Editor()
+    let a = rectAt(e, 0.0, 0.0, 100.0, 40.0)
+    let b = rectAt(e, 200.0, 0.0, 100.0, 40.0)
+    turn(e, [a, b], 90.0)
+    assert e.history.undoText() == "Rotate"
+    assert nearPoint(centre(e.doc.shapes[a]!.rect()), 150.0, -80.0)
+    assert nearPoint(centre(e.doc.shapes[b]!.rect()), 150.0, 120.0)
+    assert e.doc.shapes[a]!.angle == 90.0 && e.doc.shapes[b]!.angle == 90.0
+    e.undo()
+    assert e.doc.shapes[a]!.angle == 0.0 && e.doc.shapes[a]!.x == 0.0 && e.doc.shapes[b]!.x == 200.0
+    e.redo()
+    assert e.doc.shapes[b]!.angle == 90.0
+    for _ in 0..3 {
+        e.rotateBy(90.0)
+    }
+    let back = e.doc.shapes[a]!
+    assert back.angle == 0.0 && back.x == 0.0 && back.y == 0.0, "{back.x} {back.y} {back.angle}"
+    // A lone connector cannot turn.
+    let c = e.connect(a, b)
+    let said = Said()
+    on e.refused(reason) in said { said.all.append(reason) }
+    e.select([c])
+    e.rotateBy(90.0)
+    assert said.all == ["Select a shape to rotate."], said.all.join("|")
+}
+
+test "align, distribute, snapping and copies take turned shapes as they stand" {
+    let e = Editor()
+    let a = rectAt(e, 100.0, 100.0, 100.0, 20.0)
+    let b = rectAt(e, 300.0, 300.0, 100.0, 20.0)
+    turn(e, [a], 90.0)
+    e.select([a, b])
+    e.align(Alignment.Left)
+    assert near(outer(e, a).x(), 140.0) && near(outer(e, b).x(), 140.0)
+    e.align(Alignment.Top)
+    assert near(outer(e, a).y(), 60.0) && near(outer(e, b).y(), 60.0)
+    let c = rectAt(e, 500.0, 0.0, 40.0, 40.0)
+    let d = rectAt(e, 800.0, 0.0, 40.0, 40.0)
+    turn(e, [c], 45.0)
+    e.select([a, c, d])
+    e.distribute(true)
+    let first = outer(e, a)
+    let middle = outer(e, c)
+    let last = outer(e, d)
+    assert near(middle.x() - first.x() - first.width(), last.x() - middle.x() - middle.width())
+    // A dragged box comes to rest against the turned edge.
+    let g = Editor()
+    g.rules.useGrid = false
+    let still = rectAt(g, 100.0, 100.0, 100.0, 20.0)
+    turn(g, [still], 90.0)
+    let moving = rectAt(g, 400.0, 300.0, 50.0, 50.0)
+    g.select([moving])
+    g.beginMove()
+    let guides = g.dragBy(143.0 - 400.0 + 0.0, 0.0, true)
+    g.commit("Move")
+    assert near(g.doc.shapes[moving]!.x, 140.0), "{g.doc.shapes[moving]!.x}"
+    assert !guides.isEmpty()
+    // Copies keep the angle.
+    e.select([a])
+    e.duplicate()
+    let copy = e.doc.shapes[e.selectedIds()[0]]!
+    assert copy.angle == 90.0 && copy.id != a
+    e.paste(e.copied()!, 5.0)
+    assert e.doc.shapes[e.selectedIds()[0]]!.angle == 90.0
+}
+
+test fn versionOf(bytes: QByteArray) -> Int { QJsonDocument.fromJson(bytes).object().value("version").toInteger(0) }
+
+test "the file holds the angle, and only a turned diagram is version 2" {
+    let e = Editor()
+    let a = rectAt(e, 0.0, 0.0, 100.0, 40.0)
+    let plain = toJson(contentOf(e.doc))
+    assert versionOf(plain) == 1 && !String.fromUtf8(plain).contains("\"angle\"")
+    match fromJson(plain) {
+        Ok(content) => assert content.shapes[0].angle == 0.0
+        Err(reason) => assert false, reason
+    }
+    turn(e, [a], 30.0)
+    let turnedFile = toJson(contentOf(e.doc))
+    assert versionOf(turnedFile) == 2
+    match fromJson(turnedFile) {
+        Ok(content) => assert content.shapes[0].angle == 30.0
+        Err(reason) => assert false, reason
+    }
+    let text = String.fromUtf8(turnedFile)
+    assert text.contains("\"angle\": 30"), text
+    for bad in ["\"ninety\"", "1e300", "361", "-361", "null", "true", "[]", "NaN", "Infinity"] {
+        var broken = text
+        broken.replace("\"angle\": 30", "\"angle\": {bad}")
+        match fromJson(broken.toUtf8()) {
+            Ok(_) => assert false, bad
+            Err(reason) => assert reason.contains("angle") || reason.contains("not valid JSON"), "{bad}: {reason}"
+        }
+    }
+    var left = text
+    left.replace("\"angle\": 30", "\"angle\": -90")
+    match fromJson(left.toUtf8()) {
+        Ok(content) => assert content.shapes[0].angle == 270.0
+        Err(reason) => assert false, reason
+    }
+    var future = text
+    future.replace("\"version\": 2", "\"version\": 3")
+    match fromJson(future.toUtf8()) {
+        Ok(_) => assert false
+        Err(reason) => assert reason.contains("newer version"), reason
+    }
+}
+
+class Width: Measure {
+    fn width(text: String, style: Style) -> Float { Float(text.size()) * 7.0 }
+}
+
+test "SVG turns the shape and its text together" {
+    let e = Editor()
+    let a = rectAt(e, 0.0, 0.0, 100.0, 40.0)
+    e.setText(a, "turned")
+    let before = toSvg(e.doc, Width())
+    assert !before.contains("rotate")
+    turn(e, [a], 90.0)
+    let after = toSvg(e.doc, Width())
+    let group = after.indexOf("<g transform=\"rotate(90 50 20)\">")
+    let end = after.indexOf("</g>")
+    assert group >= 0 && after.indexOf("<rect") > group && after.indexOf(">turned</text>") < end, after
+}
+
+// ----- through the window -----
+
+// One rectangle, 200 by 40, from (200, 200), selected.
+test fn bar(w: DiagramWindow) -> Int {
+    let id = w.editor.addShape(ShapeKind.Rectangle, QRectF(200.0, 200.0, 200.0, 40.0))
+    w.editor.select([id])
+    id
+}
+
+test fn turnerAt(w: DiagramWindow) -> QPointF { w.canvas.mapToScene(w.canvas.turnerPosition()!) }
+
+test fn angleOf(w: DiagramWindow, id: Int) -> Float { w.editor.doc.shapes[id]!.angle }
+
+test "the handle above a shape turns it, Shift in steps of 15, one step of undo" {
+    let r = rig()
+    let w = r.open()
+    let id = bar(w)
+    let handle = turnerAt(w)
+    assert near(handle.x(), 300.0, 1.0) && handle.y() < 190.0, "{handle.x()} {handle.y()}"
+    // From above the middle to the right of it.
+    press(w, handle.x(), handle.y())
+    moveTo(w, 340.0, 180.0)
+    moveTo(w, 380.0, 220.0)
+    release(w, 380.0, 220.0)
+    assert near(angleOf(w, id), 90.0, 0.5), "{angleOf(w, id)}"
+    let s = w.editor.doc.shapes[id]!
+    assert nearPoint(centre(s.rect()), 300.0, 220.0) && s.w == 200.0 && s.h == 40.0
+    assert w.editor.history.undoText() == "Rotate"
+    ctrl(w, Qt.Key_Z)
+    assert angleOf(w, id) == 0.0 && w.editor.history.undoText() == "Add rectangle"
+    ctrl(w, Qt.Key_Y)
+    assert near(angleOf(w, id), 90.0, 0.5)
+    ctrl(w, Qt.Key_Z)
+    // About 40 degrees, held to 45.
+    let again = turnerAt(w)
+    press(w, again.x(), again.y())
+    moveTo(w, 364.0, 144.0, Qt.ShiftModifier)
+    release(w, 364.0, 144.0, Qt.ShiftModifier)
+    assert angleOf(w, id) == 45.0, "{angleOf(w, id)}"
+    // Escape during the drag puts it back.
+    let third = turnerAt(w)
+    press(w, third.x(), third.y())
+    moveTo(w, 300.0, 400.0)
+    assert angleOf(w, id) != 45.0
+    key(w, Qt.Key_Escape)
+    release(w, 300.0, 400.0)
+    assert angleOf(w, id) == 45.0
+    inStep(w)
+}
+
+test "the handle of several shapes turns them about their common middle" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    w.editor.select(ids)
+    let handle = turnerAt(w)
+    assert near(handle.x(), 310.0, 1.0) && handle.y() < 90.0
+    press(w, handle.x(), handle.y())
+    moveTo(w, 450.0, 130.0, Qt.ShiftModifier)
+    release(w, 450.0, 130.0, Qt.ShiftModifier)
+    let a = w.editor.doc.shapes[ids[0]]!
+    let b = w.editor.doc.shapes[ids[1]]!
+    assert a.angle == 90.0 && b.angle == 90.0
+    assert nearPoint(centre(a.rect()), 310.0, -20.0) && nearPoint(centre(b.rect()), 310.0, 280.0)
+    ctrl(w, Qt.Key_Z)
+    assert w.editor.doc.shapes[ids[0]]!.x == 100.0 && w.editor.doc.shapes[ids[1]]!.angle == 0.0
+}
+
+test "the menu turns a quarter, the field sets the angle" {
+    let r = rig()
+    let w = r.open()
+    let id = bar(w)
+    key(w, Qt.Key_R, Qt.ControlModifier | Qt.ShiftModifier)
+    assert angleOf(w, id) == 90.0
+    assert w.panel.angle.value == 90.0
+    key(w, Qt.Key_L, Qt.ControlModifier | Qt.ShiftModifier)
+    key(w, Qt.Key_L, Qt.ControlModifier | Qt.ShiftModifier)
+    assert angleOf(w, id) == 270.0, "{angleOf(w, id)}"
+    w.panel.angle.setFocus()
+    w.panel.angle.selectAll()
+    Test.type(w.panel.angle, "33")
+    Test.key(w.panel.angle, Qt.Key_Return)
+    assert angleOf(w, id) == 33.0, "{angleOf(w, id)}"
+    w.panel.angle.selectAll()
+    Test.type(w.panel.angle, "-30")
+    Test.key(w.panel.angle, Qt.Key_Return)
+    assert angleOf(w, id) == 330.0 && w.panel.angle.value == 330.0, "{angleOf(w, id)}"
+    assert w.editor.history.undoText() == "Rotate"
+    w.editor.clearSelection()
+    assert !w.panel.angle.enabled && w.panel.angle.value == 0.0
+}
+
+test "a turned shape is resized with the opposite corner staying in place" {
+    let r = rig()
+    let w = r.open()
+    let id = bar(w)
+    w.editor.rules.useGrid = false
+    w.editor.setAngle(30.0)
+    let old = w.editor.doc.shapes[id]!
+    let corners = cornersOf(old)
+    // The bottom right corner is dragged, the top left one stays.
+    let held = corners[2]
+    let along = turned(QPointF(60.0, 30.0), QPointF(), 30.0)
+    drag(w, held.x(), held.y(), held.x() + along.x(), held.y() + along.y())
+    let now = w.editor.doc.shapes[id]!
+    assert near(now.w, 260.0, 1.5) && near(now.h, 70.0, 1.5), "{now.w} {now.h}"
+    assert now.angle == 30.0
+    let after = cornersOf(now)
+    assert nearPoint(after[0], corners[0].x(), corners[0].y(), 0.001), "{after[0].x()} {corners[0].x()}"
+    assert w.editor.history.undoText() == "Resize"
+    // A side: the opposite side stays.
+    let right = QPointF((after[1].x() + after[2].x()) / 2.0, (after[1].y() + after[2].y()) / 2.0)
+    let out = turned(QPointF(-50.0, 0.0), QPointF(), 30.0)
+    drag(w, right.x(), right.y(), right.x() + out.x(), right.y() + out.y())
+    let sided = cornersOf(w.editor.doc.shapes[id]!)
+    assert nearPoint(sided[0], after[0].x(), after[0].y()) && nearPoint(sided[3], after[3].x(), after[3].y())
+    assert near(w.editor.doc.shapes[id]!.w, 210.0, 1.5)
+    // On the grid the lengths go in grid steps and the corner still stays.
+    w.editor.rules.useGrid = true
+    let before = cornersOf(w.editor.doc.shapes[id]!)
+    let pull = turned(QPointF(33.0, 17.0), QPointF(), 30.0)
+    drag(w, before[2].x(), before[2].y(), before[2].x() + pull.x(), before[2].y() + pull.y())
+    let snapped = w.editor.doc.shapes[id]!
+    assert near(snapped.w, Float(qRound64(snapped.w / 10.0)) * 10.0) && near(snapped.h, Float(qRound64(snapped.h / 10.0)) * 10.0), "{snapped.w} {snapped.h}"
+    assert nearPoint(cornersOf(snapped)[0], before[0].x(), before[0].y())
+    inStep(w)
+}
+
+test "clicks, the connect tool and the label box find the turned shape" {
+    let r = rig()
+    let w = r.open()
+    let id = bar(w)
+    w.editor.setAngle(90.0)
+    w.editor.clearSelection()
+    // Above the unturned box, inside the turned one.
+    click(w, 300.0, 140.0)
+    assert w.editor.selectedIds() == [id]
+    click(w, 220.0, 220.0)
+    assert w.editor.selection.isEmpty()
+    let other = w.editor.addShape(ShapeKind.Rectangle, QRectF(500.0, 200.0, 80.0, 40.0))
+    key(w, Qt.Key_C)
+    drag(w, 300.0, 140.0, 540.0, 220.0)
+    assert w.editor.doc.connectors.size() == 1
+    let points = pointsOf(w.editor.doc, w.editor.doc.connectors.values()[0])
+    assert near(points[0].x(), 320.0), "{points[0].x()} {points[0].y()}"
+    w.canvas.editText(id)
+    let box = w.canvas.labelBox()!
+    let middle = w.canvas.mapFromScene(QPointF(300.0, 220.0))
+    assert box.geometry.contains(middle)
+    assert box.geometry.height() >= 200, "{box.geometry.height()}"
+}
+
+test fn isFilled(image: QImage, x: Int, y: Int) -> Bool { image.pixelColor(x, y).name() == "#ff0000" }
+
+test "PNG and PDF show the turned shape, and zoom to fit takes it in" {
+    let r = rig()
+    let w = r.open()
+    let id = bar(w)
+    w.editor.restyle("Fill", |s| {
+        var next = s
+        next.fill = "#ff0000"
+        next
+    })
+    w.editor.setAngle(90.0)
+    let image = renderImage(w.mirror.scene, w.editor.doc.page)
+    assert isFilled(image, 300, 140) && isFilled(image, 300, 300)
+    assert !isFilled(image, 220, 220) && !isFilled(image, 380, 220)
+    let pdf = r.folder + "/turned.pdf"
+    match exportPdf(w.mirror.scene, w.editor.doc.page, pdf) {
+        Ok() => {}
+        Err(reason) => assert false, reason
+    }
+    // Far over the top edge of the page once it is turned.
+    w.editor.select([id])
+    let tall = w.editor.addShape(ShapeKind.Rectangle, QRectF(0.0, 0.0, 900.0, 20.0))
+    w.editor.setAngle(90.0)
+    w.canvas.fitPage()
+    let box = outerRect(w.editor.doc.shapes[tall]!)
+    assert box.y() < -400.0
+    let top = w.canvas.mapFromScene(QPointF(box.x(), box.y()))
+    let bottom = w.canvas.mapFromScene(QPointF(box.x(), box.y() + box.height()))
+    assert top.y() >= 0 && bottom.y() <= w.canvas.viewport().height(), "{top.y()} {bottom.y()}"
+}

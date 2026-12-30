@@ -112,6 +112,8 @@ object ShapeItem: QGraphicsItem {
         }
         let half = max(next.style.width, 1.0) / 2.0
         bounds = outline.boundingRect().united(words.boundingRect()).adjusted(-half, -half, half, half)
+        setTransformOriginPoint(next.w / 2.0, next.h / 2.0)
+        setRotation(next.angle)
         setPos(next.x, next.y)
         setZValue(Float(next.z))
         update()

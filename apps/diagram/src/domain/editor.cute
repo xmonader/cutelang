@@ -463,9 +463,9 @@ object Editor: QObject {
         var box: QRectF? = null
         for s in doc.shapes.values() {
             if selection.contains(s.id) {
-                box = joined(box, s.rect())
+                box = joined(box, outerRect(s))
             } else {
-                others.append(s.rect())
+                others.append(outerRect(s))
             }
         }
         movingBox = box
@@ -499,6 +499,63 @@ object Editor: QObject {
             next.w = side(rect.width())
             next.h = side(rect.height())
             step("Resize", |r| r.put(next))
+        }
+    }
+
+    // ----- turning -----
+
+    // The box around the selected shapes as they are turned, or null.
+    fn selectionBounds() -> QRectF? {
+        var box: QRectF? = null
+        for id in selection {
+            if let s = doc.shapes[id] {
+                box = joined(box, outerRect(s))
+            }
+        }
+        box
+    }
+
+    // Turns the selected shapes by so many degrees about `pivot`, from where
+    // they were at `begin`. Calling it again replaces the turn.
+    fn rotateSelection(degrees: Float, pivot: QPointF) {
+        // Also refuses what is not a number.
+        if !(degrees >= -mostCoordinate && degrees <= mostCoordinate) {
+            return
+        }
+        let ids = selectedIds()
+        step("Rotate", |r| {
+            for id in ids {
+                if let now = r.doc.shapes[id] {
+                    let from = r.original(id) ?? now
+                    let middle = turned(centre(from.rect()), pivot, degrees)
+                    var next = now
+                    next.x = bounded(middle.x() - from.w / 2.0)
+                    next.y = bounded(middle.y() - from.h / 2.0)
+                    next.angle = normalDegrees(from.angle + degrees)
+                    r.put(next)
+                }
+            }
+        })
+    }
+
+    // Turns the selection about its common middle, as one step.
+    fn rotateBy(degrees: Float) {
+        cancel()
+        if let box = selectionBounds() {
+            rotateSelection(degrees, centre(box))
+        } else {
+            refused("Select a shape to rotate.")
+        }
+    }
+
+    // Turns the selection so that its first shape stands at `degrees`.
+    fn setAngle(degrees: Float) {
+        let shapes = selectedShapes()
+        if !shapes.isEmpty() {
+            let by = normalDegrees(degrees - shapes[0].angle)
+            if by != 0.0 {
+                rotateBy(by)
+            }
         }
     }
 
@@ -742,10 +799,10 @@ object Editor: QObject {
             let key = if s.group == 0 { s.id } else { doc.topGroup(s.group) }
             if let at = place[key] {
                 found[at].ids.append(s.id)
-                found[at].box = joined(found[at].box, s.rect())
+                found[at].box = joined(found[at].box, outerRect(s))
             } else {
                 place[key] = found.size()
-                found.append(Block([s.id], s.rect()))
+                found.append(Block([s.id], outerRect(s)))
             }
         }
         found

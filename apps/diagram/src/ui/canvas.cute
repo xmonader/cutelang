@@ -13,6 +13,7 @@ private enum Gesture {
     Idle
     Move
     Resize
+    Rotate
     Band
     Create
     Link
@@ -34,6 +35,15 @@ let largestZoom: Float = 8.0
 private let margin: Float = 2000.0
 // How far the pointer goes, in pixels, before a press becomes a drag.
 private let dragStart: Float = 3.0
+// How far above a shape the handle that turns it is, in pixels.
+private let turnerHeight: Float = 26.0
+// With Shift, turning goes in steps of this.
+private let turnStep: Float = 15.0
+
+// The direction from `from` to `to` in degrees, clockwise on the screen.
+private fn direction(from: QPointF, to: QPointF) -> Float {
+    qAtan2(to.y() - from.y(), to.x() - from.x()) * 180.0 / 3.141592653589793
+}
 
 object Canvas: QGraphicsView {
     weak var editor: Editor? = null
@@ -51,6 +61,10 @@ object Canvas: QGraphicsView {
     private var extending: Bool = false
     private var grip: Int = 0
     private var original: QRectF = QRectF()
+    private var originalAngle: Float = 0.0
+    // What the selection turns about, and where the pointer began.
+    private var pivot: QPointF = QPointF()
+    private var startDirection: Float = 0.0
     private var spaceHeld: Bool = false
     private var placed: Bool = false
     private weak var labels: LabelEditor? = null
@@ -154,21 +168,31 @@ object Canvas: QGraphicsView {
 
     fn fitPage() {
         finishText()
-        fitInView(pageRect().adjusted(-20.0, -20.0, 20.0, 20.0), Qt.KeepAspectRatio)
+        let all = everything()
+        fitInView(all.adjusted(-20.0, -20.0, 20.0, 20.0), Qt.KeepAspectRatio)
         if zoom() < smallestZoom || zoom() > largestZoom {
             let wanted = max(smallestZoom, min(largestZoom, zoom()))
             resetTransform()
             scale(wanted, wanted)
         }
-        centerOn(centre(pageRect()))
+        centerOn(centre(all))
         zoomChanged()
+    }
+
+    // The page and whatever reaches beyond it.
+    private fn everything() -> QRectF {
+        var box = pageRect()
+        for s in editor!.doc.shapes.values() {
+            box = joined(box, outerRect(s))
+        }
+        box
     }
 
     // ----- ending things -----
 
     // Ends a drag as if it had not been made.
     fn abort() {
-        if gesture == Gesture.Move || gesture == Gesture.Resize {
+        if changing() {
             editor?.cancel()
         }
         drop()
@@ -180,6 +204,10 @@ object Canvas: QGraphicsView {
         guides = []
         unsetCursor()
         viewport().update()
+    }
+
+    private fn changing() -> Bool {
+        gesture == Gesture.Move || gesture == Gesture.Resize || gesture == Gesture.Rotate
     }
 
     // Before a command from a menu or a key: no drag goes on, no text is lost.
@@ -208,7 +236,7 @@ object Canvas: QGraphicsView {
         }
         var box = QRectF()
         if let s = editor!.doc.shapes[id] {
-            box = s.rect()
+            box = outerRect(s)
         } else {
             box = connectorLabelBox(pointsOf(editor!.doc, editor!.doc.connectors[id]!))
         }
@@ -272,10 +300,48 @@ object Canvas: QGraphicsView {
         null
     }
 
+    // Where a grip of a turned shape is.
+    private fn gripOf(s: Shape, g: Grip) -> QPointF {
+        turned(gripPoint(s.rect(), g), centre(s.rect()), s.angle)
+    }
+
+    // The handle that turns the selection, and where its stem starts: above the
+    // one selected shape as it is turned, or above the box around several.
+    private fn turner() -> [QPointF] {
+        let off = turnerHeight / zoom()
+        if let s = handled() {
+            let c = centre(s.rect())
+            return [turned(QPointF(c.x(), s.y), c, s.angle), turned(QPointF(c.x(), s.y - off), c, s.angle)]
+        }
+        if let box = editor!.selectionBounds() {
+            if editor!.selection.size() > 1 {
+                let x = centre(box).x()
+                return [QPointF(x, box.y()), QPointF(x, box.y() - off)]
+            }
+        }
+        []
+    }
+
+    // Where the handle that turns the selection is in the view, or null.
+    fn turnerPosition() -> QPoint? {
+        let points = turner()
+        if points.isEmpty() {
+            return null
+        }
+        mapFromScene(points[1])
+    }
+
+    private fn overTurner(view: QPointF) -> Bool {
+        if let p = turnerPosition() {
+            return fabs(Float(p.x()) - view.x()) <= 6.0 && fabs(Float(p.y()) - view.y()) <= 6.0
+        }
+        false
+    }
+
     private fn gripAt(view: QPointF) -> Int {
         if let s = handled() {
             for i in 0..grips.size() {
-                let p = mapFromScene(gripPoint(s.rect(), grips[i]))
+                let p = mapFromScene(gripOf(s, grips[i]))
                 if fabs(Float(p.x()) - view.x()) <= 5.0 && fabs(Float(p.y()) - view.y()) <= 5.0 {
                     return i
                 }
@@ -284,14 +350,15 @@ object Canvas: QGraphicsView {
         -1
     }
 
-    private fn gripCursor(g: Grip) -> Qt.CursorShape {
-        if g.x == 0 {
-            return Qt.SizeVerCursor
+    // The arrows along the direction the grip is pulled, turned with the shape.
+    private fn gripCursor(g: Grip, angle: Float) -> Qt.CursorShape {
+        let way = normalDegrees(direction(QPointF(), QPointF(Float(g.x), Float(g.y))) + angle + 22.5)
+        match qFloor(way / 45.0) % 4 {
+            0 => Qt.SizeHorCursor
+            1 => Qt.SizeFDiagCursor
+            2 => Qt.SizeVerCursor
+            _ => Qt.SizeBDiagCursor
         }
-        if g.y == 0 {
-            return Qt.SizeHorCursor
-        }
-        if g.x == g.y { Qt.SizeFDiagCursor } else { Qt.SizeBDiagCursor }
     }
 
     // ----- the mouse -----
@@ -329,10 +396,19 @@ object Canvas: QGraphicsView {
     }
 
     private fn pressSelect() {
+        if overTurner(fromView) {
+            let one = handled()
+            pivot = centre(if let s = one { s.rect() } else { editor!.selectionBounds()! })
+            originalAngle = one?.angle ?? 0.0
+            startDirection = direction(pivot, from)
+            gesture = Gesture.Rotate
+            return
+        }
         let held = gripAt(fromView)
         if held >= 0 {
             grip = held
             original = handled()!.rect()
+            originalAngle = handled()!.angle
             pressed = handled()!.id
             gesture = Gesture.Resize
             return
@@ -373,7 +449,7 @@ object Canvas: QGraphicsView {
             return
         }
         // Something else ended the drag, such as an undo.
-        if started && (gesture == Gesture.Move || gesture == Gesture.Resize) && !editor!.gesturing() {
+        if started && changing() && !editor!.gesturing() {
             drop()
             return
         }
@@ -392,11 +468,29 @@ object Canvas: QGraphicsView {
                 editor!.begin()
             }
             editor!.resizeShape(pressed, resized(!free))
+        } else if gesture == Gesture.Rotate {
+            if !started {
+                editor!.begin()
+            }
+            let stepped = (event.modifiers() & Qt.ShiftModifier) != Qt.NoModifier
+            editor!.rotateSelection(turnedBy(stepped), pivot)
         }
         started = true
         viewport().update()
     }
 
+    // How far the drag has turned. One shape comes to rest at whole steps of
+    // its own angle, several are turned by whole steps.
+    private fn turnedBy(stepped: Bool) -> Float {
+        let by = direction(pivot, at) - startDirection
+        if stepped {
+            return Float(qRound64((originalAngle + by) / turnStep)) * turnStep - originalAngle
+        }
+        by
+    }
+
+    // The box, unturned, that the drag of a grip gives. The side or corner
+    // across from the grip stays where it is on the page.
     private fn resized(snap: Bool) -> QRectF {
         let g = grips[grip]
         var left = original.x()
@@ -405,28 +499,43 @@ object Canvas: QGraphicsView {
         var bottom = top + original.height()
         let rules = editor!.rules
         let step = if snap && rules.useGrid { rules.grid } else { 0.0 }
-        let dx = at.x() - from.x()
-        let dy = at.y() - from.y()
+        // The movement of the pointer as the shape sees it.
+        let by = turned(QPointF(at.x() - from.x(), at.y() - from.y()), QPointF(), -originalAngle)
+        let dx = by.x()
+        let dy = by.y()
         let least = 10.0
+        // Unturned, the sides come to rest on the grid; turned, they cannot,
+        // so the lengths do.
+        let flat = originalAngle == 0.0
         if g.x < 0 {
-            left = min(toGrid(left + dx, step), right - least)
+            let moved = if flat { toGrid(left + dx, step) } else { right - toGrid(right - left - dx, step) }
+            left = min(moved, right - least)
         } else if g.x > 0 {
-            right = max(toGrid(right + dx, step), left + least)
+            let moved = if flat { toGrid(right + dx, step) } else { left + toGrid(right - left + dx, step) }
+            right = max(moved, left + least)
         }
         if g.y < 0 {
-            top = min(toGrid(top + dy, step), bottom - least)
+            let moved = if flat { toGrid(top + dy, step) } else { bottom - toGrid(bottom - top - dy, step) }
+            top = min(moved, bottom - least)
         } else if g.y > 0 {
-            bottom = max(toGrid(bottom + dy, step), top + least)
+            let moved = if flat { toGrid(bottom + dy, step) } else { top + toGrid(bottom - top + dy, step) }
+            bottom = max(moved, top + least)
         }
-        QRectF(left, top, right - left, bottom - top)
+        let w = right - left
+        let h = bottom - top
+        // The shape turns about its own middle, which has moved with the box.
+        let middle = turned(QPointF(left + w / 2.0, top + h / 2.0), centre(original), originalAngle)
+        QRectF(middle.x() - w / 2.0, middle.y() - h / 2.0, w, h)
     }
 
     private fn hover(view: QPointF) {
         let held = gripAt(view)
         if tool != Tool.Select {
             setCursor(QCursor(Qt.CrossCursor))
+        } else if overTurner(view) {
+            setCursor(QCursor(Qt.OpenHandCursor))
         } else if held >= 0 {
-            setCursor(QCursor(gripCursor(grips[held])))
+            setCursor(QCursor(gripCursor(grips[held], handled()!.angle)))
         } else if elementAt(editor!.doc, scenePoint(view), 4.0 / zoom()) != 0 {
             setCursor(QCursor(Qt.SizeAllCursor))
         } else {
@@ -450,6 +559,8 @@ object Canvas: QGraphicsView {
             }
         } else if done == Gesture.Resize {
             editor!.commit("Resize")
+        } else if done == Gesture.Rotate {
+            editor!.commit("Rotate")
         } else if done == Gesture.Band {
             if moved {
                 editor!.select(elementsIn(editor!.doc, band()), extending)
@@ -612,7 +723,14 @@ object Canvas: QGraphicsView {
         for id in editor!.selection {
             var r = QRectF()
             if let s = doc.shapes[id] {
-                r = s.rect()
+                r = outerRect(s)
+                if !many && s.angle != 0.0 {
+                    let corners = cornersOf(s)
+                    for i in 0..4 {
+                        painter.drawLine(QLineF(corners[i], corners[(i + 1) % 4]))
+                    }
+                    continue
+                }
             } else if let c = doc.connectors[id] {
                 // In a large selection the box around the shapes says enough.
                 if !many {
@@ -637,9 +755,25 @@ object Canvas: QGraphicsView {
             painter.setPen(thin("#1a73e8"))
             painter.setBrush(QBrush(QColor("#ffffff")))
             for g in grips {
-                let p = gripPoint(s.rect(), g)
+                let p = gripOf(s, g)
                 painter.drawRect(QRectF(p.x() - half, p.y() - half, half * 2.0, half * 2.0))
             }
+            painter.setBrush(Qt.NoBrush)
+        }
+        let stem = turner()
+        // Several shapes turn together: the box they turn in.
+        if !stem.isEmpty() && handled() == null {
+            if let all = editor!.selectionBounds() {
+                painter.setPen(thin("#9ab8e8"))
+                painter.drawRect(all)
+            }
+        }
+        if !stem.isEmpty() {
+            let half = 4.5 / zoom()
+            painter.setPen(thin("#1a73e8"))
+            painter.drawLine(QLineF(stem[0], stem[1]))
+            painter.setBrush(QBrush(QColor("#ffffff")))
+            painter.drawEllipse(QRectF(stem[1].x() - half, stem[1].y() - half, half * 2.0, half * 2.0))
             painter.setBrush(Qt.NoBrush)
         }
         painter.setPen(thin("#e8385a"))

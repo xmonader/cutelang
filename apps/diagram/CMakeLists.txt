@@ -32,6 +32,8 @@ target_link_libraries(diagram PRIVATE Qt6::Widgets)
 # `cmake --build <dir> --target check` builds and runs the tests.
 cute_add_test(diagram TARGET diagram FILES
     test/domain_test.cute
-    test/storage_test.cute
+    test/storage_test.cute)
+cute_add_test(diagram TARGET diagram HELPERS test/rig.cute FILES
     test/window_test.cute
+    test/rotate_test.cute
     test/large_test.cute)
