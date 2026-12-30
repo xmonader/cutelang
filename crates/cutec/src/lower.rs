@@ -733,7 +733,10 @@ impl<'a> Lowerer<'a> {
             d.span.file == diag.span.file && d.span.start >= diag.span.start && d.span.end <= diag.span.end
         };
         diag.message.contains("is never null")
-            && self.errors.iter().any(|d| d.message.ends_with("may be null") && within(d))
+            && self
+                .errors
+                .iter()
+                .any(|d| d.message.ends_with("may be null") && within(d))
     }
 
     fn fail(&mut self, message: impl Into<String>, span: Span) -> Val {
@@ -5025,10 +5028,9 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 // A step before this one has said what is wrong with the path.
-                None if self
-                    .errors
-                    .iter()
-                    .any(|d| (d.span.file, d.span.start) == (span.file, span.start) && d.message.ends_with("no change signal")) => {}
+                None if self.errors.iter().any(|d| {
+                    (d.span.file, d.span.start) == (span.file, span.start) && d.message.ends_with("no change signal")
+                }) => {}
                 None => self.error(
                     format!("binding reads `{text}` through a reference that can change"),
                     span,
@@ -6186,7 +6188,11 @@ impl<'a> Lowerer<'a> {
             TypeKind::Object => true,
             TypeKind::Struct => {
                 let mut objects = self.sym.types.values().filter(|t| t.kind == TypeKind::Object);
-                objects.any(|t| t.fields.iter().any(|f| holds(self.sym, &f.ty, owner, &mut HashSet::new())))
+                objects.any(|t| {
+                    t.fields
+                        .iter()
+                        .any(|f| holds(self.sym, &f.ty, owner, &mut HashSet::new()))
+                })
             }
             _ => false,
         }

@@ -8,9 +8,9 @@ use crate::ast::*;
 use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
-use crate::lower::{Cycle, Link, 
-    case_name, grows_in_place, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT,
-    FUNCTIONS, LINE_MARK,
+use crate::lower::{
+    case_name, grows_in_place, held_by_parent, new_object, plain_literal, quote, Cycle, Link, Lowerer, CONSTANTS,
+    EMPTY_TEXT, FUNCTIONS, LINE_MARK,
 };
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
@@ -95,7 +95,10 @@ fn moved_bound_children(
 /// The cycles of closures that nothing in the module ends: no field of one is
 /// given anything else, `null` included.
 fn lasting_cycles(cycles: Vec<Cycle>, assigns: &[(String, String, Span)]) -> Vec<Diagnostic> {
-    let closing: HashSet<Span> = cycles.iter().flat_map(|Cycle(links)| links.iter().map(|l| l.at)).collect();
+    let closing: HashSet<Span> = cycles
+        .iter()
+        .flat_map(|Cycle(links)| links.iter().map(|l| l.at))
+        .collect();
     let lasting = cycles.into_iter().filter(|Cycle(links)| {
         links.iter().all(|link| {
             let mut to_field = assigns.iter().filter(|(c, f, _)| *c == link.class && *f == link.field);
@@ -114,7 +117,10 @@ fn lasting_cycles(cycles: Vec<Cycle>, assigns: &[(String, String, Span)]) -> Vec
             let last = places.pop().unwrap_or_default();
             let what = match places.is_empty() {
                 true => format!("{last} would keep its own instance alive forever"),
-                false => format!("{} and {last} would keep each other's instances alive forever", places.join(", ")),
+                false => format!(
+                    "{} and {last} would keep each other's instances alive forever",
+                    places.join(", ")
+                ),
             };
             let message = format!("{what}; capture a `weak` reference, or set the field to `null` when done");
             Diagnostic::new(message, links[0].at)
@@ -235,7 +241,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             has_qml,
         });
     }
-    out.errors.extend(moved_bound_children(sym, &bound_through, child_moves));
+    out.errors
+        .extend(moved_bound_children(sym, &bound_through, child_moves));
     out.errors.extend(lasting_cycles(cycles, &fn_assigns));
     launches.extend(marked_roots(sym, programs));
     let overrides = job_overrides(sym, programs);
