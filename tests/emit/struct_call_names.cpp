@@ -38,14 +38,8 @@ Screen::~Screen() {
 
 void Screen::add(QString word) {
 #line 25 "struct_call_names.cute"
-    {
-#line 25 "struct_call_names.cute"
-        auto cute_t5 = cute::unwrap(this->log, "struct_call_names.cute:25: `log` is null");
-#line 25 "struct_call_names.cute"
-        cute_t5->lines.append(word);
-#line 25 "struct_call_names.cute"
-    }
-#line 49 "struct_call_names.cute.cpp"
+    cute::unwrap(this->log, "struct_call_names.cute:25: `log` is null")->lines.append(word);
+#line 43 "struct_call_names.cute.cpp"
 }
 
 static void cute_main() {
@@ -56,7 +50,7 @@ static void cute_main() {
     cute::put(screen->log) = std::make_shared<Log>();
     screen->add(QStringLiteral("c"));
     cute::print(cute::str(cute::at(book->tallies, 0LL).seen.size()) + QStringLiteral(" ") + cute::str(cute::unwrap(screen->log, "struct_call_names.cute:39: `screen.log` is null")->lines.size()));
-#line 60 "struct_call_names.cute.cpp"
+#line 54 "struct_call_names.cute.cpp"
 }
 
 int main(int argc, char **argv) {

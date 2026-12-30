@@ -147,7 +147,11 @@ impl<'a> Lowerer<'a> {
     /// `obj.name(args)` where the method changes the value that `obj` names.
     pub(super) fn change_value(&mut self, obj: &Expr, name: &Name, args: &[Arg], span: Span) -> Val {
         let held = std::mem::replace(&mut self.hold_index, true);
-        let held_object = std::mem::replace(&mut self.hold_object, true);
+        // Only a method of a struct of the program can give the object on the
+        // way another name while it runs on the value.
+        let own = self.probe(obj);
+        let own = self.is_own_value(&own);
+        let held_object = std::mem::replace(&mut self.hold_object, own);
         let place = self.place(obj);
         self.hold_index = held;
         self.hold_object = held_object;
