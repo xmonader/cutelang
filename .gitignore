@@ -2,3 +2,5 @@
 /build/
 core
 core.[0-9]*
+/site/out/
+__pycache__/
