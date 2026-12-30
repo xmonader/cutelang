@@ -48,11 +48,13 @@ application data, or `$HTTPCLIENT_DATA`.
 |------|-------|
 | `FOLDER/collections/**.json` | the requests |
 | `FOLDER/environments/*.json` | variables; a secret one has no value here |
-| `DATA/secrets.json` | the secret values |
+| `DATA/secrets.json` | the secret values, and the passwords typed into open tabs |
 | `DATA/history.json` | the last 200 requests sent |
 | `DATA/session.json` | the open tabs |
 
-The files in DATA can be read only by you. They are not encrypted.
+The files in DATA can be read only by you. They are not encrypted, and that
+includes `secrets.json`: every password and token in it is there as plain text.
+Anyone who can read your files, or a backup of them, can read it.
 
 ## Secrets
 
@@ -64,16 +66,39 @@ A stored value stays when a fetched version of the environment file no longer
 lists its variable. Messages and the "Sent" view hide it. "Copy as curl" asks before it puts values
 in.
 
-Limits of this:
+### Passwords typed into a request
+
+A request can hold a password or token without a variable: in a header such as
+`Authorization` or `Cookie`, in the password or token field of Auth, in a query,
+form or JSON body field with a telling name (`token`, `password`, `api_key` and
+the like), or before the host in the address. Saving such a request to a
+collection asks:
+
+- "Keep as a secret" (the default) makes a secret variable in the chosen
+  environment, with a free name such as `token` or `token-2`, and puts
+  `{{token}}` in the request. With no environment chosen it uses one called
+  `secrets`, makes it if needed, and chooses it. The request then works only
+  with an environment that has the variable.
+- "Save as it is" writes the value into the collection file. The question comes
+  again at the next save.
+- "Cancel" writes nothing.
+
+The open tabs never put such a value into `session.json`. It goes into
+`secrets.json`, `session.json` holds a mark in its place, and the tab comes back
+complete at the next start. If the value is gone from `secrets.json`, the field
+comes back empty and the program says so. The history leaves these values out.
+
+A value under a name the program does not know (a header `X-Login`, say) is not
+recognised: it is written like any other text. Use a secret variable for it.
+
+### Limits
 
 - A value shorter than 4 characters is not searched for in texts, and a short one
   only as a whole word. A whole word can still be part of a host name, so a
   secret such as `test` also matches in `api.test.invalid`.
 - A value is found as it is, percent-encoded or escaped as in JSON, not when it
   is encoded otherwise (base64, for example).
-- A password or token typed directly into a request (not as a variable) is
-  written to the collection when you save it and is part of "Copy as curl". The history leaves out those it can
-  recognise by the field name. The open tabs keep them, in your private file.
+- A typed password that is not a variable is part of "Copy as curl".
 - What a server sends back is shown and saved as it is, also if it repeats a
   token.
 - A collection you got from others can send your variables to any address it

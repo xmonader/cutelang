@@ -8,6 +8,7 @@ class FakePrompts: Prompts {
     var long: String = ""
     var yes: Bool = true
     var choice: Unsaved = Unsaved.Discard
+    var secret: SecretChoice = SecretChoice.Keep
     var told: [String] = []
     var asked: [String] = []
 
@@ -36,6 +37,11 @@ class FakePrompts: Prompts {
     }
 
     fn inform(title: String, message: String) { told.append(message) }
+
+    fn secretChoice(title: String, question: String) -> SecretChoice {
+        asked.append(question)
+        secret
+    }
 }
 
 struct Folders {

@@ -500,13 +500,64 @@ object MainWindow: QMainWindow {
         }
     }
 
+    /// Makes secret variables of the typed values in the environment `target`,
+    /// chooses it, and gives the request that names them. Null when the
+    /// environment cannot be written.
+    private fn keepAsSecrets(request: Request, target: String) -> Request? {
+        // What is on disk now.
+        loadEnvironments()
+        var environment = Environment(target)
+        var before = ""
+        for e in environments {
+            if e.name == target {
+                environment = e
+                before = target
+            }
+        }
+        let keeper = Keeper(environment)
+        let named = mapCredentials(request, |found| keeper.take(found))
+        match environmentStore.save(keeper.environment, before) {
+            Ok() => {}
+            Err(why) => {
+                prompts.inform("Not saved", why)
+                return null
+            }
+        }
+        environmentsChanged()
+        choose(target)
+        changed()
+        // The same value elsewhere in the request.
+        scrubbed(named, secrets)
+    }
+
     private fn write(tab: RequestTab, path: String, stamp: String) -> Bool {
         let request = tab.collect()
-        let clean = scrubbed(request, secrets)
+        var clean = scrubbed(request, secrets)
         if requestJson(clean) != requestJson(request) && !prompts.confirm("Secret values",
             "The request holds the value of a secret variable. It is saved written as the variable, such as {"\{\{name\}\}"}. Save it that way?") {
                 return false
             }
+        let typed = typedCredentials(clean)
+        if !typed.isEmpty() {
+            let target = if environmentBox.currentIndex > 0 { environmentBox.currentText } else { "secrets" }
+            var places: [String] = []
+            for found in typed {
+                if !places.contains(found.place) { places.append(found.place) }
+            }
+            let question = "This request holds a password or token that is typed into it: {places.join(", ")}. " +
+                "A collection file is plain text and made to be shared.\n\n" +
+                "Keep as a secret: the request holds a variable such as {"\{\{token\}\}"}, and the value is kept " +
+                "in the environment \"{target}\", in secrets.json. Only you can read that file. It is not encrypted."
+            match prompts.secretChoice("Password or token", question) {
+                SecretChoice.Keep => {
+                    let kept = keepAsSecrets(clean, target)
+                    if kept == null { return false }
+                    clean = kept!
+                }
+                SecretChoice.AsIs => {}
+                SecretChoice.Cancel => return false
+            }
+        }
         var result = workspace.save(path, clean, stamp)
         if result == Err(SaveFailure.Changed) {
             if !prompts.confirm("File has changed",
