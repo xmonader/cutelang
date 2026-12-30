@@ -1107,6 +1107,41 @@ QList<T *> lend(std::type_identity_t<From> *from, QList<T *> objects) {
     return objects;
 }
 
+/// An item that a signal of Qt sends is gone when the sender is, if it says that
+/// it is in the sender. One that has just been taken out says otherwise, or is
+/// untied by the call that takes it once the handlers are done.
+template <class S, class A> void lend_sent(S *sender, const A &argument) {
+    if constexpr (std::is_pointer_v<A>) {
+        if (argument == nullptr) return;
+        const QObject *from = sender;
+        const auto in = [&](const auto *owner) { return static_cast<const QObject *>(owner) == from; };
+        bool held = false;
+        if constexpr (requires { argument->listWidget(); }) {
+            held = in(argument->listWidget());
+        } else if constexpr (requires { argument->treeWidget(); }) {
+            held = in(argument->treeWidget());
+        } else if constexpr (requires { argument->tableWidget(); }) {
+            held = in(argument->tableWidget());
+        } else if constexpr (requires { argument->scene(); }) {
+            held = in(argument->scene());
+        } else if constexpr (requires { argument->model(); }) {
+            held = in(argument->model());
+        }
+        if (held) Registry::instance().lend(argument, from, true);
+    }
+}
+
+/// Connects `lend_sent` to a signal of `sender`, once for each sender, and
+/// before the handler that the caller connects next.
+template <class S, class C, class... A> S *watch_sent(S *sender, void (C::*signal)(A...)) {
+    const QByteArray key = "_cute_sent" + QByteArray::number(QMetaMethod::fromSignal(signal).methodIndex());
+    if (!sender->property(key.constData()).toBool()) {
+        sender->setProperty(key.constData(), true);
+        QObject::connect(sender, signal, sender, [sender](A... arguments) { (lend_sent(sender, arguments), ...); });
+    }
+    return sender;
+}
+
 /// An item left its owner, with the items under it.
 template <class T> void unbind_tree(T *item) {
     if (item == nullptr) return;

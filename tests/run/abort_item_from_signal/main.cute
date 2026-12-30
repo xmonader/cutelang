@@ -1,0 +1,14 @@
+// An item that no method returned, sent by a signal, goes with its list.
+import Qt.Widgets
+fn main() {
+    let app = QApplication([])
+    let list = QListWidget()
+    list.addItem("a")
+    on list.currentItemChanged(cur, prev) {
+        if let c = cur {
+            list.clear()
+            print(c.text())
+        }
+    }
+    list.setCurrentRow(0)
+}

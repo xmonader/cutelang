@@ -6216,12 +6216,26 @@ impl<'a> Lowerer<'a> {
         } else {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            let sender = self.watched_sender(sender, signal, &reference);
             format!("QObject::connect({sender}, {reference}, {receiver}, {})", lambda.code)
         };
         Some(match links {
             Some(links) => format!("{links}.add({connect})"),
             None => connect,
         })
+    }
+
+    /// The sender of a connection. A signal of Qt that sends items says
+    /// nothing about who has them, so the first handler connected to it is
+    /// preceded by one that ties each item to the sender, if the item says
+    /// that it is in it, as a method that returns it would.
+    pub(super) fn watched_sender(&self, sender: &str, signal: &Signal, reference: &str) -> String {
+        let is_extern = self.sym.types.get(&signal.owner).is_some_and(|t| t.is_extern);
+        if is_extern && signal.params.iter().any(|p| self.item_class(&p.ty).is_some()) {
+            format!("cute::watch_sent(cute::pointer({sender}), {reference})")
+        } else {
+            sender.to_string()
+        }
     }
 
     /// Whether `self` is a QObject: what Qt's connections and watches need.

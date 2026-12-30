@@ -333,6 +333,10 @@ time: whether somebody else keeps the instance is not known to the compiler.
 This does not apply in closures, `async fn`, slots, invokable methods and
 overrides of Qt methods, which return plain pointers.
 
+A signal of Qt that sends an item ties it to the sender when the item says it
+is in the sender. The first handler that Cute connects to such a signal of a
+sender is preceded by a connection that does this (`cute::watch_sent`).
+
 An item that Qt created has no destructor of ours, so it is watched against
 the object that returned it. The bindings say which results belong to their
 receiver (`@lends`, set in `bindings/qt6/overrides`): items of `QListWidget`,
@@ -406,8 +410,9 @@ Known holes, where a deleted object can be used without a message:
   address and it reaches Cute other than from a lending method (a signal, say),
   it shares the record, and deleting or clearing the old owner while that
   reference is held stops the program although the item is alive.
-- An item that Cute got from a signal, an override or a method without `@lends`
-  is not checked unless a lending method returned it before.
+- An item that Cute got from an override, a method without `@lends`, or a signal
+  connected from C++ or QML is not checked unless a lending method returned it
+  before.
 - An item that C++ code of the program moves without a binding Cute knows about
   stays tied to the old owner.
 - An item that was taken out or passed to another object is not checked until it
