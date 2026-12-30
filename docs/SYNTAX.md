@@ -14,7 +14,7 @@ rules they follow so the parser and checker have one place to look.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. `_` alone is the discard pattern.
 - Integer literals: `42`, `0x2A`, `1_000`. Float literals need a digit on both
   sides of the point: `1.0`, `2.5e3`.
-- Strings: `"..."` with escapes `\n \t \\ \" \{ \} \u{1F600}`. `{expr}` inside a
+- Strings: `"..."` with escapes `\n \t \r \0 \\ \" \{ \} \u{1F600}`. `{expr}` inside a
   string interpolates; `\{` and `\}` are literal braces. An interpolated expression may
   contain string literals: `"{m["a"] ?? 1}"`. There are no character literals:
   a one-letter string does where Qt takes a string, and `QChar(97, 0)` (the low
@@ -949,7 +949,7 @@ object that a value takes over and that holds that value again.
 - Operands and arguments are evaluated left to right. The generated C++ stores
   intermediate values where C++ would leave the order open.
 - `a[i]` outside a list, `a!` on null and an integer division by zero end the
-  program with a message that names the `.cute` line.
+  program with a message. The one for `a!` names the `.cute` line.
 - `await e` inside `async fn`; `await obj.signal` waits for one emission.
   An `async` call kept in a variable (`let t = load()`) can be awaited once.
 - In a program with `async fn main`, the generated `main` creates the
@@ -1331,7 +1331,7 @@ or warning fails the test with its text.
   without a module name cannot be tested. A `private` member of a type stays
   private.
 - C++ sources and `qt_add_resources` files of an executable are not part of its
-  tests. C++ that Cute calls must be in a library the target links.
+  tests. C++ that the program needs must be in a library the target links.
 - A test cannot override a method of a library unless it is `@virtual` or a
   requirement of an interface.
 - An `async` call that a test does not `await` can fail after the test has ended,

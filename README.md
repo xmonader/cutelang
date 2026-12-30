@@ -109,7 +109,7 @@ diagnostics, go-to-definition and formatting.
 ## Documentation
 
 `docs/SYNTAX.md` is the language reference, `docs/DESIGN.md` explains the
-ownership model and the compiler, and `examples/` has eleven programs in
+ownership model and the compiler, and `examples/` has sixteen programs in
 increasing difficulty. `make verify` runs every test.
 
 [docs/INSTALL.md](docs/INSTALL.md) covers the requirements, installing and

@@ -8,7 +8,7 @@ than this site.
 
 | Document | What is in it |
 |---|---|
-| [SYNTAX.md](https://github.com/xmonader/cutelang/blob/master/docs/SYNTAX.md) | the language reference |
+| [SYNTAX.md](https://github.com/xmonader/cutelang/blob/master/docs/SYNTAX.md) | the language in one long document; the [reference](reference/index.md) has a page for each topic |
 | [DESIGN.md](https://github.com/xmonader/cutelang/blob/master/docs/DESIGN.md) | the ownership model, the compiler, and the known holes |
 | [GUIDE.md](https://github.com/xmonader/cutelang/blob/master/docs/GUIDE.md) | the features one by one, with a common mistake for each |
 | [TUTORIAL.md](https://github.com/xmonader/cutelang/blob/master/docs/TUTORIAL.md) | a to-do app built step by step |

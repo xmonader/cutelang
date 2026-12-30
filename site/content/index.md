@@ -48,4 +48,5 @@ production work.
 
 </div>
 
-Start with the [tour](tour/01-hello.md), or [install it](install.md) first.
+Start with the [tour](tour/01-hello.md), or [install it](install.md) first. The
+[reference](reference/index.md) has the exact rules.
