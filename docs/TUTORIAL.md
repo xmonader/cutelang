@@ -772,7 +772,10 @@ Some new points in the code:
   that the window deletes the store when the window goes away. `init` receives
   the store with `owned` too, so the store passes from its creator to the
   window.
-- `init(...)` runs when an object is created, and sets the fields.
+- `init(...)` runs when an object is created, and sets the fields. The parameter
+  of the window's `init` is called `taskStore`, not `store`. With the name
+  `store`, the compiler wrongly reports `store` as moved at
+  `on self.store.changed`, a bug in the compiler. The different name avoids it.
 
 The store writes the file in `commit`, which the add and complete methods call.
 The window's handler `on store.changed { refresh() }` runs after each commit.
