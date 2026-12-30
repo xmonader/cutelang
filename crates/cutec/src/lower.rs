@@ -7315,6 +7315,13 @@ impl<'a> Lowerer<'a> {
         };
         let method = methods[index].clone();
         self.mark_call(crate::background::callee_mark(self.sym, &method, name));
+        // The connection an omitted name stands for is nobody's own.
+        if method.named_in_job && args.len() < method.params.len() {
+            let shown = format!("{}.{name}", resolve::local(&method.owner));
+            self.mark_call(Mark::Refused(format!(
+                "calls `{shown}` without a connection name, which replaces the default connection"
+            )));
+        }
         if self.sym.starts_thread(&method) {
             self.refuse_thread(at);
         }
@@ -7385,7 +7392,14 @@ impl<'a> Lowerer<'a> {
         };
         let ret = map(&method.ret);
         let recv = self.read_receiver(recv, &method, &ret);
-        let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
+        // A static that `@call` sends to a function of the runtime.
+        let mut code = match method.call.as_ref().filter(|_| method.is_static) {
+            Some(function) => {
+                self.headers.extend(method.header.clone());
+                format!("{function}({})", join_codes(&vals))
+            }
+            None => self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret),
+        };
         // Qt's way up to what may be deleting this object.
         let up = ["parent", "parentWidget", "window", "nativeParentWidget"];
         if method.is_extern && up.contains(&name) && ret.object().is_some_and(|o| self.sym.is_qobject(o)) {

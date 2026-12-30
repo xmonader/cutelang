@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "cute/async.h"
+#include "cute/job.h"
 
 namespace cute {
 namespace jobs {
@@ -535,6 +536,7 @@ namespace jobs {
 template <class R, class F> void perform(const std::shared_ptr<Result<R>> &state, F &work) {
     if (!state->cancelled()) {
         current() = state.get();
+        number() = next_number();
         if constexpr (std::is_void_v<R>) {
             work();
             state->set({});
@@ -542,6 +544,7 @@ template <class R, class F> void perform(const std::shared_ptr<Result<R>> &state
             state->set(work());
         }
         current() = nullptr;
+        number() = 0;
     }
     state->finish();
 }

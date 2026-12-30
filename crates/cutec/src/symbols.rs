@@ -192,6 +192,8 @@ pub struct Method {
     /// The binding's word on jobs: `@background` or `@main`. Without either
     /// the type's mark decides.
     pub job: Option<bool>,
+    /// `@named_in_job`: a job may only call it with every argument written.
+    pub named_in_job: bool,
     /// Changes something other than its receiver.
     pub acts: bool,
     pub is_virtual: bool,
@@ -2200,6 +2202,7 @@ impl Symbols {
             job: has("main")
                 .then_some(false)
                 .or_else(|| has("background").then_some(true)),
+            named_in_job: has("named_in_job"),
             acts: has("acts"),
             is_virtual: has("virtual"),
             is_pure: has("pure"),
