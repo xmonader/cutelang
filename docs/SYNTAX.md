@@ -1096,6 +1096,14 @@ tree {
 }
 ```
 
+A binding is re-evaluated when a `prop` it reads changes, so the path to the
+`prop` has to keep naming the same object. A `child` field and an `owned let`
+field that is not nullable do, at every step of a longer path such as
+`app.store.remaining`, also when `init` sets the field: bindings start after
+`init`. A binding that goes through a `var`, `weak` or nullable field is an
+error. A `child var` field is accepted as a step, but giving it another object
+does not move the binding to it.
+
 The root of a `tree` is `self`. A nested object attaches through the method its
 container's bindings mark `@tree_child` (`QBoxLayout.addWidget`,
 `QMenu.addAction`); a layout nested directly in a widget is installed with

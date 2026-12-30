@@ -4847,11 +4847,17 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// A path made of `self` and children keeps naming the same object.
+    /// A path made of `self`, children and `owned let` objects keeps naming the
+    /// same object.
     fn stable_sender(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::SelfExpr => true,
-            ExprKind::Ident(..) => self.own_field(e).is_some_and(|f| f.ref_kind == RefKind::Child),
+            // `init`, which may set such a `let`, is over when bindings start.
+            ExprKind::Ident(..) => self.own_field(e).is_some_and(|f| match f.ref_kind {
+                RefKind::Child => true,
+                RefKind::Owned => f.kind == FieldKind::Let && f.ty.non_null().is_none(),
+                _ => false,
+            }),
             ExprKind::Member { obj, .. } => matches!(obj.kind, ExprKind::SelfExpr) || self.stable_sender(obj),
             _ => false,
         }
@@ -5076,7 +5082,11 @@ impl<'a> Lowerer<'a> {
                     Ty::Owned(_) | Ty::Class(..) => self.keep_temporary(recv),
                     _ => recv,
                 };
-                let sender = self.stable_sender(obj).then(|| recv.code.clone());
+                let sender = self.stable_sender(obj).then(|| match recv.ty {
+                    // `connect` takes a plain pointer.
+                    Ty::Owned(_) => format!("{}.get()", recv.op()),
+                    _ => recv.code.clone(),
+                });
                 if (field.ref_kind == RefKind::Owned || field.ty.owns_elements()) && self.sym.owns(&recv.ty) {
                     let anchor = self.anchor(obj);
                     self.borrow.add(&anchor);

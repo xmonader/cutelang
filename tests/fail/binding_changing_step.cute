@@ -1,0 +1,25 @@
+import Qt.Widgets
+
+object Store: QObject {
+    prop remaining: Int = 0
+}
+
+object App: QObject {
+    owned let store: Store = Store()
+}
+
+object Window: QWidget {
+    owned var mine: Store = Store()
+    owned let maybe: Store? = null
+    var seen: weak Store? = null
+    owned var app: App = App()
+
+    tree {
+        QLabel { text: "{mine.remaining}" } // error: binding reads `mine`, which has no change signal
+        QLabel { text: "{maybe?.remaining ?? 0}" } // error: through a reference that can change
+        QLabel { text: "{seen!.remaining}" } // error: binding reads `seen`, which has no change signal
+        QLabel { text: "{app.store.remaining}" } // error: binding reads `app`, which has no change signal
+    }
+}
+
+fn main() {}

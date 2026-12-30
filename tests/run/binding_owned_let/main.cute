@@ -1,0 +1,40 @@
+// A binding follows a property through `owned let` fields, which keep naming
+// the same object, also one that `init` sets. Nothing runs once the window's
+// fields go, also when the store's `deinit` changes what was bound.
+import Qt.Widgets
+object Store: QObject {
+    prop remaining: Int = 0
+    var tag: String = ""
+    deinit { print("store {tag} dies"); remaining = 99 }
+}
+object App: QObject {
+    owned let store: Store = Store()
+}
+object Window: QWidget {
+    owned let store: Store
+    owned let app: App = App()
+    child let kid: App = App(parent: self)
+    init(store: owned Store) {
+        self.store = store
+        self.store.tag = "given"
+        self.store.remaining = 7
+        app.store.tag = "app"
+    }
+    tree {
+        QLabel as status { text: "{store.remaining} left" }
+        QLabel as deep { text: "{app.store.remaining} {self.app.store.remaining} {kid.store.remaining}" }
+        QLabel as own { text: "{self.store.remaining}" }
+    }
+    deinit { print("window dies {status.text}") }
+}
+fn main() {
+    let app = QApplication([])
+    var w: owned Window? = Window(store: Store())
+    print("{w!.status.text} | {w!.deep.text}")
+    w!.store.remaining = 3
+    w!.app.store.remaining = 4
+    w!.kid.store.remaining = 5
+    print("{w!.status.text} | {w!.deep.text} | {w!.own.text}")
+    w = null
+    print("end")
+}
