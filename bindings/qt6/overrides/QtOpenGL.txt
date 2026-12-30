@@ -10,3 +10,7 @@ QOpenGLShaderProgram.addShader.shader @transfer
 # The window keeps the pointer and reads it when it makes its own context,
 # without watching it: passing a context gives it up.
 QOpenGLWindow.init.shareContext @transfer
+
+# The binder releases its array when it goes and does not notice that the array
+# is deleted. `bind` and `release` do the same.
+QOpenGLVertexArrayObject.Binder @skip

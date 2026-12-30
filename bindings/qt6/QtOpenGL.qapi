@@ -899,13 +899,6 @@ extern object QOpenGLVertexArrayObject: QObject {
     fn release()
 }
 
-@cpp(header: "QtOpenGL/QOpenGLVertexArrayObject")
-extern object QOpenGLVertexArrayObject.Binder {
-    @implicit init(v: QOpenGLVertexArrayObject?)
-    fn release()
-    fn rebind()
-}
-
 @cpp(header: "QtOpenGL/QOpenGLWindow")
 extern object QOpenGLWindow: QPaintDeviceWindow {
     init(@optional updateBehavior: QOpenGLWindow.UpdateBehavior, @parent parent: QWindow? = null)

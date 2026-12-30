@@ -44,7 +44,9 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
     let class = parts.next().unwrap_or_default();
     let member = parts.next();
     let part = parts.next();
-    if member.is_none() && attrs == ["skip"] {
+    // A nested class has a dot in its name.
+    if attrs == ["skip"] && (member.is_none() || api.classes.contains_key(path)) {
+        let class = if member.is_none() { class } else { path };
         let Some(removed) = api.classes.remove(class) else {
             return false;
         };
