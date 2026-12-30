@@ -1,12 +1,28 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CUTEC := $(ROOT)/target/release/cutec
 
-.PHONY: background leaks build test lint examples testing bindings check-bindings variants verify clean
+.PHONY: background leaks build test test-install lint examples testing bindings check-bindings variants verify clean install uninstall
+
+PREFIX ?= /usr/local
+DESTDIR ?=
 
 build: $(CUTEC)
 
 $(CUTEC): $(ROOT)/Cargo.toml $(shell find $(ROOT)/crates -name "*.rs" -o -name Cargo.toml)
 	cd $(ROOT) && cargo build --release
+
+# Copies cutec, the runtime, the bindings and the CMake package to
+# $(DESTDIR)$(PREFIX). It does not build: run `make build` first.
+install:
+	$(ROOT)/scripts/install.sh install "$(ROOT)" "$(DESTDIR)$(PREFIX)"
+
+# Removes the files that `make install` put there, as the manifest lists them.
+uninstall:
+	$(ROOT)/scripts/install.sh uninstall "$(DESTDIR)$(PREFIX)"
+
+# Installs to a folder under build/ and builds two apps against that copy only.
+test-install: build
+	$(ROOT)/scripts/test_install.sh
 
 test: build
 	cd $(ROOT) && cargo test --release
@@ -46,7 +62,7 @@ variants: build
 	CUTE_CXX=clang++ $(ROOT)/scripts/run_examples.sh
 	CUTE_CHECKED=1 $(ROOT)/scripts/run_examples.sh
 
-verify: test check-bindings examples testing variants background leaks
+verify: test check-bindings examples testing variants background leaks test-install
 
 clean:
 	cd $(ROOT) && cargo clean
