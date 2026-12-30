@@ -35,12 +35,13 @@ SECTIONS = {"tour": "Tour", "features": "Features", "apps": "Apps", "reference":
 # The description of a section whose folder has no index.md.
 SECTION_SUMMARIES = {
     "tour": "Fifteen short steps from hello world to a to-do app with a window, each with an exercise.",
-    "features": "Properties, object trees, ownership, async work, QML, tests and C++, one page each.",
+    "features": "What the language does for you, one topic per page, each with programs you can compile.",
     "apps": "Programs written in Cute, with screenshots.",
     "reference": "The language described construct by construct.",
 }
 SEQUENTIAL = {"tour", "reference"}
-TOP_PAGES = {"install": "Install", "docs": "Design"}
+TOP_PAGES = {"install": "Install"}
+ASSETS = ("style.css", "demo.js", "favicon.svg")
 # Words that are keywords only where a declaration or clause starts. The reserved
 # words come from the parser at build time; these are checked against it.
 CONTEXTUAL = (
@@ -292,7 +293,7 @@ def render_body(page, reserved, by_source):
     body, count = re.subn(r"<!--fence:(\d+)-->", fill, body)
     if count != len(fences):
         raise BuildError(f"{page.source}: a code fence was lost in conversion")
-    if re.search(r"<h1[ >]", body):
+    if page.out != "index.html" and re.search(r"<h1[ >]", body):
         raise BuildError(f"{page.source}: headings start at ##")
     # A picture alone in a paragraph becomes a figure with its own box.
     body = re.sub(r"<p>(<img [^>]*>)</p>", r'<figure class="shot">\1</figure>', body)
@@ -318,8 +319,9 @@ def navigation(pages, page_out, prefix, current):
         for url, title, here in links
     )
     return (
-        f'<nav class="top" aria-label="Site"><a class="brand" href="{prefix("index.html")}">Cute</a>'
-        f'<ul>{items}<li><a href="{REPO_URL}">Source</a></li></ul></nav>'
+        f'<nav class="top" aria-label="Site"><a class="brand" href="{prefix("index.html")}">'
+        f'<img src="{prefix("favicon.svg")}" alt="" width="30" height="30">Cute</a>'
+        f'<ul>{items}<li><a href="{REPO_URL}">GitHub</a></li></ul></nav>'
     )
 
 
@@ -353,7 +355,17 @@ def pager(pages, page, prefix):
     return f'<nav class="pager" aria-label="Previous and next">{"".join(links)}</nav>'
 
 
-def document(title, summary, stylesheet, header, main, classes):
+def contents_of(body):
+    """Links to the headings of a long page, shown beside it when there is room."""
+    headings = re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', body, re.S)
+    if len(headings) < 3:
+        return ""
+    items = "".join(f'<li><a href="#{anchor}">{text}</a></li>' for anchor, text in headings)
+    return f'<nav class="toc" aria-label="On this page"><p>On this page</p><ul>{items}</ul></nav>'
+
+
+def document(title, summary, prefix, header, main, classes):
+    script = f'\n<script src="{prefix("demo.js")}"></script>' if classes == "landing" else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -362,14 +374,18 @@ def document(title, summary, stylesheet, header, main, classes):
 <title>{html.escape(title)}</title>
 <meta name="description" content="{html.escape(summary)}">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="{stylesheet}">
+<link rel="icon" href="{prefix("favicon.svg")}" type="image/svg+xml">
+<link rel="stylesheet" href="{prefix("style.css")}">
 </head>
 <body class="{classes}">
 <a class="skip" href="#main">Skip to the text</a>
 <header>{header}</header>
 {main}
-<footer><p>Cute is alpha software under the MIT license. <a href="{REPO_URL}">Source and issues</a>.</p></footer>
+<footer><div>
+<p>Cute is alpha software for Linux, under the MIT license. It is an independent project, not affiliated with The Qt Company.</p>
+<ul><li><a href="{prefix("install.html")}">Install</a></li><li><a href="{prefix("docs.html")}">Design documents</a></li>
+<li><a href="{REPO_URL}/issues">Report a problem</a></li><li><a href="{REPO_URL}">GitHub</a></li></ul>
+</div></footer>{script}
 </body>
 </html>
 """
@@ -379,40 +395,40 @@ def render_page(pages, page, body):
     prefix = lambda url: relative(url, page.out)
     heading = f"<h1>{html.escape(page.title)}</h1>"
     if page.out == "index.html":
-        article = f'<main id="main" class="home">{heading}{body}{site_tree(pages, prefix)}</main>'
+        article = f'<main id="main">{body}</main>'
         classes = "landing"
     else:
-        article = f'<main id="main"><article>{heading}{body}{listing(pages, page, prefix)}</article>{pager(pages, page, prefix)}</main>'
+        article = (
+            f'<main id="main"><article>{step(pages, page)}{heading}{body}{listing(pages, page, prefix)}</article>'
+            f"{pager(pages, page, prefix)}</main>"
+        )
         classes = "plain"
-        if page.section:
+        if page.source.stem == "index":
+            classes = f"overview {page.section}"
+        elif page.section:
             jump = '<a class="jump" href="#contents">All pages of this section</a>'
             article = article.replace("<article>", "<article>" + jump, 1)
-            article = f'<div class="layout">{sidebar(pages, page.section, page.out, prefix)}{article}</div>'
-            classes = "sectioned"
+            side = sidebar(pages, page.section, page.out, prefix)
+            article = f'<div class="layout">{side}{article}{contents_of(body)}</div>'
+            classes = f"sectioned {page.section}"
     title = "Cute: a language for Qt 6" if page.out == "index.html" else f"{page.title} - Cute"
     header = navigation(pages, page.out, prefix, page.section)
-    return document(title, page.summary, prefix("style.css"), header, article, classes)
+    return document(title, page.summary, prefix, header, article, classes)
 
 
-def site_tree(pages, prefix):
-    """The sections of the site, drawn as the tree of objects they are."""
-    items = []
-    for section, title in SECTIONS.items():
-        children = section_pages(pages, section)
-        if not children:
-            continue
-        summary = next((p.summary for p in pages if p.out == f"{section}/index.html"), "")
-        items.append(f'<li><a href="{prefix(section + "/index.html")}">{title}</a> <p>{html.escape(summary)}</p></li>')
-    for name, title in TOP_PAGES.items():
-        for p in pages:
-            if p.out == f"{name}.html":
-                items.append(f'<li><a href="{prefix(p.out)}">{title}</a> <p>{html.escape(p.summary)}</p></li>')
-    return f'<h2 id="on-this-site">On this site</h2><ul class="tree overview">{"".join(items)}</ul>'
+def step(pages, page):
+    if page.section != "tour" or page.source.stem == "index":
+        return ""
+    order = section_pages(pages, "tour")
+    return f'<p class="step">Step {order.index(page) + 1} of {len(order)}</p>'
 
 
 def listing(pages, page, prefix):
     """The pages of a section, listed on its index page."""
     if not page.section or page.source.stem != "index":
+        return ""
+    # The reference has its own index, in groups.
+    if page.section == "reference" and page.body.strip():
         return ""
     items = []
     for p in section_pages(pages, page.section):
@@ -422,16 +438,19 @@ def listing(pages, page, prefix):
             name = posixpath.basename(picture.group(2))
             thumb = f'<img src="{prefix("img/" + name)}" alt="{html.escape(picture.group(1))}" loading="lazy">'
         items.append(
-            f'<li><a href="{prefix(p.out)}">{html.escape(p.title)}</a><p>{html.escape(p.summary)}</p>{thumb}</li>'
+            f'<li><a href="{prefix(p.out)}">{thumb}<strong>{html.escape(p.title)}</strong></a>'
+            f"<p>{html.escape(p.summary)}</p></li>"
         )
-    return f'<ul class="listing {page.section}">{"".join(items)}</ul>'
+    kind = "ol" if page.section == "tour" else "ul"
+    return f'<{kind} class="listing {page.section}">{"".join(items)}</{kind}>'
 
 
 def add_section_indexes(pages):
     for section, title in SECTIONS.items():
         if section_pages(pages, section) and not any(p.out == f"{section}/index.html" for p in pages):
             meta = {"title": title, "summary": SECTION_SUMMARIES[section]}
-            pages.append(Page(CONTENT / section / "index.md", f"{section}/index.html", section, meta, ""))
+            source = CONTENT / section / "index.md"
+            pages.append(Page(source, f"{section}/index.html", section, meta, SECTION_SUMMARIES[section] + "\n"))
 
 
 def not_found(pages, base):
@@ -442,7 +461,7 @@ def not_found(pages, base):
         f'<p><a href="{prefix("index.html")}">Go to the front page</a></p></article></main>'
     )
     header = navigation(pages, "404.html", prefix, None)
-    return document("Page not found - Cute", "There is no page at this address.", prefix("style.css"), header, main, "plain")
+    return document("Page not found - Cute", "There is no page at this address.", prefix, header, main, "plain")
 
 
 class Collector(HTMLParser):
@@ -458,6 +477,12 @@ class Collector(HTMLParser):
                 self.ids.add(value)
             elif name in ("href", "src") and value is not None:
                 self.links.append(value)
+
+
+def check_stylesheet(out):
+    for url in re.findall(r"url\(([^)]+)\)", (out / "style.css").read_text()):
+        if not (out / url.strip("\"'")).is_file():
+            raise BuildError(f"style.css: missing file: {url}")
 
 
 def check_links(out, base):
@@ -503,7 +528,10 @@ def build(out, base):
     out.mkdir(parents=True)
     (out / ".cute-site").touch()
     (out / ".nojekyll").touch()
-    shutil.copy(SITE / "style.css", out / "style.css")
+    for asset in ASSETS:
+        shutil.copy(SITE / asset, out / asset)
+    shutil.copytree(SITE / "fonts", out / "fonts")
+    check_stylesheet(out)
     if (CONTENT / "img").is_dir():
         shutil.copytree(CONTENT / "img", out / "img")
     for page in pages:
