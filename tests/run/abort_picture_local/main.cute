@@ -1,0 +1,13 @@
+// Qt keeps the address of a picture while a painter paints on it.
+
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let painter = QPainter()
+    if true {
+        var image = QImage(20, 20, QImage.Format_ARGB32)
+        print("begun {painter.begin(image)}")
+    }
+    painter.drawLine(0, 0, 5, 5)
+}

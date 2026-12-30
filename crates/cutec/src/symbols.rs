@@ -3333,6 +3333,14 @@ impl Symbols {
     }
 
     /// Number of steps from `derived` up to `base`.
+    /// A value that a painter can paint on, which keeps its address.
+    pub fn is_picture(&self, ty: &Ty) -> bool {
+        match ty.non_null().as_ref().unwrap_or(ty) {
+            Ty::Struct(name) => self.upcast_distance(name, "QPaintDevice").is_some(),
+            _ => false,
+        }
+    }
+
     pub fn upcast_distance(&self, derived: &str, base: &str) -> Option<u32> {
         self.ancestors(derived)
             .iter()

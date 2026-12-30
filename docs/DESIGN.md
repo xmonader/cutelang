@@ -440,20 +440,24 @@ Known holes, where a deleted object can be used without a message:
   during that time, after it went, and using it then crashes without a message.
   Only a `deinit` that the object set off itself, reaching back through a
   `weak` reference, can see that.
-- An argument that Qt keeps as a plain pointer and does not watch is not
-  tracked unless the binding says so: the device of a `QTextStream` or of
-  `QPainter.begin` can be deleted first. The printer of a print dialog or
-  preview and the device of a `QSvgGenerator` are marked `@uses`, and their
-  owner does not delete them while the object that was given them lives. Such a
-  printer or device that a Qt object deletes, such as the printer of another
-  dialog, is still not tracked. Where Qt keeps such a pointer to something it
-  is handed, the argument is taken over instead: the shared renderer of
-  `QGraphicsSvgItem`, the added shader of `QOpenGLShaderProgram`, the share
-  context of `QOpenGLWindow`. Taking over does not help with a renderer that
-  another object deletes, such as that of a `QSvgWidget`. An item of a
-  `QHelpContentModel` is not watched when the model builds its contents again.
-  `QGraphicsSvgItem.setSharedRenderer` takes its renderer over instead
-  (`@transfer`), so a renderer without a parent given to it is never deleted.
+- An argument that Qt keeps as a plain pointer and does not watch is tracked
+  only where the binding marks it `@uses`: the devices of streams, readers,
+  writers, movies and painters, and the printer of a print dialog or preview.
+  The owner of such an argument does not delete it while the object that was
+  given it lives. A picture that is a value (`QImage`, `QPixmap`, `QPicture`)
+  cannot be kept that way: the program stops with a message when one that is a
+  variable, a parameter or a field of an object goes away while a painter is
+  painting on it. Still not tracked: a device or printer that a Qt object
+  deletes, such as the printer of another dialog; a picture that is a field of
+  a `struct`, a loop variable or a parameter of a closure; and a picture that
+  is assigned a new value while a painter is painting on it.
+- Where Qt keeps such a pointer to something it is handed, the argument is
+  taken over instead (`@transfer`): the shared renderer of `QGraphicsSvgItem`,
+  the added shader of `QOpenGLShaderProgram`, the share context of
+  `QOpenGLWindow`. One of those without a parent is never deleted. Taking over
+  does not help with a renderer that another object deletes, such as that of a
+  `QSvgWidget`. An item of a `QHelpContentModel` is not watched when the model
+  builds its contents again.
 - A widget added to a layout that no widget ever gets has no owner and leaks.
   So does an item that `removeItem` hands back after a helper had passed it
   on.

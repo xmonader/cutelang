@@ -1,0 +1,68 @@
+// Painting on values in every order that is safe: nothing here stops.
+
+import Qt.Widgets
+object Board: QWidget {
+    var buffer: QImage = QImage(8, 8, QImage.Format_ARGB32)
+    fn refresh() {
+        let p = QPainter(buffer)
+        p.drawLine(0, 0, 3, 3)
+    }
+    override fn paintEvent(event: QPaintEvent) {
+        let p = QPainter(self)
+        p.drawImage(0, 0, buffer)
+        line(p)
+    }
+}
+fn line(p: QPainter) { p.drawLine(0, 0, 5, 5) }
+fn render() -> QImage {
+    var image = QImage(8, 8, QImage.Format_ARGB32)
+    let p = QPainter(image)
+    line(p)
+    image
+}
+fn explicit() {
+    let p = QPainter()
+    var image = QImage(8, 8, QImage.Format_ARGB32)
+    p.begin(image)
+    line(p)
+    p.end()
+}
+fn inner() {
+    let p = QPainter()
+    if true {
+        var image = QImage(8, 8, QImage.Format_ARGB32)
+        p.begin(image)
+        p.end()
+    }
+}
+fn copy(img: QImage) -> Int32 {
+    var mine = img
+    let p = QPainter(mine)
+    line(p)
+    mine.width()
+}
+fn pictures() {
+    for i in 0..3 {
+        var pix = QPixmap(4, 4)
+        let p = QPainter(pix)
+        line(p)
+    }
+    var pic = QPicture()
+    let q = QPainter(pic)
+    line(q)
+    var maybe: QImage? = QImage(4, 4, QImage.Format_ARGB32)
+    let r = QPainter(maybe!)
+    line(r)
+}
+fn main() {
+    let app = QApplication([])
+    let b = Board()
+    b.refresh()
+    b.grab()
+    let x = render()
+    explicit()
+    inner()
+    print("{copy(x)}")
+    pictures()
+    print("end")
+}

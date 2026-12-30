@@ -9,8 +9,8 @@ use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{
-    case_name, grows_in_place, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT,
-    FUNCTIONS, LINE_MARK,
+    case_name, grows_in_place, held_by_parent, new_object, painted, plain_literal, quote, Lowerer, CONSTANTS,
+    EMPTY_TEXT, FUNCTIONS, LINE_MARK,
 };
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
@@ -2326,6 +2326,9 @@ impl<'a> Emitter<'a> {
         }
         self.lw.ctx.guarded = false;
         lines.splice(0..0, guards);
+        let pictures = params.iter().zip(infos).filter(|(_, i)| self.sym.is_picture(&i.ty));
+        let pictures: Vec<String> = pictures.map(|(p, _)| painted(&cpp_name(&p.name.text))).collect();
+        lines.splice(0..0, pictures);
         if std::mem::take(&mut self.lw.ctx.returning) {
             // First, so that it ends after the other locals.
             lines.insert(0, "cute::Returning cute_returning;".into());
@@ -2809,7 +2812,12 @@ impl<'a> Emitter<'a> {
             }
             _ => String::new(),
         };
-        format!("{cpp} {name}{{{init}}};")
+        let painted = if self.sym.is_picture(&ty) {
+            format!(" {}", painted(&name))
+        } else {
+            String::new()
+        };
+        format!("{cpp} {name}{{{init}}};{painted}")
     }
 
     /// Statements that give fields their non-constant defaults.

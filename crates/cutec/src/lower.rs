@@ -2497,6 +2497,7 @@ impl<'a> Lowerer<'a> {
             return false;
         }
         let cname = self.declare(name, ty.clone(), mutable);
+        let painted = self.sym.is_picture(&ty).then(|| painted(&cname));
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
             var.captures_nothing = val.captures_nothing;
         }
@@ -2526,6 +2527,9 @@ impl<'a> Lowerer<'a> {
             self.emit(format!("{cpp} {cname}{{{}}};", val.code));
         } else {
             self.emit(format!("{cpp} {cname} = {};", plain_literal(&val.code)));
+        }
+        if let Some(line) = painted {
+            self.emit(line);
         }
         false
     }
@@ -8546,6 +8550,11 @@ fn show_case(name: &str, fields: &[String]) -> String {
 /// way to say later: it is noted while the parent is passed to the base.
 pub fn held_by_parent(parent: &str) -> String {
     format!("cute::held_by(static_cast<void *>(this), {parent})")
+}
+
+/// What follows the declaration of a picture that is a value.
+pub fn painted(name: &str) -> String {
+    format!("const cute::Painted<decltype({name})> cute_painted_{name}{{{name}}};")
 }
 
 /// The C++ expression that creates an object. One that is not a QObject is

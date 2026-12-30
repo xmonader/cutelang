@@ -1,0 +1,15 @@
+// The copy a function was given is a value of the function too.
+
+import Qt.Widgets
+
+fn start(painter: QPainter, source: QImage) {
+    var image = source
+    print("begun {painter.begin(image)}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let painter = QPainter()
+    start(painter, QImage(20, 20, QImage.Format_ARGB32))
+    painter.drawLine(0, 0, 5, 5)
+}

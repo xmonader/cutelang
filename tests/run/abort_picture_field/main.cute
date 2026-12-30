@@ -1,0 +1,18 @@
+// A picture in a field goes with its object, also while an outside painter is
+// still painting on it.
+
+import Qt.Widgets
+object H: QObject {
+    var img: QImage = QImage(8, 8, QImage.Format_ARGB32)
+    fn start(p: QPainter) { print("{p.begin(img)}") }
+}
+fn main() {
+    let app = QApplication([])
+    let p = QPainter()
+    if true {
+        let h = H()
+        h.start(p)
+    }
+    p.drawLine(0, 0, 5, 5)
+    print("end")
+}
