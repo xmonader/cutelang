@@ -1,7 +1,7 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CUTEC := $(ROOT)/target/release/cutec
 
-.PHONY: background leaks build test lint examples testing bindings check-bindings variants verify clean
+.PHONY: background leaks build test lint examples testing bindings check-bindings variants docs-test verify clean
 
 build: $(CUTEC)
 
@@ -46,7 +46,11 @@ variants: build
 	CUTE_CXX=clang++ $(ROOT)/scripts/run_examples.sh
 	CUTE_CHECKED=1 $(ROOT)/scripts/run_examples.sh
 
-verify: test check-bindings examples testing variants background leaks
+# The samples of docs/TUTORIAL.md and docs/GUIDE.md, run, and the documents checked against them.
+docs-test: build
+	$(ROOT)/scripts/check_docs.sh
+
+verify: test check-bindings examples testing variants background leaks docs-test
 
 clean:
 	cd $(ROOT) && cargo clean
