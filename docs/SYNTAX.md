@@ -60,7 +60,8 @@ module and see each other's declarations in any order, without `import`.
 modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml`,
 `Qt.Quick` and `Qt.Sql`; each brings the modules it builds on. CMake links the
 Qt libraries: a program with `import Qt.Sql` names `Qt6::Sql` in
-`target_link_libraries`.
+`target_link_libraries`. When it does not, the C++ compiler stops with a
+message that names the library.
 
 Two files may name each other's types. They may not each store a value
 (a `struct` or `enum`) of the other: in a field, a list in a field, an enum
