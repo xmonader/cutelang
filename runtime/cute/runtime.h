@@ -787,10 +787,13 @@ template <class T> void settle(T *item, const QObject *into = nullptr) {
 template <class T> class Moving {
 public:
     explicit Moving(T *item, const QObject *into = nullptr)
-        : item_(item), into_(into), life_(item == nullptr ? Token() : Registry::instance().find(start_of(item))) {}
+        : item_(item), into_(into), life_(item == nullptr ? Token() : Registry::instance().find(start_of(item))) {
+        if constexpr (std::is_polymorphic_v<T>) object_ = dynamic_cast<QObject *>(item);
+        watched_ = object_ != nullptr;
+    }
     ~Moving() {
         // What the call deleted is not looked at.
-        if (life_ == nullptr || !life_->gone()) settle(item_, into_);
+        if ((life_ == nullptr || !life_->gone()) && (!watched_ || object_ != nullptr)) settle(item_, into_);
     }
     Moving(const Moving &) = delete;
     Moving &operator=(const Moving &) = delete;
@@ -800,6 +803,9 @@ private:
     T *item_;
     const QObject *into_;
     Token life_;
+    /// An item that is also a QObject, such as a layout.
+    QPointer<QObject> object_;
+    bool watched_ = false;
 };
 /// The same for a list, of pointers or of references.
 template <class E> class MovingList {
