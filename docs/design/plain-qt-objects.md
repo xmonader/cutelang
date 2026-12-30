@@ -619,6 +619,10 @@ What was built differs from the text above in these places.
   still give the pointer to a widget whose own class is already destroyed. A
   handler of `destroyed` and a method of Qt that gives an ancestor by another
   name are not covered.
+  Nor is the `deinit` of a class instance held by a child that has no `deinit`
+  of its own: a `weak QWidget` there still reads the widget whose children are
+  being deleted, which is still a `QWidget` then, though no longer of its
+  subclass, and reads as deleted through a reference of the subclass.
 - The diagram turns on mouse tracking in its view. The group of items it had
   before turned it on by accident.
 
