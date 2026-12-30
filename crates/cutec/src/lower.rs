@@ -673,9 +673,20 @@ impl<'a> Lowerer<'a> {
             .errors
             .iter()
             .any(|d| d.span == diag.span && d.message == diag.message);
-        if !repeated {
+        if !repeated && !self.follows_from_a_reported_null(&diag) {
             self.errors.push(diag);
         }
+    }
+
+    /// Once a step is reported as possibly null, lowering goes on as if it
+    /// were not, so what follows it looks like it can never be null. The author
+    /// meant otherwise, and is told one thing.
+    fn follows_from_a_reported_null(&self, diag: &Diagnostic) -> bool {
+        let within = |d: &Diagnostic| {
+            d.span.file == diag.span.file && d.span.start >= diag.span.start && d.span.end <= diag.span.end
+        };
+        diag.message.contains("is never null")
+            && self.errors.iter().any(|d| d.message.ends_with("may be null") && within(d))
     }
 
     fn fail(&mut self, message: impl Into<String>, span: Span) -> Val {
@@ -4832,6 +4843,11 @@ impl<'a> Lowerer<'a> {
                         deps.push(dep);
                     }
                 }
+                // A step before this one has said what is wrong with the path.
+                None if self
+                    .errors
+                    .iter()
+                    .any(|d| (d.span.file, d.span.start) == (span.file, span.start) && d.message.ends_with("no change signal")) => {}
                 None => self.error(
                     format!("binding reads `{text}` through a reference that can change"),
                     span,
