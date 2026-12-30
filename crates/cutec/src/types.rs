@@ -110,6 +110,19 @@ pub const SIZED_INTS: &[(&str, &str)] = &[
     ("UInt64", "quint64"),
 ];
 
+/// The least and the greatest value of a sized integer.
+pub fn sized_range(name: &str) -> (i128, i128) {
+    let bits: u32 = name
+        .trim_start_matches(|c: char| !c.is_ascii_digit())
+        .parse()
+        .unwrap_or(64);
+    if name.starts_with('U') {
+        (0, (1 << bits) - 1)
+    } else {
+        (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
+    }
+}
+
 impl Ty {
     pub fn optional(self) -> Ty {
         match self {

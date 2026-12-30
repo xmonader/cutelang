@@ -1,0 +1,25 @@
+enum Shape {
+    Dot
+    Line(length: Int)
+}
+
+fn main() {
+    match 5 {
+        5 => print("a")
+        5 => print("b") // error: this arm never runs: an earlier one matches the same values
+        _ => print("c")
+        6 => print("d") // error: this arm never runs
+    }
+    match Shape.Line(length: 2) {
+        Shape.Line(n) => print("{n}")
+        Shape.Line(3) => print("three") // error: this arm never runs
+        Shape.Dot => print("dot")
+    }
+    let name: String? = "x"
+    match name {
+        "x" => print("x")
+        null => print("none")
+        "x" => print("again") // error: this arm never runs
+        other => print("other")
+    }
+}

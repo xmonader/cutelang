@@ -15,7 +15,7 @@ use crate::deletes::{Acts, Framed, SELF};
 use crate::diag::Diagnostic;
 use crate::resolve;
 use crate::symbols::*;
-use crate::types::{FnSig, Ty, SIZED_INTS};
+use crate::types::{sized_range, FnSig, Ty, SIZED_INTS};
 
 mod closures;
 mod generics;
@@ -548,6 +548,14 @@ fn int_literal(v: i64) -> String {
     } else {
         format!("{v}LL")
     }
+}
+
+/// The number that `int_literal` wrote, with or without a minus sign.
+fn literal_value(code: &str) -> Option<i128> {
+    if code == int_literal(i64::MIN) {
+        return Some(i64::MIN.into());
+    }
+    code.strip_suffix("LL")?.parse().ok()
 }
 
 /// Code for a place whose type is known, where the suffix is only noise.
@@ -2174,6 +2182,10 @@ impl<'a> Lowerer<'a> {
             }
             return val;
         }
+        // The type of the field was refused where it is declared.
+        if matches!(to, Ty::Owned(t) if **t == Ty::Error) {
+            return Val { ty: to.clone(), ..val };
+        }
         if self.cost(&val.ty, to, true).is_none() {
             let found = val.ty.clone();
             if found.is_local_fn() && to.signature() == found.signature() {
@@ -2221,6 +2233,13 @@ impl<'a> Lowerer<'a> {
             (_, Ty::WeakClass(_)) => Val::new(format!("{cpp_to}({})", val.code), to.clone()),
             (Ty::EmptyList | Ty::EmptyMap, t) => Val::new(format!("{cpp_to}()"), t.clone()),
             (a, b) if (a.is_int() || a.is_float()) && (b.is_int() || b.is_float()) => {
+                if let (Ty::IntN(name), Some(n)) = (b, literal_value(&val.code)) {
+                    let (least, greatest) = sized_range(name);
+                    if n < least || n > greatest {
+                        let message = format!("{n} does not fit in `{name}`, which goes from {least} to {greatest}");
+                        return self.fail(message, span);
+                    }
+                }
                 let narrows = matches!(b, Ty::IntN(_));
                 let cast = if self.checked && narrows {
                     "cute::narrow"
@@ -3259,6 +3278,11 @@ impl<'a> Lowerer<'a> {
         let valid = !pats.iter().any(|p| matches!(p, Pat::Invalid)) && ty != Ty::Error;
         let mut exhaustive = true;
         if valid {
+            for (i, arm) in arms.iter().enumerate() {
+                if pats[..i].iter().any(|earlier| covers(earlier, &pats[i])) {
+                    self.error(NEVER_RUNS, arm.pattern.span);
+                }
+            }
             let missing = self.missing(&pats, &ty);
             if !missing.is_empty() {
                 exhaustive = false;
@@ -3342,7 +3366,7 @@ impl<'a> Lowerer<'a> {
             self.set_flow(Some(before.clone()));
             // A pattern that was refused has no tests, and says nothing here.
             if !last && tests.is_empty() && !matches!(pat, Pat::Invalid) {
-                self.error("this arm is never reached", arms[i + 1].pattern.span);
+                self.error(NEVER_RUNS, arms[i + 1].pattern.span);
                 break;
             }
         }
@@ -8913,6 +8937,18 @@ enum Pat {
     /// Sub-patterns of a value whose type is unknown.
     Unknown(Vec<Pat>),
     Invalid,
+}
+
+const NEVER_RUNS: &str = "this arm never runs: an earlier one matches the same values";
+
+/// Whether every value that `later` matches is one that `earlier` matches.
+fn covers(earlier: &Pat, later: &Pat) -> bool {
+    match (earlier, later) {
+        (Pat::Wild | Pat::Bind(_), _) => true,
+        (Pat::Value(a), Pat::Value(b)) => a == b,
+        (Pat::Case(a, xs), Pat::Case(b, ys)) => a == b && xs.iter().zip(ys).all(|(x, y)| covers(x, y)),
+        _ => false,
+    }
 }
 
 fn specialize(rows: &[Vec<Pat>], case: &str, arity: usize) -> Vec<Vec<Pat>> {

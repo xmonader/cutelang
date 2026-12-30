@@ -1,0 +1,12 @@
+fn take(n: UInt16) {}
+
+fn main() {
+    let a: UInt8 = 300 // error: 300 does not fit in `UInt8`, which goes from 0 to 255
+    let b: Int8 = -129 // error: -129 does not fit in `Int8`, which goes from -128 to 127
+    let c: UInt32 = -1 // error: -1 does not fit in `UInt32`, which goes from 0 to 4294967295
+    let d: UInt64 = -1 // error: -1 does not fit in `UInt64`
+    let e: Int32? = 2147483648 // error: 2147483648 does not fit in `Int32`
+    let f: [UInt8] = [1, 256] // error: 256 does not fit in `UInt8`
+    take(65536) // error: 65536 does not fit in `UInt16`
+    let g: UInt8 = if a > 1 { 256 } else { 1 } // error: 256 does not fit in `UInt8`
+}

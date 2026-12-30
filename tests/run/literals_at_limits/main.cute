@@ -1,0 +1,23 @@
+// The least and the greatest literal of each sized integer, and arms of a
+// `match` that overlap without one covering the other.
+fn kind(pair: Result<Int, String>) -> String {
+    match pair {
+        Ok(3) => "three"
+        Ok(n) => "number {n}"
+        Err("x") => "x"
+        Err(_) => "error"
+    }
+}
+
+fn main() {
+    let a: Int8 = -128
+    let b: Int8 = 127
+    let c: UInt8 = 255
+    let d: Int16 = -32768
+    let e: UInt16 = 65535
+    let f: Int32 = -2147483648
+    let g: UInt32 = 0xFFFF_FFFF
+    let h: UInt64 = 9223372036854775807
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+    print("{kind(Ok(3))}, {kind(Ok(4))}, {kind(Err("x"))}, {kind(Err("y"))}")
+}

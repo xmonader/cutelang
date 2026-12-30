@@ -188,7 +188,8 @@ main.cute:2:11: error: match is not exhaustive: missing `_`
     |           ^
 ```
 
-An arm after one that takes everything is an error.
+An arm whose values an earlier arm already matches is an error: one after an arm
+that takes everything, or one that repeats a literal or a case.
 
 ```cute error
 fn main() {
@@ -200,13 +201,10 @@ fn main() {
 ```
 
 ```text
-main.cute:4:9: error: this arm is never reached
+main.cute:4:9: error: this arm never runs: an earlier one matches the same values
   4 |         3 => print("three")
     |         ^
 ```
-
-An arm that repeats an earlier literal or case is not reported; the earlier one
-runs.
 
 ## Names bound after `null`
 

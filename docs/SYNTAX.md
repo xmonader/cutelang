@@ -13,7 +13,8 @@ rules they follow so the parser and checker have one place to look.
   a closure without parameters.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. `_` alone is the discard pattern.
 - Integer literals: `42`, `0x2A`, `1_000`. Float literals need a digit on both
-  sides of the point: `1.0`, `2.5e3`.
+  sides of the point: `1.0`, `2.5e3`. A literal that does not fit the sized
+  integer it is given to is an error.
 - Strings: `"..."` with escapes `\n \t \r \0 \\ \" \{ \} \u{1F600}`. `{expr}` inside a
   string interpolates; `\{` and `\}` are literal braces. An interpolated expression may
   contain string literals: `"{m["a"] ?? 1}"`. There are no character literals:
@@ -844,7 +845,7 @@ object that a value takes over and that holds that value again.
   the value. `if` and `match` are expressions.
 - `match e { ... }` with one `Pattern => expr` per line. Patterns: literals, enum cases
   with bindings (`Rect(w, h)`), nested (`Err(ConfigError.Missing(p))`), `_`.
-  Must be exhaustive.
+  Must be exhaustive, and an arm that an earlier one covers is an error.
 - Construction: `Type(args)`. Named arguments matching `init` parameters go to
   `init`; other named arguments must name writable properties and are set
   after construction (`Node(name: "a", parent: root)`).

@@ -38,7 +38,7 @@ check_one() {
       fi
       while IFS=: read -r line expected; do
         expected="${expected#*// error: }"
-        if ! grep -F "$f:$line:" <<<"$out" | grep -qF "$expected"; then
+        if ! grep -F "$f:$line:" <<<"$out" | grep -qF -- "$expected"; then
           echo "FAIL $f: no error on line $line containing: $expected"; return 1
         fi
       done < <(grep -n '// error: ' "$f" | tail -n +2)

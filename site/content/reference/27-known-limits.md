@@ -1,6 +1,6 @@
 ---
 title: Known limits
-summary: What the alpha does not do, what it does not check, and where it behaves unexpectedly.
+summary: What the alpha does not do and what it does not check.
 ---
 
 Cute is an alpha. It runs on Linux only so far, tested with Qt 6.10.2, GCC 15
@@ -19,36 +19,22 @@ and Clang 21. The language may change, and it is not for production use.
 - No way to call your own C++ (see [Qt and C++](../reference/24-qt-and-cpp.md)).
 - A library without a module name cannot be tested.
 
-## What compiles and should not be trusted
+## Numbers
 
-A literal that does not fit a sized integer is cut without a message.
+An `Int` that does not fit the sized integer it is given to is cut without a
+message, unless the program was built with `--checked`. Only literals are
+checked at compile time.
 
 ```cute
 fn main() {
-    let b: UInt8 = 300
-    let c: Int8 = 200
-    print("{b} {c}")
+    let n = 300
+    let b: UInt8 = n
+    print("{b}")
 }
 ```
 
 ```output
-44 -56
-```
-
-A `match` arm that repeats an earlier one is accepted, and the first runs.
-
-```cute
-fn main() {
-    match 5 {
-        5 => print("first")
-        5 => print("second")
-        _ => print("other")
-    }
-}
-```
-
-```output
-first
+44
 ```
 
 ## What is not checked for objects

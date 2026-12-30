@@ -44,8 +44,19 @@ fn main() {
 -9223372036854775808 14 7
 ```
 
-A literal that does not fit a sized type is not reported. `let b: UInt8 = 300`
-compiles and stores 44. See [Known limits](../reference/27-known-limits.md).
+A literal that does not fit a sized type is an error:
+
+```cute error
+fn main() {
+    let b: UInt8 = 300
+}
+```
+
+```text
+main.cute:2:20: error: 300 does not fit in `UInt8`, which goes from 0 to 255
+  2 |     let b: UInt8 = 300
+    |                    ^^^
+```
 
 ## Floating point
 
