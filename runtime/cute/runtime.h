@@ -2716,6 +2716,19 @@ public:
     ~Returning() {
         if (there_ && !there_()) fail("used a borrowed object that was already deleted");
     }
+    /// The same for each object of a list or map that holds plain pointers.
+    template <class C> C keep_each(C objects) {
+        std::vector<std::function<bool()>> held;
+        for (auto *object : std::as_const(objects)) {
+            if (object == nullptr) continue;
+            const Checked<std::remove_pointer_t<decltype(object)>> one(object);
+            held.push_back([one] { return one.alive(); });
+        }
+        there_ = [held = std::move(held)] {
+            return std::all_of(held.begin(), held.end(), [](const auto &alive) { return alive(); });
+        };
+        return objects;
+    }
     template <class T> T *keep(T *object) {
         if (object != nullptr) {
             const Checked<T> held(object);

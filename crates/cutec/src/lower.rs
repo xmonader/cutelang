@@ -2901,7 +2901,8 @@ impl<'a> Lowerer<'a> {
                     // Only plain lists reach QML; a checked one is Cute's own.
                     if self.ctx.raw_ret && matches!(&ty, Ty::List(t) | Ty::Map(_, t) if t.object().is_some()) {
                         self.uses_qml_runtime = true;
-                        self.emit(format!("return cute::keep_all({});", val.code));
+                        let code = self.watched_return(&ty, &val.code);
+                        self.emit(format!("return cute::keep_all({code});"));
                         return true;
                     }
                     if let Some(object) = ty.object().map(str::to_string) {
@@ -6138,6 +6139,15 @@ impl<'a> Lowerer<'a> {
     /// looked at again then. A closure checks its result where it is used.
     fn watched_return(&mut self, ty: &Ty, code: &str) -> String {
         let plain = self.ctx.is_async || !self.ctx.checked_ret;
+        // A list that QML gets holds plain pointers, which the caller checks
+        // as little as a single one.
+        if self.ctx.raw_ret && matches!(ty, Ty::List(t) | Ty::Map(_, t) if t.object().is_some()) {
+            if !self.ctx.in_closure && self.locals_run_code() {
+                self.ctx.returning = true;
+                return format!("cute_returning.keep_each({code})");
+            }
+            return code.to_string();
+        }
         match ty.object().map(str::to_string) {
             Some(object) if plain && !self.ctx.in_closure && !ty.is_owner() && self.locals_run_code() => {
                 self.ctx.returning = true;
