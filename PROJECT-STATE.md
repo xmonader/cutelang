@@ -15,7 +15,9 @@ Classes over Qt classes that are not QObjects (graphics, list, tree, table and s
 docs/design/plain-qt-objects.md, with the differences at its end. `make leaks` runs the leak check.
 `make install` (docs/INSTALL.md, `make test-install`), MIT license, docs/TUTORIAL.md and docs/GUIDE.md are done; `make docs-test`
 runs docs/samples and compares them with both documents. A binding may read through `owned let` fields.
-Next: more Qt modules, the memory holes in DESIGN.md that can be closed, the limits of sqlview, gitview, diagram and httpclient.
+The memory holes that a contained change could close are closed; DESIGN.md says why each other one stays.
+Closure cycles through another name are compile errors, and `--checked` builds name leaked instances.
+Next: more Qt modules, the limits of sqlview, gitview, diagram and httpclient.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
