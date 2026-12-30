@@ -139,7 +139,7 @@ in is the callee's own value. An object parameter is borrowed for the call: see
 function-typed parameter may only be called unless it is `@stored`: see
 [Function values](../reference/10-function-values.md).
 
-## `main`
+## The `main` function
 
 `main` returns nothing or `Int`, and the `Int` is the exit code. It may take the
 arguments as `args: [String]`, of which the first is the program. It may be

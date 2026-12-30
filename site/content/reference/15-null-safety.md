@@ -85,8 +85,8 @@ anonymous
 nothing
 ```
 
-The compiler refuses `??` and `?.` on a value that is never `null`, and `?` on
-an operand of `??` that is always `null`.
+The compiler refuses `??` and `?.` on a value that is never `null`, and `??`
+with a right side that is always `null`.
 
 ```cute error
 fn main() {

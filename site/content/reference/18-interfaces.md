@@ -181,7 +181,7 @@ true
 ```
 
 ```text
-cute: main.cute:24: `h.held` is null
+cute: main.cute:26: `h.held` is null
 ```
 
 ## `async` methods
