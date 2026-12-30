@@ -69,6 +69,29 @@ struct Emitter<'a> {
     foreign: Vec<String>,
 }
 
+/// A `child var` field that a binding of the module reads through cannot be
+/// given another object: the binding would stay with the first one.
+fn moved_bound_children(
+    sym: &Symbols,
+    bound: &[(String, String, Span)],
+    moves: Vec<(String, String, Span)>,
+) -> impl Iterator<Item = Diagnostic> {
+    let mut found = Vec::new();
+    for (class, field, at) in moves {
+        if let Some((_, _, binding)) = bound.iter().find(|(c, f, _)| *c == class && *f == field) {
+            let file = &sym.files[binding.file];
+            let message = format!(
+                "cannot give `{field}` another object: the binding in {}:{} reads through it \
+                 and would stay with the first one",
+                file.path,
+                file.line(binding.start)
+            );
+            found.push(Diagnostic::new(message, at));
+        }
+    }
+    found.into_iter()
+}
+
 /// Checks and emits the module. `programs[i]` was parsed from the `i`th of its
 /// own files.
 pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Checked, Facts) {
@@ -108,6 +131,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     let mut applications = HashSet::new();
     let mut summaries = Vec::new();
     let mut launches = Vec::new();
+    let (mut bound_through, mut child_moves) = (Vec::new(), Vec::new());
     let mut bodies = Vec::new();
     let mut app_bodies = Vec::new();
     let (mut struct_bodies, mut app_struct_bodies) = (Vec::new(), Vec::new());
@@ -159,6 +183,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         uses.append(&mut em.lw.uses);
         summaries.append(&mut em.lw.summaries);
         launches.append(&mut em.lw.launches);
+        bound_through.append(&mut em.lw.bound_through);
+        child_moves.append(&mut em.lw.child_moves);
         if em.lw.uses_jobs {
             decl_headers.insert("cute/background.h".into());
         }
@@ -176,6 +202,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             has_qml,
         });
     }
+    out.errors.extend(moved_bound_children(sym, &bound_through, child_moves));
     launches.extend(marked_roots(sym, programs));
     let overrides = job_overrides(sym, programs);
     let jobs = crate::background::analyse(&summaries, &launches, &overrides);

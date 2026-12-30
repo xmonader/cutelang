@@ -397,6 +397,10 @@ pub struct Lowerer<'a> {
     pub job: Option<crate::background::Records>,
     pub summaries: Vec<crate::background::Summary>,
     pub launches: Vec<crate::background::Launch>,
+    /// The `child var` fields that a binding reads through, and the places that
+    /// give one another object once bindings run: class, field and where.
+    pub bound_through: Vec<(String, String, Span)>,
+    pub child_moves: Vec<(String, String, Span)>,
     /// The call that is being lowered.
     call_at: Span,
     /// The expression that the `await` being lowered waits for.
@@ -639,6 +643,8 @@ impl<'a> Lowerer<'a> {
             job: None,
             summaries: Vec::new(),
             launches: Vec::new(),
+            bound_through: Vec::new(),
+            child_moves: Vec::new(),
             call_at: Span {
                 file: 0,
                 start: 0,
@@ -3763,6 +3769,10 @@ impl<'a> Lowerer<'a> {
                 None
             }
             kind => {
+                // Bindings start once `init` of the object is over.
+                if field.ref_kind == RefKind::Child && kind == FieldKind::Var && !(own && self.ctx.in_init) {
+                    self.child_moves.push((field.owner.clone(), field.name.clone(), span));
+                }
                 // As for a local: said once, and lowering goes on.
                 if kind == FieldKind::Let && !(own && self.ctx.in_init) {
                     let message = format!("cannot change `{}`: it is not declared with `var`", field.name);
@@ -4866,6 +4876,23 @@ impl<'a> Lowerer<'a> {
         self.stable_object(e).is_some()
     }
 
+    /// Records the `child var` steps of the path `e` that a binding reads
+    /// through: giving one another object would not move the binding to it.
+    fn note_bound_through(&mut self, e: &Expr, at: Span) {
+        let field = match &e.kind {
+            ExprKind::Ident(..) => self.own_field(e),
+            ExprKind::Member { obj, name, .. } => {
+                self.note_bound_through(obj, at);
+                let owner = self.stable_object(obj);
+                owner.and_then(|c| self.sym.field_of(&c, &name.text))
+            }
+            _ => None,
+        };
+        if let Some(f) = field.filter(|f| f.ref_kind == RefKind::Child && f.kind == FieldKind::Var) {
+            self.bound_through.push((f.owner.clone(), f.name.clone(), at));
+        }
+    }
+
     /// The class of the object that such a path names. Every step is checked.
     fn stable_object(&self, e: &Expr) -> Option<String> {
         let field = match &e.kind {
@@ -5113,6 +5140,9 @@ impl<'a> Lowerer<'a> {
                 if (field.ref_kind == RefKind::Owned || field.ty.owns_elements()) && self.sym.owns(&recv.ty) {
                     let anchor = self.anchor(obj);
                     self.borrow.add(&anchor);
+                }
+                if self.deps.is_some() && sender.is_some() {
+                    self.note_bound_through(obj, span);
                 }
                 let whole = if self.deps.is_some() { span } else { name.span };
                 return self.read_field(recv.dot(), base_text(obj), &field, &ty, whole, sender.as_deref());

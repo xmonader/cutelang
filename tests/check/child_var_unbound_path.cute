@@ -1,0 +1,25 @@
+// A `child var` that no binding reads through can be given another object, and
+// one that a binding reads through can be set in `init`.
+import Qt.Widgets
+
+object Store: QObject {
+    prop n: Int = 0
+}
+
+object Window: QWidget {
+    child var store: Store
+    child var other: Store
+
+    init() {
+        store = Store(parent: self)
+        other = Store(parent: self)
+    }
+
+    fn swap() { other = Store(parent: self) }
+
+    tree {
+        QLabel { text: "{store.n}" }
+    }
+}
+
+fn main() {}
