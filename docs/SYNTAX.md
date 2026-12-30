@@ -58,7 +58,9 @@ All files of one `cute_target_sources` call (or one `cutec` command) form one
 module and see each other's declarations in any order, without `import`.
 `import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The Qt
 modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml`,
-`Qt.Quick` and `Qt.Sql`; each brings the modules it builds on. CMake links the
+`Qt.Quick`, `Qt.Sql`, `Qt.Svg`, `Qt.SvgWidgets`, `Qt.PrintSupport`, `Qt.Xml`,
+`Qt.QuickControls2`, `Qt.QuickWidgets`, `Qt.UiTools`, `Qt.DBus`, `Qt.OpenGL`,
+`Qt.OpenGLWidgets` and `Qt.Help`; each brings the modules it builds on. CMake links the
 Qt libraries: a program with `import Qt.Sql` names `Qt6::Sql` in
 `target_link_libraries`. When it does not, the C++ compiler stops with a
 message that names the library.

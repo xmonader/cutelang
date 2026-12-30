@@ -447,7 +447,8 @@ Known holes, where a deleted object can be used without a message:
   first makes the next use read freed memory. Where Qt keeps such a pointer to
   something it is handed, the argument is taken over instead: the shared
   renderer of `QGraphicsSvgItem`, the added shader of `QOpenGLShaderProgram`,
-  the share context of `QOpenGLWindow`. An item of a `QHelpContentModel` is
+  the share context of `QOpenGLWindow`. Taking over does not help with a
+  renderer that another object deletes, such as that of a `QSvgWidget`. An item of a `QHelpContentModel` is
   not watched when the model builds its contents again. `QGraphicsSvgItem.setSharedRenderer`
   takes its renderer over instead (`@transfer`), so a renderer without a parent
   given to it is never deleted.
