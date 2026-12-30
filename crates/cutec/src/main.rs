@@ -98,14 +98,19 @@ fn parse_options(args: &[String]) -> Result<Options, Failure> {
     Ok(opts)
 }
 
-/// `$CUTE_BINDINGS_DIR`, or `bindings/qt6` next to the source tree or install.
+/// `$CUTE_BINDINGS_DIR`, else the bindings of the install that holds this
+/// `bin/cutec` (`share/cute/bindings/qt6`), else those of the source tree that
+/// holds `target/<profile>/cutec` (`bindings/qt6`). Only these two places are
+/// looked at: a walk up the directories would reach a source tree that
+/// contains an install.
 fn default_bindings() -> PathBuf {
     if let Some(dir) = std::env::var_os("CUTE_BINDINGS_DIR") {
         return dir.into();
     }
     let exe = std::env::current_exe().unwrap_or_default();
-    exe.ancestors()
-        .map(|dir| dir.join("bindings/qt6"))
+    let bin = exe.parent().unwrap_or(Path::new("."));
+    [bin.join("../share/cute/bindings/qt6"), bin.join("../../bindings/qt6")]
+        .into_iter()
         .find(|dir| dir.is_dir())
         .unwrap_or_else(|| "bindings/qt6".into())
 }
