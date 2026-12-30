@@ -1521,7 +1521,7 @@ private:
     /// `removeWidget` and `QFormLayout.removeRow` say which items go, so only
     /// those are looked for: asking the whole layout before and after made
     /// emptying a large one far slower than Qt is.
-    template <class A0, class... A> void layout(const A0 &first, const A &...rest) {
+    template <class A0, class... A> void layout(const A0 &first, [[maybe_unused]] const A &...rest) {
         std::vector<const void *> old;
         // The argument is a pointer or a checked reference to one.
         if constexpr (std::is_same_v<What, drops::removeWidget> &&
