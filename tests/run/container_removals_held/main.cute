@@ -1,0 +1,17 @@
+// Removing from a map or list of instances, one by one: what goes is let go
+// after the change, without a copy of the container.
+class K { var n: Int = 0 }
+class C {
+    var m: [Int: K] = [:]
+    var l: [K] = []
+}
+fn main() {
+    let c = C()
+    for i in 0..20000 { c.m[i] = K() }
+    for i in 0..20000 { c.m.remove(i) }
+    for i in 0..3 { c.l.append(K()) }
+    c.l.removeOne(c.l[0])
+    c.l.removeAll(c.l[0])
+    c.l.clear()
+    print("{c.m.size()} {c.l.size()}")
+}

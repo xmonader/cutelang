@@ -129,6 +129,11 @@ fn chosen(rest: &mut &str, touching: &HashSet<String>, known: &HashSet<&str>) ->
         *rest = after;
         let first = chosen(rest, touching, known);
         let second = chosen(rest, touching, known);
+        // `Struct.method` without a body here is looked up by the method alone.
+        let name = match known.contains(name) {
+            true => name,
+            false => name.rsplit('.').next().unwrap_or(name),
+        };
         let takes = touching.contains(name) || !known.contains(name);
         out.push_str(if takes { &first } else { &second });
     }

@@ -405,6 +405,9 @@ pub struct Lowerer<'a> {
     pub uses_jobs: bool,
     /// That of each body by name, and those that may have to check `self`.
     pub bodies: Vec<(String, Acts)>,
+    /// The methods of structs once more, as `Struct.method`: which method a
+    /// call on a struct reaches is known, where a bare name stands for all.
+    pub struct_bodies: Vec<(String, Acts)>,
     pub frames: Vec<Framed>,
     /// Spill the arguments too when one of them has effects.
     hold_args: bool,
@@ -642,6 +645,7 @@ impl<'a> Lowerer<'a> {
             awaited: None,
             acts: Acts::default(),
             bodies: Vec::new(),
+            struct_bodies: Vec::new(),
             frames: Vec::new(),
             hold_args: false,
             discarded: None,
@@ -3895,7 +3899,7 @@ impl<'a> Lowerer<'a> {
             return None;
         }
         let ty = self.probe(target);
-        if !grows_in_place(&ty) {
+        if !grows_in_place(&ty) || self.probe(value) != ty {
             return None;
         }
         // Only texts and lists all the way may be joined among themselves first.
@@ -7028,7 +7032,26 @@ impl<'a> Lowerer<'a> {
                 return val;
             }
         }
-        if let Some(func) = methods[0].call.clone() {
+        // Removing what may run a `deinit` changes more than the container, also
+        // one that is a field of `self` in a struct.
+        let container = matches!(recv.ty, Ty::List(_) | Ty::Map(..) | Ty::Set(_));
+        let drops = container
+            && !methods.iter().all(|m| m.is_const)
+            && !matches!(name.text.as_str(), "append" | "prepend" | "reserve")
+            && self.drop_runs_code(&recv.ty, &mut HashSet::new());
+        self.acts.direct |= drops;
+        // The methods of Qt that would run it in the middle of their work.
+        let held = match name.text.as_str() {
+            "clear" => Some("cute::clear_held"),
+            "remove" => Some("cute::remove_held"),
+            "removeAll" => Some("cute::remove_all_held"),
+            "removeOne" => Some("cute::remove_one_held"),
+            _ => None,
+        };
+        let held = held
+            .filter(|_| drops && self.local_root(obj).is_none_or(|root| root == "self"))
+            .map(str::to_string);
+        if let Some(func) = methods[0].call.clone().or(held) {
             let m = methods[0].clone();
             self.mark_call(crate::background::callee_mark(self.sym, &m, &name.text));
             self.effects += usize::from(!m.is_const || m.acts);
@@ -7051,15 +7074,7 @@ impl<'a> Lowerer<'a> {
             }
             return self.read(Val::new(code, ret));
         }
-        let mut receiver = self.own_receiver(&recv, obj, &name.text, args, &methods);
-        if matches!(recv.ty, Ty::List(_) | Ty::Map(..))
-            && matches!(name.text.as_str(), "clear" | "remove" | "removeAll" | "removeOne")
-            && self.drop_runs_code(&recv.ty, &mut HashSet::new())
-            && self.local_root(obj).is_none()
-        {
-            receiver.code = format!("cute::pin({}).held", receiver.code);
-            receiver.atom = true;
-        }
+        let receiver = self.own_receiver(&recv, obj, &name.text, args, &methods);
         let val = self.invoke(receiver.dot(), &methods, &name.text, args, &*map, name.span, span);
         if self.sym.owns(&recv.ty) {
             // The result may be something the receiver owns.

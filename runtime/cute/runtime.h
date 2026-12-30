@@ -2811,13 +2811,23 @@ T &&writable(T &&value) {
 /// it is assigned to changes and takes the referred one with it.
 template <class T> T value_of(T value) { return value; }
 
-/// `list` or `map`, whose elements stay until the statement is over: a method
-/// that removes some would otherwise run their `deinit` while it is at work.
-template <class C> struct Pinned {
-    C &held;
-    const C kept;
-};
-template <class C> Pinned<C> pin(C &container) { return {container, container}; }
+// Removals that may run a `deinit`: what is removed is let go when the
+// container is whole again, since the `deinit` may change it or free it. No
+// copy of the container is made, which would cost its whole size.
+template <class C> void clear_held(C &container) {
+    [[maybe_unused]] const C old = std::exchange(container, C());
+}
+/// `key` is the key of a map, the value of a set or the index of a list.
+template <class C, class K> auto remove_held(C &container, K key) {
+    if constexpr (requires { container.value(key); }) {
+        [[maybe_unused]] const auto old = container.value(key);
+        return container.remove(key);
+    } else {
+        return container.remove(key);
+    }
+}
+template <class C> auto remove_all_held(C &list, typename C::value_type value) { return list.removeAll(value); }
+template <class C> auto remove_one_held(C &list, typename C::value_type value) { return list.removeOne(value); }
 
 /// Assigns to storage that others reach: `put(place) = value`, which computes
 /// the value first, as `place = value` does. What the storage held is let go

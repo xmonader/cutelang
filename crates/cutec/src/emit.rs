@@ -110,6 +110,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     let mut launches = Vec::new();
     let mut bodies = Vec::new();
     let mut app_bodies = Vec::new();
+    let (mut struct_bodies, mut app_struct_bodies) = (Vec::new(), Vec::new());
     let mut units = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
@@ -165,6 +166,10 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             app_bodies.extend(em.lw.bodies.iter().cloned());
         }
         bodies.append(&mut em.lw.bodies);
+        if !is_test {
+            app_struct_bodies.extend(em.lw.struct_bodies.iter().cloned());
+        }
+        struct_bodies.append(&mut em.lw.struct_bodies);
         units.push(Unit {
             em,
             decl_headers,
@@ -178,8 +183,11 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         .extend(jobs.into_iter().map(|(at, message)| Diagnostic::new(message, at)));
     let foreign = foreign_calls(sym, programs, &virtuals);
     let deleting = deletes::can_delete(&bodies, foreign.clone());
-    let touching = deletes::can_touch(&bodies, foreign.clone());
-    let app_touching = deletes::can_touch(&app_bodies, foreign.clone());
+    // What a struct method does is also told apart by the struct.
+    struct_bodies.extend(bodies.iter().cloned());
+    app_struct_bodies.extend(app_bodies.iter().cloned());
+    let touching = deletes::can_touch(&struct_bodies, foreign.clone());
+    let app_touching = deletes::can_touch(&app_struct_bodies, foreign.clone());
     let known: HashSet<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
     // A file of the program is compiled without the tests, and comes out the
     // same beside them: what they can do to it is in `foreign`.
@@ -196,12 +204,13 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             .iter()
             .map(|f| deletes::may_delete(&f.acts, deleting, known))
             .collect();
-        let touching = match is_test_unit(i) {
-            true => &touching,
-            false => &app_touching,
+        let (touching, all) = match is_test_unit(i) {
+            true => (&touching, &struct_bodies),
+            false => (&app_touching, &app_struct_bodies),
         };
-        deletes::choose(&mut unit.em.defs, touching, known);
-        deletes::choose(&mut unit.em.templates, touching, known);
+        let all: HashSet<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
+        deletes::choose(&mut unit.em.defs, touching, &all);
+        deletes::choose(&mut unit.em.templates, touching, &all);
         deletes::resolve(&mut unit.em.defs, &frames, &checks);
         deletes::resolve(&mut unit.em.templates, &frames, &checks);
     }
@@ -2272,7 +2281,17 @@ impl<'a> Emitter<'a> {
         let mut lines = self.lw.body(body, end);
         self.lw.ctx.running = false;
         let acts = std::mem::replace(&mut self.lw.acts, around);
-        self.lw.bodies.push((std::mem::take(&mut self.body_name), acts.clone()));
+        let body_name = std::mem::take(&mut self.body_name);
+        if let Some(t) = self
+            .lw
+            .ctx
+            .self_ty
+            .as_ref()
+            .filter(|t| self.sym.types[*t].kind == TypeKind::Struct)
+        {
+            self.lw.struct_bodies.push((format!("{t}.{body_name}"), acts.clone()));
+        }
+        self.lw.bodies.push((body_name, acts.clone()));
         self.lw.ctx.building = false;
         if in_method || building {
             let this = if kind == Some(TypeKind::Interface) {

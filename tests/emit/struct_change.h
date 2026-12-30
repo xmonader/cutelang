@@ -4,8 +4,11 @@
 #include "cute/runtime.h"
 
 class Table;
+class Tally;
+class Bags;
 
 struct Row;
+struct Bag;
 struct Row {
     QList<QString> names{};
     void add(QString name);
@@ -16,11 +19,34 @@ struct Row {
     friend bool operator==(const Row &a, const Row &b) { return cute::same(a.names, b.names); }
 };
 
+struct Bag {
+    QList<qint64> xs{};
+    void add(qint64 x);
+    friend size_t qHash(const Bag &v, size_t seed = 0) { return qHashMulti(seed, v.xs); }
+    friend bool operator==(const Bag &a, const Bag &b) { return cute::same(a.xs, b.xs); }
+};
+
 class Table : public std::enable_shared_from_this<Table> {
 public:
     explicit Table();
     QList<Row> rows{};
     QHash<QString, Row> byName{QHash<QString, Row>()};
+    cute::Selves cute_selves;
+};
+
+class Tally : public std::enable_shared_from_this<Tally> {
+public:
+    explicit Tally();
+    qint64 n{0};
+    void add(qint64 x);
+    cute::Selves cute_selves;
+};
+
+class Bags : public std::enable_shared_from_this<Bags> {
+public:
+    explicit Bags();
+    QList<Bag> items{};
+    void fill();
     cute::Selves cute_selves;
 };
 

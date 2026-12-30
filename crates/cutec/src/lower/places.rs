@@ -14,6 +14,14 @@ const TEMPORARY_COPY: &str = "this changes a temporary copy; keep it in a `var` 
 /// The types of Qt that are passed like values but change what they stand for.
 const HANDLES: [&str; 5] = ["QTextCursor", "QTextBlock", "QSqlDatabase", "QSqlQuery", "QPainter"];
 
+/// The name under which `deletes::choose` finds what a method of `ty` does.
+fn method_key(ty: &Ty, method: &str) -> String {
+    match ty {
+        Ty::Struct(n) => format!("{n}.{method}"),
+        _ => method.to_string(),
+    }
+}
+
 impl<'a> Lowerer<'a> {
     /// The local value that the storage named by `e` is part of: `self` of a
     /// struct, a variable or a parameter. `None` if the path goes through a
@@ -111,6 +119,7 @@ impl<'a> Lowerer<'a> {
         args: &[Arg],
         span: Span,
     ) -> Val {
+        let key = method_key(&ty, &name.text);
         // Only a method of a struct of the program runs Cute code on it.
         let takes = self.takes_closures(&ty, &name.text);
         let guard = !copied && self.is_own_value(&ty) && !self.stays_put(obj, takes, args);
@@ -129,7 +138,7 @@ impl<'a> Lowerer<'a> {
                 result.code
             );
             let in_place = result.code.replace(&target, &code);
-            result.code = crate::deletes::choice(&name.text, &on_copy, &in_place);
+            result.code = crate::deletes::choice(&key, &on_copy, &in_place);
             result.atom = true;
         }
         result
@@ -355,7 +364,7 @@ impl<'a> Lowerer<'a> {
         let takes = self.takes_closures(&recv.ty, name);
         if !self.stays_put(obj, takes, args) {
             let copy = format!("cute::value_of({})", recv.code);
-            out.code = crate::deletes::choice(name, &copy, &recv.code);
+            out.code = crate::deletes::choice(&method_key(&recv.ty, name), &copy, &recv.code);
             out.atom = true;
         }
         out

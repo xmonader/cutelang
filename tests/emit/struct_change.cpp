@@ -28,25 +28,60 @@ qint64 Row::size() const {
 #line 29 "struct_change.cute.cpp"
 }
 
+void Bag::add(qint64 x) {
+#line 48 "struct_change.cute"
+    this->xs.append(x);
+#line 35 "struct_change.cute.cpp"
+}
+
 Table::Table() {
 #line 28 "struct_change.cute"
     this->rows = QList<Row>{Row{QList<QString>()}};
-#line 35 "struct_change.cute.cpp"
+#line 41 "struct_change.cute.cpp"
+}
+
+Tally::Tally() {
+}
+
+void Tally::add(qint64 x) {
+#line 43 "struct_change.cute"
+    this->n = this->n + x;
+#line 50 "struct_change.cute.cpp"
+}
+
+Bags::Bags() {
+#line 52 "struct_change.cute"
+    this->items = QList<Bag>{Bag{QList<qint64>()}};
+#line 56 "struct_change.cute.cpp"
+}
+
+void Bags::fill() {
+    const cute::Running cute_me(this);
+#line 55 "struct_change.cute"
+    cute::item(cute_me.get()->items, 0LL).add(1LL);
+    {
+#line 56 "struct_change.cute"
+        auto cute_t7 = std::make_shared<Tally>();
+#line 56 "struct_change.cute"
+        cute_t7->add(1LL);
+#line 56 "struct_change.cute"
+    }
+#line 70 "struct_change.cute.cpp"
 }
 
 static void cute_main() {
 #line 33 "struct_change.cute"
     std::shared_ptr<Table> t = std::make_shared<Table>();
     cute::item(t->rows, 0LL).add(QStringLiteral("a"));
-    cute::on_copy([&]() -> auto & { return cute::item(t->rows, 0LL); }, [&](auto &cute_t6_) { return cute_t6_.refill(t); });
+    cute::on_copy([&]() -> auto & { return cute::item(t->rows, 0LL); }, [&](auto &cute_t10_) { return cute_t10_.refill(t); });
     {
 #line 36 "struct_change.cute"
-        auto cute_t7 = cute::str(cute::value_of(cute::at(t->rows, 0LL)).width(t));
+        auto cute_t11 = cute::str(cute::value_of(cute::at(t->rows, 0LL)).width(t));
 #line 36 "struct_change.cute"
-        cute::print(cute_t7 + QStringLiteral(" ") + cute::str(cute::at(t->rows, 0LL).size()));
+        cute::print(cute_t11 + QStringLiteral(" ") + cute::str(cute::at(t->rows, 0LL).size()));
 #line 36 "struct_change.cute"
     }
-#line 50 "struct_change.cute.cpp"
+#line 85 "struct_change.cute.cpp"
 }
 
 int main(int argc, char **argv) {

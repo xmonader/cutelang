@@ -35,3 +35,24 @@ fn main() {
     t.rows[0].refill(t)
     print("{t.rows[0].width(t)} {t.rows[0].size()}")
 }
+
+// A class with a method of the same name that changes itself does not make the
+// struct's method work on a copy.
+class Tally {
+    var n: Int = 0
+    fn add(x: Int) { n += x }
+}
+
+struct Bag {
+    var xs: [Int] = []
+    fn add(x: Int) { xs.append(x) }
+}
+
+class Bags {
+    var items: [Bag] = [Bag()]
+
+    fn fill() {
+        items[0].add(1)
+        Tally().add(1)
+    }
+}
