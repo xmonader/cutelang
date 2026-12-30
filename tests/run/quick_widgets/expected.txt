@@ -1,0 +1,5 @@
+style Basic
+button Press 0
+clicks 1
+plate 40x20 true
+errors 0 true

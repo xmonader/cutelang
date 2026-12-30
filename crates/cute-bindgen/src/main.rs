@@ -20,12 +20,50 @@ use crate::extract::{Config, Properties};
 const USAGE: &str = "\
 usage: cute-bindgen --out-dir DIR [--overrides DIR] [--qt-headers DIR] [--metatypes DIR] [--report FILE]
 
-`--report` writes each public function left without a binding, one per line:
-module, reason and signature, separated by tabs.
+`--report` writes each public function, class and enum left without a binding,
+one per line: module, reason and signature (or `class X`, `enum Y`), separated
+by tabs. Private and deprecated functions are not listed.
 
 Paths default to what `qmake6` reports.";
 
-const MODULES: &[&str] = &["QtCore", "QtGui", "QtWidgets", "QtNetwork", "QtQml", "QtQuick", "QtSql"];
+/// Every module with bindings. All but Qt Core may be missing on a machine;
+/// their committed bindings are then left as they are.
+const MODULES: &[&str] = &[
+    "QtCore",
+    "QtGui",
+    "QtWidgets",
+    "QtNetwork",
+    "QtQml",
+    "QtQuick",
+    "QtSql",
+    "QtSvg",
+    "QtSvgWidgets",
+    "QtPrintSupport",
+    "QtXml",
+    "QtQuickControls2",
+    "QtQuickWidgets",
+    "QtUiTools",
+    "QtDBus",
+    "QtOpenGL",
+    "QtOpenGLWidgets",
+    "QtHelp",
+];
+
+/// The modules whose headers and metatypes are installed.
+fn installed(headers: &str, metatypes: &Path) -> Result<Vec<&'static str>, String> {
+    let mut out = Vec::new();
+    for &module in MODULES {
+        let header = Path::new(headers).join(module).join(module);
+        if header.is_file() && metatypes_file(metatypes, module)?.is_some() {
+            out.push(module);
+        } else if module == "QtCore" {
+            return Err(format!("Qt Core is not installed under {headers}"));
+        } else {
+            eprintln!("cute-bindgen: {module} is not installed, its bindings stay as they are");
+        }
+    }
+    Ok(out)
+}
 
 fn qmake(property: &str) -> Result<String, String> {
     let out = Command::new("qmake6")
@@ -39,23 +77,27 @@ fn qmake(property: &str) -> Result<String, String> {
     Ok(value)
 }
 
-fn read_properties(dir: &Path) -> Result<Properties, String> {
+fn metatypes_file(dir: &Path, module: &str) -> Result<Option<PathBuf>, String> {
+    let name = format!("qt6{}_metatypes.json", module[2..].to_lowercase());
+    // Some packages add a build type: qt6core_relwithdebinfo_metatypes.json.
+    let prefix = format!("qt6{}_", module[2..].to_lowercase());
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| {
+            let file = p.file_name().unwrap_or_default().to_string_lossy();
+            file == name || file.starts_with(&prefix) && file.ends_with("_metatypes.json")
+        })
+        .collect();
+    found.sort();
+    Ok(found.into_iter().next())
+}
+
+fn read_properties(dir: &Path, modules: &[&str]) -> Result<Properties, String> {
     let mut out = Properties::new();
-    for module in MODULES {
-        let name = format!("qt6{}_metatypes.json", module[2..].to_lowercase());
-        // Some packages add a build type: qt6core_relwithdebinfo_metatypes.json.
-        let prefix = format!("qt6{}_", module[2..].to_lowercase());
-        let entries = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
-        let mut found: Vec<PathBuf> = entries
-            .filter_map(|e| Some(e.ok()?.path()))
-            .filter(|p| {
-                let file = p.file_name().unwrap_or_default().to_string_lossy();
-                file == name || file.starts_with(&prefix) && file.ends_with("_metatypes.json")
-            })
-            .collect();
-        found.sort();
-        let path = found.first().ok_or(format!("no {name} in {}", dir.display()))?;
-        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    for module in modules {
+        let path = metatypes_file(dir, module)?.ok_or(format!("no metatypes of {module} in {}", dir.display()))?;
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         for class in json
             .as_array()
@@ -97,6 +139,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Ok,
     )?;
     let version = qmake("QT_VERSION")?;
+    let modules = installed(&headers, Path::new(&metatypes))?;
 
     clang_sys::load().map_err(|e| format!("cannot load libclang: {e}"))?;
     let mut flags: Vec<String> = ["-x", "c++", "-std=c++20", "-fPIC", "-DQT_NO_KEYWORDS"]
@@ -105,17 +148,17 @@ fn run(args: &[String]) -> Result<(), String> {
     // Qt offers this hook so that tools can tell signals from methods.
     flags.push("-DQT_ANNOTATE_ACCESS_SPECIFIER(x)=__attribute__((annotate(#x)))".into());
     flags.push(format!("-isystem{headers}"));
-    flags.extend(MODULES.iter().map(|m| format!("-isystem{headers}/{m}")));
+    flags.extend(modules.iter().map(|m| format!("-isystem{headers}/{m}")));
     let cfg = Config {
         include_root: headers,
-        modules: MODULES.iter().map(|m| m.to_string()).collect(),
+        modules: modules.iter().map(|m| m.to_string()).collect(),
         args: flags,
     };
-    let mut api = extract::extract(&cfg, &read_properties(Path::new(&metatypes))?)?;
+    let mut api = extract::extract(&cfg, &read_properties(Path::new(&metatypes), &modules)?)?;
     // Reported after writing, so the new API can be read while fixing them.
     let mut stale = Vec::new();
     if let Some(dir) = overrides_dir {
-        for module in MODULES {
+        for module in &modules {
             let path = Path::new(&dir).join(format!("{module}.txt"));
             if !path.exists() {
                 continue;
@@ -127,7 +170,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
     }
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
-    for module in MODULES {
+    for module in &modules {
         let path = out_dir.join(format!("{module}.qapi"));
         std::fs::write(&path, render::render(&api, module, &version))
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;

@@ -1,19 +1,39 @@
 # One executable per directory here; built by the examples superbuild. A
-# directory holds Cute files, or one `main.cpp` that tests the runtime.
+# directory holds Cute files, or one `main.cpp` that tests the runtime. A file
+# `modules` names the Qt modules it needs that a machine may lack; without one
+# the program is left out, and named in cute_skipped.txt of the build folder.
 find_package(Cute REQUIRED)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets Network Qml Quick Sql)
 find_package(QCoro6 REQUIRED COMPONENTS Core Network)
 qt_standard_project_setup(REQUIRES 6.5)
+file(WRITE "${CMAKE_BINARY_DIR}/cute_skipped.txt" "")
 file(GLOB _dirs CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/*")
 foreach(_dir IN LISTS _dirs)
   file(GLOB _files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/*.cute")
-  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/CMakeLists.txt")
+  set(_extra)
+  set(_missing)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/modules")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/modules" _modules)
+    separate_arguments(_modules UNIX_COMMAND "${_modules}")
+    foreach(_module IN LISTS _modules)
+      find_package(Qt6 6.5 QUIET COMPONENTS ${_module})
+      if(TARGET Qt6::${_module})
+        list(APPEND _extra Qt6::${_module})
+      else()
+        list(APPEND _missing ${_module})
+      endif()
+    endforeach()
+  endif()
+  if(_missing)
+    message(STATUS "skip run_${_dir}: Qt6 ${_missing} is not installed")
+    file(APPEND "${CMAKE_BINARY_DIR}/cute_skipped.txt" "run_${_dir}: Qt6 ${_missing} is not installed\n")
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/CMakeLists.txt")
     # Several modules.
     add_subdirectory(${_dir})
   elseif(_files)
     qt_add_executable(run_${_dir})
     cute_target_sources(run_${_dir} ${_files})
-    target_link_libraries(run_${_dir} PRIVATE Qt6::Core Qt6::Widgets Qt6::Network Qt6::Qml Qt6::Sql QCoro::Core)
+    target_link_libraries(run_${_dir} PRIVATE Qt6::Core Qt6::Widgets Qt6::Network Qt6::Qml Qt6::Sql QCoro::Core ${_extra})
   elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}/main.cpp")
     # The runtime header used from C++.
     add_executable(run_${_dir} ${_dir}/main.cpp)

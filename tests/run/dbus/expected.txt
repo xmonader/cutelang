@@ -1,0 +1,9 @@
+server true
+registered true
+gone true
+client true
+hello, Ada
+hello, Grace
+calls 2
+absent true true
+path /a/b

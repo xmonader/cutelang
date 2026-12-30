@@ -1,0 +1,16 @@
+# Ownership in Qt OpenGL that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+#
+# A shader program does not own the shaders added to it. It means to forget one
+# that is deleted and does not (Qt 6.10.2 casts the half-destroyed sender), so a
+# later `shaders` or `link` reads freed memory: adding a shader gives it up. One
+# made with `parent: program` is deleted with the program.
+QOpenGLShaderProgram.addShader.shader @transfer
+
+# The window keeps the pointer and reads it when it makes its own context,
+# without watching it: passing a context gives it up.
+QOpenGLWindow.init.shareContext @transfer
+
+# The binder releases its array when it goes and does not notice that the array
+# is deleted. `bind` and `release` do the same.
+QOpenGLVertexArrayObject.Binder @skip

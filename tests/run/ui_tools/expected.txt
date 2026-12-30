@@ -1,0 +1,6 @@
+Greeting: Hello, Ada
+in window true
+missing true true
+made extra
+made by the override 4 true
+label known true

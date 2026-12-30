@@ -440,6 +440,20 @@ Known holes, where a deleted object can be used without a message:
   during that time, after it went, and using it then crashes without a message.
   Only a `deinit` that the object set off itself, reaching back through a
   `weak` reference, can see that.
+- An argument that Qt keeps as a plain pointer and does not watch is not
+  tracked unless the binding says so: the device of a `QTextStream` or of
+  `QPainter.begin` can be deleted first. The printer of a print dialog or
+  preview and the device of a `QSvgGenerator` are marked `@uses`, and their
+  owner does not delete them while the object that was given them lives. Such a
+  printer or device that a Qt object deletes, such as the printer of another
+  dialog, is still not tracked. Where Qt keeps such a pointer to something it
+  is handed, the argument is taken over instead: the shared renderer of
+  `QGraphicsSvgItem`, the added shader of `QOpenGLShaderProgram`, the share
+  context of `QOpenGLWindow`. Taking over does not help with a renderer that
+  another object deletes, such as that of a `QSvgWidget`. An item of a
+  `QHelpContentModel` is not watched when the model builds its contents again.
+  `QGraphicsSvgItem.setSharedRenderer` takes its renderer over instead
+  (`@transfer`), so a renderer without a parent given to it is never deleted.
 - A widget added to a layout that no widget ever gets has no owner and leaks.
   So does an item that `removeItem` hands back after a helper had passed it
   on.
@@ -949,7 +963,9 @@ The generated `.qapi` files are committed, so users of Cute do not need libclang
 `make bindings` regenerates them and `make check-bindings` compares them with the
 installed Qt. A function is left out when Cute cannot spell one of its required
 parameters or its result (raw buffers, function pointers, templates).
-`cute-bindgen --report FILE` lists what was left out and why.
+`cute-bindgen --report FILE` lists what was left out and why, one line each with
+module, reason and signature: functions, classes, enums, and what an override
+rule removed. Private and deprecated functions are not listed.
 
 C++ passes some values in ways Cute has no types for, so the binding says how:
 

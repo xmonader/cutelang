@@ -1,0 +1,12 @@
+# Ownership in Qt Quick Widgets that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+#
+# A widget made with an engine watches it and does not own it.
+
+# The widget deletes the component and the item of `setContent` when it loads
+# something else, and when it goes.
+QQuickWidget.setContent.component @transfer
+QQuickWidget.setContent.item @transfer
+
+# The widget makes these in its constructor, when it was given no engine.
+QQuickWidget.quickWindow.return @nonnull

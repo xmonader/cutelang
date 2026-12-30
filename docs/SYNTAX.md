@@ -58,9 +58,12 @@ All files of one `cute_target_sources` call (or one `cutec` command) form one
 module and see each other's declarations in any order, without `import`.
 `import Qt.Widgets` makes a Qt module visible; `Qt.Core` always is. The Qt
 modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml`,
-`Qt.Quick` and `Qt.Sql`; each brings the modules it builds on. CMake links the
+`Qt.Quick`, `Qt.Sql`, `Qt.Svg`, `Qt.SvgWidgets`, `Qt.PrintSupport`, `Qt.Xml`,
+`Qt.QuickControls2`, `Qt.QuickWidgets`, `Qt.UiTools`, `Qt.DBus`, `Qt.OpenGL`,
+`Qt.OpenGLWidgets` and `Qt.Help`; each brings the modules it builds on. CMake links the
 Qt libraries: a program with `import Qt.Sql` names `Qt6::Sql` in
-`target_link_libraries`.
+`target_link_libraries`. When it does not, the C++ compiler stops with a
+message that names the library.
 
 Two files may name each other's types. They may not each store a value
 (a `struct` or `enum`) of the other: in a field, a list in a field, an enum
@@ -1395,7 +1398,8 @@ than `e`, `E`, `f`, `F`, `g` or `G` ends the program with a message.
 **Finding a child.** `w.findChild<QPushButton>("ok")` looks among the children
 of a QObject, and among theirs, for one of that class with that object name, and
 gives a `QPushButton?`, borrowed like the result of `as?`. Without a name,
-`w.findChild<QPushButton>()` takes the first of the class.
+`w.findChild<QPushButton>()` takes the first of the class. On a `QWidget?`,
+`w?.findChild<QPushButton>("ok")` is `null` when `w` is.
 
 **Properties by name.** Every QObject has `property(name)` and
 `setProperty(name, value)`, which use `QVariant`.

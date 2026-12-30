@@ -1,0 +1,22 @@
+# Ownership in Qt Help that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+#
+# An engine makes these widgets on the first call, keeps their address and does
+# not notice when one is deleted: after a window that held one is gone, the next
+# call hands out freed memory. Use a QTreeView or QListView with `contentModel`
+# or `indexModel`, and a QHelpSearchQueryWidget of your own.
+QHelpEngine.contentWidget @skip
+QHelpEngine.indexWidget @skip
+QHelpSearchEngine.queryWidget @skip
+QHelpSearchEngine.resultWidget @skip
+
+# The engine makes them with itself.
+QHelpEngine.contentModel.return @nonnull
+QHelpEngine.indexModel.return @nonnull
+QHelpEngine.searchEngine.return @nonnull
+QHelpEngineCore.filterEngine.return @nonnull
+
+# Items of the content model, deleted with it and when it builds again.
+QHelpContentModel.contentItemAt @lends
+QHelpContentItem.child @lends
+QHelpContentItem.parent @lends

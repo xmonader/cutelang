@@ -1,0 +1,110 @@
+// An SVG drawing rendered to an image, shown by a widget and by items of a
+// scene, and written again by the SVG generator.
+
+import Qt.SvgWidgets
+
+let Drawing: String = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect id='left' x='0' y='0' width='10' height='10' fill='#ff0000'/><rect id='right' x='10' y='0' width='10' height='10' fill='#0000ff'/></svg>"
+
+fn pixel(image: QImage, x: Int32) -> String { image.pixelColor(x, 5).name() }
+
+fn render(renderer: QSvgRenderer) -> QImage {
+    var image = QImage(20, 10, QImage.Format_ARGB32)
+    image.fill(Qt.black)
+    let painter = QPainter(image)
+    renderer.render(painter)
+    painter.end()
+    image
+}
+
+fn renderElement(renderer: QSvgRenderer, id: String) -> QImage {
+    var image = QImage(20, 10, QImage.Format_ARGB32)
+    image.fill(Qt.black)
+    let painter = QPainter(image)
+    renderer.render(painter, id, QRectF(0.0, 0.0, 20.0, 10.0))
+    painter.end()
+    image
+}
+
+// The renderer is shared by both items, and this function's name for it ends.
+// Qt keeps its address only, so passing it gives it up.
+fn share(first: QGraphicsSvgItem, second: QGraphicsSvgItem) {
+    let renderer = QSvgRenderer(Drawing.toUtf8())
+    first.setSharedRenderer(renderer)
+    second.setSharedRenderer(renderer)
+}
+
+// An item with a parent item belongs to it.
+fn childOf(parent: QGraphicsSvgItem, path: String) {
+    let item = QGraphicsSvgItem(path, parentItem: parent)
+    print("child is valid {item.renderer().isValid()}")
+}
+
+fn generate(path: String) -> Bool {
+    let generator = QSvgGenerator()
+    generator.setFileName(path)
+    generator.setSize(QSize(20, 10))
+    generator.setViewBox(QRect(0, 0, 20, 10))
+    generator.setTitle("flag")
+    let painter = QPainter(generator)
+    painter.fillRect(QRect(0, 0, 10, 10), QColor(Qt.green))
+    painter.end()
+}
+
+// The generator writes to its device when its painter ends and does not
+// notice that the device is deleted, so it stays while the generator lives.
+fn intoBuffer() {
+    let generator = QSvgGenerator()
+    if true {
+        let buffer = QBuffer()
+        buffer.open(QIODevice.WriteOnly)
+        generator.setOutputDevice(buffer)
+    }
+    let painter = QPainter(generator)
+    painter.drawLine(0, 0, 5, 5)
+    painter.end()
+    print("written after {generator.outputDevice()?.isOpen() ?? false}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let renderer = QSvgRenderer(Drawing.toUtf8())
+    print("valid {renderer.isValid()} size {renderer.defaultSize().width()}x{renderer.defaultSize().height()}")
+    print("exists {renderer.elementExists("right")} {renderer.elementExists("middle")}")
+    let whole = render(renderer)
+    print("whole {pixel(whole, 5)} {pixel(whole, 15)}")
+    // One element alone, stretched over the image.
+    let one = renderElement(renderer, "right")
+    print("right only {pixel(one, 5)} {pixel(one, 15)}")
+    let broken = QSvgRenderer("<svg".toUtf8())
+    print("broken {broken.isValid()}")
+
+    let widget = QSvgWidget()
+    widget.load(Drawing.toUtf8())
+    widget.resize(20, 10)
+    let grabbed = widget.grab().toImage()
+    print("widget {pixel(grabbed, 5)} {pixel(grabbed, 15)} {widget.renderer().isValid()}")
+
+    let scene = QGraphicsScene()
+    let first = QGraphicsSvgItem()
+    let second = QGraphicsSvgItem()
+    share(first, second)
+    scene.addItem(first)
+    scene.addItem(second)
+    second.setPos(0.0, 10.0)
+    var image = QImage(20, 20, QImage.Format_ARGB32)
+    image.fill(Qt.black)
+    let painter = QPainter(image)
+    scene.render(painter, QRectF(0.0, 0.0, 20.0, 20.0), QRectF(0.0, 0.0, 20.0, 20.0))
+    painter.end()
+    print("items {image.pixelColor(5, 5).name()} {image.pixelColor(15, 15).name()}")
+
+    let folder = QTemporaryDir()
+    let path = folder.filePath("flag.svg")
+    generate(path)
+    let written = QSvgRenderer(path)
+    print("written {written.isValid()} {written.defaultSize().width()}")
+    print("green {pixel(render(written), 5)} {pixel(render(written), 15)}")
+    childOf(first, path)
+    print("children {first.childItems().size()}")
+    intoBuffer()
+}

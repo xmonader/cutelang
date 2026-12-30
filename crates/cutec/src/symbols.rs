@@ -26,6 +26,17 @@ const MODULES: &[(&str, &str, &[&str])] = &[
     ("Qt.Qml", "QtQml", &["Qt.Network"]),
     ("Qt.Quick", "QtQuick", &["Qt.Qml", "Qt.Gui"]),
     ("Qt.Sql", "QtSql", &["Qt.Core"]),
+    ("Qt.Svg", "QtSvg", &["Qt.Gui"]),
+    ("Qt.SvgWidgets", "QtSvgWidgets", &["Qt.Svg", "Qt.Widgets"]),
+    ("Qt.PrintSupport", "QtPrintSupport", &["Qt.Widgets"]),
+    ("Qt.Xml", "QtXml", &["Qt.Core"]),
+    ("Qt.QuickControls2", "QtQuickControls2", &["Qt.Quick"]),
+    ("Qt.QuickWidgets", "QtQuickWidgets", &["Qt.Quick", "Qt.Widgets"]),
+    ("Qt.UiTools", "QtUiTools", &["Qt.Widgets"]),
+    ("Qt.DBus", "QtDBus", &["Qt.Core"]),
+    ("Qt.OpenGL", "QtOpenGL", &["Qt.Gui"]),
+    ("Qt.OpenGLWidgets", "QtOpenGLWidgets", &["Qt.OpenGL", "Qt.Widgets"]),
+    ("Qt.Help", "QtHelp", &["Qt.Widgets", "Qt.Sql"]),
 ];
 
 fn unknown_module(name: &str) -> String {
@@ -65,6 +76,9 @@ pub struct ParamInfo {
     /// An item passed here leaves whatever it was borrowed from.
     pub releases: bool,
     pub parent: bool,
+    /// The new object, or the receiver, goes on using the argument, which Qt
+    /// does not watch: it is not deleted before that object.
+    pub uses: bool,
     /// Passed as `const T &` in C++; overrides must repeat it.
     pub by_ref: bool,
     /// A `@stored` parameter that the function only calls.
@@ -2103,6 +2117,7 @@ impl Symbols {
                 transfer: attr(&p.attrs, "transfer").is_some(),
                 releases: attr(&p.attrs, "releases").is_some(),
                 parent: attr(&p.attrs, "parent").is_some(),
+                uses: attr(&p.attrs, "uses").is_some(),
                 by_ref: attr(&p.attrs, "ref").is_some(),
                 only_called: self.only_called.contains(&p.name.span),
                 pass: Pass::of(&p.attrs),

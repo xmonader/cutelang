@@ -1,0 +1,59 @@
+// A form loaded from a .ui file, with a click on its button, loaded once on its
+// own and once into a window that then owns it.
+
+import Qt.UiTools
+
+// Names what the loader makes; `load` calls this for every widget of a form.
+object Counting: QUiLoader {
+    prop made: Int = 0
+
+    override fn createWidget(className: String, parent: QWidget?, name: String) -> owned QWidget? {
+        made += 1
+        super.createWidget(className, parent, name)
+    }
+}
+
+fn load(loader: QUiLoader, parent: QWidget?) -> owned QWidget? {
+    let file = QFile("form.ui")
+    if !file.open(QFile.ReadOnly) { return null }
+    loader.load(file, parent)
+}
+
+fn use(form: QWidget) {
+    let name = form.findChild<QLineEdit>("name")!
+    let answer = form.findChild<QLabel>("answer")!
+    let button = form.findChild<QPushButton>("greet")!
+    on button.clicked in form {
+        answer.text = "Hello, {name.text}"
+    }
+    button.click()
+    print("{form.windowTitle}: {answer.text}")
+}
+
+// The window owns what is loaded into it, so the form outlives this function.
+fn fill(loader: QUiLoader, window: QWidget) {
+    let form = load(loader, window)
+    if let made = form { made.objectName = "loaded" }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let loader = QUiLoader()
+    if let form = load(loader, null) {
+        use(form)
+    }
+    let window = QWidget()
+    fill(loader, window)
+    print("in window {window.findChild<QWidget>("loaded") != null}")
+    let none = loader.load(QFile("missing.ui"))
+    print("missing {none == null} {!loader.errorString().isEmpty()}")
+
+    let made = loader.createWidget("QPushButton", window, "extra")
+    if let extra = made { print("made {extra.objectName}") }
+    let counting = Counting()
+    if let form = load(counting, null) {
+        let labelled = form.findChild<QLabel>("answer") != null
+        print("made by the override {counting.made} {labelled}")
+    }
+    print("label known {loader.availableWidgets().contains("QLabel")}")
+}

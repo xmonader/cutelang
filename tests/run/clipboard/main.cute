@@ -1,0 +1,20 @@
+// Pasting reads what the clipboard holds, which Qt hands out as `const`.
+
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let clipboard = QGuiApplication.clipboard()
+    let data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile("/tmp/report.txt")])
+    data.setHtml("<b>bold</b>")
+    clipboard.setMimeData(data)
+    if let held = clipboard.mimeData() {
+        for url in held.urls() { print("url {url.fileName()}") }
+        print("html {held.hasHtml()} {held.html()}")
+    }
+    clipboard.setText("plain")
+    if let held = clipboard.mimeData() {
+        print("after {held.hasHtml()} {held.text()}")
+    }
+}

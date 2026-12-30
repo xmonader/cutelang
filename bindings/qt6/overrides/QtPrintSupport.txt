@@ -1,0 +1,21 @@
+# Ownership in Qt Print Support that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+#
+# The dialogs and the preview keep the printer they are given, delete only one
+# they made themselves and do not notice when it is deleted. It is not moved,
+# since the program goes on printing with it, but its owner does not delete it
+# while one of them lives. The tabs of `setOptionTabs`
+# get a parent, which every Cute owner respects.
+
+# A dialog or preview always has a printer, its own or the one it was given.
+QAbstractPrintDialog.printer.return @nonnull
+QPageSetupDialog.printer.return @nonnull
+QPrintPreviewDialog.printer.return @nonnull
+QPrintPreviewWidget.paintRequested.printer @nonnull
+QPrintPreviewDialog.paintRequested.printer @nonnull
+QPrintDialog.accepted.printer @nonnull
+
+QPrintPreviewWidget.init.printer @uses
+QPrintPreviewDialog.init.printer @uses
+QPrintDialog.init.printer @uses
+QPageSetupDialog.init.printer @uses

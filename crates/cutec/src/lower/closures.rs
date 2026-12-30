@@ -926,6 +926,7 @@ impl Lowerer<'_> {
                 parent: false,
                 by_ref: false,
                 only_called: false,
+                uses: false,
                 pass: Default::default(),
             })
             .collect();

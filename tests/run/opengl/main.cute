@@ -1,0 +1,85 @@
+// A shader draws into a framebuffer object, also through the paint methods of a
+// QOpenGLWidget. The offscreen platform cannot show a QOpenGLWidget, so the
+// program calls them with its own context current.
+
+import Qt.OpenGLWidgets
+
+let Vertex: String = "#version 130\nvoid main() \{\n    vec2 at = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n    gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);\n\}\n"
+let Fragment: String = "#version 130\nuniform vec4 color;\nvoid main() \{ gl_FragColor = color; \}\n"
+
+let Triangles: UInt32 = 4
+let ColorBit: UInt32 = 16384
+
+fn program() -> owned QOpenGLShaderProgram {
+    let program = QOpenGLShaderProgram()
+    let vertex = program.addShaderFromSourceCode(QOpenGLShader.Vertex, Vertex)
+    let fragment = program.addShaderFromSourceCode(QOpenGLShader.Fragment, Fragment)
+    print("compiled {vertex} {fragment} {program.link()}")
+    program
+}
+
+// Qt keeps the address of an added shader and does not forget a deleted one,
+// so adding it gives it up: it stays when this function's name for it ends.
+fn addShort(program: QOpenGLShaderProgram) {
+    let shader = QOpenGLShader(QOpenGLShader.Fragment)
+    shader.compileSourceCode("#version 130\nfloat unused() \{ return 1.0; \}\n")
+    program.addShader(shader)
+    print("shaders {program.shaders().size()}")
+}
+
+// Draws a triangle over the whole viewport in the color.
+fn draw(program: QOpenGLShaderProgram, color: QColor) {
+    var gl = QOpenGLFunctions()
+    gl.initializeOpenGLFunctions()
+    program.bind()
+    program.setUniformValue("color", color)
+    gl.glDrawArrays(Triangles, 0, 3)
+    program.release()
+}
+
+object Canvas: QOpenGLWidget {
+    var shader: owned QOpenGLShaderProgram? = null
+    prop painted: Int = 0
+
+    override fn initializeGL() {
+        shader = program()
+    }
+
+    override fn paintGL() {
+        if let program = shader { draw(program, QColor(Qt.green)) }
+        painted += 1
+    }
+
+    fn paintNow() {
+        initializeGL()
+        paintGL()
+    }
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    var surface = QOffscreenSurface()
+    surface.create()
+    let context = QOpenGLContext()
+    print("context {context.create()} {context.makeCurrent(surface)}")
+    let target = QOpenGLFramebufferObject(8, 8)
+    print("framebuffer {target.isValid()} {target.bind()}")
+    var gl = QOpenGLFunctions()
+    gl.initializeOpenGLFunctions()
+    gl.glViewport(0, 0, 8, 8)
+    gl.glClearColor(1.0, 0.0, 0.0, 1.0)
+    gl.glClear(ColorBit)
+    print("cleared {target.toImage().pixelColor(4, 4).name()}")
+    let shader = program()
+    addShort(shader)
+    print("shaders left {shader.shaders().size()}")
+    target.bind()
+    draw(shader, QColor(Qt.blue))
+    print("drawn {target.toImage().pixelColor(0, 0).name()} {target.toImage().pixelColor(7, 7).name()}")
+    let canvas = Canvas()
+    target.bind()
+    canvas.paintNow()
+    print("widget painted {canvas.painted} {target.toImage().pixelColor(4, 4).name()}")
+    target.release()
+    context.doneCurrent()
+}

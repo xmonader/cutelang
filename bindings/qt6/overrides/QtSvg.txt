@@ -1,0 +1,7 @@
+# Ownership in Qt SVG that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+
+# The generator writes to the device when its painter ends and does not notice
+# when it is deleted before that: its owner does not delete it while the
+# generator lives.
+QSvgGenerator.setOutputDevice.outputDevice @uses

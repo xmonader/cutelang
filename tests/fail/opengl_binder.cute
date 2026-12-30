@@ -1,0 +1,8 @@
+// The binder would release an array that was deleted before it.
+
+import Qt.OpenGL
+
+fn main() {
+    let array = QOpenGLVertexArrayObject()
+    let binder = QOpenGLVertexArrayObject.Binder(array) // error: `QOpenGLVertexArrayObject` has no
+}

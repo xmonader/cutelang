@@ -1,0 +1,65 @@
+// A Qt Quick Controls button shown by a QQuickWidget and clicked with the
+// mouse, and content that is given to the widget from code.
+
+import Qt.QuickControls2
+import Qt.QuickWidgets
+
+let Form: String = "import QtQuick\nimport QtQuick.Controls\nButton \{ property int clicks: 0; width: 80; height: 30; text: 'Press'; onClicked: clicks += 1 \}"
+
+fn click(widget: QQuickWidget, x: Float, y: Float) {
+    let at = QPointF(x, y)
+    let press = QMouseEvent(QEvent.MouseButtonPress, at, at, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    QCoreApplication.sendEvent(widget, press)
+    let release = QMouseEvent(
+        QEvent.MouseButtonRelease,
+        at,
+        at,
+        Qt.LeftButton,
+        Qt.NoButton,
+        Qt.NoModifier,
+    )
+    QCoreApplication.sendEvent(widget, release)
+}
+
+// The widget takes the component and the item over, so both outlive this.
+fn show(widget: QQuickWidget) {
+    let component = QQmlComponent(widget.engine())
+    component.setData(
+        "import QtQuick\nRectangle \{ objectName: 'plate'; width: 40; height: 20 \}".toUtf8(),
+        QUrl("qrc:/plate.qml"),
+    )
+    let item = component.create()
+    widget.setContent(QUrl("qrc:/plate.qml"), component, item)
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    QQuickStyle.setStyle("Basic")
+    print("style {QQuickStyle.name()}")
+
+    let widget = QQuickWidget()
+    let folder = QTemporaryDir()
+    let file = QFile(folder.filePath("form.qml"))
+    if file.open(QFile.WriteOnly) {
+        file.write(Form.toUtf8())
+        file.close()
+    }
+    widget.setSource(QUrl.fromLocalFile(file.fileName()))
+    widget.resize(80, 30)
+    widget.show()
+    QCoreApplication.processEvents()
+    if let button = widget.rootObject() {
+        print("button {button.property("text").toString()} {button.property("clicks").toInt()}")
+        click(widget, 40.0, 15.0)
+        print("clicks {button.property("clicks").toInt()}")
+    }
+
+    let other = QQuickWidget()
+    show(other)
+    if let plate = other.rootObject() {
+        print("{plate.objectName} {plate.width}x{plate.height} {other.status == QQuickWidget.Ready}")
+    }
+    // Loading something else deletes what was there.
+    other.setSource(QUrl.fromLocalFile(file.fileName()))
+    print("errors {other.errors().size()} {other.rootObject() != null}")
+}

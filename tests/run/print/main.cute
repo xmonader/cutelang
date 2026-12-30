@@ -1,0 +1,130 @@
+// Two pages printed to a PDF file, a text document printed to another, and a
+// preview that asks for its page to be painted.
+
+import Qt.PrintSupport
+
+class Hits {
+    var asked: Int = 0
+    var gone: Bool = false
+}
+
+fn pdfPrinter(printer: QPrinter, path: String) {
+    printer.setOutputFormat(QPrinter.PdfFormat)
+    printer.setOutputFileName(path)
+}
+
+fn pages(path: String) -> String {
+    let file = QFile(path)
+    if !file.open(QFile.ReadOnly) { return "unreadable" }
+    let bytes = file.readAll()
+    let start = bytes.startsWith("%PDF-".toUtf8())
+    let two = bytes.contains("/Count 2".toUtf8())
+    let one = bytes.contains("/Count 1".toUtf8())
+    "pdf {start} one {one} two {two}"
+}
+
+fn twoPages(path: String) {
+    let printer = QPrinter()
+    pdfPrinter(printer, path)
+    let painter = QPainter(printer)
+    painter.fillRect(QRect(0, 0, 200, 200), QColor(Qt.red))
+    print("new page {printer.newPage()}")
+    painter.drawText(100, 100, "second")
+    painter.end()
+}
+
+fn document(path: String) {
+    let printer = QPrinter()
+    pdfPrinter(printer, path)
+    let text = QTextDocument()
+    text.setPlainText("a line of text")
+    text.print(printer)
+}
+
+// The dialog takes the tab, so it stays when this function's name for it ends.
+fn addTab(dialog: QPrintDialog, hits: Hits) {
+    let tab = QWidget()
+    tab.setWindowTitle("Extra")
+    on tab.destroyed { hits.gone = true }
+    dialog.setOptionTabs([tab])
+}
+
+// The dialogs and the preview keep the printer they are given and do not
+// notice that it is deleted, so it stays while one of them lives.
+
+fn named(name: String) -> owned QPrinter {
+    let printer = QPrinter()
+    printer.setDocName(name)
+    printer
+}
+
+fn previewIn(box: QWidget) {
+    let printer = named("preview")
+    let preview = QPrintPreviewWidget(printer, parent: box)
+}
+
+fn dialogsIn(box: QWidget) {
+    let first = named("print")
+    let second = named("page")
+    let third = named("window")
+    let plain = QPrintDialog(first, parent: box)
+    let page = QPageSetupDialog(second, parent: box)
+    let window = QPrintPreviewDialog(third, parent: box)
+}
+
+object OwnPreview: QPrintPreviewWidget {
+    init(printer: QPrinter, parent: QWidget) {
+        super.init(printer, parent: parent)
+    }
+}
+
+fn ownIn(box: QWidget) {
+    let printer = named("own")
+    let preview = OwnPreview(printer, box)
+}
+
+fn kept() {
+    let box = QWidget()
+    previewIn(box)
+    dialogsIn(box)
+    ownIn(box)
+    let preview = box.findChild<QPrintPreviewWidget>()
+    preview?.updatePreview()
+    preview?.print()
+    print("preview kept")
+    let plain = box.findChild<QPrintDialog>()
+    print("print kept {plain?.printer()?.docName() ?? ""}")
+    let page = box.findChild<QPageSetupDialog>()
+    print("page kept {page?.printer()?.docName() ?? ""}")
+    let window = box.findChild<QPrintPreviewDialog>()
+    print("window kept {window?.printer()?.docName() ?? ""}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let folder = QTemporaryDir()
+    let first = folder.filePath("first.pdf")
+    twoPages(first)
+    print(pages(first))
+    let second = folder.filePath("second.pdf")
+    document(second)
+    print(pages(second))
+
+    let printer = QPrinter()
+    pdfPrinter(printer, folder.filePath("preview.pdf"))
+    let preview = QPrintPreviewWidget(printer)
+    let hits = Hits()
+    on preview.paintRequested(device) {
+        hits.asked += 1
+        let painter = QPainter(device)
+        painter.fillRect(QRect(0, 0, 100, 100), QColor(Qt.blue))
+        painter.end()
+    }
+    preview.updatePreview()
+    print("asked {hits.asked > 0} pages {preview.pageCount()}")
+
+    let dialog = QPrintDialog(printer)
+    addTab(dialog, hits)
+    print("dialog {dialog.printer().outputFileName() == printer.outputFileName()} {!hits.gone}")
+    kept()
+}

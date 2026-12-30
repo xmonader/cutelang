@@ -1,0 +1,62 @@
+// A book list parsed with QDom, changed, written out and read again, and a
+// node that stays good after the document's name has gone.
+
+import Qt.Xml
+
+fn titles(document: QDomDocument) -> String {
+    var out: [String] = []
+    let books = document.elementsByTagName("book")
+    for i in 0..books.size() {
+        let book = books.at(i).toElement()
+        out.append("{book.attribute("year")}:{book.firstChildElement("title").text()}")
+    }
+    out.join(", ")
+}
+
+fn parse(text: String) -> QDomDocument {
+    var document = QDomDocument()
+    let result = document.setContent(text)
+    if result.errorMessage != "" {
+        print("error at line {result.errorLine}: {result.errorMessage}")
+    }
+    document
+}
+
+fn root(text: String) -> QDomElement { parse(text).documentElement() }
+
+fn main(args: [String]) {
+    let app = QCoreApplication(args)
+    var document = parse(
+        "<library><book year='1965'><title>Dune</title></book><book year='1984'><title>Neuromancer</title></book></library>",
+    )
+    print(titles(document))
+
+    var added = document.createElement("book")
+    added.setAttribute("year", 1992)
+    var title = document.createElement("title")
+    title.appendChild(document.createTextNode("Snow Crash <&>"))
+    added.appendChild(title)
+    var top = document.documentElement()
+    top.appendChild(added)
+    top.removeChild(top.firstChildElement("book"))
+    let written = document.toString(-1)
+    print(written)
+    print(titles(parse(written)))
+
+    let folder = QTemporaryDir()
+    let file = QFile(folder.filePath("library.xml"))
+    if file.open(QFile.WriteOnly) {
+        file.write(written.toUtf8())
+        file.close()
+    }
+    if file.open(QFile.ReadOnly) {
+        var read = QDomDocument()
+        read.setContent(file)
+        print("from file {titles(read) == titles(document)}")
+    }
+
+    parse("<library><book></library>")
+
+    let element = root("<a><b>kept</b></a>")
+    print("{element.tagName()} {element.firstChildElement("b").text()} {element.ownerDocument().isNull()}")
+}

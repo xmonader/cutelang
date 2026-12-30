@@ -1,0 +1,78 @@
+// A help file built by qhelpgenerator, registered in a collection and read:
+// its contents, its index and a text search.
+
+import Qt.Help
+
+let Project: String = "<?xml version='1.0' encoding='UTF-8'?><QtHelpProject version='1.0'><namespace>org.cute.manual</namespace><virtualFolder>manual</virtualFolder><filterSection><toc><section title='Manual' ref='index.html'><section title='Kettles' ref='kettle.html'/></section></toc><keywords><keyword name='boiling' id='Kettle::boil' ref='kettle.html'/></keywords><files><file>index.html</file><file>kettle.html</file></files></filterSection></QtHelpProject>"
+
+fn write(path: String, text: String) {
+    let file = QFile(path)
+    if file.open(QFile.WriteOnly) { file.write(text.toUtf8()) }
+}
+
+fn build(folder: String) -> String {
+    write("{folder}/manual.qhp", Project)
+    write("{folder}/index.html", "<html><head><title>Manual</title></head><body>Start here.</body></html>")
+    write("{folder}/kettle.html", "<html><head><title>Kettles</title></head><body>A kettle boils water.</body></html>")
+    let generator = QProcess()
+    generator.setProcessChannelMode(QProcess.MergedChannels)
+    generator.start(
+        "{QLibraryInfo.path(QLibraryInfo.LibraryExecutablesPath)}/qhelpgenerator",
+        ["{folder}/manual.qhp", "-o", "{folder}/manual.qch"],
+    )
+    generator.waitForFinished()
+    print("generated {generator.exitCode()}")
+    "{folder}/manual.qch"
+}
+
+fn waitFor(done: fn() -> Bool) {
+    var timer = QElapsedTimer()
+    timer.start()
+    while !done() && timer.elapsed() < 8000 {
+        QCoreApplication.processEvents()
+    }
+}
+
+fn contents(engine: QHelpEngine) {
+    let model = engine.contentModel()
+    model.createContentsForCurrentFilter()
+    waitFor(|| model.rowCount() > 0)
+    let top = model.contentItemAt(model.index(0, 0))!
+    let first = top.child(0)!
+    print("contents {top.title()} > {first.title()} {first.url().fileName()} {first.parent()!.title()}")
+}
+
+fn search(engine: QHelpEngine) {
+    let search = engine.searchEngine()
+    let state = State()
+    on search.indexingFinished { state.indexed = true }
+    on search.searchingFinished(count) { state.found = count }
+    search.reindexDocumentation()
+    waitFor(|| state.indexed)
+    search.search("boils")
+    waitFor(|| state.found >= 0)
+    print("found {state.found}")
+    for result in search.searchResults(0, 5) { print("hit {result.title()}") }
+}
+
+class State {
+    var indexed: Bool = false
+    var found: Int32 = -1
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let folder = QTemporaryDir()
+    let documentation = build(folder.path())
+    let engine = QHelpEngine(folder.filePath("collection.qhc"))
+    engine.readOnly = false
+    print("setup {engine.setupData()}")
+    print("registered {engine.registerDocumentation(documentation)}")
+    print("namespace {engine.registeredDocumentations().join(",")}")
+    for link in engine.documentsForIdentifier("Kettle::boil") {
+        let text = String.fromUtf8(engine.fileData(link.url))
+        print("{link.title}: {text.contains("boils water")}")
+    }
+    contents(engine)
+    search(engine)
+}

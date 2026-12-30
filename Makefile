@@ -49,6 +49,7 @@ leaks: build
 testing: build
 	$(ROOT)/scripts/test_testing.sh
 	$(ROOT)/scripts/test_modules_build.sh
+	$(ROOT)/scripts/test_link.sh
 
 # Regenerate the Qt bindings from the installed Qt 6 headers (needs libclang).
 bindings: build

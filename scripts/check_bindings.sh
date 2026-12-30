@@ -16,7 +16,8 @@ fi
 
 # Two independent runs: equal output also shows that a run is reproducible.
 for run in 1 2; do
-  "$ROOT/target/release/cute-bindgen" --out-dir "$TMP/$run" --overrides "$ROOT/bindings/qt6/overrides" &
+  "$ROOT/target/release/cute-bindgen" --out-dir "$TMP/$run" --overrides "$ROOT/bindings/qt6/overrides" \
+    --report "$TMP/$run.report" &
 done
 wait -n
 wait -n
@@ -25,14 +26,30 @@ for file in "$TMP"/1/*.qapi; do
   cmp "$file" "$TMP/2/$name"
   cmp "$file" "$ROOT/bindings/qt6/$name"
 done
+cmp "$TMP/1.report" "$TMP/2.report"
+for file in "$ROOT"/bindings/qt6/Qt[!C]*.qapi "$ROOT/bindings/qt6/QtCore.qapi"; do
+  name="$(basename "$file" .qapi)"
+  [ -f "$TMP/1/$name.qapi" ] || echo "skip bindings of $name: it is not installed"
+done
 echo "ok   bindings are reproducible and up to date"
+
+# The report names classes, enums and rules too, not only functions.
+for want in $'QtCore\tclass template\tclass QList' \
+    $'QtWidgets\tnot public: only a subclass may name it\tenum QAbstractItemView::State' \
+    $'QtCore\toverride rule @skip\tQObject::disconnect'; do
+  grep -qxF -- "$want" "$TMP/1.report" || { echo "FAIL report: no line '$want'"; exit 1; }
+done
+echo "ok   the report lists classes, enums and rules"
 
 python3 - "$ROOT/bindings/qt6" "$(qmake6 -query QT_INSTALL_ARCHDATA)/metatypes" "$(qmake6 -query QT_INSTALL_HEADERS)" <<'PY'
 import json, pathlib, re, sys
 
 bindings, metatypes, headers = map(pathlib.Path, sys.argv[1:])
 failed = False
-for module in ["Core", "Gui", "Widgets", "Network", "Qml", "Quick", "Sql"]:
+for module in ["Core", "Gui", "Widgets", "Network", "Qml", "Quick", "Sql", "Svg", "SvgWidgets", "PrintSupport", "Xml", "QuickControls2", "QuickWidgets", "UiTools", "DBus", "OpenGL", "OpenGLWidgets", "Help"]:
+    if not list(metatypes.glob(f"qt6{module.lower()}_*metatypes.json")) or not (headers / f"Qt{module}").is_dir():
+        print(f"skip Qt{module}: it is not installed")
+        continue
     text = (bindings / f"Qt{module}.qapi").read_text()
     declared = set(re.findall(r"^extern (?:struct|object) ([\w.]+)", text, re.M))
     path = sorted(metatypes.glob(f"qt6{module.lower()}_*metatypes.json"))[0]

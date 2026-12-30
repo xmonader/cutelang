@@ -2879,6 +2879,7 @@ extern object QClipboard: QObject {
     @const fn text(@optional mode: QClipboard.Mode) -> String
     @const fn text(@outref subtype: String, @optional mode: QClipboard.Mode) -> String
     fn setText(@ref arg1: String, @optional mode: QClipboard.Mode)
+    @unconst @const fn mimeData(@optional mode: QClipboard.Mode) -> QMimeData?
     fn setMimeData(@transfer data: QMimeData?, @optional mode: QClipboard.Mode)
     @const fn image(@optional mode: QClipboard.Mode) -> QImage
     @const fn pixmap(@optional mode: QClipboard.Mode) -> QPixmap

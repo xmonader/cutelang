@@ -819,6 +819,26 @@ fn export_header(module: &str) -> String {
     )
 }
 
+/// Stops the compiler with the name of the library to link, for every Qt module
+/// that `headers` come from. Without it the program fails in the linker. Qt's
+/// targets define `QT_<MODULE>_LIB` for whoever links them.
+fn link_checks<'a>(headers: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let modules: BTreeSet<&str> = headers
+        .filter_map(|h| h.split_once('/')?.0.strip_prefix("Qt"))
+        .filter(|m| *m != "Core")
+        .collect();
+    modules
+        .iter()
+        .flat_map(|m| {
+            [
+                format!("#ifndef QT_{}_LIB", m.to_uppercase()),
+                format!("#error \"this file uses Qt.{m}: add Qt6::{m} to target_link_libraries\""),
+                "#endif".into(),
+            ]
+        })
+        .collect()
+}
+
 /// The `#include` of the header of a file of a module that is used.
 fn include_of(sym: &Symbols, file: usize) -> String {
     format!("#include \"{}.cute.h\"", sym.output_stem(file))
@@ -1012,7 +1032,9 @@ fn render_file(sym: &Symbols, programs: &[Program], parts: Parts, unit: Unit) ->
         h.push("#endif".into());
     }
 
-    let mut c = vec![note, format!("#include \"{stem}.cute.h\"")];
+    let mut c = vec![note];
+    c.extend(link_checks(decl_headers.iter().chain(&em.lw.headers)));
+    c.push(format!("#include \"{stem}.cute.h\""));
     // A file of the program is compiled the same with and without tests.
     let others = stems.iter().enumerate().filter(|(i, _)| *i != index && seen(*i));
     c.extend(others.map(|(_, s)| format!("#include \"{s}.cute.h\"")));

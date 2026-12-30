@@ -1,0 +1,11 @@
+# Ownership in Qt UI Tools that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+#
+# The loader hands every object it makes to the caller. One that was given a
+# parent belongs to it, and a Cute owner leaves an object with a parent alone.
+
+QUiLoader.load @owned
+QUiLoader.createWidget @owned
+QUiLoader.createLayout @owned
+QUiLoader.createActionGroup @owned
+QUiLoader.createAction @owned

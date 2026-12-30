@@ -465,7 +465,9 @@ extern object QQuickFramebufferObject: QQuickItem {
 extern object QQuickFramebufferObject.Renderer {
     init()
     @virtual @pure @protected fn render()
+    @virtual @protected fn createFramebufferObject(@ref size: QSize) -> QOpenGLFramebufferObject?
     @virtual @protected fn synchronize(arg1: QQuickFramebufferObject?)
+    @const @protected fn framebufferObject() -> QOpenGLFramebufferObject?
     @protected fn update()
     @protected fn invalidateFramebufferObject()
 }

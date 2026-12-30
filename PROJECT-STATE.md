@@ -15,7 +15,12 @@ Classes over Qt classes that are not QObjects (graphics, list, tree, table and s
 docs/design/plain-qt-objects.md, with the differences at its end. `make leaks` runs the leak check.
 `make install` (docs/INSTALL.md, `make test-install`), MIT license, docs/TUTORIAL.md and docs/GUIDE.md are done; `make docs-test`
 runs docs/samples and compares them with both documents. A binding may read through `owned let` fields.
-Next: more Qt modules, the memory holes in DESIGN.md that can be closed, the limits of sqlview, gitview, diagram and httpclient.
+Qt modules: Core, Gui, Widgets, Network, Qml, Quick, Sql, Svg, SvgWidgets, PrintSupport, Xml,
+QuickControls2, QuickWidgets, UiTools, DBus, OpenGL, OpenGLWidgets and Help. All but Core may be
+missing: `cute-bindgen` and `tests/run` (a `modules` file per program) then say what they leave out.
+`cute-bindgen --report` lists what has no binding. Multimedia, Charts, WebSockets, SerialPort and
+PDF development files were not installed, so they have no bindings.
+Next: the limits of sqlview, gitview, diagram and httpclient.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.

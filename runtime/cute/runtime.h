@@ -36,6 +36,7 @@
 #include <mutex>
 #include <optional>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -401,6 +402,8 @@ struct Life {
     /// Records of objects that Qt deletes with this one, forgotten with it.
     std::vector<std::uintptr_t> with;
     QPointer<const QObject> owner;
+    /// Owners of what this object goes on using, deleted after it.
+    std::vector<std::shared_ptr<void>> keeps;
     bool gone() const { return !alive || (bound && owner.isNull()); }
 };
 using Token = std::shared_ptr<Life>;
@@ -508,11 +511,14 @@ public:
     }
     /// Whether the last destructor of ours has run; then the record is gone.
     bool unenroll(const void *object) {
+        // Deleted after the lock is released, which deleting takes again.
+        std::vector<std::shared_ptr<void>> released;
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto it = entries_.find(address(object));
         if (it == entries_.end() || it->second.life->enrolled == 0) return true;
         if (--it->second.life->enrolled != 0) return false;
         const Token life = it->second.life;
+        released.swap(life->keeps);
         drop(it);
         for (const std::uintptr_t at : life->with) {
             const auto child = entries_.find(at);
@@ -520,6 +526,10 @@ public:
         }
         count_ = entries_.size();
         return true;
+    }
+    void keep_for(const Token &user, std::shared_ptr<void> owner) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        user->keeps.push_back(std::move(owner));
     }
     /// Destroyed, though a list of Qt may still hand out the pointer.
     bool dead(const void *pointer) {
@@ -2125,6 +2135,89 @@ template <class T> void delete_item(T *item) {
 }
 
 
+// ----- what an object goes on using -----
+
+/// Who was given an object that they go on using and that Qt does not watch,
+/// as a print dialog is given its printer. An owner of such an object does not
+/// delete it while a user lives, but hands it to that user. Never destroyed,
+/// as the registry.
+class Uses {
+public:
+    static Uses &instance() {
+        static Uses *const uses = new Uses;
+        return *uses;
+    }
+
+    template <class User> void add(const void *used, User *user) {
+        Entry entry;
+        if constexpr (std::is_base_of_v<QObject, User>) {
+            entry.object = user;
+        } else {
+            const Token life = Registry::instance().find(start_of_user(user));
+            if (life == nullptr) return;
+            entry.plain = life;
+        }
+        const std::lock_guard<std::mutex> lock(mutex_);
+        entries_.emplace(unseen(used), std::move(entry));
+    }
+
+    /// Gives the owner that `make` returns to a living user of `used`; false,
+    /// without calling it, when there is none and `used` can be deleted.
+    template <class Make> bool defer(const void *used, Make &&make) {
+        QObject *object = nullptr;
+        Token plain;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            auto [it, end] = entries_.equal_range(unseen(used));
+            while (it != end && object == nullptr && plain == nullptr) {
+                object = it->second.object.data();
+                if (const Token life = it->second.plain.lock(); life && life->alive) plain = life;
+                if (object == nullptr && plain == nullptr) {
+                    it = entries_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        if (object != nullptr) {
+            QObject::connect(object, &QObject::destroyed, [owner = make()]() mutable { owner.reset(); });
+        } else if (plain != nullptr) {
+            Registry::instance().keep_for(plain, make());
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+private:
+    struct Entry {
+        QPointer<QObject> object;
+        std::weak_ptr<Life> plain;
+    };
+    template <class User> static const void *start_of_user(const User *user) {
+        if constexpr (std::is_polymorphic_v<User>) {
+            return dynamic_cast<const void *>(user);
+        } else {
+            return user;
+        }
+    }
+
+    std::mutex mutex_;
+    std::unordered_multimap<std::uintptr_t, Entry> entries_;
+};
+
+/// `user` was given `used` and goes on using it.
+template <class User, class Used> User *uses(User *user, Used *used) {
+    if (user != nullptr && used != nullptr) {
+        if constexpr (std::is_polymorphic_v<Used>) {
+            Uses::instance().add(dynamic_cast<const void *>(used), user);
+        } else {
+            Uses::instance().add(used, user);
+        }
+    }
+    return user;
+}
+
 // ----- object ownership -----
 
 template <class T> class Checked;
@@ -2175,6 +2268,7 @@ public:
             if (const Token life = Registry::instance().find(start)) {
                 if (life->dying || life->held) return;
             }
+            if (Uses::instance().defer(start, [&] { return std::make_shared<Owned<T>>(object, later); })) return;
             check_not_leaving(start);
             // A method of an item is running, and Qt may go on to use what an
             // event filter or `itemChange` has just removed.

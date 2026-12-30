@@ -31,6 +31,7 @@ fn param(name: &str, ty: Ty) -> ParamInfo {
         parent: false,
         by_ref: false,
         only_called: false,
+        uses: false,
         pass: Pass::Value,
     }
 }

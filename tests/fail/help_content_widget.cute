@@ -1,0 +1,8 @@
+// The engine would hand this widget out again after a window deleted it.
+
+import Qt.Help
+
+fn main(args: [String]) {
+    let engine = QHelpEngine("collection.qhc")
+    let widget = engine.contentWidget() // error: no method `contentWidget`
+}

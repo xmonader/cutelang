@@ -3,7 +3,9 @@
 //!
 //! One rule per line: `Class.member @attr`, `Class.member.param @attr`,
 //! `Class.member.return @nonnull`, `Class.member.param @nullable` (a text),
-//! `Class.property @nonnull` or `Class @skip`. A rule applies to every
+//! `Class.property @nonnull` or `Class @skip`. `Class.member.param @uses`
+//! says that the object goes on using an argument that Qt does not watch: its
+//! owner does not delete it while the object lives. A rule applies to every
 //! overload it fits. A rule that fits nothing is an error, so the file cannot
 //! drift away from the Qt version in use.
 
@@ -42,8 +44,17 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
     let class = parts.next().unwrap_or_default();
     let member = parts.next();
     let part = parts.next();
-    if member.is_none() && attrs == ["skip"] {
-        return api.classes.remove(class).is_some();
+    // A nested class has a dot in its name.
+    if attrs == ["skip"] && (member.is_none() || api.classes.contains_key(path)) {
+        let class = if member.is_none() { class } else { path };
+        let Some(removed) = api.classes.remove(class) else {
+            return false;
+        };
+        api.skipped.insert(
+            (removed.module, format!("class {}", removed.cpp)),
+            "override rule @skip".into(),
+        );
+        return true;
     }
     let Some(class) = api.classes.get_mut(class) else {
         return false;
@@ -58,7 +69,13 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
         class.methods.retain(|m| m.name != member);
         class.signals.retain(|m| m.name != member);
         class.props.retain(|m| m.name != member);
-        return before != class.methods.len() + class.signals.len() + class.props.len();
+        let removed = before != class.methods.len() + class.signals.len() + class.props.len();
+        if removed {
+            let signature = format!("{}::{member}", class.cpp);
+            api.skipped
+                .insert((class.module.clone(), signature), "override rule @skip".into());
+        }
+        return removed;
     }
     if attrs == ["nonnull"] && part.is_none() {
         for p in class

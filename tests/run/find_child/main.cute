@@ -22,6 +22,10 @@ fn show(button: QPushButton?) -> String {
     if let b = button { b.text } else { "none" }
 }
 
+fn through(parent: QWidget?) -> String {
+    show(parent?.findChild<QPushButton>("ok"))
+}
+
 fn main(args: [String]) {
     let app = QApplication(args)
     let panel = Panel()
@@ -29,6 +33,8 @@ fn main(args: [String]) {
     print(show(panel.findChild<QPushButton>("missing")))
     print(show(panel.findChild<QPushButton>()))
     print(panel.own())
+    // `?.` asks only when there is something to ask.
+    print("{through(panel)} {through(null)}")
     // The search goes down through children of children.
     print(panel.findChild<Tag>("tag")?.note ?? "no tag")
     // A button is a `QWidget` too, and the first one with the name.

@@ -4904,14 +4904,23 @@ impl<'a> Lowerer<'a> {
         (Some(name), Box::new(map))
     }
 
-    /// `obj as? Class`, which is `qobject_cast`. The result is the object it
-    /// was given, or `null`, so it is borrowed from the same owner.
-    fn find_child(&mut self, parent: &Expr, args: &[Arg], class: &TypeRef) -> Val {
+    /// `parent.findChild<Class>(..)`, or with `?.` when `optional`.
+    fn find_child(&mut self, parent: &Expr, optional: bool, args: &[Arg], class: &TypeRef) -> Val {
         let val = self.expr(parent, None);
+        if val.ty == Ty::Error {
+            return val;
+        }
+        if optional {
+            return self.optional_chain(val, parent, |s, inner| s.child_of(inner, parent, args, class));
+        }
         let val = self.require_non_null(val, parent);
         if val.ty == Ty::Error {
             return val;
         }
+        self.child_of(val, parent, args, class)
+    }
+
+    fn child_of(&mut self, val: Val, parent: &Expr, args: &[Arg], class: &TypeRef) -> Val {
         let from = val.ty.object().map(str::to_string);
         let Some(from) = from.filter(|name| self.sym.is_qobject(name)) else {
             let message = format!(
@@ -4951,11 +4960,17 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// `obj as? Class`, which is `qobject_cast`. The result is the object it
+    /// was given, or `null`, so it is borrowed from the same owner.
     fn checked_cast(&mut self, obj: &Expr, class: &TypeRef, span: Span) -> Val {
         if let ExprKind::Call(callee, args) = &obj.kind {
             match &callee.kind {
-                ExprKind::Member { obj: parent, name, .. } if name.text == FIND_CHILD => {
-                    return self.find_child(parent, args, class);
+                ExprKind::Member {
+                    obj: parent,
+                    name,
+                    optional,
+                } if name.text == FIND_CHILD => {
+                    return self.find_child(parent, *optional, args, class);
                 }
                 _ => {}
             }
@@ -6702,6 +6717,11 @@ impl<'a> Lowerer<'a> {
             let message = "arguments of `super.init` can only use parameters, in expressions without blocks";
             return self.fail(message, span);
         }
+        // In the body of the constructor, where the object is one.
+        for (val, param) in vals.iter().zip(&inits[index].params).filter(|(_, p)| p.uses) {
+            let pointer = self.plain_pointer(&val.code, &param.ty);
+            self.emit(format!("cute::uses(this, {pointer});"));
+        }
         self.base_args = Some(args);
         Val::new("", Ty::Unit)
     }
@@ -6726,6 +6746,7 @@ impl<'a> Lowerer<'a> {
                     parent: false,
                     by_ref: false,
                     only_called: false,
+                    uses: false,
                     pass: Default::default(),
                 })
                 .collect();
@@ -7531,6 +7552,13 @@ impl<'a> Lowerer<'a> {
             return plain;
         };
         let around = |body: String| format!("[&](auto &&cute_r) {{ {body} }}({receiver})");
+        // The only methods that keep what they are given take nothing else.
+        if method.params.len() == 1 && method.params[0].uses {
+            return format!(
+                "[](auto &&cute_r, auto *cute_a) {{ cute::uses(cute::pointer(cute_r), cute_a); \
+                 return cute_r->{name}(cute_a); }}({receiver}, {args})"
+            );
+        }
         let mut code = match method.loan {
             Loan::Lends | Loan::LendsKept if self.item_class(ret).is_some() => {
                 let from = self.use_type(&method.owner);
@@ -7636,6 +7664,15 @@ impl<'a> Lowerer<'a> {
                     val.code = format!("static_cast<{}*>(nullptr)", self.use_type(&n));
                 }
             }
+        }
+    }
+
+    /// `code`, a pointer or a checked reference to the object `ty` names, as
+    /// a pointer.
+    fn plain_pointer(&mut self, code: &str, ty: &Ty) -> String {
+        match ty.non_null().as_ref().unwrap_or(ty).object() {
+            Some(class) => format!("static_cast<{} *>({code})", self.use_type(class)),
+            None => code.to_string(),
         }
     }
 
@@ -8118,6 +8155,7 @@ impl<'a> Lowerer<'a> {
                     parent: true,
                     by_ref: false,
                     only_called: false,
+                    uses: false,
                     pass: Default::default(),
                 }])
             })
@@ -8188,6 +8226,7 @@ impl<'a> Lowerer<'a> {
                         parent: false,
                         by_ref: false,
                         only_called: false,
+                        uses: false,
                         pass: Default::default(),
                     });
                 }
@@ -8396,6 +8435,14 @@ impl<'a> Lowerer<'a> {
         let has_parent = parent.is_some_and(|p| !matches!(p.kind, ExprKind::Null));
         let child_of_self = parent.is_some_and(|p| matches!(p.kind, ExprKind::SelfExpr));
         let class = self.use_type(name);
+        let mut used = Vec::new();
+        for (val, param) in vals.iter_mut().zip(&candidates[index]).filter(|(_, p)| p.uses) {
+            let tmp = self.fresh();
+            let pointer = self.plain_pointer(&val.code, &param.ty);
+            self.emit(format!("auto *{tmp} = {pointer};"));
+            val.code = tmp.clone();
+            used.push(tmp);
+        }
         let argv = if inits[index].argv {
             // Qt wants the process's own argc and argv, which it may edit.
             for v in &vals {
@@ -8406,7 +8453,10 @@ impl<'a> Lowerer<'a> {
             join_codes(&vals)
         };
         let object = Ty::Object(name.to_string());
-        let new = new_object(self.sym, name, &class, &argv);
+        let mut new = new_object(self.sym, name, &class, &argv);
+        for tmp in &used {
+            new = format!("cute::uses({new}, {tmp})");
+        }
         let (code, ty) = if inits[index].argv && self.async_main() {
             self.uses_async = true;
             self.applications.insert(name.to_string());
