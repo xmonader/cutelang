@@ -4850,16 +4850,26 @@ impl<'a> Lowerer<'a> {
     /// A path made of `self`, children and `owned let` objects keeps naming the
     /// same object.
     fn stable_sender(&self, e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::SelfExpr => true,
+        self.stable_object(e).is_some()
+    }
+
+    /// The class of the object that such a path names. Every step is checked.
+    fn stable_object(&self, e: &Expr) -> Option<String> {
+        let field = match &e.kind {
+            ExprKind::SelfExpr => return self.ctx.self_ty.clone(),
+            ExprKind::Ident(..) => self.own_field(e)?,
+            ExprKind::Member { obj, name, .. } => self.sym.field_of(&self.stable_object(obj)?, &name.text)?,
+            _ => return None,
+        };
+        let fixed = match field.ref_kind {
+            RefKind::Child => true,
             // `init`, which may set such a `let`, is over when bindings start.
-            ExprKind::Ident(..) => self.own_field(e).is_some_and(|f| match f.ref_kind {
-                RefKind::Child => true,
-                RefKind::Owned => f.kind == FieldKind::Let && f.ty.non_null().is_none(),
-                _ => false,
-            }),
-            ExprKind::Member { obj, .. } => matches!(obj.kind, ExprKind::SelfExpr) || self.stable_sender(obj),
+            RefKind::Owned => field.kind == FieldKind::Let,
             _ => false,
+        };
+        match fixed && field.ty.non_null().is_none() {
+            true => field.ty.object().map(str::to_string),
+            false => None,
         }
     }
 
