@@ -1361,9 +1361,6 @@ fn main(args: [String]) {
 t11_binding.cute:12:21: error: binding reads `store`, which has no change signal
   12 |             text: "{store.remaining} left"
      |                     ^^^^^
-t11_binding.cute:12:21: error: binding reads `store.remaining` through a reference that can change
-  12 |             text: "{store.remaining} left"
-     |                     ^^^^^^^^^^^^^^^
 ```
 
 Write `owned let store: Store = Store()`. A `let` field keeps its object, so the

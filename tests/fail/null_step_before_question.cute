@@ -1,0 +1,15 @@
+// The step that may be null is reported, and not also the `?.` after it.
+// errors: 2
+class C { var n: Int = 0 }
+class B { var c: C = C() }
+class A { var b: B = B() }
+
+fn chain(a: A?) {
+    let x = a.b?.c // error: `a` may be null
+}
+
+fn either(a: A?) {
+    let y = a.b ?? B() // error: `a` may be null
+}
+
+fn main() {}

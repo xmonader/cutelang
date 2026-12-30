@@ -184,6 +184,35 @@ pub enum Sink {
     Slot(usize),
 }
 
+/// An instance of a class as one body names it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Who {
+    Me,
+    /// By where the local is declared.
+    Local(Span),
+}
+
+/// `keeper.field = closure` where the closure keeps `kept` alive.
+#[derive(Clone)]
+struct Hold {
+    keeper: Who,
+    kept: Who,
+    link: Link,
+}
+
+/// The assignment behind one `Hold`.
+#[derive(Clone)]
+pub struct Link {
+    pub class: String,
+    pub field: String,
+    pub at: Span,
+    /// As the source writes it.
+    pub place: String,
+}
+
+/// Assignments that together keep instances alive for good.
+pub struct Cycle(pub Vec<Link>);
+
 struct Slot {
     name: String,
     ty: Option<Ty>,
@@ -335,7 +364,7 @@ pub struct Lowerer<'a> {
     pub uses_qml_runtime: bool,
     /// The methods and signals that have another name for Cute code.
     pub qml: Option<&'a crate::qml::Interface>,
-    checked: bool,
+    pub checked: bool,
     /// Type parameters of generic classes that are used as keys somewhere in
     /// the class, also in a method body.
     pub key_uses: HashSet<(String, String)>,
@@ -397,6 +426,18 @@ pub struct Lowerer<'a> {
     pub job: Option<crate::background::Records>,
     pub summaries: Vec<crate::background::Summary>,
     pub launches: Vec<crate::background::Launch>,
+    /// The `child var` fields that a binding reads through, and the places that
+    /// give one another object once bindings run: class, field and where.
+    pub bound_through: Vec<(String, String, Span)>,
+    /// Who is another name of whom, and which instance a stored closure in a
+    /// field keeps alive, in the body being lowered.
+    aliases: HashMap<Who, Who>,
+    holds: Vec<Hold>,
+    /// Instances whose function fields keep each other alive, and every
+    /// assignment to a function field, which may end such a cycle.
+    pub cycles: Vec<Cycle>,
+    pub fn_assigns: Vec<(String, String, Span)>,
+    pub child_moves: Vec<(String, String, Span)>,
     /// The call that is being lowered.
     call_at: Span,
     /// The expression that the `await` being lowered waits for.
@@ -639,6 +680,12 @@ impl<'a> Lowerer<'a> {
             job: None,
             summaries: Vec::new(),
             launches: Vec::new(),
+            bound_through: Vec::new(),
+            aliases: HashMap::new(),
+            holds: Vec::new(),
+            cycles: Vec::new(),
+            fn_assigns: Vec::new(),
+            child_moves: Vec::new(),
             call_at: Span {
                 file: 0,
                 start: 0,
@@ -673,9 +720,23 @@ impl<'a> Lowerer<'a> {
             .errors
             .iter()
             .any(|d| d.span == diag.span && d.message == diag.message);
-        if !repeated {
+        if !repeated && !self.follows_from_a_reported_null(&diag) {
             self.errors.push(diag);
         }
+    }
+
+    /// Once a step is reported as possibly null, lowering goes on as if it
+    /// were not, so what follows it looks like it can never be null. The author
+    /// meant otherwise, and is told one thing.
+    fn follows_from_a_reported_null(&self, diag: &Diagnostic) -> bool {
+        let within = |d: &Diagnostic| {
+            d.span.file == diag.span.file && d.span.start >= diag.span.start && d.span.end <= diag.span.end
+        };
+        diag.message.contains("is never null")
+            && self
+                .errors
+                .iter()
+                .any(|d| d.message.ends_with("may be null") && within(d))
     }
 
     fn fail(&mut self, message: impl Into<String>, span: Span) -> Val {
@@ -2300,6 +2361,8 @@ impl<'a> Lowerer<'a> {
 
     /// Lowers a whole function body and returns its lines.
     pub fn body(&mut self, block: &Block, end: Span) -> Vec<String> {
+        self.aliases.clear();
+        self.holds.clear();
         let errors = self.errors.len();
         let ret = self.ctx.ret.clone().unwrap_or(Ty::Unit);
         let sink = if ret == Ty::Unit { Sink::Discard } else { Sink::Return };
@@ -2313,6 +2376,7 @@ impl<'a> Lowerer<'a> {
                 lines.push("co_return;".into());
             }
         }
+        self.find_cycles();
         lines
     }
 
@@ -2500,6 +2564,9 @@ impl<'a> Lowerer<'a> {
         let painted = self.sym.is_picture(&ty).then(|| painted(&cname));
         if let Some(var) = self.scopes.last_mut().and_then(|s| s.vars.last_mut()) {
             var.captures_nothing = val.captures_nothing;
+        }
+        if !mutable && matches!(ty, Ty::Class(..)) {
+            self.note_alias(name.span, init);
         }
         if !ty.is_owner() && self.depends(&ty) {
             // A closure or call may use temporaries; its result is checked.
@@ -2841,13 +2908,15 @@ impl<'a> Lowerer<'a> {
                     // Only plain lists reach QML; a checked one is Cute's own.
                     if self.ctx.raw_ret && matches!(&ty, Ty::List(t) | Ty::Map(_, t) if t.object().is_some()) {
                         self.uses_qml_runtime = true;
-                        self.emit(format!("return cute::keep_all({});", val.code));
+                        let code = self.watched_return(&ty, &val.code);
+                        self.emit(format!("return cute::keep_all({code});"));
                         return true;
                     }
                     if let Some(object) = ty.object().map(str::to_string) {
                         self.uses_qml_runtime = true;
                         let class = self.use_type(&object);
-                        self.emit(format!("return cute::keep<{class}>({});", val.code));
+                        let code = self.watched_return(&ty, &val.code);
+                        self.emit(format!("return cute::keep<{class}>({code});"));
                         return true;
                     }
                 }
@@ -2859,18 +2928,7 @@ impl<'a> Lowerer<'a> {
                     .any(|v| v.part_of.is_some() && Some(&*v.cname) == moved);
                 let is_name = |c: &&str| !is_reference && is_word(c);
                 let code = moved.filter(is_name).unwrap_or(plain_literal(&val.code));
-                // What a `deinit` of a local can delete as the body ends is
-                // looked at again then.
-                let code = match ty.object().map(str::to_string) {
-                    Some(object)
-                        if self.ctx.is_async && !self.ctx.in_closure && !ty.is_owner() && self.locals_run_code() =>
-                    {
-                        self.ctx.returning = true;
-                        let class = self.use_type(&object);
-                        format!("cute_returning.keep(static_cast<{class} *>({code}))")
-                    }
-                    _ => code.to_string(),
-                };
+                let code = self.watched_return(&ty, code);
                 let code = code.as_str();
                 if self.ctx.is_async && !val.code.starts_with("std::move(") && !self.ends_here(code, limit) {
                     self.emit(format!("{word} cute::returned({code});"));
@@ -3766,6 +3824,10 @@ impl<'a> Lowerer<'a> {
                 None
             }
             kind => {
+                // Bindings start once `init` of the object is over.
+                if field.ref_kind == RefKind::Child && kind == FieldKind::Var && !(own && self.ctx.in_init) {
+                    self.child_moves.push((field.owner.clone(), field.name.clone(), span));
+                }
                 // As for a local: said once, and lowering goes on.
                 if kind == FieldKind::Let && !(own && self.ctx.in_init) {
                     let message = format!("cannot change `{}`: it is not declared with `var`", field.name);
@@ -4042,6 +4104,7 @@ impl<'a> Lowerer<'a> {
             self.kept_by(value, &mut strong);
             self.check_cycle(keeper.as_deref(), &strong, &expr_text(target), value.span);
         }
+        self.note_hold(target, value, &val.strong);
         if let Some(field) = self.own_field(target).filter(|_| op == "=") {
             self.field_is_set(&field.name);
         }
@@ -4180,6 +4243,128 @@ impl<'a> Lowerer<'a> {
             ExprKind::Ident(name, _) => self.var_mut(name).map(|v| v.cname.clone()),
             ExprKind::Force(obj) | ExprKind::Cast(obj, _) => self.local_of(obj),
             _ => None,
+        }
+    }
+
+    /// `let b = a` and `let me = self` give an instance another name.
+    fn note_alias(&mut self, name: Span, init: &Expr) {
+        let other = match &init.kind {
+            ExprKind::SelfExpr => Some(Who::Me),
+            // A `var` may name another instance by the time it matters.
+            ExprKind::Ident(other, _) => {
+                let var = self.var_mut(other).filter(|v| !v.mutable);
+                var.map(|v| v.def).map(|def| self.instance_of(Who::Local(def)))
+            }
+            _ => None,
+        };
+        if let Some(other) = other {
+            self.aliases.insert(Who::Local(name), other);
+        }
+    }
+
+    fn instance_of(&self, who: Who) -> Who {
+        self.aliases.get(&who).copied().unwrap_or(who)
+    }
+
+    /// Records what a closure that goes into a function field keeps alive.
+    /// `strong` has the C++ names of the instances it was just seen to keep.
+    fn note_hold(&mut self, target: &Expr, value: &Expr, strong: &[String]) {
+        let own_class = self.ctx.self_ty.as_ref();
+        let own_class = own_class.filter(|t| self.sym.types.get(*t).is_some_and(|t| t.kind == TypeKind::Class));
+        let (keeper, class, name) = match &target.kind {
+            ExprKind::Member { obj, name, .. } => match &obj.kind {
+                ExprKind::SelfExpr => (Some(Who::Me), own_class.cloned(), name),
+                ExprKind::Ident(local, _) => {
+                    let var = self.var_mut(local).map(|v| (v.def, v.ty.clone()));
+                    let Some((def, Ty::Class(class, _))) = var else { return };
+                    (Some(self.instance_of(Who::Local(def))), Some(class), name)
+                }
+                _ => return,
+            },
+            ExprKind::Ident(..) if self.own_field(target).is_some() => {
+                let ExprKind::Ident(text, _) = &target.kind else { return };
+                let name = Name {
+                    text: text.clone(),
+                    span: target.span,
+                };
+                return self.note_own_hold(&name, value, strong, target);
+            }
+            _ => return,
+        };
+        let (Some(keeper), Some(class)) = (keeper, class) else {
+            return;
+        };
+        self.add_holds(keeper, class, &name.text, target, value, strong);
+    }
+
+    fn note_own_hold(&mut self, name: &Name, value: &Expr, strong: &[String], target: &Expr) {
+        let class = self.ctx.self_ty.clone();
+        let class = class.filter(|t| self.sym.types.get(t).is_some_and(|t| t.kind == TypeKind::Class));
+        if let Some(class) = class {
+            self.add_holds(Who::Me, class, &name.text, target, value, strong);
+        }
+    }
+
+    fn add_holds(&mut self, keeper: Who, class: String, field: &str, target: &Expr, value: &Expr, strong: &[String]) {
+        let is_fn = self.sym.field_of(&class, field).is_some_and(|f| {
+            let ty = f.ty.non_null().unwrap_or_else(|| f.ty.clone());
+            matches!(ty, Ty::Fn(_))
+        });
+        if !is_fn {
+            return;
+        }
+        self.fn_assigns.push((class.clone(), field.to_string(), target.span));
+        let mut names = strong.to_vec();
+        self.kept_by(value, &mut names);
+        // `a.f = || a` is refused where it stands.
+        let written = match &target.kind {
+            ExprKind::Member { obj, .. } => self.local_of(obj),
+            _ => None,
+        };
+        for name in names {
+            if written.as_ref() == Some(&name) {
+                continue;
+            }
+            let vars = self.scopes.iter().flat_map(|s| &s.vars);
+            let Some(def) = vars.into_iter().find(|v| v.cname == name).map(|v| v.def) else {
+                continue;
+            };
+            let kept = self.instance_of(Who::Local(def));
+            let link = Link {
+                class: class.clone(),
+                field: field.to_string(),
+                at: target.span,
+                place: expr_text(target),
+            };
+            self.holds.push(Hold { keeper, kept, link });
+        }
+    }
+
+    /// Each set of assignments of the body that closes a cycle, once: found at
+    /// the assignment that comes last.
+    fn find_cycles(&mut self) {
+        let holds = std::mem::take(&mut self.holds);
+        for (i, last) in holds.iter().enumerate() {
+            // The shortest way back from what is kept to the keeper.
+            let mut ways: Vec<(Who, Vec<Link>)> = vec![(last.kept, vec![last.link.clone()])];
+            let mut seen: Vec<Who> = vec![last.kept];
+            let mut next = 0;
+            while next < ways.len() {
+                let (at, links) = ways[next].clone();
+                if at == last.keeper {
+                    self.cycles.push(Cycle(links));
+                    break;
+                }
+                for hold in holds[..i].iter().filter(|h| h.keeper == at) {
+                    if !seen.contains(&hold.kept) {
+                        seen.push(hold.kept);
+                        let mut way = links.clone();
+                        way.push(hold.link.clone());
+                        ways.push((hold.kept, way));
+                    }
+                }
+                next += 1;
+            }
         }
     }
 
@@ -4784,6 +4969,13 @@ impl<'a> Lowerer<'a> {
             // A field of a generic class that holds what `T` is.
             code = self.element(code, &ty);
         }
+        // An object moves such a field out as it goes, after its `owned` ones,
+        // and a `deinit` that this runs may reach back through a `weak`
+        // reference. The field then holds nothing.
+        // The same for a struct that an object holds in a field.
+        if field.ref_kind == RefKind::Plain && matches!(ty, Ty::Class(..)) && self.can_be_let_go(&field.owner) {
+            code = format!("cute::there({code})");
+        }
         let val = Val::place(code, ty);
         let owner = field.ref_kind == RefKind::Owned || field.ty.owns_elements();
         if owner {
@@ -4839,6 +5031,10 @@ impl<'a> Lowerer<'a> {
                         deps.push(dep);
                     }
                 }
+                // A step before this one has said what is wrong with the path.
+                None if self.errors.iter().any(|d| {
+                    (d.span.file, d.span.start) == (span.file, span.start) && d.message.ends_with("no change signal")
+                }) => {}
                 None => self.error(
                     format!("binding reads `{text}` through a reference that can change"),
                     span,
@@ -4855,6 +5051,23 @@ impl<'a> Lowerer<'a> {
     /// same object.
     fn stable_sender(&self, e: &Expr) -> bool {
         self.stable_object(e).is_some()
+    }
+
+    /// Records the `child var` steps of the path `e` that a binding reads
+    /// through: giving one another object would not move the binding to it.
+    fn note_bound_through(&mut self, e: &Expr, at: Span) {
+        let field = match &e.kind {
+            ExprKind::Ident(..) => self.own_field(e),
+            ExprKind::Member { obj, name, .. } => {
+                self.note_bound_through(obj, at);
+                let owner = self.stable_object(obj);
+                owner.and_then(|c| self.sym.field_of(&c, &name.text))
+            }
+            _ => None,
+        };
+        if let Some(f) = field.filter(|f| f.ref_kind == RefKind::Child && f.kind == FieldKind::Var) {
+            self.bound_through.push((f.owner.clone(), f.name.clone(), at));
+        }
     }
 
     /// The class of the object that such a path names. Every step is checked.
@@ -5119,6 +5332,9 @@ impl<'a> Lowerer<'a> {
                 if (field.ref_kind == RefKind::Owned || field.ty.owns_elements()) && self.sym.owns(&recv.ty) {
                     let anchor = self.anchor(obj);
                     self.borrow.add(&anchor);
+                }
+                if self.deps.is_some() && sender.is_some() {
+                    self.note_bound_through(obj, span);
                 }
                 let whole = if self.deps.is_some() { span } else { name.span };
                 return self.read_field(recv.dot(), base_text(obj), &field, &ty, whole, sender.as_deref());
@@ -5938,9 +6154,67 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Whether a variable in scope runs code of the program when it ends.
+    /// The object `code` as it leaves a body. A result that is a plain pointer
+    /// (an `async fn`, a slot, an invokable, an override) is not checked by the
+    /// caller, so what a `deinit` of a local can delete as the body ends is
+    /// looked at again then. A closure checks its result where it is used.
+    fn watched_return(&mut self, ty: &Ty, code: &str) -> String {
+        let plain = self.ctx.is_async || !self.ctx.checked_ret;
+        // A list that QML gets holds plain pointers, which the caller checks
+        // as little as a single one.
+        if self.ctx.raw_ret && matches!(ty, Ty::List(t) | Ty::Map(_, t) if t.object().is_some()) {
+            if !self.ctx.in_closure && self.locals_run_code() {
+                self.ctx.returning = true;
+                return format!("cute_returning.keep_each({code})");
+            }
+            return code.to_string();
+        }
+        match ty.object().map(str::to_string) {
+            Some(object) if plain && !self.ctx.in_closure && !ty.is_owner() && self.locals_run_code() => {
+                self.ctx.returning = true;
+                let class = self.use_type(&object);
+                format!("cute_returning.keep(static_cast<{class} *>({code}))")
+            }
+            _ => code.to_string(),
+        }
+    }
+
     fn locals_run_code(&self) -> bool {
         let mut vars = self.scopes.iter().flat_map(|s| &s.vars);
         vars.any(|v| self.drop_runs_code(&v.ty, &mut HashSet::new()))
+    }
+
+    /// Whether a field of `owner` can be empty because an object that is being
+    /// deleted let go of it: `owner` is an object, or a struct that an object
+    /// holds, directly or in another struct.
+    fn can_be_let_go(&self, owner: &str) -> bool {
+        fn holds(sym: &Symbols, ty: &Ty, owner: &str, seen: &mut HashSet<String>) -> bool {
+            match ty {
+                Ty::Optional(t) => holds(sym, t, owner, seen),
+                Ty::Struct(name) => {
+                    let fields = sym.types.get(name).map(|t| &t.fields);
+                    name == owner
+                        || seen.insert(name.clone())
+                            && fields.into_iter().flatten().any(|f| holds(sym, &f.ty, owner, seen))
+                }
+                _ => false,
+            }
+        }
+        let Some(info) = self.sym.types.get(owner).filter(|t| !t.is_extern) else {
+            return false;
+        };
+        match info.kind {
+            TypeKind::Object => true,
+            TypeKind::Struct => {
+                let mut objects = self.sym.types.values().filter(|t| t.kind == TypeKind::Object);
+                objects.any(|t| {
+                    t.fields
+                        .iter()
+                        .any(|f| holds(self.sym, &f.ty, owner, &mut HashSet::new()))
+                })
+            }
+            _ => false,
+        }
     }
 
     fn check_guard(&mut self) {
@@ -6193,12 +6467,26 @@ impl<'a> Lowerer<'a> {
         } else {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            let sender = self.watched_sender(sender, signal, &reference);
             format!("QObject::connect({sender}, {reference}, {receiver}, {})", lambda.code)
         };
         Some(match links {
             Some(links) => format!("{links}.add({connect})"),
             None => connect,
         })
+    }
+
+    /// The sender of a connection. A signal of Qt that sends items says
+    /// nothing about who has them, so the first handler connected to it is
+    /// preceded by one that ties each item to the sender, if the item says
+    /// that it is in it, as a method that returns it would.
+    pub(super) fn watched_sender(&self, sender: &str, signal: &Signal, reference: &str) -> String {
+        let is_extern = self.sym.types.get(&signal.owner).is_some_and(|t| t.is_extern);
+        if is_extern && signal.params.iter().any(|p| self.item_class(&p.ty).is_some()) {
+            format!("cute::watch_sent(cute::pointer({sender}), {reference})")
+        } else {
+            sender.to_string()
+        }
     }
 
     /// Whether `self` is a QObject: what Qt's connections and watches need.

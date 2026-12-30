@@ -1,0 +1,22 @@
+// A binding reads through a `child var`: another object would leave it behind.
+import Qt.Widgets
+
+object Store: QObject {
+    prop n: Int = 0
+}
+
+object Window: QWidget {
+    child var store: Store
+
+    init() { store = Store(parent: self) }
+
+    fn swap() {
+        store = Store(parent: self) // error: cannot give `store` another object
+    }
+
+    tree {
+        QLabel { text: "{store.n}" }
+    }
+}
+
+fn main() {}

@@ -1,0 +1,17 @@
+// The same for an instance held through a struct in a field.
+class Repo { var name: String = "repo" }
+struct Held { var repo: Repo }
+class Watcher {
+    weak var app: App? = null
+    deinit { if let a = app { print(a.held.repo.name) } }
+}
+object App: QObject {
+    var w: Watcher = Watcher()
+    var held: Held = Held(repo: Repo())
+}
+fn run() {
+    let a = App()
+    a.w.app = a
+}
+fn main() { run()
+    print("done") }

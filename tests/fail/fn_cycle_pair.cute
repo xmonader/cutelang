@@ -1,0 +1,12 @@
+// Two instances whose closures hold each other are never deleted.
+class Node {
+    var name: String = "a"
+    var describe: (fn() -> String)? = null
+}
+
+fn main() {
+    let a = Node()
+    let b = Node()
+    a.describe = || b.name
+    b.describe = || a.name // error: `a.describe` and `b.describe` would keep each other's instances alive forever
+}

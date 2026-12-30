@@ -1,0 +1,25 @@
+// A cycle that the program ends is allowed: the field is set to `null`. So is
+// a chain, which is no cycle.
+class Node {
+    var name: String = "a"
+    var once: (fn())? = null
+    var next: (fn() -> String)? = null
+
+    fn start() {
+        let me = self
+        once = || {
+            print(me.name)
+            me.once = null
+        }
+    }
+}
+
+fn main() {
+    let a = Node()
+    let b = Node()
+    let c = Node()
+    a.next = || b.name
+    b.next = || c.name
+    a.start()
+    a.once!()
+}

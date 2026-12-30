@@ -1033,6 +1033,7 @@ impl Lowerer<'_> {
         } else {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
+            let sender = self.watched_sender(sender, signal, &reference);
             format!("QObject::connect({sender}, {reference}, {receiver}, {lambda})")
         };
         let code = match links {

@@ -1,0 +1,13 @@
+// A method taken as a value marks the items it deletes, as the call does.
+import Qt.Widgets
+fn main() {
+    let app = QApplication([])
+    let t = QTableWidget(1, 1)
+    t.setItem(0, 0, QTableWidgetItem("a"))
+    let it = t.item(0, 0)!
+    let sb = QSpinBox()
+    sb.value = 5
+    sb.valueChanged.connect(t.removeRow)
+    sb.value = 0
+    print(it.text())
+}

@@ -1,0 +1,17 @@
+// The same for a field of an interface type.
+interface Named { fn name() -> String }
+class Repo: Named { fn name() -> String { "repo" } }
+class Watcher {
+    weak var app: App? = null
+    deinit { if let a = app { print(a.named.name()) } }
+}
+object App: QObject {
+    var w: Watcher = Watcher()
+    var named: Named = Repo()
+}
+fn run() {
+    let a = App()
+    a.w.app = a
+}
+fn main() { run()
+    print("done") }

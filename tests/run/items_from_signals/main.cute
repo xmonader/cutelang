@@ -1,0 +1,51 @@
+// Items that a signal sent and that were then taken out live on.
+import Qt.Widgets
+import Qt.Gui
+fn main() {
+    let app = QApplication([])
+    let list = QListWidget()
+    list.addItem("a")
+    list.addItem("b")
+    var seen = 0
+    list.currentItemChanged.connect(|cur, prev| print("{cur != null} {prev != null}"))
+    on list.currentItemChanged(cur, prev) { print("on") }
+    list.setCurrentRow(0)
+    let taken = list.takeItem(0)!
+    list.clear()
+    print("kept {taken.text()}")
+
+    let tree = QTreeWidget()
+    let top = QTreeWidgetItem(tree, ["x"])
+    top.addChild(QTreeWidgetItem(["y"]))
+    on tree.currentItemChanged(cur, prev) { print("tree") }
+    tree.setCurrentItem(top.child(0))
+    let back = top.takeChild(0)!
+    tree.clear()
+    print("kept {back.text(0)}")
+
+    let table = QTableWidget(2, 1)
+    table.setItem(0, 0, QTableWidgetItem("t0"))
+    table.setItem(1, 0, QTableWidgetItem("t1"))
+    on table.currentItemChanged(cur, prev) { print("table") }
+    table.setCurrentCell(0, 0)
+    let cell = table.takeItem(0, 0)!
+    table.setRowCount(0)
+    print("kept {cell.text()}")
+
+    let model = QStandardItemModel()
+    model.appendRow(QStandardItem("m"))
+    on model.itemChanged(item) { print("changed {item.text()}") }
+    model.item(0)!.setText("n")
+    let row = model.takeRow(0)
+    model.clear()
+    print("kept {row[0].text()}")
+
+    let scene = QGraphicsScene()
+    let r = scene.addRect(0.0, 0.0, 1.0, 1.0)
+    r.setFlag(QGraphicsItem.ItemIsFocusable, true)
+    on scene.focusItemChanged(now, old, reason) { print("focus") }
+    scene.setFocusItem(r)
+    let out = scene.removeItem(r)!
+    scene.clear()
+    print("kept {out.zValue()}")
+}

@@ -1,0 +1,24 @@
+// The same for an override of a Qt method, which also returns a plain pointer.
+import Qt.Widgets
+object N: QWidget {}
+class Row { owned let n: N
+    init() { n = N() } }
+class Table { var rows: [Row] = [] }
+class Guard { var t: Table
+    init(t: Table) { self.t = t }
+    deinit { t.rows = [] } }
+object Src: QStyledItemDelegate {
+    var t: Table = Table()
+    override fn createEditor(parent: QWidget?, option: QStyleOptionViewItem, index: QModelIndex) -> QWidget? {
+        let g = Guard(t)
+        t.rows[0].n
+    }
+}
+fn main() {
+    let app = QApplication([])
+    let s = Src()
+    s.t.rows.append(Row())
+    let n = s.createEditor(null, QStyleOptionViewItem(), QModelIndex())
+    print("got")
+    print("{n!.objectName}")
+}

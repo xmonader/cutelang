@@ -9,8 +9,8 @@ use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{
-    case_name, grows_in_place, held_by_parent, new_object, painted, plain_literal, quote, Lowerer, CONSTANTS,
-    EMPTY_TEXT, FUNCTIONS, LINE_MARK,
+    case_name, grows_in_place, held_by_parent, new_object, painted, plain_literal, quote, Cycle, Link, Lowerer,
+    CONSTANTS, EMPTY_TEXT, FUNCTIONS, LINE_MARK,
 };
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
@@ -69,6 +69,65 @@ struct Emitter<'a> {
     foreign: Vec<String>,
 }
 
+/// A `child var` field that a binding of the module reads through cannot be
+/// given another object: the binding would stay with the first one.
+fn moved_bound_children(
+    sym: &Symbols,
+    bound: &[(String, String, Span)],
+    moves: Vec<(String, String, Span)>,
+) -> impl Iterator<Item = Diagnostic> {
+    let mut found = Vec::new();
+    for (class, field, at) in moves {
+        if let Some((_, _, binding)) = bound.iter().find(|(c, f, _)| *c == class && *f == field) {
+            let file = &sym.files[binding.file];
+            let message = format!(
+                "cannot give `{field}` another object: the binding in {}:{} reads through it \
+                 and would stay with the first one",
+                file.path,
+                file.line(binding.start)
+            );
+            found.push(Diagnostic::new(message, at));
+        }
+    }
+    found.into_iter()
+}
+
+/// The cycles of closures that nothing in the module ends: no field of one is
+/// given anything else, `null` included.
+fn lasting_cycles(cycles: Vec<Cycle>, assigns: &[(String, String, Span)]) -> Vec<Diagnostic> {
+    let closing: HashSet<Span> = cycles
+        .iter()
+        .flat_map(|Cycle(links)| links.iter().map(|l| l.at))
+        .collect();
+    let lasting = cycles.into_iter().filter(|Cycle(links)| {
+        links.iter().all(|link| {
+            let mut to_field = assigns.iter().filter(|(c, f, _)| *c == link.class && *f == link.field);
+            to_field.all(|(_, _, at)| closing.contains(at))
+        })
+    });
+    let mut said = HashSet::new();
+    lasting
+        .filter(|Cycle(links)| said.insert(links[0].at))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|Cycle(links)| {
+            let mut written: Vec<&Link> = links.iter().collect();
+            written.sort_by_key(|l| (l.at.file, l.at.start));
+            let mut places: Vec<String> = written.iter().map(|l| format!("`{}`", l.place)).collect();
+            let last = places.pop().unwrap_or_default();
+            let what = match places.is_empty() {
+                true => format!("{last} would keep its own instance alive forever"),
+                false => format!(
+                    "{} and {last} would keep each other's instances alive forever",
+                    places.join(", ")
+                ),
+            };
+            let message = format!("{what}; capture a `weak` reference, or set the field to `null` when done");
+            Diagnostic::new(message, links[0].at)
+        })
+        .collect()
+}
+
 /// Checks and emits the module. `programs[i]` was parsed from the `i`th of its
 /// own files.
 pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Checked, Facts) {
@@ -108,6 +167,8 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     let mut applications = HashSet::new();
     let mut summaries = Vec::new();
     let mut launches = Vec::new();
+    let (mut bound_through, mut child_moves) = (Vec::new(), Vec::new());
+    let (mut cycles, mut fn_assigns) = (Vec::new(), Vec::new());
     let mut bodies = Vec::new();
     let mut app_bodies = Vec::new();
     let (mut struct_bodies, mut app_struct_bodies) = (Vec::new(), Vec::new());
@@ -159,6 +220,10 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         uses.append(&mut em.lw.uses);
         summaries.append(&mut em.lw.summaries);
         launches.append(&mut em.lw.launches);
+        bound_through.append(&mut em.lw.bound_through);
+        child_moves.append(&mut em.lw.child_moves);
+        cycles.append(&mut em.lw.cycles);
+        fn_assigns.append(&mut em.lw.fn_assigns);
         if em.lw.uses_jobs {
             decl_headers.insert("cute/background.h".into());
         }
@@ -176,6 +241,9 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             has_qml,
         });
     }
+    out.errors
+        .extend(moved_bound_children(sym, &bound_through, child_moves));
+    out.errors.extend(lasting_cycles(cycles, &fn_assigns));
     launches.extend(marked_roots(sym, programs));
     let overrides = job_overrides(sym, programs);
     let jobs = crate::background::analyse(&summaries, &launches, &overrides);
@@ -2696,6 +2764,10 @@ impl<'a> Emitter<'a> {
         self.defs.push(String::new());
         self.defs.push("int main(int argc, char **argv) {".into());
         self.defs.push("cute::init_args(argc, argv);".into());
+        if self.lw.checked {
+            // Made first, so it looks after the locals of `main` are gone.
+            self.defs.push("const cute::LeftOver cute_left_over;".into());
+        }
         let call = format!("cute_main({})", if takes_args { "cute::args()" } else { "" });
         match (info.is_async, &info.ret) {
             (true, _) => self.defs.push(format!(
@@ -2898,6 +2970,10 @@ impl<'a> Emitter<'a> {
         }
         let forwards = self.forward_decls(t);
         self.decls.extend(forwards);
+        if self.lw.checked {
+            let name = resolve::local(&t.name.text);
+            self.decls.push(format!("cute::Counted cute_counted{{\"{name}\"}};"));
+        }
         // Says to running methods that the instance is gone.
         self.decls.push("cute::Selves cute_selves;".into());
         self.decls.push("};".into());

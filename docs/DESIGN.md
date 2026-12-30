@@ -314,7 +314,11 @@ References are therefore checked at run time: a local or parameter is a
 `cute::Checked<T>`, and using it after the object is gone stops the program with
 a message. A nullable one is a `cute::Weak<T>` and reads as null. Functions of
 the module return these too, so an object that is deleted with a local of the
-function is noticed by the caller. For a QObject the check is a `QPointer`.
+function is noticed by the caller. A closure checks its result where it is used.
+An `async fn`, a slot, an invokable method and an override of a Qt method return
+a plain pointer; they check it once their locals are gone, so a `deinit` that
+deletes the result as the body ends stops the program there
+(`cute::Returning`). For a QObject the check is a `QPointer`.
 
 Other objects, such as `QListWidgetItem`, carry a liveness token. Cute creates
 them as `cute::Tracked<T>`, a subclass whose destructor marks the token dead,
@@ -328,6 +332,10 @@ handed out may be returned or stored in an outer scope. It is checked at run
 time: whether somebody else keeps the instance is not known to the compiler.
 This does not apply in closures, `async fn`, slots, invokable methods and
 overrides of Qt methods, which return plain pointers.
+
+A signal of Qt that sends an item ties it to the sender when the item says it
+is in the sender. The first handler that Cute connects to such a signal of a
+sender is preceded by a connection that does this (`cute::watch_sent`).
 
 An item that Qt created has no destructor of ours, so it is watched against
 the object that returned it. The bindings say which results belong to their
@@ -354,9 +362,8 @@ through C++ keep the check, and all references to one item share the record:
   QLayoutItem?`, so a result that is dropped deletes the item. A nested layout
   is such an item and also a QObject: once another layout has become its Qt
   parent, the owner of the item does not delete it, and when Qt deletes it the
-  owner reads null. Methods that hand over a list (`takeChildren`, `takeRow`)
-  cannot be marked, because a list cannot own objects, so those items leak
-  unless they are passed on.
+  owner reads null. Methods that hand over a list (`takeChildren`, `takeRow`,
+  `takeColumn`) give an `[owned T]`, which deletes what nothing else takes.
 - A tie only says what the bindings know. A result that the receiver does not
   own (`QGraphicsView.itemAt`: the scene owns it) has no rule.
 - `clear()` of the four item classes marks what they lent as deleted, after the
@@ -393,27 +400,30 @@ Qt, QML and overrides of Qt methods fix their signatures with plain pointers
 (`QList<T*>`). The compiler converts there, in both directions, so a list from
 `children()` is checked from the moment Cute receives it.
 
-Known holes, where a deleted object can be used without a message:
+Known holes, where a deleted object can be used without a message, or memory
+stays:
 
 - An item that Qt created is deleted while its owner lives by something other
   than a `clear()` or `@drops` call written in Cute: the layout item of a widget
-  that is destroyed, a row Qt removes by itself, `delete` in C++. So is one deleted by such a call when it is made
-  through a connection or closure.
+  that is destroyed, a row Qt removes by itself, `delete` in C++. Qt gives no
+  notice of these. (A method taken as a value or connected to a signal does mark
+  what it deletes.) The same holds for an object from a factory such as
+  `clone()`, whose token only Cute's own calls mark.
 - Such a deleted item leaves its record behind. If Qt puts a new item at that
-  address and it reaches Cute other than from a lending method (a signal, say),
-  it shares the record, and deleting or clearing the old owner while that
-  reference is held stops the program although the item is alive.
-- An item that Cute got from a signal, an override or a method without `@lends`
-  is not checked unless a lending method returned it before.
+  address and it reaches Cute other than from a lending method or a signal (an
+  override, say), it shares the record, and deleting or clearing the old owner
+  while that reference is held stops the program although the item is alive.
+  Without a notice from Qt the two cannot be told apart.
+- An item that Cute got from an override, a method without `@lends`, or a signal
+  connected from C++ or QML is not checked unless a lending method returned it
+  before: nothing says who has it.
 - An item that C++ code of the program moves without a binding Cute knows about
-  stays tied to the old owner.
+  stays tied to the old owner, because Cute does not see the call.
 - An item that was taken out or passed to another object is not checked until it
-  is lent again.
-- An object from a factory such as `clone()` has a token, which only Cute's own
-  deletion marks dead. Qt deleting it after a transfer is noticed only if a
-  lending method returned it and its owner goes.
-- With more than 64 records, those that no reference holds are dropped. A plain
-  pointer to such an item is then unchecked until it is lent again.
+  is lent again, because Qt may ignore the call without saying so.
+- With more than 64 records, those that no reference holds are dropped, so that
+  the registry does not grow with every item ever seen. A plain pointer to such
+  an item is then unchecked until it is lent again.
 - A QObject held as a base class that is not a QObject (`QLayoutItem`,
   `QGraphicsItem`, `QPaintDevice`) is checked through `QPointer`, but a local
   closure or coroutine may still hold its plain pointer. For these types the
@@ -421,25 +431,24 @@ Known holes, where a deleted object can be used without a message:
   also for the lists and generic classes that hold such references, and a
   reference of such a type cannot outlive a handed-out instance.
 - A list that Qt or QML hands to Cute is checked from that moment. An object
-  that was already deleted then is not noticed.
+  that was already deleted then cannot be told from a live one.
 - A list passed to Qt is a copy of plain pointers. A deleted object in it stops
   the program before the call for `[T]` and is null for `[T?]`; an object that
-  Qt itself deletes during the call is not noticed.
+  Qt itself deletes during the call is not noticed, because Qt reads the copy.
 - A local closure that captures a reference and is called after an `await` is
-  not refused as a direct use is. It is checked like any other use, so what the
-  checks above miss stays.
-- A generic class whose methods compare elements may be used with a function
-  type: two function values are then equal when they are the same value.
-- A cycle of stored closures that is longer than one statement, or goes through
-  `let me = self`, is not detected and leaks.
-- A slot, invokable method or override of a Qt method that returns an object
-  which a `deinit` deletes as it returns. A closure checks its result where it
-  is used, and an `async fn` as it ends (`cute::Returning`).
-- What an object owns goes while its fields are there. A field of a `class`
-  instance, interface or function type that is not nullable reads as nothing
-  during that time, after it went, and using it then crashes without a message.
-  Only a `deinit` that the object set off itself, reaching back through a
-  `weak` reference, can see that.
+  not refused as a direct use is, since it is checked like any other use. What
+  the checks above miss stays.
+- A cycle of instances that the compiler does not see (through a list, a
+  method that stores its parameter, several functions or a field that is no
+  closure) leaks, as with any reference counting. A `--checked` build counts the
+  instances of each `class` and names what is left when `main` returns.
+- A function whose object is deleted while it awaits another `async` function
+  keeps its frame until that one ends, because a QCoro task cannot be cancelled.
+- A `deinit` that an object set off itself by being deleted, reaching back
+  through a `weak` reference, finds the fields that hold code empty once the
+  object has let go of them. Using one stops the program with a message. Inside
+  an enum case or a `Result` such a field is not checked and the use crashes: a
+  test there would have to be made at every `match`.
 - An argument that Qt keeps as a plain pointer and does not watch is tracked
   only where the binding marks it `@uses`: the devices of streams, readers,
   writers, movies and painters, and the printer of a print dialog or preview.
@@ -459,8 +468,10 @@ Known holes, where a deleted object can be used without a message:
   `QSvgWidget`. An item of a `QHelpContentModel` is not watched when the model
   builds its contents again.
 - A widget added to a layout that no widget ever gets has no owner and leaks.
-  So does an item that `removeItem` hands back after a helper had passed it
-  on.
+  Deleting it with the layout would delete one that the program may still show
+  or use elsewhere.
+- The two items that `QFormLayout.takeRow` hands back are in a struct, which
+  cannot own them, so their wrappers leak (the widgets keep their parent).
 
 ### A method that deletes the object it runs on
 
@@ -724,6 +735,9 @@ would instantiate it without end.
 A generic function never owns a `T`. The result of a call depends on every
 object passed to it (rule 5 above), and a generic class among the arguments
 counts as keeping the others.
+
+A generic class whose methods compare elements may be used with a function type:
+two function values are then equal when they are the same value.
 
 ## Interfaces
 

@@ -1,0 +1,11 @@
+// The same under another name of a local.
+class Node {
+    var name: String = "a"
+    var describe: (fn() -> String)? = null
+}
+
+fn main() {
+    let a = Node()
+    let b = a
+    a.describe = || b.name // error: `a.describe` would keep its own instance alive forever
+}

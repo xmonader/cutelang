@@ -3,7 +3,8 @@
 # check; they run in parallel, each printing its result in one write.
 #   examples/fail, tests/fail  the first error must be on the `// error:` line
 #                              and contain its text; each further marker needs
-#                              an error on its line too
+#                              an error on its line too. With a `// errors: N`
+#                              line there must be no more than N in all
 #   tests/check                must be accepted
 #   tests/modules/<case>       `check --manifest main.manifest` there; the
 #                              `// error:` line in one of its files, if any
@@ -40,7 +41,12 @@ check_one() {
         if ! grep -F "$f:$line:" <<<"$out" | grep -qF "$expected"; then
           echo "FAIL $f: no error on line $line containing: $expected"; return 1
         fi
-      done < <(grep -n '// error: ' "$f" | tail -n +2) ;;
+      done < <(grep -n '// error: ' "$f" | tail -n +2)
+      expected="$(sed -n 's/^\/\/ errors: //p' "$f")"
+      line="$(grep -c "^$f:[0-9]*:[0-9]*: error: " <<<"$out")"
+      if [ -n "$expected" ] && [ "$line" -ne "$expected" ]; then
+        echo "FAIL $f: $line errors, expected $expected"; echo "$out"; return 1
+      fi ;;
     *)
       if [ "$rc" -ne 0 ]; then echo "FAIL $f"; echo "$out"; return 1; fi ;;
   esac

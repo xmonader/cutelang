@@ -1,0 +1,18 @@
+// A `--checked` build names the instances that are left when `main` returns.
+class Node {
+    var next: (fn())? = null
+    var other: [fn()] = []
+}
+class Gen<T> { var v: T
+    var f: [fn()] = []
+    init(v: T) { self.v = v } }
+fn main() {
+    let a = Node()
+    let me = a
+    a.other.append(|| me.other.clear())
+    let g = Gen(1)
+    let h = g
+    g.f.append(|| h.f.clear())
+    let fine = Node()
+    print("end of main")
+}

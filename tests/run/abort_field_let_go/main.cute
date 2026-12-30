@@ -1,0 +1,16 @@
+// A `deinit` that the dying object set off reads a field it has let go of.
+class Repo { var name: String = "repo" }
+class Watcher {
+    weak var app: App? = null
+    deinit { if let a = app { print(a.repo.name) } }
+}
+object App: QObject {
+    var w: Watcher = Watcher()
+    var repo: Repo = Repo()
+}
+fn run() {
+    let a = App()
+    a.w.app = a
+}
+fn main() { run()
+    print("done") }

@@ -1032,8 +1032,15 @@ stored closure that keeps `x` and is then put into a field of `x`, or given to a
 error. A method is let off when it only calls the parameter (an `async fn` has
 to mark such a parameter `@stored` too): it calls it, compares it with `null`,
 binds it with `if let`, or passes it on to a function or a method of `self` that
-does no more. Any other use counts as keeping it. Longer cycles (A holds a closure over B, and B one over A, or one made
-through `let me = self`) are not detected and leak.
+does no more. Any other use counts as keeping it.
+
+The same is an error through another name of the instance (`let b = a`,
+`let me = self`) and for instances whose closures hold each other, when the
+assignments are in one function and nothing in the module gives any of those
+fields another value. Setting the field to `null` in the closure or elsewhere
+says that the cycle ends, and allows it. Other cycles (through a list, a method
+that stores its parameter, several functions, or fields that are no closures)
+leak; a `--checked` build names what is left at exit.
 
 A closure takes the types of its parameters, its result, and whether it is
 `async` from the expected type. `return` returns from the closure. `?` works
@@ -1104,8 +1111,10 @@ A binding is re-evaluated when a `prop` it reads changes, so the path to the
 field that is not nullable do, at every step of a longer path such as
 `app.store.remaining`, also when `init` sets the field: bindings start after
 `init`. A binding that goes through a `var`, `weak` or nullable field is an
-error. A `child var` field is accepted as a step, but giving it another object
-does not move the binding to it.
+error. A `child var` field is a step as long as nothing gives it another object
+once `init` is over: the binding would stay with the first one, so such an
+assignment is an error. A module does not see what a module that imports it
+assigns.
 
 The root of a `tree` is `self`. A nested object attaches through the method its
 container's bindings mark `@tree_child` (`QBoxLayout.addWidget`,

@@ -1,0 +1,13 @@
+// `let me = self` keeps the instance alive on purpose, and its own field would
+// keep it so for good.
+class Job {
+    var name: String = "job"
+    var describe: (fn() -> String)? = null
+
+    fn start() {
+        let me = self
+        describe = || me.name // error: `describe` would keep its own instance alive forever
+    }
+}
+
+fn main() {}

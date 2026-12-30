@@ -282,6 +282,48 @@ template <class T, class U> QList<U> taken(const QList<U> &objects) {
     return objects;
 }
 
+// ----- instances still alive at the end (`--checked`) -----
+
+/// How many instances of each `class` there are. Never destroyed: an instance
+/// may be, after the statics.
+struct Living {
+    std::mutex mutex;
+    std::map<std::string, long> count;
+    static Living &instance() {
+        static Living *const living = new Living;
+        return *living;
+    }
+};
+
+/// A member of every `class` in a checked build.
+class Counted {
+public:
+    explicit Counted(const char *name) : name_(name) { add(1); }
+    ~Counted() { add(-1); }
+    Counted(const Counted &) = delete;
+    Counted &operator=(const Counted &) = delete;
+
+private:
+    void add(long by) {
+        const std::lock_guard<std::mutex> lock(Living::instance().mutex);
+        Living::instance().count[name_] += by;
+    }
+    const char *name_;
+};
+
+/// The first local of `main`: says which instances outlived everything else,
+/// which is what closures or fields that hold each other do.
+struct LeftOver {
+    ~LeftOver() {
+        const std::lock_guard<std::mutex> lock(Living::instance().mutex);
+        for (const auto &[name, count] : Living::instance().count) {
+            if (count <= 0) continue;
+            std::fprintf(stderr, "cute: %ld of `%s` never freed; closures or fields may hold each other\n", count,
+                         name.c_str());
+        }
+    }
+};
+
 // ----- methods whose object may be deleted while they run -----
 
 class Frame;
@@ -1233,6 +1275,41 @@ QList<T *> lend(std::type_identity_t<From> *from, QList<T *> objects) {
     return objects;
 }
 
+/// An item that a signal of Qt sends is gone when the sender is, if it says that
+/// it is in the sender. One that has just been taken out says otherwise, or is
+/// untied by the call that takes it once the handlers are done.
+template <class S, class A> void lend_sent(S *sender, const A &argument) {
+    if constexpr (std::is_pointer_v<A>) {
+        if (argument == nullptr) return;
+        const QObject *from = sender;
+        const auto in = [&](const auto *owner) { return static_cast<const QObject *>(owner) == from; };
+        bool held = false;
+        if constexpr (requires { argument->listWidget(); }) {
+            held = in(argument->listWidget());
+        } else if constexpr (requires { argument->treeWidget(); }) {
+            held = in(argument->treeWidget());
+        } else if constexpr (requires { argument->tableWidget(); }) {
+            held = in(argument->tableWidget());
+        } else if constexpr (requires { argument->scene(); }) {
+            held = in(argument->scene());
+        } else if constexpr (requires { argument->model(); }) {
+            held = in(argument->model());
+        }
+        if (held) Registry::instance().lend(argument, from, true);
+    }
+}
+
+/// Connects `lend_sent` to a signal of `sender`, once for each sender, and
+/// before the handler that the caller connects next.
+template <class S, class C, class... A> S *watch_sent(S *sender, void (C::*signal)(A...)) {
+    const QByteArray key = "_cute_sent" + QByteArray::number(QMetaMethod::fromSignal(signal).methodIndex());
+    if (!sender->property(key.constData()).toBool()) {
+        sender->setProperty(key.constData(), true);
+        QObject::connect(sender, signal, sender, [sender](A... arguments) { (lend_sent(sender, arguments), ...); });
+    }
+    return sender;
+}
+
 /// An item left its owner, with the items under it.
 template <class T> void unbind_tree(T *item) {
     if (item == nullptr) return;
@@ -1926,6 +2003,16 @@ private:
     std::shared_ptr<std::function<R(A...)>> f_;
 };
 
+/// A field of an object that holds an instance of a `class` and is not
+/// nullable. It is empty only once the object, which is being deleted, has let
+/// go of it.
+template <class T> const std::shared_ptr<T> &there(const std::shared_ptr<T> &field) {
+    if (field == nullptr) [[unlikely]] {
+        fail("used a field of an object that is being deleted, after the object let go of it");
+    }
+    return field;
+}
+
 /// `self` of a `class` in a stored closure, which does not keep it alive.
 template <class T> std::shared_ptr<T> alive(const std::weak_ptr<T> &object) {
     auto shared = object.lock();
@@ -2538,6 +2625,10 @@ public:
     template <class U>
         requires std::is_convertible_v<U *, T *>
     Child(U *object) : object_(object), watch_(object) {}
+    /// What a method gives the field is a checked reference.
+    template <class U>
+        requires std::is_convertible_v<U *, T *>
+    Child(const Checked<U> &object) : Child(static_cast<U *>(object)) {}
     /// Null when the object is gone.
     T *data() const { return watch_.gone() ? nullptr : object_; }
     T *get() const {
@@ -2697,6 +2788,17 @@ template <class I> class Any {
 public:
     Any() = default;
     Any(std::nullptr_t) {}
+    Any(const Any &) = default;
+    Any &operator=(const Any &) = default;
+    /// What it was moved out of holds nothing, and says so when it is used.
+    Any(Any &&other) noexcept
+        : object_(std::exchange(other.object_, nullptr)), keep_(std::move(other.keep_)), watch_(std::move(other.watch_)) {}
+    Any &operator=(Any &&other) noexcept {
+        object_ = std::exchange(other.object_, nullptr);
+        keep_ = std::move(other.keep_);
+        watch_ = std::move(other.watch_);
+        return *this;
+    }
     template <class T>
         requires std::is_convertible_v<T *, I *>
     Any(std::shared_ptr<T> instance) : object_(instance.get()), keep_(std::move(instance)) {}
@@ -2756,6 +2858,42 @@ private:
     I *object_ = nullptr;
     std::shared_ptr<void> keep_;
     Watch watch_;
+};
+
+/// The plain pointer that an `async fn`, a slot, an invokable or an override
+/// returns can be deleted by a `deinit` as the body ends. Declared first in the
+/// body, so this looks after all of them.
+class Returning {
+public:
+    Returning() = default;
+    Returning(const Returning &) = delete;
+    Returning &operator=(const Returning &) = delete;
+    ~Returning() {
+        if (there_ && !there_()) fail("used a borrowed object that was already deleted");
+    }
+    /// The same for each object of a list or map that holds plain pointers.
+    template <class C> C keep_each(C objects) {
+        std::vector<std::function<bool()>> held;
+        for (auto *object : std::as_const(objects)) {
+            if (object == nullptr) continue;
+            const Checked<std::remove_pointer_t<decltype(object)>> one(object);
+            held.push_back([one] { return one.alive(); });
+        }
+        there_ = [held = std::move(held)] {
+            return std::all_of(held.begin(), held.end(), [](const auto &alive) { return alive(); });
+        };
+        return objects;
+    }
+    template <class T> T *keep(T *object) {
+        if (object != nullptr) {
+            const Checked<T> held(object);
+            there_ = [held] { return held.alive(); };
+        }
+        return object;
+    }
+
+private:
+    std::function<bool()> there_;
 };
 
 /// A callable that passes only the first `N` arguments on to `f`, for a
