@@ -22,11 +22,16 @@ missing: `cute-bindgen` and `tests/run` (a `modules` file per program) then say 
 PDF development files were not installed, so they have no bindings.
 The memory holes that a contained change could close are closed; DESIGN.md says why each other one stays.
 Closure cycles through another name are compile errors, and `--checked` builds name leaked instances.
-Next: the limits of sqlview, gitview, diagram and httpclient.
+The limits those apps met are fixed, or listed in DESIGN.md. The sender of a Qt signal is deleted only after its handlers (`cute::Sending`).
+Repository: github.com/xmonader/cutelang (public, 2026-12-30). Website: `site/` (`make site`, `make site-check`, `make site-serve`),
+published to xmonader.github.io/cutelang by `.github/workflows/site.yml` on a push to master that changes `site/`.
+Every Cute program on the site is compiled by `site/check.py`; run it after a change of the language or of a message.
+Next: a literal too large for a sized integer is cut silently (`let b: UInt8 = 300`); a repeated `match` arm is accepted; a wrong
+`owned var list: [owned T]` adds a second error that shows `<error>`. Then an install test on a clean machine and checks on GitHub.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
-The crash dumps with credentials were purged from history on 2026-12-27 (commit ids changed). Run programs with `ulimit -c 0`; dumps hold the environment.
+Run programs with `ulimit -c 0`: crash dumps hold the environment and must never be committed.
 
 ## Map
 - `crates/cutec/src`: `lexer`, `parser`, `ast`, `symbols` (declarations and .qapi),
