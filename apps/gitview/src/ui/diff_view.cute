@@ -1,5 +1,6 @@
-// The diff of one file, unified or side by side, with the hunk under the
-// cursor offered for staging.
+// The diff of one file, unified or side by side. The added and removed lines
+// in the selection are offered for staging, without a selection the hunk under
+// the cursor.
 
 import Qt.Widgets
 
@@ -10,6 +11,15 @@ enum HunkMode {
     Unstaged
     // Changes of the index: unstage.
     Staged
+    // A new file git does not track: stage or discard.
+    Untracked
+}
+
+// What a button acts on: one flag for each line of each hunk, and whether
+// the lines were chosen one by one or a hunk as a whole.
+struct LinePick {
+    picked: [Bool]
+    lines: Bool = false
 }
 
 private let longestLine: Int = 2000
@@ -21,6 +31,8 @@ private struct Row {
     kind: String = " "
     // Which hunk it belongs to, -1 for none.
     hunk: Int = -1
+    // The place of an added or removed line among all lines, -1 for others.
+    line: Int = -1
 }
 
 private fn setUpEditor(edit: QPlainTextEdit) {
@@ -43,15 +55,16 @@ private class Columns {
     }
 
     // Removed and added lines that follow each other are put side by side.
-    fn pair(removed: [DiffLine], added: [DiffLine], hunk: Int) {
+    // `removedAt` and `addedAt` are their places among all lines.
+    fn pair(removed: [DiffLine], added: [DiffLine], removedAt: [Int], addedAt: [Int], hunk: Int) {
         for i in 0..max(removed.size(), added.size()) {
             if i < removed.size() {
-                left.append(Row(text: "{numbered(removed[i].oldNumber)} {cut(removed[i].text)}", kind: "-", hunk: hunk))
+                left.append(Row(text: "{numbered(removed[i].oldNumber)} {cut(removed[i].text)}", kind: "-", hunk: hunk, line: removedAt[i]))
             } else {
                 left.append(Row(hunk: hunk))
             }
             if i < added.size() {
-                right.append(Row(text: "{numbered(added[i].newNumber)} {cut(added[i].text)}", kind: "+", hunk: hunk))
+                right.append(Row(text: "{numbered(added[i].newNumber)} {cut(added[i].text)}", kind: "+", hunk: hunk, line: addedAt[i]))
             } else {
                 right.append(Row(hunk: hunk))
             }
@@ -76,11 +89,15 @@ object DiffView: QWidget {
     // The hunk of each line, for the unified and for the side view.
     private var unifiedHunks: [Int] = []
     private var sideHunks: [Int] = []
+    // The line of each row, for the unified view and for each side.
+    private var unifiedLines: [Int] = []
+    private var oldLines: [Int] = []
+    private var newLines: [Int] = []
     private var rendering: Bool = false
 
-    signal stageRequested(index: Int)
-    signal unstageRequested(index: Int)
-    signal discardRequested(index: Int)
+    signal stageRequested(pick: LinePick)
+    signal unstageRequested(pick: LinePick)
+    signal discardRequested(pick: LinePick)
 
     init(@parent parent: QWidget? = null) {
         let outer = QVBoxLayout(self)
@@ -91,11 +108,11 @@ object DiffView: QWidget {
         title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         bar.addWidget(title, 1)
         stageHunk = QPushButton("Stage hunk", parent: self)
-        stageHunk.setToolTip("Stage only the part the cursor is in (S)")
+        stageHunk.setToolTip("Stage the selected lines, or else the hunk the cursor is in (S)")
         unstageHunk = QPushButton("Unstage hunk", parent: self)
-        unstageHunk.setToolTip("Unstage only the part the cursor is in (U)")
+        unstageHunk.setToolTip("Unstage the selected lines, or else the hunk the cursor is in (U)")
         discardHunk = QPushButton("Discard hunk...", parent: self)
-        discardHunk.setToolTip("Throw away only the part the cursor is in. Asks first.")
+        discardHunk.setToolTip("Throw away the selected lines, or else the hunk the cursor is in. Asks first.")
         sideBySide = QCheckBox("Side by side", parent: self)
         sideBySide.setToolTip("Old on the left, new on the right (Ctrl+D)")
         sideBySide.setShortcut(QKeySequence("Ctrl+D"))
@@ -117,13 +134,20 @@ object DiffView: QWidget {
         both.addWidget(newSide)
         stack.addWidget(both)
         outer.addWidget(stack, 1)
-        on stageHunk.clicked { stageRequested(current) }
-        on unstageHunk.clicked { unstageRequested(current) }
-        on discardHunk.clicked { discardRequested(current) }
+        on stageHunk.clicked { stageRequested(pick()) }
+        on unstageHunk.clicked { unstageRequested(pick()) }
+        on discardHunk.clicked { discardRequested(pick()) }
         on sideBySide.toggled(on) {
             stack.setCurrentIndex(if on { 1 } else { 0 })
+            clearSelection(unified)
+            clearSelection(oldSide)
+            clearSelection(newSide)
             updateButtons()
         }
+        on unified.selectionChanged { updateButtons() }
+        // One side at a time: what is chosen is what is seen as chosen.
+        on oldSide.selectionChanged { selected(oldSide, newSide) }
+        on newSide.selectionChanged { selected(newSide, oldSide) }
         on unified.cursorPositionChanged { follow(unified, unifiedHunks) }
         on oldSide.cursorPositionChanged { follow(oldSide, sideHunks) }
         on newSide.cursorPositionChanged { follow(newSide, sideHunks) }
@@ -150,7 +174,12 @@ object DiffView: QWidget {
 
     fn showDiff(shown: FileDiff, hunkMode: HunkMode) {
         let same = diff?.change?.path == shown.change.path && mode == hunkMode
+        // Read again and found as it was: the selection stays.
+        if same && diff!.sameAs(shown) {
+            return
+        }
         let scroll = unified.verticalScrollBar().value
+        let row = unified.textCursor().blockNumber()
         let at = current
         diff = shown
         mode = hunkMode
@@ -164,6 +193,11 @@ object DiffView: QWidget {
         current = if same { max(0, min(at, shown.hunks.size() - 1)) } else { 0 }
         render()
         if same {
+            // Where the person was, for the next lines.
+            var cursor = unified.textCursor()
+            let block = unified.document().findBlockByNumber(min(row, unified.document().blockCount - 1))
+            cursor.setPosition(block.position())
+            unified.setTextCursor(cursor)
             unified.verticalScrollBar().setValue(scroll)
         }
     }
@@ -172,6 +206,76 @@ object DiffView: QWidget {
     fn selectHunk(index: Int) {
         current = index
         updateButtons()
+    }
+
+    private fn clearSelection(edit: QPlainTextEdit) {
+        var cursor = edit.textCursor()
+        if cursor.hasSelection() {
+            cursor.clearSelection()
+            edit.setTextCursor(cursor)
+        }
+    }
+
+    private fn selected(edit: QPlainTextEdit, other: QPlainTextEdit) {
+        if rendering {
+            return
+        }
+        if edit.textCursor().hasSelection() && other.textCursor().hasSelection() {
+            let scroll = edit.verticalScrollBar().value
+            rendering = true
+            clearSelection(other)
+            rendering = false
+            edit.verticalScrollBar().setValue(scroll)
+        }
+        updateButtons()
+    }
+
+    // The lines of the rows that the selection touches. A selection that ends
+    // before the first letter of a row leaves that row out.
+    private fn selectedIn(edit: QPlainTextEdit, lines: [Int]) -> [Int] {
+        let cursor = edit.textCursor()
+        var found: [Int] = []
+        if !cursor.hasSelection() {
+            return found
+        }
+        let document = edit.document()
+        let first = document.findBlock(cursor.selectionStart()).blockNumber()
+        var last = document.findBlock(cursor.selectionEnd()).blockNumber()
+        if last > first && cursor.selectionEnd() == document.findBlockByNumber(last).position() {
+            last -= 1
+        }
+        for row in first..=last {
+            let line = lines.value(row) ?? -1
+            if line >= 0 {
+                found.append(line)
+            }
+        }
+        found
+    }
+
+    // What the buttons act on now.
+    fn pick() -> LinePick {
+        let file = diff
+        if file == null {
+            return LinePick(picked: [])
+        }
+        if file!.linesApply() {
+            var chosen: [Int] = []
+            if sideBySide.isChecked() {
+                chosen = selectedIn(oldSide, oldLines)
+                chosen.append(selectedIn(newSide, newLines))
+            } else {
+                chosen = selectedIn(unified, unifiedLines)
+            }
+            if !chosen.isEmpty() {
+                var picked = file!.hunkPick(-1)
+                for line in chosen {
+                    picked[line] = true
+                }
+                return LinePick(picked: picked, lines: true)
+            }
+        }
+        LinePick(picked: file!.hunkPick(current))
     }
 
     private fn follow(edit: QPlainTextEdit, hunks: [Int]) {
@@ -184,19 +288,54 @@ object DiffView: QWidget {
         }
     }
 
+    // Tints each chosen line over its whole width: the selection itself may
+    // cover only a part of the first and the last one.
+    private fn mark(edit: QPlainTextEdit, lines: [Int], pick: LinePick) {
+        var marks: [QTextEdit.ExtraSelection] = []
+        if pick.lines {
+            var tint = QTextCharFormat()
+            tint.setBackground(QBrush(QColor("#b8d8f8")))
+            tint.setProperty(QTextFormat.FullWidthSelection, QVariant(true))
+            for row in 0..lines.size() {
+                let line = lines[row]
+                if line < 0 || !(pick.picked.value(line) ?? false) {
+                    continue
+                }
+                var cursor = edit.textCursor()
+                cursor.clearSelection()
+                cursor.setPosition(edit.document().findBlockByNumber(row).position())
+                var one = QTextEdit.ExtraSelection()
+                one.cursor = cursor
+                one.format = tint
+                marks.append(one)
+            }
+        }
+        edit.setExtraSelections(marks)
+    }
+
     private fn updateButtons() {
         let file = diff
         let count = file?.hunks?.size() ?? 0
         let usable = file != null && file!.hunksApply()
-        stageHunk.setVisible(mode == HunkMode.Unstaged)
-        discardHunk.setVisible(mode == HunkMode.Unstaged)
+        let inFolder = mode == HunkMode.Unstaged || mode == HunkMode.Untracked
+        stageHunk.setVisible(inFolder)
+        discardHunk.setVisible(inFolder)
         unstageHunk.setVisible(mode == HunkMode.Staged)
         stageHunk.setEnabled(usable)
         discardHunk.setEnabled(usable)
         unstageHunk.setEnabled(usable)
-        let which = if count > 1 { " {current + 1}/{count}" } else { "" }
-        stageHunk.text = "Stage hunk{which}"
-        unstageHunk.text = "Unstage hunk{which}"
+        var what = if count > 1 { "hunk {current + 1}/{count}" } else { "hunk" }
+        let one = pick()
+        if one.lines {
+            let total = file!.chosen(one.picked).total()
+            what = if total == 1 { "1 line" } else { "{total} lines" }
+        }
+        stageHunk.text = "Stage {what}"
+        unstageHunk.text = "Unstage {what}"
+        discardHunk.text = if one.lines { "Discard {what}..." } else { "Discard hunk..." }
+        mark(unified, unifiedLines, one)
+        mark(oldSide, oldLines, one)
+        mark(newSide, newLines, one)
     }
 
     private fn render() {
@@ -220,6 +359,9 @@ object DiffView: QWidget {
         write(newSide, lines.right)
         unifiedHunks = lines.one.map(|r| r.hunk)
         sideHunks = lines.left.map(|r| r.hunk)
+        unifiedLines = lines.one.map(|r| r.line)
+        oldLines = lines.left.map(|r| r.line)
+        newLines = lines.right.map(|r| r.line)
         rendering = false
         updateButtons()
     }
@@ -255,11 +397,15 @@ object DiffView: QWidget {
     }
 }
 
+// One row must stay one row: a line is found by the row it is shown in.
 private fn cut(text: String) -> String {
     var line = text
     if line.endsWith("\r") {
         line.chop(1)
     }
+    line.replace("\r", "\u{240D}")
+    line.replace("\u{2028}", "\u{2424}")
+    line.replace("\u{2029}", "\u{2424}")
     if line.size() > longestLine {
         line = line.left(longestLine) + " ... (line cut)"
     }
@@ -274,6 +420,8 @@ private fn numbered(number: Int) -> String {
 // Unified: one line each. Sides: see `Columns.pair`.
 private fn fill(file: FileDiff, lines: Columns) {
     var total = 0
+    // The place of the next line among all lines.
+    var next = 0
     for h in 0..file.hunks.size() {
         let hunk = file.hunks[h]
         total += hunk.lines.size()
@@ -284,23 +432,32 @@ private fn fill(file: FileDiff, lines: Columns) {
         lines.everywhere(Row(text: cut(hunk.header), kind: "@", hunk: h))
         var removed: [DiffLine] = []
         var added: [DiffLine] = []
+        var removedAt: [Int] = []
+        var addedAt: [Int] = []
         for line in hunk.lines {
+            let at = next
+            next += 1
+            let changes = line.kind == "+" || line.kind == "-"
             let marker = if line.kind == "\\" { "" } else { line.kind }
-            lines.one.append(Row(text: "{numbered(line.oldNumber)} {numbered(line.newNumber)} {marker}{cut(line.text)}", kind: line.kind, hunk: h))
+            lines.one.append(Row(text: "{numbered(line.oldNumber)} {numbered(line.newNumber)} {marker}{cut(line.text)}", kind: line.kind, hunk: h, line: if changes { at } else { -1 }))
             if line.kind == "-" {
                 removed.append(line)
+                removedAt.append(at)
             } else if line.kind == "+" {
                 added.append(line)
+                addedAt.append(at)
             } else {
-                lines.pair(removed, added, h)
+                lines.pair(removed, added, removedAt, addedAt, h)
                 removed.clear()
                 added.clear()
+                removedAt.clear()
+                addedAt.clear()
                 if line.kind == " " {
                     lines.left.append(Row(text: "{numbered(line.oldNumber)} {cut(line.text)}", hunk: h))
                     lines.right.append(Row(text: "{numbered(line.newNumber)} {cut(line.text)}", hunk: h))
                 }
             }
         }
-        lines.pair(removed, added, h)
+        lines.pair(removed, added, removedAt, addedAt, h)
     }
 }

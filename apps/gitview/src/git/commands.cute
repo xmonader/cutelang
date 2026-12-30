@@ -8,6 +8,10 @@ fn baseArgs() -> [String] {
         "-c", "core.quotepath=false",
         "-c", "log.showSignature=false",
         "-c", "color.ui=false",
+        // An empty context line keeps its space, or lines cannot be counted.
+        "-c", "diff.suppressBlankEmpty=false",
+        // A patch must match as it is.
+        "-c", "apply.ignoreWhitespace=no",
     ]
 }
 

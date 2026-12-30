@@ -183,9 +183,9 @@ object MainWindow: QMainWindow {
         on changes.stageRequested(entries) { stage(entries) }
         on changes.unstageRequested(entries) { unstage(entries) }
         on changes.discardRequested(entries) { discard(entries) }
-        on changes.stageHunkRequested(diff, index) { stageHunk(diff, index) }
-        on changes.unstageHunkRequested(diff, index) { unstageHunk(diff, index) }
-        on changes.discardHunkRequested(diff, index) { discardHunk(diff, index) }
+        on changes.stageLinesRequested(diff, pick, source) { stageLines(diff, pick, source) }
+        on changes.unstageLinesRequested(diff, pick) { unstageLines(diff, pick) }
+        on changes.discardLinesRequested(diff, pick, source) { discardLines(diff, pick, source) }
         on changes.commitRequested(text, amend) { commit(text, amend) }
         on changes.blameRequested(path, revision) { blame(path, revision) }
 
@@ -390,25 +390,32 @@ object MainWindow: QMainWindow {
         })
     }
 
-    async fn stageHunk(diff: FileDiff, index: Int) {
-        let patch = diff.patchFor(index, false)
-        await run("Stage hunk", |repo, job| await repo.applyPatch(patch, true, false, job))
+    async fn stageLines(diff: FileDiff, pick: LinePick, source: DiffSource) {
+        let what = if pick.lines { "Stage lines" } else { "Stage hunk" }
+        await run(what, |repo, job| await repo.applyLines(source, diff, pick.picked, true, false, job))
     }
 
-    async fn unstageHunk(diff: FileDiff, index: Int) {
-        let patch = diff.patchFor(index, true)
-        await run("Unstage hunk", |repo, job| await repo.applyPatch(patch, true, true, job))
+    async fn unstageLines(diff: FileDiff, pick: LinePick) {
+        let what = if pick.lines { "Unstage lines" } else { "Unstage hunk" }
+        await run(what, |repo, job| await repo.applyLines(DiffSource.Staged, diff, pick.picked, true, true, job))
     }
 
-    async fn discardHunk(diff: FileDiff, index: Int) {
-        let lines = diff.hunks[index].lines.filter(|l| l.kind == "+" || l.kind == "-").size()
-        let yes = await dialogs.confirm("Discard hunk", "This throws away {lines} changed line(s) in {diff.change.name()}. It cannot be undone.", "Discard")
+    async fn discardLines(diff: FileDiff, pick: LinePick, source: DiffSource) {
+        let count = diff.chosen(pick.picked)
+        if count.total() == 0 {
+            return
+        }
+        let what = if pick.lines { "Discard lines" } else { "Discard hunk" }
+        let name = diff.change.name()
+        var text = "This throws away {count.total()} changed line(s) in {name}: {count.added} added line(s) are removed, {count.removed} removed line(s) come back. It cannot be undone."
+        if source == DiffSource.Untracked && count.added == diff.additions() {
+            text = "{name} is deleted from the disk, all {count.added} line(s) of it. Git has no copy. It cannot be undone."
+        }
+        let yes = await dialogs.confirm(what, text, "Discard")
         if !yes {
             return
         }
-        // Git refuses the patch when those lines have changed since.
-        let patch = diff.patchFor(index, true)
-        await run("Discard hunk", |repo, job| await repo.applyPatch(patch, false, true, job))
+        await run(what, |repo, job| await repo.applyLines(source, diff, pick.picked, false, true, job))
     }
 
     async fn commit(text: String, amend: Bool) {

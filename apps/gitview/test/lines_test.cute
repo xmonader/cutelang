@@ -1,0 +1,701 @@
+// Single lines are staged, unstaged and discarded in real repositories. What is
+// compared: the bytes in the index, the bytes of the file, and the added and
+// removed lines that `git diff` and `git diff --cached` show afterwards.
+
+setup { isolateGit() }
+
+enum Deed {
+    Stage
+    Unstage
+    Discard
+}
+
+test fn writeBytes(repo: TestRepo, name: String, data: QByteArray) {
+    QDir(repo.dir).mkpath(QFileInfo(repo.path(name)).path())
+    let file = QFile(repo.path(name))
+    assert file.open(QIODevice.WriteOnly), name
+    file.write(data)
+}
+
+test fn fileBytes(repo: TestRepo, name: String) -> QByteArray {
+    let file = QFile(repo.path(name))
+    assert file.open(QIODevice.ReadOnly), name
+    file.readAll()
+}
+
+test fn bytes(text: String) -> QByteArray { text.toUtf8() }
+
+// Bytes that can be read in a failure message.
+test fn seen(data: QByteArray) -> String { utf8(data.toPercentEncoding()) }
+
+test async fn gitBytes(repo: TestRepo, args: [String]) -> QByteArray {
+    let result = await repo.runner.run(GitCommand(args: args, directory: repo.dir), Job())
+    assert result.ok(), "git {args.join(" ")}: {result.message()}"
+    result.out
+}
+
+test async fn indexBytes(repo: TestRepo, name: String) -> QByteArray {
+    await gitBytes(repo, ["show", ":{name}"])
+}
+
+test async fn inIndex(repo: TestRepo, name: String) -> Bool {
+    let listed = await gitBytes(repo, ["ls-files", "--", name])
+    !listed.isEmpty()
+}
+
+// The added and removed lines of a diff, without the headers.
+test async fn shownChanges(repo: TestRepo, cached: Bool, name: String) -> [String] {
+    var args = ["-c", "core.quotepath=false", "diff", "--no-renames"]
+    if cached {
+        args.append("--cached")
+    }
+    args.append(["--", name])
+    let out = await git(repo, args)
+    var found: [String] = []
+    var inside = false
+    for line in out.split("\n") {
+        if line.startsWith("@@") {
+            inside = true
+        } else if line.startsWith("diff --git") {
+            inside = false
+        } else if inside && (line.startsWith("+") || line.startsWith("-")) {
+            found.append(line)
+        }
+    }
+    found
+}
+
+// The diff as the changes page reads it.
+test async fn shownDiff(repo: TestRepo, deed: Deed, name: String) -> FileDiff {
+    let repository = repo.repository()
+    let status = await statusOf(repository)
+    let e = entry(status, name)
+    let source = if deed == Deed.Unstage {
+        DiffSource.Staged
+    } else if e.untracked {
+        DiffSource.Untracked
+    } else {
+        DiffSource.Unstaged
+    }
+    let original = if deed == Deed.Unstage { e.original } else { QByteArray() }
+    let change = FileChange(status: if e.untracked { "A" } else { "M" }, path: e.path, original: original)
+    match await repository.diff(source, change, Job()) {
+        Ok(diff) => diff
+        Err(reason) => {
+            assert false, reason
+            FileDiff(change: change)
+        }
+    }
+}
+
+// The flags of the lines written as "+text" or "-text"; each must be there.
+test fn picking(diff: FileDiff, wanted: [String]) -> [Bool] {
+    var picked: [Bool] = []
+    var left = wanted
+    for hunk in diff.hunks {
+        for line in hunk.lines {
+            let text = line.kind + line.text
+            let take = left.contains(text)
+            if take {
+                left.removeOne(text)
+            }
+            picked.append(take)
+        }
+    }
+    assert left.isEmpty(), "not in the diff: {left.join("|")}"
+    picked
+}
+
+test async fn applied(repo: TestRepo, deed: Deed, diff: FileDiff, picked: [Bool]) -> String {
+    let e = diff.change
+    let source = if deed == Deed.Unstage {
+        DiffSource.Staged
+    } else if e.status == "A" {
+        // The page asks for an untracked file in another way.
+        let status = await statusOf(repo.repository())
+        if entry(status, utf8(e.path)).untracked { DiffSource.Untracked } else { DiffSource.Unstaged }
+    } else {
+        DiffSource.Unstaged
+    }
+    failure(await repo.repository().applyLines(source, diff, picked, deed != Deed.Discard, deed != Deed.Stage, Job()))
+}
+
+test async fn doLines(repo: TestRepo, deed: Deed, name: String, wanted: [String]) {
+    let diff = await shownDiff(repo, deed, name)
+    let why = await applied(repo, deed, diff, picking(diff, wanted))
+    assert why.isEmpty(), why
+}
+
+// A repository where `name` is committed with `old` and then holds `new`.
+test async fn edited(name: String, old: String, new: String) -> TestRepo {
+    let repo = await newRepo()
+    writeBytes(repo, name, bytes(old))
+    await commitAll(repo, "base")
+    writeBytes(repo, name, bytes(new))
+    repo
+}
+
+test async fn holds(repo: TestRepo, name: String, index: String, file: String) {
+    let staged = await indexBytes(repo, name)
+    assert staged == bytes(index), "index of {name}: {seen(staged)} is not {seen(bytes(index))}"
+    let here = fileBytes(repo, name)
+    assert here == bytes(file), "file {name}: {seen(here)} is not {seen(bytes(file))}"
+}
+
+async test "only additions" {
+    let old = "1\n2\n3\n"
+    let new = "1\na\n2\nb\n3\n"
+    let repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["+b"])
+    await holds(repo, "f", "1\n2\nb\n3\n", new)
+    assert (await shownChanges(repo, true, "f")) == ["+b"]
+    assert (await shownChanges(repo, false, "f")) == ["+a"]
+    await doLines(repo, Deed.Stage, "f", ["+a"])
+    await holds(repo, "f", new, new)
+    await doLines(repo, Deed.Unstage, "f", ["+a"])
+    await holds(repo, "f", "1\n2\nb\n3\n", new)
+    assert (await shownChanges(repo, false, "f")) == ["+a"]
+    await doLines(repo, Deed.Discard, "f", ["+a"])
+    await holds(repo, "f", "1\n2\nb\n3\n", "1\n2\nb\n3\n")
+    assert (await shownChanges(repo, false, "f")).isEmpty()
+    assert (await shownChanges(repo, true, "f")) == ["+b"]
+}
+
+async test "only removals" {
+    let old = "1\n2\n3\n4\n5\n"
+    let new = "1\n3\n5\n"
+    let repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["-4"])
+    await holds(repo, "f", "1\n2\n3\n5\n", new)
+    assert (await shownChanges(repo, true, "f")) == ["-4"]
+    assert (await shownChanges(repo, false, "f")) == ["-2"]
+    await doLines(repo, Deed.Stage, "f", ["-2"])
+    await doLines(repo, Deed.Unstage, "f", ["-2"])
+    await holds(repo, "f", "1\n2\n3\n5\n", new)
+    await doLines(repo, Deed.Discard, "f", ["-2"])
+    await holds(repo, "f", "1\n2\n3\n5\n", "1\n2\n3\n5\n")
+    assert (await shownChanges(repo, false, "f")).isEmpty()
+}
+
+async test "a mixed change, one side chosen" {
+    let old = "1\nold\n3\n"
+    let new = "1\nnew\n3\n"
+    var repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["-old"])
+    await holds(repo, "f", "1\n3\n", new)
+    assert (await shownChanges(repo, true, "f")) == ["-old"]
+    assert (await shownChanges(repo, false, "f")) == ["+new"]
+
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["+new"])
+    await holds(repo, "f", "1\nold\nnew\n3\n", new)
+    assert (await shownChanges(repo, true, "f")) == ["+new"]
+    assert (await shownChanges(repo, false, "f")) == ["-old"]
+
+    repo = await edited("f", old, new)
+    await git(repo, ["add", "f"])
+    await doLines(repo, Deed.Unstage, "f", ["-old"])
+    await holds(repo, "f", "1\nold\nnew\n3\n", new)
+
+    repo = await edited("f", old, new)
+    await git(repo, ["add", "f"])
+    await doLines(repo, Deed.Unstage, "f", ["+new"])
+    await holds(repo, "f", "1\n3\n", new)
+
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Discard, "f", ["+new"])
+    await holds(repo, "f", old, "1\n3\n")
+
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Discard, "f", ["-old"])
+    await holds(repo, "f", old, "1\nold\nnew\n3\n")
+    assert (await shownChanges(repo, false, "f")) == ["+new"]
+}
+
+async test "the first and the last line of a file" {
+    let old = "first\nm\nlast\n"
+    let new = "FIRST\nm\nLAST\n"
+    var repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["-first", "+FIRST"])
+    await holds(repo, "f", "FIRST\nm\nlast\n", new)
+    await doLines(repo, Deed.Discard, "f", ["-last", "+LAST"])
+    await holds(repo, "f", "FIRST\nm\nlast\n", "FIRST\nm\nlast\n")
+
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["-last", "+LAST"])
+    await holds(repo, "f", "first\nm\nLAST\n", new)
+    await doLines(repo, Deed.Unstage, "f", ["-last", "+LAST"])
+    await holds(repo, "f", old, new)
+}
+
+async test "no line end at the end of the old side" {
+    let old = "a\nb"
+    let new = "a\nB\nc\n"
+    var repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["+c"])
+    await holds(repo, "f", "a\nb\nc\n", new)
+    assert (await shownChanges(repo, true, "f")) == ["-b", "+b", "+c"]
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["-b"])
+    await holds(repo, "f", "a\n", new)
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Discard, "f", ["-b"])
+    await holds(repo, "f", old, "a\nb\nB\nc\n")
+    repo = await edited("f", old, new)
+    await git(repo, ["add", "f"])
+    await doLines(repo, Deed.Unstage, "f", ["+B", "+c"])
+    await holds(repo, "f", "a\n", new)
+}
+
+async test "no line end at the end of the new side" {
+    let old = "a\nb\n"
+    let new = "a\nB"
+    var repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["+B"])
+    await holds(repo, "f", "a\nb\nB", new)
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["-b"])
+    await holds(repo, "f", "a\n", new)
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Discard, "f", ["-b"])
+    // The restored line comes before the one that stays, with its end.
+    await holds(repo, "f", old, "a\nb\nB")
+    repo = await edited("f", old, new)
+    await doLines(repo, Deed.Discard, "f", ["+B"])
+    await holds(repo, "f", old, "a\n")
+}
+
+async test "no line end on both sides" {
+    let old = "a\nb"
+    let new = "a\nb\nc"
+    var repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["+c"])
+    await holds(repo, "f", "a\nb\nc", new)
+    repo = await edited("f", old, new)
+    await git(repo, ["add", "f"])
+    await doLines(repo, Deed.Unstage, "f", ["+c"])
+    await holds(repo, "f", "a\nb\n", new)
+    repo = await edited("f", "x\ny", "X\ny")
+    await doLines(repo, Deed.Stage, "f", ["-x", "+X"])
+    await holds(repo, "f", "X\ny", "X\ny")
+}
+
+async test "CRLF files keep their line ends" {
+    let old = "a\r\nb\r\nc\r\n"
+    let new = "a\r\nB\r\nc\r\nd\r\n"
+    let repo = await edited("f", old, new)
+    await doLines(repo, Deed.Stage, "f", ["+d\r"])
+    await holds(repo, "f", "a\r\nb\r\nc\r\nd\r\n", new)
+    assert (await shownChanges(repo, true, "f")) == ["+d\r"]
+    await doLines(repo, Deed.Discard, "f", ["-b\r", "+B\r"])
+    await holds(repo, "f", "a\r\nb\r\nc\r\nd\r\n", "a\r\nb\r\nc\r\nd\r\n")
+    await doLines(repo, Deed.Unstage, "f", ["+d\r"])
+    await holds(repo, "f", old, "a\r\nb\r\nc\r\nd\r\n")
+}
+
+async test "with core.autocrlf the index has LF and the file CRLF" {
+    let repo = await newRepo()
+    await git(repo, ["config", "core.autocrlf", "true"])
+    writeBytes(repo, "f", bytes("a\r\nb\r\n"))
+    await commitAll(repo, "base")
+    writeBytes(repo, "f", bytes("a\r\nx\r\nb\r\ny\r\n"))
+    await doLines(repo, Deed.Stage, "f", ["+x"])
+    await holds(repo, "f", "a\nx\nb\n", "a\r\nx\r\nb\r\ny\r\n")
+    await doLines(repo, Deed.Discard, "f", ["+y"])
+    await holds(repo, "f", "a\nx\nb\n", "a\r\nx\r\nb\r\n")
+    writeBytes(repo, "new", bytes("n1\r\nn2\r\n"))
+    await doLines(repo, Deed.Stage, "new", ["+n2"])
+    await holds(repo, "new", "n2\n", "n1\r\nn2\r\n")
+    writeBytes(repo, "other", bytes("o1\r\no2\r\n"))
+    await doLines(repo, Deed.Discard, "other", ["+o1"])
+    assert fileBytes(repo, "other") == bytes("o2\r\n"), seen(fileBytes(repo, "other"))
+}
+
+async test "a new file: some of its lines" {
+    let repo = await newRepo()
+    await commitAll(repo, "empty")
+    writeBytes(repo, "n", bytes("1\n2\n3\n"))
+    await doLines(repo, Deed.Stage, "n", ["+2"])
+    await holds(repo, "n", "2\n", "1\n2\n3\n")
+    assert (await shownChanges(repo, true, "n")) == ["+2"]
+    assert (await shownChanges(repo, false, "n")) == ["+1", "+3"]
+    await doLines(repo, Deed.Stage, "n", ["+1", "+3"])
+    await holds(repo, "n", "1\n2\n3\n", "1\n2\n3\n")
+    await doLines(repo, Deed.Unstage, "n", ["+1"])
+    await holds(repo, "n", "2\n3\n", "1\n2\n3\n")
+    // All of them: the file is not in the index any more.
+    await doLines(repo, Deed.Unstage, "n", ["+2", "+3"])
+    assert !(await inIndex(repo, "n"))
+    assert fileBytes(repo, "n") == bytes("1\n2\n3\n")
+    await doLines(repo, Deed.Discard, "n", ["+2"])
+    assert fileBytes(repo, "n") == bytes("1\n3\n")
+    await doLines(repo, Deed.Discard, "n", ["+1", "+3"])
+    assert !repo.exists("n")
+}
+
+async test "a new executable file without a line end stays so" {
+    let repo = await newRepo()
+    await commitAll(repo, "empty")
+    writeBytes(repo, "run", bytes("#!/bin/sh\necho"))
+    assert QFile.setPermissions(repo.path("run"), QFileDevice.ReadOwner | QFileDevice.WriteOwner | QFileDevice.ExeOwner)
+    await doLines(repo, Deed.Stage, "run", ["+echo"])
+    await holds(repo, "run", "echo", "#!/bin/sh\necho")
+    assert (await git(repo, ["ls-files", "-s", "run"])).startsWith("100755")
+}
+
+async test "a file marked with git add -N: some of its lines" {
+    let repo = await newRepo()
+    await commitAll(repo, "empty")
+    writeBytes(repo, "n", bytes("1\n2\n3\n"))
+    await git(repo, ["add", "-N", "n"])
+    await doLines(repo, Deed.Stage, "n", ["+2"])
+    await holds(repo, "n", "2\n", "1\n2\n3\n")
+}
+
+async test "a deleted file: some of its lines" {
+    let repo = await newRepo()
+    writeBytes(repo, "d", bytes("1\n2\n3\n"))
+    await commitAll(repo, "base")
+    assert QFile.remove(repo.path("d"))
+    await doLines(repo, Deed.Stage, "d", ["-2"])
+    assert (await indexBytes(repo, "d")) == bytes("1\n3\n")
+    assert !repo.exists("d")
+    await doLines(repo, Deed.Stage, "d", ["-1", "-3"])
+    assert !(await inIndex(repo, "d"))
+
+    await doLines(repo, Deed.Unstage, "d", ["-2"])
+    assert (await indexBytes(repo, "d")) == bytes("2\n")
+    assert !repo.exists("d")
+    await git(repo, ["rm", "-q", "--cached", "d"])
+    await doLines(repo, Deed.Unstage, "d", ["-1", "-2", "-3"])
+    assert (await indexBytes(repo, "d")) == bytes("1\n2\n3\n")
+
+    // Discarding a part of a deletion brings those lines back.
+    await doLines(repo, Deed.Discard, "d", ["-1", "-3"])
+    await holds(repo, "d", "1\n2\n3\n", "1\n3\n")
+    assert QFile.remove(repo.path("d"))
+    await doLines(repo, Deed.Discard, "d", ["-1", "-2", "-3"])
+    await holds(repo, "d", "1\n2\n3\n", "1\n2\n3\n")
+}
+
+async test "a renamed file: a staged line is taken out, the name stays" {
+    let repo = await newRepo()
+    writeBytes(repo, "before", bytes("1\n2\n3\n4\n5\n6\n7\n8\n"))
+    await commitAll(repo, "base")
+    await git(repo, ["mv", "before", "after"])
+    writeBytes(repo, "after", bytes("1\n2\n3\nfour\n5\n6\n7\n8\nnine\n"))
+    await git(repo, ["add", "after"])
+    await doLines(repo, Deed.Unstage, "after", ["+nine"])
+    await holds(repo, "after", "1\n2\n3\nfour\n5\n6\n7\n8\n", "1\n2\n3\nfour\n5\n6\n7\n8\nnine\n")
+    assert !(await inIndex(repo, "before"))
+}
+
+async test "several hunks at once" {
+    var lines: [String] = []
+    for i in 1..=60 {
+        lines.append("line {i}")
+    }
+    let old = lines.join("\n") + "\n"
+    lines.insert(2, "top")
+    lines[30] = "middle"
+    lines.append("bottom")
+    let new = lines.join("\n") + "\n"
+    let repo = await edited("f", old, new)
+    let diff = await shownDiff(repo, Deed.Stage, "f")
+    assert diff.hunks.size() == 3
+    await doLines(repo, Deed.Stage, "f", ["+top", "+bottom"])
+    var wanted = old
+    wanted.replace("line 2\n", "line 2\ntop\n")
+    wanted += "bottom\n"
+    await holds(repo, "f", wanted, new)
+    assert (await shownChanges(repo, true, "f")) == ["+top", "+bottom"]
+    assert (await shownChanges(repo, false, "f")) == ["-line 30", "+middle"]
+    await doLines(repo, Deed.Unstage, "f", ["+top", "+bottom"])
+    await holds(repo, "f", old, new)
+    await doLines(repo, Deed.Discard, "f", ["+top", "-line 30", "+bottom"])
+    var rest = new
+    rest.replace("top\n", "")
+    rest.replace("middle\n", "line 30\nmiddle\n")
+    rest.replace("bottom\n", "")
+    await holds(repo, "f", old, rest)
+}
+
+async test "a name with spaces, quotes and letters that are not ASCII" {
+    for name in ["dir ü/my file ä.txt", "say \"ö\"\tnow", " lead and trail "] {
+        let repo = await edited(name, "1\n2\n", "1\nx\n2\ny\n")
+        await doLines(repo, Deed.Stage, name, ["+y"])
+        await holds(repo, name, "1\n2\ny\n", "1\nx\n2\ny\n")
+        await doLines(repo, Deed.Discard, name, ["+x"])
+        await holds(repo, name, "1\n2\ny\n", "1\n2\ny\n")
+        await doLines(repo, Deed.Unstage, name, ["+y"])
+        await holds(repo, name, "1\n2\n", "1\n2\ny\n")
+        var other = "new " + name.trimmed()
+        other.replace("/", " ")
+        writeBytes(repo, other, bytes("p\nq\n"))
+        await doLines(repo, Deed.Stage, other, ["+q"])
+        await holds(repo, other, "q\n", "p\nq\n")
+    }
+}
+
+async test "content that is not UTF-8 goes through byte by byte" {
+    let repo = await newRepo()
+    let latin = QByteArray.fromHex("6361 66e9 0a 6265 0a ff80 0a".toUtf8())
+    writeBytes(repo, "f", latin)
+    await commitAll(repo, "base")
+    let next = QByteArray.fromHex("6361 66e9 0a c328 0a 6265 0a ff80 0a fe0a".toUtf8())
+    writeBytes(repo, "f", next)
+    let diff = await shownDiff(repo, Deed.Stage, "f")
+    var picked: [Bool] = []
+    for line in diff.hunks[0].lines {
+        picked.append(line.newNumber == 2 && line.kind == "+")
+    }
+    let why = await applied(repo, Deed.Stage, diff, picked)
+    assert why.isEmpty(), why
+    assert (await indexBytes(repo, "f")) == QByteArray.fromHex("6361 66e9 0a c328 0a 6265 0a ff80 0a".toUtf8())
+    assert fileBytes(repo, "f") == next
+}
+
+async test "a file that changed since its diff was shown is refused" {
+    // The same block twice: git alone would find the lines at the other one.
+    let block = "one\ntwo\nthree\nfour\nfive\n"
+    let old = block + block
+    let repo = await edited("f", old, block + "one\ntwo\nADDED\nthree\nfour\nfive\n")
+    let diff = await shownDiff(repo, Deed.Stage, "f")
+    let picked = picking(diff, ["+ADDED"])
+    let moved = "zero\n" + block + "one\ntwo\nADDED\nthree\nfour\nfive\n"
+    writeBytes(repo, "f", bytes(moved))
+    for deed in [Deed.Stage, Deed.Discard] {
+        let why = await applied(repo, deed, diff, picked)
+        assert why.contains("has changed since its diff was shown"), why
+        await holds(repo, "f", old, moved)
+    }
+    // A change far from the shown lines counts too.
+    let fresh = await shownDiff(repo, Deed.Discard, "f")
+    writeBytes(repo, "f", bytes(moved + "tail\n"))
+    let why = await applied(repo, Deed.Discard, fresh, fresh.hunkPick(0))
+    assert why.contains("has changed"), why
+    await holds(repo, "f", old, moved + "tail\n")
+    // So does a change of the index, and a file that is clean again.
+    let shown = await shownDiff(repo, Deed.Stage, "f")
+    await git(repo, ["add", "f"])
+    let late = await applied(repo, Deed.Stage, shown, shown.hunkPick(0))
+    assert late.contains("has changed"), late
+    let staged = await shownDiff(repo, Deed.Unstage, "f")
+    await git(repo, ["reset", "-q"])
+    let gone = await applied(repo, Deed.Unstage, staged, staged.hunkPick(0))
+    assert gone.contains("has changed"), gone
+    await holds(repo, "f", old, moved + "tail\n")
+}
+
+async test "nothing chosen changes nothing" {
+    let repo = await edited("f", "1\n", "2\n")
+    let diff = await shownDiff(repo, Deed.Stage, "f")
+    let why = await applied(repo, Deed.Stage, diff, [false, false])
+    assert why.contains("No added or removed line"), why
+    let empty = await applied(repo, Deed.Stage, diff, [])
+    assert empty.contains("No added or removed line"), empty
+    await holds(repo, "f", "1\n", "2\n")
+}
+
+async test "a large diff: every third line of thousands" {
+    var old: [String] = []
+    for i in 0..6000 {
+        old.append("line {i}")
+    }
+    var new: [String] = []
+    var wanted: [String] = []
+    var chosen: [String] = []
+    for i in 0..6000 {
+        new.append(old[i])
+        wanted.append(old[i])
+        if i % 2 == 0 {
+            new.append("added {i}")
+            if i % 6 == 0 {
+                wanted.append("added {i}")
+                chosen.append("+added {i}")
+            }
+        }
+    }
+    let repo = await edited("f", old.join("\n") + "\n", new.join("\n") + "\n")
+    let diff = await shownDiff(repo, Deed.Stage, "f")
+    assert !diff.truncated
+    var picked: [Bool] = []
+    var taken = 0
+    for hunk in diff.hunks {
+        for line in hunk.lines {
+            let take = line.kind == "+" && line.text.mid(6).toInt()! % 6 == 0
+            picked.append(take)
+            if take {
+                taken += 1
+            }
+        }
+    }
+    assert taken == chosen.size()
+    let why = await applied(repo, Deed.Stage, diff, picked)
+    assert why.isEmpty(), why
+    await holds(repo, "f", wanted.join("\n") + "\n", new.join("\n") + "\n")
+}
+
+async test "a setting that drops the space of empty lines does not lose count" {
+    let repo = await edited("f", "1\n\n3\n\n5\n", "1\n\n3\n\nfive\n")
+    await git(repo, ["config", "diff.suppressBlankEmpty", "true"])
+    await git(repo, ["config", "apply.ignoreWhitespace", "change"])
+    let diff = await shownDiff(repo, Deed.Stage, "f")
+    assert diff.hunks[0].lines.filter(|l| l.kind == "+")[0].newNumber == 5
+    await doLines(repo, Deed.Stage, "f", ["+five"])
+    await holds(repo, "f", "1\n\n3\n\n5\nfive\n", "1\n\n3\n\nfive\n")
+}
+
+async test "links, submodules and binary files have no single lines" {
+    let repo = await newRepo()
+    assert QFile.link("somewhere", repo.path("l"))
+    writeBytes(repo, "b", QByteArray.fromHex("00010203".toUtf8()))
+    await commitAll(repo, "base")
+    assert QFile.remove(repo.path("l"))
+    assert QFile.link("elsewhere", repo.path("l"))
+    writeBytes(repo, "b", QByteArray.fromHex("00010204".toUtf8()))
+    let link = await shownDiff(repo, Deed.Stage, "l")
+    assert !link.linesApply() && link.hunksApply()
+    let binary = await shownDiff(repo, Deed.Stage, "b")
+    assert !binary.linesApply() && !binary.hunksApply()
+    // The hunk of a link is all of it.
+    let why = await applied(repo, Deed.Stage, link, link.hunkPick(0))
+    assert why.isEmpty(), why
+    assert (await gitBytes(repo, ["show", ":l"])) == bytes("elsewhere")
+}
+
+// Numbers that are the same in every run.
+class Dice {
+    var state: Int = 1
+
+    fn upTo(bound: Int) -> Int {
+        state = (state * 1103515245 + 12345) % 2147483648
+        (state / 65536) % bound
+    }
+}
+
+// Lines from a small alphabet, so that the diffs have many ways to go wrong.
+test fn someLines(dice: Dice) -> String {
+    var text = ""
+    for _ in 0..dice.upTo(14) {
+        text += ["a", "b", "c", "", "d"][dice.upTo(5)] + "\n"
+    }
+    if !text.isEmpty() && dice.upTo(3) == 0 {
+        text.chop(1)
+    }
+    text
+}
+
+// What the choice should give, built from the diff in the plainest way: walk
+// its lines, keep what the target keeps, and end every line but the last.
+test fn expected(diff: FileDiff, target: String, picked: [Bool], reverse: Bool) -> String {
+    let old = target.split("\n")
+    var whole: [String] = []
+    var ended: [Bool] = []
+    for i in 0..old.size() {
+        if i + 1 < old.size() || !old[i].isEmpty() {
+            whole.append(old[i])
+            ended.append(i + 1 < old.size())
+        }
+    }
+    var out: [String] = []
+    var ends: [Bool] = []
+    var next = 0
+    var at = 0
+    for hunk in diff.hunks {
+        let start = if reverse { hunkRange(hunk.header).newStart } else { hunkRange(hunk.header).oldStart }
+        var mine = false
+        for line in hunk.lines {
+            if line.kind == " " || line.kind == (if reverse { "+" } else { "-" }) {
+                mine = true
+            }
+        }
+        // A side without lines is named by the line before it.
+        let upTo = if mine { start - 1 } else { start }
+        while next < upTo {
+            out.append(whole[next])
+            ends.append(ended[next])
+            next += 1
+        }
+        for i in 0..hunk.lines.size() {
+            let line = hunk.lines[i]
+            let chosen = picked[at]
+            at += 1
+            if line.kind == "\\" {
+                continue
+            }
+            let inTarget = line.kind == " " || (line.kind == "-") != reverse
+            if inTarget {
+                next += 1
+            }
+            let keep = line.kind == " " || (inTarget != chosen)
+            if keep {
+                out.append(line.text)
+                ends.append((hunk.lines.value(i + 1)?.kind ?? "") != "\\")
+            }
+        }
+    }
+    while next < whole.size() {
+        out.append(whole[next])
+        ends.append(ended[next])
+        next += 1
+    }
+    var text = ""
+    for i in 0..out.size() {
+        text += out[i]
+        if i + 1 < out.size() || ends[i] {
+            text += "\n"
+        }
+    }
+    text
+}
+
+@timeout(60000) async test "random changes and random choices give what the plain walk gives" {
+    var dice = Dice()
+    let repo = await newRepo()
+    var done = 0
+    for round in 0..150 {
+        let name = "f{round}"
+        let old = someLines(dice)
+        let new = someLines(dice)
+        if old == new {
+            continue
+        }
+        let deed = [Deed.Stage, Deed.Unstage, Deed.Discard][dice.upTo(3)]
+        writeBytes(repo, name, bytes(old))
+        await git(repo, ["add", name])
+        await git(repo, ["commit", "-q", "-m", name, "--allow-empty"])
+        writeBytes(repo, name, bytes(new))
+        if deed == Deed.Unstage {
+            await git(repo, ["add", name])
+        }
+        let diff = await shownDiff(repo, deed, name)
+        var picked: [Bool] = []
+        var any = false
+        var all = true
+        for hunk in diff.hunks {
+            for line in hunk.lines {
+                let changes = line.kind == "+" || line.kind == "-"
+                let take = dice.upTo(2) == 0
+                picked.append(take)
+                any = any || (changes && take)
+                all = all && (!changes || take)
+            }
+        }
+        if !any {
+            continue
+        }
+        let reverse = deed != Deed.Stage
+        let target = if reverse { new } else { old }
+        var wanted = expected(diff, target, picked, reverse)
+        let why = await applied(repo, deed, diff, picked)
+        assert why.isEmpty(), "{name} {deed == Deed.Stage} {seen(bytes(old))} {seen(bytes(new))}: {why}"
+        let got = if deed == Deed.Discard { fileBytes(repo, name) } else { await indexBytes(repo, name) }
+        assert got == bytes(wanted), "{name}: {seen(bytes(old))} to {seen(bytes(new))} gave {seen(got)} not {seen(bytes(wanted))}"
+        if all {
+            assert got == bytes(if reverse { old } else { new }), "{name}: all lines are not the whole change"
+        }
+        done += 1
+    }
+    assert done > 80, "{done}"
+}

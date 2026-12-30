@@ -287,17 +287,30 @@ object Repository: QObject {
         Ok()
     }
 
-    // `cached` changes the index, otherwise the file; `reverse` takes away.
-    async fn applyPatch(patch: QByteArray, cached: Bool, reverse: Bool, job: Job) -> Result<Unit, String> {
+    // `cached` changes the index, otherwise the file.
+    private async fn applyPatch(patch: QByteArray, cached: Bool, job: Job) -> Result<Unit, String> {
         var args = ["apply", "--whitespace=nowarn"]
         if cached {
             args.append("--cached")
         }
-        if reverse {
-            args.append("--reverse")
-        }
         args.append("-")
         await change(args, job, input: patch)
+    }
+
+    // Puts the chosen lines of a diff that was shown into the index or takes
+    // them out (`cached`), or throws them away (`reverse` alone). Git would
+    // find the lines at another place in a changed file, so the diff is read
+    // again and has to be the one that was shown.
+    async fn applyLines(source: DiffSource, shown: FileDiff, picked: [Bool], cached: Bool, reverse: Bool, job: Job) -> Result<Unit, String> {
+        let now = (await diff(source, shown.change, job))?
+        if !now.sameAs(shown) {
+            return Err("{shown.change.name()} has changed since its diff was shown. Nothing was done. Look at the new diff and choose again.")
+        }
+        let patch = partialPatch(shown, picked, reverse)
+        if patch == null {
+            return Err("No added or removed line is chosen.")
+        }
+        await applyPatch(patch!, cached, job)
     }
 
     async fn commit(message: String, amend: Bool, job: Job) -> Result<Unit, String> {

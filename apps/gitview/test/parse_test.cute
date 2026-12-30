@@ -174,16 +174,18 @@ test "diff: names come from the list, hunks keep their bytes" {
     assert lines.map(|l| l.kind) == [" ", "-", "+", "+", "\\"]
     assert lines.map(|l| l.oldNumber) == [1, 2, 0, 0, 0]
     assert lines.map(|l| l.newNumber) == [1, 0, 2, 3, 0]
-    assert utf8(file.patchFor(1, false)) == "diff --git a/a b/a\nindex 1..2 100644\n--- a/a\n+++ b/a\n@@ -10 +10 @@\n-x\n+y\n"
-    assert utf8(file.patchFor(1, true)).contains("@@ -11 +11 @@\n")
+    assert utf8(partialPatch(file, file.hunkPick(1), false)!) == "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -10,1 +10,1 @@\n-x\n+y\n"
+    assert utf8(partialPatch(file, file.hunkPick(1), true)!).contains("@@ -11,1 +11,1 @@\n")
+    assert partialPatch(file, [], false) == null
 }
 
 test "diff: a change of mode is not part of one hunk" {
     var data = z(":100644 100755 1 2 M~a~~")
     data.append("diff --git a/a b/a\nold mode 100644\nnew mode 100755\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+2\n".toUtf8())
-    let patch = utf8(parseDiff(data).files[0].patchFor(0, false))
+    let file = parseDiff(data).files[0]
+    let patch = utf8(partialPatch(file, file.hunkPick(0), false)!)
     assert !patch.contains("mode 100")
-    assert patch.contains("@@ -1 +1 @@")
+    assert patch.contains("@@ -1,1 +1,1 @@")
 }
 
 test "diff: several files, a rename, a binary file, a type change" {
@@ -195,7 +197,7 @@ test "diff: several files, a rename, a binary file, a type change" {
     assert utf8(renamed.change.original) == "old"
     assert utf8(renamed.change.path) == "new"
     assert renamed.change.name() == "old -> new"
-    assert !renamed.hunksApply()
+    assert renamed.hunksApply()
     assert out.files[1].binary
     assert out.files[1].hunks.isEmpty()
     assert out.files[2].hunks.size() == 2

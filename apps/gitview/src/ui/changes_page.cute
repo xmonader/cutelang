@@ -34,9 +34,9 @@ object ChangesPage: QWidget {
     signal stageRequested(entries: [FileEntry])
     signal unstageRequested(entries: [FileEntry])
     signal discardRequested(entries: [FileEntry])
-    signal stageHunkRequested(diff: FileDiff, index: Int)
-    signal unstageHunkRequested(diff: FileDiff, index: Int)
-    signal discardHunkRequested(diff: FileDiff, index: Int)
+    signal stageLinesRequested(diff: FileDiff, pick: LinePick, source: DiffSource)
+    signal unstageLinesRequested(diff: FileDiff, pick: LinePick)
+    signal discardLinesRequested(diff: FileDiff, pick: LinePick, source: DiffSource)
     signal commitRequested(text: String, amend: Bool)
     signal blameRequested(path: QByteArray, revision: String)
 
@@ -104,19 +104,19 @@ object ChangesPage: QWidget {
         on discardButton.clicked { discardRequested(chosenUnstaged()) }
         on unstaged.customContextMenuRequested(at) { blameMenu(unstaged, at) }
         on staged.customContextMenuRequested(at) { blameMenu(staged, at) }
-        on diffView.stageRequested(index) {
+        on diffView.stageRequested(pick) {
             if let diff = diffView.diff {
-                stageHunkRequested(diff, index)
+                stageLinesRequested(diff, pick, folderSource())
             }
         }
-        on diffView.unstageRequested(index) {
+        on diffView.unstageRequested(pick) {
             if let diff = diffView.diff {
-                unstageHunkRequested(diff, index)
+                unstageLinesRequested(diff, pick)
             }
         }
-        on diffView.discardRequested(index) {
+        on diffView.discardRequested(pick) {
             if let diff = diffView.diff {
-                discardHunkRequested(diff, index)
+                discardLinesRequested(diff, pick, folderSource())
             }
         }
         on commitButton.clicked { commitRequested(message.toPlainText(), amend.isChecked()) }
@@ -136,6 +136,11 @@ object ChangesPage: QWidget {
         message.clear()
         borrowed = ""
         amend.setChecked(false)
+    }
+
+    // Where the shown diff of the folder comes from.
+    private fn folderSource() -> DiffSource {
+        if diffView.mode == HunkMode.Untracked { DiffSource.Untracked } else { DiffSource.Unstaged }
     }
 
     fn chosenUnstaged() -> [FileEntry] { chosen(unstaged, unstagedEntries) }
@@ -258,8 +263,10 @@ object ChangesPage: QWidget {
             Ok(diff) => {
                 let mode = if inIndex {
                     HunkMode.Staged
-                } else if e.untracked || e.conflicted || e.submodule {
+                } else if e.conflicted || e.submodule {
                     HunkMode.ReadOnly
+                } else if e.untracked {
+                    HunkMode.Untracked
                 } else {
                     HunkMode.Unstaged
                 }
