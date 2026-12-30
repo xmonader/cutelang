@@ -576,9 +576,9 @@ impl Extractor<'_> {
     }
 
     /// A `const` pointer result that Cute hands out all the same, since there
-    /// is no other way to reach the object: what a drag carries.
+    /// is no other way to reach the object: what a drag or the clipboard carries.
     fn read_through_const(&self, owner: Cursor, name: &str, result: Type) -> Option<(String, bool)> {
-        const LISTED: &[(&str, &str)] = &[("QDropEvent", "mimeData")];
+        const LISTED: &[(&str, &str)] = &[("QDropEvent", "mimeData"), ("QClipboard", "mimeData")];
         let t = result.canonical();
         if t.kind() != CXType_Pointer || !LISTED.contains(&(owner.name().as_str(), name)) {
             return None;

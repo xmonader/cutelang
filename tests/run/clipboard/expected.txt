@@ -1,0 +1,3 @@
+url report.txt
+html true <b>bold</b>
+after false plain
