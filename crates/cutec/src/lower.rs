@@ -411,6 +411,9 @@ pub struct Lowerer<'a> {
     pub frames: Vec<Framed>,
     /// Spill the arguments too when one of them has effects.
     hold_args: bool,
+    /// The object on the way to a place is read once: a method that changes
+    /// the place may give the name of that object another one.
+    hold_object: bool,
     /// The span of the call that is a whole statement, whose result nothing
     /// reads.
     discarded: Option<Span>,
@@ -648,6 +651,7 @@ impl<'a> Lowerer<'a> {
             struct_bodies: Vec::new(),
             frames: Vec::new(),
             hold_args: false,
+            hold_object: false,
             discarded: None,
             elements: None,
             member_of_self: false,
@@ -3638,7 +3642,7 @@ impl<'a> Lowerer<'a> {
                     return None;
                 }
                 let mut recv = self.require_non_null(recv, obj);
-                if self.effects != effects {
+                if self.effects != effects || self.hold_object {
                     self.spill(&mut recv);
                 }
                 let (class, map) = self.member_owner(&recv.ty);

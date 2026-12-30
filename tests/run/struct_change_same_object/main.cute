@@ -1,0 +1,23 @@
+// The copy that a method of a struct changed goes back into the object it was
+// taken from, also when the method gave the name of that object another one.
+struct P {
+    var tags: [String] = ["a"]
+    fn add(h: H) {
+        h.cur = h.other
+        tags.append("z")
+    }
+}
+class N {
+    var ps: [P] = [P()]
+}
+class H {
+    var cur: N = N()
+    var other: N = N()
+}
+fn main() {
+    let h = H()
+    let first = h.cur
+    let second = h.other
+    h.cur.ps[0].add(h)
+    print("first {first.ps[0].tags.size()} second {second.ps[0].tags.size()}")
+}
