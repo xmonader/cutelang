@@ -1,0 +1,14 @@
+// The parameter of a closure goes when the closure returns.
+
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let painter = QPainter()
+    let pictures = [QImage(20, 20, QImage.Format_ARGB32)]
+    let start = |image: QImage| {
+        print("begun {painter.begin(image)}")
+    }
+    start(pictures[0])
+    painter.drawLine(0, 0, 5, 5)
+}

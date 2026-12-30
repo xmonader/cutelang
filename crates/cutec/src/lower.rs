@@ -2707,6 +2707,8 @@ impl<'a> Lowerer<'a> {
             Ty::Object(_) => format!("const {} &{cname}", self.cpp_local(&ty)),
             _ if self.is_weak(&ty) => format!("const {} &{cname}", self.cpp_local(&ty)),
             Ty::Int | Ty::Float | Ty::Bool => format!("{} {cname}", self.cpp(&ty)),
+            // A copy, which can be painted on.
+            _ if self.sym.is_picture(&ty) => format!("auto {cname}"),
             _ => format!("const auto &{cname}"),
         };
         self.emit(format!("for ({unused}{decl} : {range}) {{"));
@@ -2714,6 +2716,8 @@ impl<'a> Lowerer<'a> {
             self.emit(format!("if (!{cname}.alive()) continue;"));
         } else if checks {
             self.emit(format!("cute::check({cname});"));
+        } else if self.sym.is_picture(&ty) {
+            self.emit(painted(&cname));
         }
         self.buf.extend(lines);
         self.emit("}");
@@ -3269,6 +3273,8 @@ impl<'a> Lowerer<'a> {
                 let decl = match &ty {
                     _ if self.is_guarded(&ty) => self.cpp_local(&ty),
                     t if self.is_unique(t) => "auto &".into(),
+                    // A copy, which can be painted on.
+                    t if self.sym.is_picture(t) => "auto".into(),
                     _ => "const auto &".into(),
                 };
                 if decl == "auto &" || reference == "&" {
@@ -3281,6 +3287,9 @@ impl<'a> Lowerer<'a> {
                     self.emit(format!("{decl} {cname}{{{code}}};"));
                 } else {
                     self.emit(format!("{decl} {cname} = {code};"));
+                }
+                if self.sym.is_picture(&ty) {
+                    self.emit(painted(&cname));
                 }
             }
             self.emit(format!("{LINE_MARK}{}", arm.body.span.start));

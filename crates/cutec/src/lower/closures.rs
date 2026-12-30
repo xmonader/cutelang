@@ -198,6 +198,7 @@ impl Lowerer<'_> {
             }),
         });
         let mut param_types = Vec::new();
+        let mut pictures = Vec::new();
         for (i, (name, declared)) in params.iter().enumerate() {
             let given = types.as_ref().and_then(|t| t.get(i));
             let ty = match (declared, given) {
@@ -217,7 +218,10 @@ impl Lowerer<'_> {
                     Ty::Error
                 }
             };
-            self.declare(name, ty.clone(), false);
+            let cname = self.declare(name, ty.clone(), false);
+            if self.sym.is_picture(&ty) {
+                pictures.push(painted(&cname));
+            }
             if self.sym.owns(&ty) {
                 self.set_source(&name.text, elements.clone());
             }
@@ -239,6 +243,7 @@ impl Lowerer<'_> {
         if is_async && !diverges {
             lines.push("co_return;".into());
         }
+        lines.splice(0..0, pictures);
         let ret = self.ctx.ret.clone().unwrap_or(Ty::Unit);
         self.ctx = outer;
         if let Some(around) = around {

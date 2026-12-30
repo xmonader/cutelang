@@ -1,0 +1,13 @@
+// The name of a loop is a new value in each round.
+
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let painter = QPainter()
+    let pictures = [QImage(20, 20, QImage.Format_ARGB32)]
+    for image in pictures {
+        print("begun {painter.begin(image)}")
+    }
+    painter.drawLine(0, 0, 5, 5)
+}

@@ -455,11 +455,11 @@ stays:
   The owner of such an argument does not delete it while the object that was
   given it lives. A picture that is a value (`QImage`, `QPixmap`, `QPicture`)
   cannot be kept that way: the program stops with a message when one that is a
-  variable, a parameter or a field of an object goes away while a painter is
-  painting on it. Still not tracked: a device or printer that a Qt object
+  variable, a parameter, a name of a loop or pattern or a field of an object
+  goes away while a painter is painting on it. Still not tracked: a device or printer that a Qt object
   deletes, such as the printer of another dialog; a picture that is a field of
-  a `struct`, a loop variable or a parameter of a closure; and a picture that
-  is assigned a new value while a painter is painting on it.
+  a `struct`; and a picture that is assigned a new value while a painter is
+  painting on it.
 - Where Qt keeps such a pointer to something it is handed, the argument is
   taken over instead (`@transfer`): the shared renderer of `QGraphicsSvgItem`,
   the added shader of `QOpenGLShaderProgram`, the share context of

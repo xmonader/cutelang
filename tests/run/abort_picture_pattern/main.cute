@@ -1,0 +1,17 @@
+// The name in a pattern goes at the end of its arm.
+
+import Qt.Widgets
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let painter = QPainter()
+    let pictures = [QImage(20, 20, QImage.Format_ARGB32)]
+    let found: Result<QImage, String> = Ok(pictures[0])
+    match found {
+        Ok(image) => {
+            print("begun {painter.begin(image)}")
+        }
+        Err(_) => {}
+    }
+    painter.drawLine(0, 0, 5, 5)
+}
