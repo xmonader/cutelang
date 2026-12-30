@@ -80,6 +80,11 @@ for dir in "$ROOT"/examples/[0-9]*/; do
 done
 for dir in "$ROOT"/tests/run/*/; do
   name="run_$(basename "$dir")"
+  # A program whose Qt module is not installed is not built; say so.
+  if why="$(grep -m1 "^$name: " "$BUILD/cute_skipped.txt")"; then
+    echo "$name skipped, ${why#*: }"
+    continue
+  fi
   start "$name" "$dir" "$BUILD/tests_run/$name"
 done
 for dir in "$ROOT"/tests/qml/*/; do
