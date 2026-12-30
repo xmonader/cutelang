@@ -891,7 +891,7 @@ object that a value takes over and that holds that value again.
   is called on. When the method can change something outside its own struct (it
   writes through an object or class, calls a function value, emits a signal, or
   calls something that does), it works on a copy, which is put back into the same
-  index, key or field when it returns. A program that reads the element meanwhile
+  index, key or field of the same object when it returns. A program that reads the element meanwhile
   sees the value from before the call, and a change it makes to that element
   meanwhile is replaced by the method's result. If the index, key or object is
   gone by then, the program stops.
