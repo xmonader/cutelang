@@ -24,7 +24,7 @@ from pathlib import Path
 
 from build import CONTENT, split_fences
 
-TEST_BLOCK = re.compile(r'^(?:async )?(?:test|setup|cleanup)\b[^=(]*\{', re.M)
+TEST_BLOCK = re.compile(r'^(?:@\w+(?:\([^)\n]*\))?\s+)?(?:async\s+)?(?:test\s+"|(?:setup|cleanup)\s*\{)', re.M)
 LOCATION = re.compile(r"^[^\s:]+\.cute(?=:\d+:\d+)", re.M)
 
 

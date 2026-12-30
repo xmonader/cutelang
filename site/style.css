@@ -143,9 +143,10 @@ th, td { border-bottom: 1px solid var(--line); padding: 0.4rem 0.75rem; text-ali
 /* Front page: the program and its window, side by side. */
 .home h1 { font-size: clamp(2rem, 4.5vw, 3.1rem); max-width: 22ch; }
 .lead { font-size: 1.2rem; max-width: 62ch; }
-.hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; margin: 2rem 0; }
+.hero { display: grid; grid-template-columns: minmax(0, 40rem) auto; justify-content: start; gap: 2rem; align-items: center; margin: 2rem 0; }
 .hero .code, .hero .shot { margin: 0; }
 .notice { border: 2px solid var(--warn); border-radius: 6px; padding: 0.75rem 1rem; max-width: 70ch; }
+.notice { margin-bottom: 1.25rem; }
 .notice p { margin: 0; }
 
 footer { border-top: 1px solid var(--line); padding: 1.5rem 1.25rem; color: var(--muted); font-size: 0.9rem; text-align: center; }

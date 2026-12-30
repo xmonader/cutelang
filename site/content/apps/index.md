@@ -1,6 +1,6 @@
 ---
 title: Apps
-summary: Programs written in Cute, with screenshots of each.
+summary: Ten programs written in Cute, with screenshots of each.
 ---
 
 The repository has ten programs written to test the language on real work, each

@@ -4,7 +4,7 @@ summary: A value in a tree that reads a property is kept up to date.
 ---
 
 In a tree, `text: "Count: {count}"` is a binding. Cute sets the text again each
-time `count` changes. The same holds for `enabled: count < 10`. A binding may
+time `count` changes. The same holds for `enabled: count < 3`. A binding may
 read properties, because they announce their changes.
 
 ```cute

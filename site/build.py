@@ -32,6 +32,13 @@ LANGUAGES = {"cute", "output", "text", "sh", "cmake", "cpp", "qml", "make", "jso
 FENCE_INFOS = (LANGUAGES - {"cute"}) | {"cute", "cute error", "cute part"}
 # Sections in navigation order; ordered ones get previous and next links.
 SECTIONS = {"tour": "Tour", "features": "Features", "apps": "Apps", "reference": "Reference"}
+# The description of a section whose folder has no index.md.
+SECTION_SUMMARIES = {
+    "tour": "Fifteen short steps from hello world to a to-do app with a window, each with an exercise.",
+    "features": "Properties, object trees, ownership, async work, QML, tests and C++, one page each.",
+    "apps": "Programs written in Cute, with screenshots.",
+    "reference": "The language described construct by construct.",
+}
 SEQUENTIAL = {"tour", "reference"}
 TOP_PAGES = {"install": "Install", "docs": "Design"}
 # Words that are keywords only where a declaration or clause starts. The reserved
@@ -66,6 +73,10 @@ def split_fences(text, path):
             i += 1
             continue
         indent, ticks, info = opening.groups()
+        if ticks[0] == "`" and "`" in info:     # inline code at the start of a line
+            out.append(lines[i])
+            i += 1
+            continue
         start = i + 1
         i += 1
         body = []
@@ -419,7 +430,7 @@ def listing(pages, page, prefix):
 def add_section_indexes(pages):
     for section, title in SECTIONS.items():
         if section_pages(pages, section) and not any(p.out == f"{section}/index.html" for p in pages):
-            meta = {"title": title, "summary": f"The pages of the {title.lower()} section."}
+            meta = {"title": title, "summary": SECTION_SUMMARIES[section]}
             pages.append(Page(CONTENT / section / "index.md", f"{section}/index.html", section, meta, ""))
 
 

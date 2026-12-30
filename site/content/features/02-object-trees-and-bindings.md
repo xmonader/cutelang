@@ -10,7 +10,7 @@ widget, and other objects get a parent. `as name` turns a child into a field.
 An expression on the right of `name:` is a binding when it reads a property. It
 is evaluated again each time the property changes. The object that the path
 names has to stay the same, so a binding may go through `child` and `owned let`
-fields, such as `store.remaining` below. A path through a `var`, `weak` or
+fields, such as `basket.count` below. A path through a `var`, `weak` or
 nullable field is a compile error.
 
 ```cute
