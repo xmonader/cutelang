@@ -1,0 +1,13 @@
+// Qt deletes the hash of a QPointF: a struct or enum with one compares, and has
+// no hash of its own.
+
+struct Mark { at: QPointF
+    name: String = "" }
+enum Move { To(p: QPointF), Stop }
+fn main() {
+    let a = [Mark(QPointF(1.0, 2.0), "a"), Mark(QPointF(3.0, 4.0), "b")]
+    print("{a.contains(Mark(QPointF(3.0, 4.0), "b"))} {a[0] == a[1]}")
+    print("{Move.To(QPointF(1.0, 1.0)) == Move.To(QPointF(1.0, 1.0))}")
+    let whole: Set<QPoint> = [QPoint(1, 1), QPoint(1, 1)]
+    print("{whole.size()}")
+}

@@ -1,0 +1,4 @@
+fn main() {
+    let points: Set<QPointF> = [] // error: `QPointF` cannot be a map key or set element
+    print("{points.size()}")
+}

@@ -220,8 +220,12 @@ impl Cursor {
         unsafe { clang_CXXMethod_isPureVirtual(self.0) != 0 }
     }
 
+    /// `= delete`. The question for methods does not know free functions, whose
+    /// deletion is an availability.
     pub fn is_deleted(self) -> bool {
-        unsafe { clang_CXXMethod_isDeleted(self.0) != 0 }
+        unsafe {
+            clang_CXXMethod_isDeleted(self.0) != 0 || clang_getCursorAvailability(self.0) == CXAvailability_NotAvailable
+        }
     }
 
     pub fn is_explicit(self) -> bool {

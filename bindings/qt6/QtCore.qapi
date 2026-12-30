@@ -7853,7 +7853,7 @@ extern struct QPoint {
     @const fn toPointF() -> QPointF
 }
 
-@cpp(header: "QtCore/QPointF") @eq @add @sub @hash @sendable @background
+@cpp(header: "QtCore/QPointF") @eq @add @sub @sendable @background
 extern struct QPointF {
     init()
     @implicit init(@ref p: QPoint)
