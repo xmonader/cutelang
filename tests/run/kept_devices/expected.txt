@@ -1,0 +1,18 @@
+field reader true
+field stream kept
+text set false
+xml a false false
+data false
+xml d
+written false
+cbor false
+cbor written
+reader true movie false
+image written true
+document written true
+image written true
+document written true
+movie false
+pdf true
+painted true true
+file <last/>

@@ -1,0 +1,225 @@
+// Streams, readers, writers and painters keep the address of their device and
+// do not notice that it is deleted. Every device here ends before its user,
+// which must still be able to use it.
+
+import Qt.Widgets
+
+fn buffer(text: String) -> owned QBuffer {
+    let b = QBuffer()
+    b.setData(text.toUtf8())
+    b.open(QIODevice.ReadWrite)
+    b
+}
+
+// A field has its device from a method whose name for it ends.
+object Holder: QObject {
+    owned var reader: QImageReader? = null
+    owned var stream: QTextStream? = null
+
+    fn start() {
+        let first = buffer("P1 1 1 0")
+        reader = QImageReader(first)
+        let second = buffer("kept")
+        stream = QTextStream(second)
+    }
+}
+
+fn texts() {
+    let holder = Holder()
+    holder.start()
+    print("field reader {holder.reader?.canRead() ?? false}")
+    print("field stream {holder.stream?.readAll() ?? ""}")
+
+    let set = QTextStream()
+    let data = QDataStream()
+    if true {
+        let b = buffer("set")
+        set.setDevice(b)
+        let c = buffer("data")
+        data.setDevice(c)
+    }
+    print("text {set.readAll()} {data.atEnd()}")
+}
+
+fn markup() {
+    let reader = QXmlStreamReader()
+    let writer = QXmlStreamWriter()
+    let cbor = QCborStreamReader()
+    if true {
+        let b = buffer("<a/>")
+        reader.setDevice(b)
+        let c = buffer("")
+        writer.setDevice(c)
+        let d = buffer("")
+        cbor.setDevice(d)
+    }
+    reader.readNext()
+    reader.readNext()
+    writer.writeStartElement("b")
+    writer.writeEndElement()
+    print("xml {reader.name()} {writer.hasError()} {cbor.isValid()}")
+}
+
+fn streams() {
+    let data = dataStream()
+    print("data {data.atEnd()}")
+    let reader = xmlReader()
+    reader.readNext()
+    reader.readNext()
+    print("xml {reader.name()}")
+    let writer = xmlWriter()
+    writer.writeStartElement("c")
+    writer.writeEndElement()
+    print("written {writer.hasError()}")
+    let cbor = cborReader()
+    print("cbor {cbor.isValid()}")
+    cborWriter()
+}
+
+fn dataStream() -> owned QDataStream {
+    let b = buffer("x")
+    QDataStream(b)
+}
+fn xmlReader() -> owned QXmlStreamReader {
+    let b = buffer("<d/>")
+    QXmlStreamReader(b)
+}
+fn xmlWriter() -> owned QXmlStreamWriter {
+    let b = buffer("")
+    QXmlStreamWriter(b)
+}
+fn cborReader() -> owned QCborStreamReader {
+    let b = buffer("")
+    QCborStreamReader(b)
+}
+fn cborWriter() {
+    let made = cborInto()
+    made.append(1)
+    let set = cborInto()
+    if true {
+        let b = buffer("")
+        set.setDevice(b)
+    }
+    set.append(2)
+    print("cbor written")
+}
+fn cborInto() -> owned QCborStreamWriter {
+    let b = buffer("")
+    QCborStreamWriter(b)
+}
+
+fn pictures() {
+    let reader = QImageReader()
+    let writer = QImageWriter()
+    let movie = QMovie()
+    let document = QTextDocumentWriter()
+    if true {
+        let a = buffer("P1 1 1 0")
+        reader.setDevice(a)
+        let b = buffer("")
+        writer.setDevice(b)
+        writer.setFormat("png".toUtf8())
+        let c = buffer("")
+        movie.setDevice(c)
+        let d = buffer("")
+        document.setDevice(d)
+        document.setFormat("plaintext".toUtf8())
+    }
+    print("reader {reader.canRead()} movie {movie.isValid()}")
+    var image = QImage(2, 2, QImage.Format_ARGB32)
+    image.fill(Qt.red)
+    print("image written {writer.write(image)}")
+    let text = QTextDocument()
+    text.setPlainText("words")
+    print("document written {document.write(text)}")
+}
+
+fn made() {
+    let writer = imageWriter()
+    var image = QImage(2, 2, QImage.Format_ARGB32)
+    image.fill(Qt.red)
+    print("image written {writer.write(image)}")
+    let document = documentWriter()
+    let text = QTextDocument()
+    print("document written {document.write(text)}")
+    let movie = movieOf()
+    print("movie {movie.isValid()}")
+}
+
+fn imageWriter() -> owned QImageWriter {
+    let b = buffer("")
+    QImageWriter(b, "png".toUtf8())
+}
+fn documentWriter() -> owned QTextDocumentWriter {
+    let b = buffer("")
+    QTextDocumentWriter(b, "plaintext".toUtf8())
+}
+fn movieOf() -> owned QMovie {
+    let b = buffer("")
+    QMovie(b)
+}
+
+// The painter ends when it goes, and writes to the device then.
+fn pdf() {
+    let writer = pdfWriter()
+    let painter = QPainter(writer)
+    painter.drawLine(0, 0, 10, 10)
+    print("pdf {painter.end()}")
+}
+
+fn pdfWriter() -> owned QPdfWriter {
+    let b = buffer("")
+    QPdfWriter(b)
+}
+
+// Painters on writers that end before them.
+fn painters() {
+    let onWriter = QPainter()
+    let made = painterOf()
+    if true {
+        let writer = pdfWriter()
+        onWriter.begin(writer)
+    }
+    onWriter.drawLine(0, 0, 1, 1)
+    made.drawLine(0, 0, 1, 1)
+    print("painted {onWriter.end()} {made.end()}")
+}
+
+fn painterOf() -> owned QPainter {
+    let writer = pdfWriter()
+    QPainter(writer)
+}
+
+// What is written last still reaches the file, which is deleted after the
+// writer that keeps it.
+fn writeElement(path: String) {
+    let writer = QXmlStreamWriter()
+    if true {
+        let file = QFile(path)
+        file.open(QIODevice.WriteOnly)
+        writer.setDevice(file)
+        writer.writeStartElement("last")
+    }
+    writer.writeEndElement()
+}
+
+fn flushed() {
+    let folder = QTemporaryDir()
+    let path = folder.filePath("last.xml")
+    writeElement(path)
+    let file = QFile(path)
+    file.open(QIODevice.ReadOnly)
+    print("file {String.fromUtf8(file.readAll())}")
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    texts()
+    markup()
+    streams()
+    pictures()
+    made()
+    pdf()
+    painters()
+    flushed()
+}
