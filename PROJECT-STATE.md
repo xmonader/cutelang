@@ -1,4 +1,4 @@
-## Current State (2026-12-28)
+## Current State (2026-12-30)
 Milestones M0 to M7 of docs/PLAN.md are implemented on `master`. `make verify` is the
 full check: unit, golden and diagnostics tests, LSP session, bindings comparison, all
 examples and tests/run under GCC, Clang and `--checked`, and a gdb session.
@@ -13,6 +13,9 @@ tracker found are fixed. Struct methods that can reach what holds them work on a
 last four apps are fixed, and generated code no longer copies lists and strings when it only reads them.
 Classes over Qt classes that are not QObjects (graphics, list, tree, table and standard items, undo commands) are done:
 docs/design/plain-qt-objects.md, with the differences at its end. `make leaks` runs the leak check.
+`make install` (docs/INSTALL.md, `make test-install`), MIT license, docs/TUTORIAL.md and docs/GUIDE.md are done; `make docs-test`
+runs docs/samples and compares them with both documents. A binding may read through `owned let` fields.
+Next: more Qt modules, the memory holes in DESIGN.md that can be closed, the limits of sqlview, gitview, diagram and httpclient.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
