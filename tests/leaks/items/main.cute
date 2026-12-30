@@ -2,6 +2,9 @@
 // hands one back and nothing keeping the result.
 import Qt.Widgets
 
+// Passed on by a function that only borrows it, then handed back.
+fn put(layout: QLayout, item: QLayoutItem) { layout.addItem(item) }
+
 fn main(args: [String]) {
     let app = QApplication(args)
     let scene = QGraphicsScene()
@@ -28,6 +31,19 @@ fn main(args: [String]) {
 
         layout.addItem(QSpacerItem(3, 4))
         layout.removeItem(layout.itemAt(0)!)
+
+        let gap = QSpacerItem(5, 6)
+        put(layout, gap)
+        layout.removeItem(gap)
+
+        // A list of the items that come out owns them.
+        top.addChild(QTreeWidgetItem(["a"]))
+        top.addChild(QTreeWidgetItem(["b"]))
+        top.takeChildren()
+        top.addChild(QTreeWidgetItem(["c"]))
+        for child in top.takeChildren() {
+            if child.childCount() > 0 { print("unexpected") }
+        }
     }
     print("{scene.items().size()} {layout.count()}")
 }

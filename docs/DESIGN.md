@@ -358,9 +358,8 @@ through C++ keep the check, and all references to one item share the record:
   QLayoutItem?`, so a result that is dropped deletes the item. A nested layout
   is such an item and also a QObject: once another layout has become its Qt
   parent, the owner of the item does not delete it, and when Qt deletes it the
-  owner reads null. Methods that hand over a list (`takeChildren`, `takeRow`)
-  cannot be marked, because a list cannot own objects, so those items leak
-  unless they are passed on.
+  owner reads null. Methods that hand over a list (`takeChildren`, `takeRow`,
+  `takeColumn`) give an `[owned T]`, which deletes what nothing else takes.
 - A tie only says what the bindings know. A result that the receiver does not
   own (`QGraphicsView.itemAt`: the scene owns it) has no rule.
 - `clear()` of the four item classes marks what they lent as deleted, after the
@@ -442,8 +441,10 @@ Known holes, where a deleted object can be used without a message:
   an enum case or a `Result` such a field is not checked and the use crashes:
   a test there would have to be made at every `match`.
 - A widget added to a layout that no widget ever gets has no owner and leaks.
-  So does an item that `removeItem` hands back after a helper had passed it
-  on.
+  Deleting it with the layout would delete one that the program may still show
+  or use elsewhere.
+- The two items that `QFormLayout.takeRow` hands back are in a struct, which
+  cannot own them, so their wrappers leak (the widgets keep their parent).
 
 ### A method that deletes the object it runs on
 
