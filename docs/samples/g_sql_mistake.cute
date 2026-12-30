@@ -1,0 +1,7 @@
+import Qt.Sql
+
+fn main() {
+    let q = QSqlQuery()
+    let copy = q
+    print("{copy.size()} {q.size()}")
+}

@@ -1,0 +1,23 @@
+test "a task added and completed is saved and loaded again" {
+    let path = "{Test.tempDir()}/todo.txt"
+    let store = TaskStore(path: path)
+    store.add("buy milk")
+    store.add("write report")
+    store.complete(0)
+    assert store.remaining == 1
+    let again = TaskStore(path: path)
+    assert again.tasks.size() == 2
+    assert again.tasks[0].done
+    assert again.tasks[1].title == "write report"
+}
+
+test "a bad line in the file is skipped and the others load" {
+    let path = "{Test.tempDir()}/todo.txt"
+    let file = QFile(path)
+    assert file.open(QIODevice.WriteOnly | QIODevice.Text)
+    file.write("no status here\nbuy milk|open\n".toUtf8())
+    file.close()
+    let store = TaskStore(path: path)
+    assert store.tasks.size() == 1
+    assert store.tasks[0].label() == "[ ] buy milk"
+}

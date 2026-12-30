@@ -1,0 +1,5 @@
+fn main() {
+    var path = "a\\b"
+    let fixed = path.replace("\\", "/")
+    print(fixed)
+}

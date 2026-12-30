@@ -1,0 +1,12 @@
+object TaskList: QObject {
+    prop count: Int = 0
+}
+
+object Board: QObject {
+    var list: TaskList = TaskList()
+}
+
+fn main() {
+    let b = Board()
+    print("{b.list.count}")
+}

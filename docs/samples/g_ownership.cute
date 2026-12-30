@@ -1,0 +1,34 @@
+object Item: QObject {
+    prop name: String = ""
+
+    deinit {
+        print("gone {name}")
+    }
+}
+
+object Shelf: QObject {
+    var items: [owned Item] = []
+
+    deinit {
+        print("shelf gone")
+    }
+
+    fn add(name: String) {
+        items.append(Item(name: name))
+    }
+}
+
+fn main() {
+    let shelf = Shelf()
+    shelf.add("apple")
+    shelf.add("pear")
+    print("shelf has {shelf.items.size()} items")
+
+    let taken = shelf.items.takeFirst()!
+    print("took {taken.name}")
+    {
+        let scoped = Item(name: "scoped")
+        print("in scope: {scoped.name}")
+    }
+    print("end of main")
+}

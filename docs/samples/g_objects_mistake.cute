@@ -1,0 +1,10 @@
+object Door: QObject {
+    on destroyed {
+        print("bye")
+    }
+}
+
+fn main() {
+    let d = Door()
+    print("ok")
+}

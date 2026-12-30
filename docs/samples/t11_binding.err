@@ -1,0 +1,3 @@
+t11_binding.cute:12:21: error: binding reads `store.remaining` through a reference that can change
+  12 |             text: "{store.remaining} left"
+     |                     ^^^^^^^^^^^^^^^

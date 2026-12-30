@@ -1,0 +1,52 @@
+interface Store {
+    fn add(item: String)
+    fn count() -> Int
+    fn summary() -> String {
+        "{count()} items"
+    }
+}
+
+class MemoryStore: Store {
+    var items: [String] = []
+
+    fn add(item: String) {
+        items.append(item)
+    }
+
+    fn count() -> Int {
+        items.size()
+    }
+}
+
+class LoudStore: Store {
+    var items: [String] = []
+
+    fn add(item: String) {
+        items.append(item.toUpper())
+    }
+
+    fn count() -> Int {
+        items.size()
+    }
+
+    fn summary() -> String {
+        "LOUD {count()} items"
+    }
+}
+
+fn fill<T: Store>(s: T, names: [String]) {
+    for n in names {
+        s.add(n)
+    }
+}
+
+fn main() {
+    let plain = MemoryStore()
+    let loud = LoudStore()
+    fill(plain, ["milk", "eggs"])
+    fill(loud, ["milk"])
+    let stores: [Store] = [plain, loud]
+    for s in stores {
+        print(s.summary())
+    }
+}

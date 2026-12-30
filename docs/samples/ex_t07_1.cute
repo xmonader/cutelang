@@ -1,0 +1,26 @@
+// Exercise: a second signal, emitted when the list is emptied.
+object TaskList: QObject {
+    prop count: Int = 0
+    signal added(title: String)
+    signal emptied()
+
+    fn add(title: String) {
+        count += 1
+        added(title)
+    }
+
+    fn clear() {
+        count = 0
+        emptied()
+    }
+}
+
+fn main() {
+    let list = TaskList()
+    on list.emptied {
+        print("the list is empty now")
+    }
+    list.add("buy milk")
+    list.clear()
+    print("count {list.count}")
+}

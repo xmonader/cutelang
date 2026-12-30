@@ -1,0 +1,164 @@
+// The to-do app: tasks are kept in a file and shown in a window.
+
+import Qt.Widgets
+
+struct Task {
+    title: String
+    done: Bool = false
+
+    fn label() -> String {
+        if done {
+            "[x] {title}"
+        } else {
+            "[ ] {title}"
+        }
+    }
+}
+
+enum LineError {
+    NoStatus(line: String)
+    UnknownStatus(word: String)
+}
+
+fn parseLine(line: String) -> Result<Task, LineError> {
+    let parts = line.split("|")
+    if parts.size() != 2 {
+        return Err(LineError.NoStatus(line))
+    }
+    let title = parts[0].trimmed()
+    let status = parts[1].trimmed()
+    if status == "done" {
+        return Ok(Task(title: title, done: true))
+    }
+    if status == "open" {
+        return Ok(Task(title: title))
+    }
+    Err(LineError.UnknownStatus(status))
+}
+
+object TaskStore: QObject {
+    prop remaining: Int = 0
+    signal changed()
+    let path: String
+    var tasks: [Task] = []
+
+    init(path: String) {
+        self.path = path
+        load()
+    }
+
+    fn add(title: String) {
+        tasks.append(Task(title: title))
+        commit()
+    }
+
+    fn complete(index: Int) {
+        tasks[index].done = true
+        commit()
+    }
+
+    fn commit() {
+        remaining = tasks.filter(|t| !t.done).size()
+        if !save() {
+            print("could not save {path}")
+        }
+        changed()
+    }
+
+    fn save() -> Bool {
+        let file = QFile(path)
+        if !file.open(QIODevice.WriteOnly | QIODevice.Text) {
+            return false
+        }
+        var text = ""
+        for t in tasks {
+            let status = if t.done { "done" } else { "open" }
+            text += "{t.title}|{status}\n"
+        }
+        let bytes = text.toUtf8()
+        let written = file.write(bytes) == bytes.size()
+        file.close()
+        written
+    }
+
+    fn load() {
+        let file = QFile(path)
+        if !file.open(QIODevice.ReadOnly | QIODevice.Text) {
+            return          // no file yet: nothing to load
+        }
+        for line in String.fromUtf8(file.readAll()).split("\n", Qt.SkipEmptyParts) {
+            match parseLine(line) {
+                Ok(task) => tasks.append(task)
+                Err(LineError.NoStatus(text)) => print("skipped, no status: {text}")
+                Err(LineError.UnknownStatus(word)) => print("skipped, unknown status: {word}")
+            }
+        }
+        remaining = tasks.filter(|t| !t.done).size()
+    }
+}
+
+object TaskWindow: QWidget {
+    owned let store: TaskStore
+
+    tree {
+        QVBoxLayout {
+            QHBoxLayout {
+                QLineEdit as input {
+                    placeholderText: "What needs doing?"
+                    on returnPressed { add() }
+                }
+                QPushButton as addButton {
+                    text: "Add"
+                    on clicked { add() }
+                }
+            }
+            QListWidget as list {
+                on itemDoubleClicked(item) { store.complete(list.row(item)) }
+            }
+            QLabel as status {
+            }
+
+        }
+    }
+
+    init(taskStore: owned TaskStore) {
+        self.store = taskStore
+        on store.changed { refresh() }
+        refresh()
+    }
+
+    fn refresh() {
+        list.clear()
+        for t in store.tasks {
+            list.addItem(t.label())
+        }
+        status.text = "{store.remaining} left"
+    }
+
+    fn add() {
+        let title = input.text.trimmed()
+        if title.isEmpty() {
+            return
+        }
+        store.add(title)
+        input.clear()
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let w = TaskWindow(taskStore: TaskStore(path: "todo.txt"))
+    if args.contains("--selftest") {
+        w.input.text = "buy milk"
+        w.addButton.click()
+        w.input.text = "write report"
+        w.addButton.click()
+        w.store.complete(0)
+        print("items: {w.list.count}, status: {w.status.text}")
+        let again = TaskWindow(taskStore: TaskStore(path: "todo.txt"))
+        print("reloaded: {again.list.count} items, status: {again.status.text}")
+        return 0
+    }
+    w.show()
+    app.exec()
+}

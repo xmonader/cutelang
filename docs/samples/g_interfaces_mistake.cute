@@ -1,0 +1,14 @@
+interface Store {
+    fn add(item: String)
+    fn count() -> Int
+}
+
+class MemoryStore: Store {
+    fn add(item: String) {
+    }
+}
+
+fn main() {
+    let s = MemoryStore()
+    s.add("x")
+}

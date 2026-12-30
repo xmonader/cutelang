@@ -1,0 +1,25 @@
+// An object that goes away while a weak reference still points at it.
+
+object Item: QObject {
+    prop name: String = ""
+
+    deinit {
+        print("gone {name}")
+    }
+}
+
+object Holder: QObject {
+    weak var seen: Item? = null
+}
+
+fn main() {
+    let holder = Holder()
+    {
+        let item = Item(name: "buy milk")
+        holder.seen = item
+        print("inside: {holder.seen != null}")
+    }
+    print("after: {holder.seen != null}")
+    print(holder.seen!.name)
+    print("not reached")
+}

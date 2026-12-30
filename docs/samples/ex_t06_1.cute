@@ -1,0 +1,18 @@
+// Exercise: a count that must be a number, with a fallback.
+fn parseCount(text: String) -> Result<Int, String> {
+    let n = text.toInt()
+    if n == null {
+        return Err("not a number: {text}")
+    }
+    Ok(n!)
+}
+
+fn main() {
+    let a: Int = parseCount("3") else { 0 }
+    let b: Int = parseCount("three") else { 0 }
+    print("a = {a}, b = {b}")
+    match parseCount("x7") {
+        Ok(n) => print("count {n}")
+        Err(message) => print(message)
+    }
+}

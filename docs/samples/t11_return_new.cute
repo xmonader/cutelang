@@ -1,0 +1,12 @@
+object TaskList: QObject {
+    prop count: Int = 0
+}
+
+fn make() -> TaskList {
+    TaskList()
+}
+
+fn main() {
+    let l = make()
+    print("{l.count}")
+}

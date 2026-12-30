@@ -1,0 +1,50 @@
+import Qt.Widgets
+
+object TaskWindow: QWidget {
+    prop remaining: Int = 0
+
+    tree {
+        QVBoxLayout {
+            QHBoxLayout {
+                QLineEdit as input {
+                    placeholderText: "What needs doing?"
+                    on returnPressed { add() }
+                }
+                QPushButton as addButton {
+                    text: "Add"
+                    on clicked { add() }
+                }
+            }
+            QListWidget as list {
+            }
+            QLabel as status {
+                text: "{remaining} left"
+            }
+        }
+    }
+
+    fn add() {
+        let title = input.text.trimmed()
+        if title.isEmpty() {
+            return
+        }
+        list.addItem(title)
+        input.clear()
+        remaining += 1
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let w = TaskWindow()
+    if args.contains("--selftest") {
+        for t in ["buy milk", " ", "write report"] {
+            w.input.text = t
+            w.addButton.click()
+        }
+        print("items: {w.list.count}, status: {w.status.text}")
+        return 0
+    }
+    w.show()
+    app.exec()
+}

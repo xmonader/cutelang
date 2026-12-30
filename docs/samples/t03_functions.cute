@@ -1,0 +1,12 @@
+fn greet(name: String) -> String {
+    "Hello, {name}!"
+}
+
+fn add(a: Int, b: Int = 10) -> Int {
+    a + b
+}
+
+fn main() {
+    print(greet("Ada"))
+    print("{add(1, 2)} {add(5)}")
+}

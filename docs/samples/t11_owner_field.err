@@ -1,0 +1,3 @@
+t11_owner_field.cute:6:9: error: object-typed field needs `owned`, `child` or `weak`
+  6 |     var list: TaskList = TaskList()
+    |         ^^^^

@@ -1,0 +1,6 @@
+t11_kept.cute:7:12: error: `kept` would refer to a new object, which is deleted at the end of its statement; keep it in a `let` first
+  7 |     kept = Item(name: "kept")
+    |            ^^^^^^^^^^^^^^^^^^
+t11_kept.cute:8:13: error: `kept?.name` may be null
+  8 |     print("{kept?.name}")
+    |             ^^^^^^^^^^

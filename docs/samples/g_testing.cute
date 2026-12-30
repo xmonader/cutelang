@@ -1,0 +1,15 @@
+// The function under test, and a program that uses it.
+
+fn clamp(value: Int, low: Int, high: Int) -> Int {
+    if value < low {
+        return low
+    }
+    if value > high {
+        return high
+    }
+    value
+}
+
+fn main() {
+    print("{clamp(15, 0, 10)} {clamp(-3, 0, 10)} {clamp(4, 0, 10)}")
+}

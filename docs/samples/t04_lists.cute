@@ -1,0 +1,21 @@
+fn main() {
+    var tasks: [String] = ["buy milk", "write report"]
+    tasks.append("call Sam")
+    print("{tasks.size()} tasks, first: {tasks[0]}")
+
+    for t in tasks {
+        print("- {t}")
+    }
+    for i in 0..tasks.size() {
+        print("{i + 1}. {tasks[i]}")
+    }
+
+    var ages: [String: Int] = ["Ada": 36]
+    ages["Grace"] = 85
+    print("Grace is {ages["Grace"] ?? 0}")
+    print("Linus is {ages.value("Linus", -1)}")
+
+    let calls = tasks.filter(|t| t.startsWith("c"))
+    print("{calls.size()} start with c")
+    print(tasks.sorted().join(", "))
+}

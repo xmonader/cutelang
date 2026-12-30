@@ -1,0 +1,25 @@
+fn main() {
+    let name = "Ada"
+    print("Hello, {name}! {name.length()} letters")
+
+    let poem = """
+        roses
+          are red
+        """
+    print(poem)
+
+    let pattern = r"(\d+)-(\d+)"
+    print(pattern)
+
+    print("  padded  ".trimmed() + "|")
+    print("pieces: {"a,b,,c".split(",").size()}")
+    print("-".repeated(10))
+    print("{7}".rightJustified(2, QChar(48, 0)))
+    print(String.number(255, 16))
+
+    var path = "a\\b"
+    path.replace("\\", "/")
+    print(path)
+
+    print("{"ab" == "ab"} {"abc".startsWith("ab")} {"abc".contains("z")}")
+}

@@ -1,0 +1,7 @@
+fn sumTo(n: Int) -> Int {
+    n * (n + 1) / 2
+}
+
+async fn main() {
+    background sumTo(10)
+}

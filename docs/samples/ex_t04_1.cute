@@ -1,0 +1,9 @@
+// Exercise: the tasks with more than 8 characters.
+fn main() {
+    let tasks = ["buy milk", "write the quarterly report", "call Sam"]
+    let long = tasks.filter(|t| t.length() > 8)
+    for t in long {
+        print("long: {t}")
+    }
+    print("{long.size()} long tasks out of {tasks.size()}")
+}

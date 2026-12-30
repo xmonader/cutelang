@@ -1,0 +1,3 @@
+g_functions_mistake.cute:3:38: error: closure captures `x`, which is a `var`; copy it into a `let` first
+  3 |     let show: fn() = || print("x is {x}")
+    |                                      ^

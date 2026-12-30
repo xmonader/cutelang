@@ -1,0 +1,6 @@
+t11_null.cute:3:11: error: `note` may be null
+  3 |     print(note.length())
+    |           ^^^^
+t11_null.cute:3:11: error: expected `String`, found `Int`
+  3 |     print(note.length())
+    |           ^^^^^^^^^^^^^

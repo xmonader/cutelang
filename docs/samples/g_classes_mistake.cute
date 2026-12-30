@@ -1,0 +1,9 @@
+class Counter {
+    var n: Int = 0
+}
+
+fn main() {
+    let c = Counter()
+    c = Counter()
+    print("{c.n}")
+}

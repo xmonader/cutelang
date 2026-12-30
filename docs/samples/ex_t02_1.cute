@@ -1,0 +1,6 @@
+// Exercise: how many minutes are in 2.5 hours, as a whole number.
+fn main() {
+    let hours = 2.5
+    let minutes = Int(hours * 60.0)
+    print("{minutes} minutes")
+}

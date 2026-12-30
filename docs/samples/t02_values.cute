@@ -1,0 +1,19 @@
+fn main() {
+    let name: String = "Ada"
+    var count = 0
+    count += 1
+    print("Hello, {name}! count = {count}")
+
+    let ratio = 2.5
+    print("ratio doubled = {ratio * 2.0}")
+
+    let done = count > 0 && ratio > 1.0
+    print("done = {done}")
+
+    var note: String? = null
+    print("note = {note ?? "none"}")
+    note = "remember milk"
+    if let n = note {
+        print("note = {n}")
+    }
+}

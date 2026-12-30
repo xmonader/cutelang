@@ -1,0 +1,21 @@
+fn describe(name: String?) -> String {
+    if let n = name {
+        "name {n}"
+    } else {
+        "no name"
+    }
+}
+
+fn main() {
+    var nick: String? = null
+    print(describe(nick))
+    print("{nick ?? "anonymous"}")
+    nick = "cute"
+    print(describe(nick))
+    print("length {nick!.length()}")
+
+    let names: [String] = []
+    let first: String? = names.first()
+    print("first is null: {first == null}")
+    print("size or 0: {first?.length() ?? 0}")
+}

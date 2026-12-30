@@ -1,0 +1,39 @@
+fn words(text: String) -> Int {
+    text.split(" ").size()
+}
+
+fn sumTo(n: Int) -> Int {
+    var total = 0
+    for i in 1..=n {
+        total += i
+    }
+    total
+}
+
+fn numbers(count: Int, out: Sink<Int>) {
+    for i in 0..count {
+        if !out.send(i) {
+            return
+        }
+    }
+}
+
+async fn main() {
+    print("words: {await background words("a b c")}")
+
+    let job = background sumTo(100)
+    print("sum: {(await job) ?? -1}")
+
+    let cancelled = background sumTo(10)
+    cancelled.cancel()
+    print("cancelled: {(await cancelled) ?? -1}")
+
+    let s = background numbers(5)
+    var total = 0
+    while let batch = await s.next() {
+        for x in batch {
+            total += x
+        }
+    }
+    print("streamed total: {total}, ended: {await s}")
+}

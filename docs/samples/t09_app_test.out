@@ -1,0 +1,2 @@
+sample_t09_app.t09_app_test.a_task_added_and_completed_is_saved_and_loaded_again
+sample_t09_app.t09_app_test.a_bad_line_in_the_file_is_skipped_and_the_others_load

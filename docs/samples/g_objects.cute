@@ -1,0 +1,36 @@
+object Thermostat: QObject {
+    prop target: Float = 20.0
+    prop current: Float = 18.0
+    prop heating: Bool = false
+
+    signal reached(temp: Float)
+
+    fn tick() {
+        if current < target {
+            current += 1.0
+        }
+        if current >= target {
+            reached(current)
+        }
+    }
+
+    on currentChanged {
+        heating = current < target
+    }
+}
+
+fn main() {
+    let t = Thermostat()
+    on t.reached(temp) {
+        print("reached {temp}")
+    }
+    let link = t.heatingChanged.connect(|| print("heating is {t.heating}"))
+
+    t.tick()
+    t.tick()
+    link.disconnect()
+    t.target = 22.0
+    t.tick()
+    t.tick()
+    print("heating {t.heating}")
+}

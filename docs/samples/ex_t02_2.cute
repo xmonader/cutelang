@@ -1,0 +1,8 @@
+// Exercise: a counter that changes in a loop.
+fn main() {
+    var greeted = 0
+    for name in ["Ada", "Grace"] {
+        greeted += 1
+        print("Hello, {name}! ({greeted})")
+    }
+}

@@ -1,0 +1,36 @@
+import Qt.Widgets
+
+object VolumeBox: QWidget {
+    prop level: Int = 50
+
+    tree {
+        QVBoxLayout {
+            QSlider as slider {
+                value: level
+                on valueChanged(v) { level = v }
+            }
+            QLabel as label {
+                text: "Volume {level}"
+            }
+            QPushButton as mute {
+                text: "Mute"
+                on clicked { level = 0 }
+            }
+        }
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let w = VolumeBox()
+    if args.contains("--selftest") {
+        print("start: {w.level} {w.label.text}")
+        w.mute.click()
+        print("muted: {w.level} {w.label.text}")
+        w.slider.value = 70
+        print("slider: {w.level} {w.label.text}")
+        return 0
+    }
+    w.show()
+    app.exec()
+}

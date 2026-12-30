@@ -1,0 +1,46 @@
+enum Shape {
+    Square(side: Int)
+    Rect(w: Int, h: Int)
+    Empty
+}
+
+fn area(s: Shape) -> Int {
+    match s {
+        Square(side) => side * side
+        Rect(w, h) => w * h
+        Empty => 0
+    }
+}
+
+fn label(n: Int) -> String {
+    match n {
+        0 => "zero"
+        1 => "one"
+        _ => "many"
+    }
+}
+
+fn main() {
+    let n = 7
+    let size = if n > 5 { "big" } else { "small" }
+    print("n is {size}")
+
+    for i in 0..10 {
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 6 {
+            break
+        }
+        print("odd {i}")
+    }
+
+    var countdown = 3
+    while countdown > 0 {
+        countdown -= 1
+    }
+    print("countdown {countdown}")
+
+    print("{area(Shape.Square(side: 3))} {area(Shape.Rect(w: 2, h: 5))} {area(Shape.Empty)}")
+    print("{label(0)} {label(1)} {label(42)}")
+}

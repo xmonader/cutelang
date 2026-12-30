@@ -1,0 +1,36 @@
+enum ConfigError {
+    Missing(key: String)
+    BadNumber(text: String)
+}
+
+fn readPort(text: String) -> Result<Int, ConfigError> {
+    let n = text.toInt()
+    if n == null {
+        return Err(ConfigError.BadNumber(text))
+    }
+    Ok(n!)
+}
+
+fn loadPort(settings: [String: String]) -> Result<Int, ConfigError> {
+    if let text = settings["port"] {
+        let port = readPort(text)?
+        return Ok(port)
+    }
+    Err(ConfigError.Missing("port"))
+}
+
+fn describe(r: Result<Int, ConfigError>) -> String {
+    match r {
+        Ok(port) => "port {port}"
+        Err(ConfigError.Missing(key)) => "missing {key}"
+        Err(ConfigError.BadNumber(text)) => "not a number: {text}"
+    }
+}
+
+fn main() {
+    print(describe(loadPort(["port": "8080"])))
+    print(describe(loadPort(["port": "eighty"])))
+    print(describe(loadPort([:])))
+    let fallback: Int = loadPort(["port": "x"]) else { 80 }
+    print("fallback {fallback}")
+}

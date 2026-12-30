@@ -1,0 +1,8 @@
+8 remainder 2
+Int(7.9) = 7
+Float(3) / 2 = 1.5
+Int32 times two = 14
+max 9, min 3, abs 4
+wraps: -9223372036854775808
+1000042
+ok = true

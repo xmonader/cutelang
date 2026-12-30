@@ -1,0 +1,17 @@
+object Store: QObject {
+    prop count: Int = 0
+}
+
+object Window: QObject {
+    owned var store: Store? = null
+
+    init(s: owned Store) {
+        store = s
+        print("{s.count}")
+    }
+}
+
+fn main() {
+    let w = Window(s: Store())
+    print("{w.store!.count}")
+}

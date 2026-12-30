@@ -1,0 +1,30 @@
+struct Point {
+    x: Int
+    y: Int
+
+    fn manhattan() -> Int {
+        abs(x) + abs(y)
+    }
+
+    fn moved(dx: Int) -> Point {
+        Point(x: x + dx, y: y)
+    }
+}
+
+struct Item {
+    title: String
+    done: Bool = false
+}
+
+fn main() {
+    let p = Point(x: 3, y: -4)
+    print("manhattan {p.manhattan()}, moved {p.moved(2).x}, still {p.x}")
+
+    var items = [Item(title: "buy milk"), Item(title: "write report")]
+    items[0].done = true
+    print("first done: {items[0].done}, second done: {items[1].done}")
+
+    var copy = items[1]
+    copy.done = true
+    print("copy done: {copy.done}, list still: {items[1].done}")
+}

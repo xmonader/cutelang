@@ -1,0 +1,54 @@
+struct Task {
+    title: String
+    done: Bool = false
+
+    fn label() -> String {
+        if done {
+            "[x] {title}"
+        } else {
+            "[ ] {title}"
+        }
+    }
+}
+
+enum ParseError {
+    MissingStatus(line: String)
+    UnknownStatus(word: String)
+}
+
+fn parseTask(line: String) -> Result<Task, ParseError> {
+    let parts = line.split("|")
+    if parts.size() != 2 {
+        return Err(ParseError.MissingStatus(line))
+    }
+    let title = parts[0].trimmed()
+    let status = parts[1].trimmed()
+    if status == "done" {
+        return Ok(Task(title: title, done: true))
+    }
+    if status == "open" {
+        return Ok(Task(title: title))
+    }
+    Err(ParseError.UnknownStatus(status))
+}
+
+fn describe(line: String) -> String {
+    match parseTask(line) {
+        Ok(task) => task.label()
+        Err(ParseError.MissingStatus(text)) => "no status in: {text}"
+        Err(ParseError.UnknownStatus(word)) => "unknown status: {word}"
+    }
+}
+
+fn titleOf(line: String) -> Result<String, ParseError> {
+    let task = parseTask(line)?
+    Ok(task.title)
+}
+
+fn main() {
+    print(describe("buy milk|done"))
+    print(describe("walk dog"))
+    print(describe("pay rent|later"))
+    print(titleOf("call Sam|open") else { "untitled" })
+    print(titleOf("bad") else { "untitled" })
+}

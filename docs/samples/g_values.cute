@@ -1,0 +1,14 @@
+fn main() {
+    let count: Int = 42
+    print("{count / 5} remainder {count % 5}")
+    print("Int(7.9) = {Int(7.9)}")
+    print("Float(3) / 2 = {Float(3) / 2.0}")
+    let small: Int32 = 7
+    print("Int32 times two = {small * 2}")
+    print("max {max(3, 9)}, min {min(3, 9)}, abs {abs(-4)}")
+    let big = 9223372036854775807
+    print("wraps: {big + 1}")
+    print("{1_000_000 + 0x2A}")
+    let ok: Bool = count > 40 && !false
+    print("ok = {ok}")
+}

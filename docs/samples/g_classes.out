@@ -1,0 +1,2 @@
+a = 2, b = 2, same object: true
+other = 1, same object: false

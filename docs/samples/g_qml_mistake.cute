@@ -1,0 +1,12 @@
+import Qt.Quick
+
+@qml
+object Backend: QObject {
+    @invokable fn take(item: owned QObject) {
+        print("took")
+    }
+}
+
+fn main() {
+    print("hi")
+}

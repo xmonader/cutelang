@@ -1,0 +1,62 @@
+// Exercise: a Clear button that empties the list and the count.
+import Qt.Widgets
+
+object TaskWindow: QWidget {
+    prop remaining: Int = 0
+
+    tree {
+        QVBoxLayout {
+            QHBoxLayout {
+                QLineEdit as input {
+                    placeholderText: "What needs doing?"
+                    on returnPressed { add() }
+                }
+                QPushButton as addButton {
+                    text: "Add"
+                    on clicked { add() }
+                }
+                QPushButton as clearButton {
+                    text: "Clear"
+                    on clicked { clear() }
+                }
+            }
+            QListWidget as list {
+            }
+            QLabel as status {
+            }
+        }
+    }
+
+    fn add() {
+        let title = input.text.trimmed()
+        if title.isEmpty() {
+            return
+        }
+        list.addItem(title)
+        input.clear()
+        remaining += 1
+        status.text = "{remaining} left"
+    }
+
+    fn clear() {
+        list.clear()
+        remaining = 0
+        status.text = "{remaining} left"
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let w = TaskWindow()
+    if args.contains("--selftest") {
+        w.input.text = "buy milk"
+        w.addButton.click()
+        w.input.text = "call Sam"
+        w.addButton.click()
+        w.clearButton.click()
+        print("items: {w.list.count}, status: {w.status.text}")
+        return 0
+    }
+    w.show()
+    app.exec()
+}

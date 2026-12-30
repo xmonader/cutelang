@@ -1,0 +1,7 @@
+addBase 15
+twice square 81
+twice closure 20
+sq 7 = 49
+inc 7 = 8
+scale 4 = 12
+last square 9

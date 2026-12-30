@@ -1,0 +1,23 @@
+import Qt.Widgets
+
+object Dot: QGraphicsItem {
+    override fn boundingRect() -> QRectF {
+        QRectF(0.0, 0.0, 4.0, 4.0)
+    }
+
+    override fn paint(painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget?) {
+        painter.drawEllipse(boundingRect())
+    }
+}
+
+fn main(args: [String]) -> Int {
+    let app = QApplication(args)
+    let scene = QGraphicsScene()
+    let dot = Dot()
+    dot.setPos(10.0, 20.0)
+    scene.addItem(dot)
+    print("items {scene.items().size()}, at {dot.x()} {dot.y()}")
+    scene.clear()
+    print("after clear {scene.items().size()}")
+    return 0
+}

@@ -1,0 +1,8 @@
+fn parse(text: String) -> Int {
+    let n = text.toInt()?
+    n
+}
+
+fn main() {
+    print("{parse("4")}")
+}

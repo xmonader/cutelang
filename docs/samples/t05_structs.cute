@@ -1,0 +1,40 @@
+struct Task {
+    title: String
+    done: Bool = false
+
+    fn label() -> String {
+        if done {
+            "[x] {title}"
+        } else {
+            "[ ] {title}"
+        }
+    }
+}
+
+enum Filter {
+    All
+    Open
+    Finished
+}
+
+fn visible(task: Task, filter: Filter) -> Bool {
+    match filter {
+        All => true
+        Open => !task.done
+        Finished => task.done
+    }
+}
+
+fn main() {
+    var tasks = [Task(title: "buy milk"), Task(title: "write report")]
+    tasks[0].done = true
+    for t in tasks {
+        print(t.label())
+    }
+    for t in tasks {
+        if visible(t, Filter.Finished) {
+            print("finished: {t.title}")
+        }
+    }
+    print("open tasks: {tasks.filter(|t| visible(t, Filter.Open)).size()}")
+}

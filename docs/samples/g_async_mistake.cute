@@ -1,0 +1,9 @@
+async fn fetchLater(name: String, ms: Int) -> String {
+    await sleep(ms)
+    name
+}
+
+async fn main() {
+    let text: String = fetchLater("a", 1)
+    print(text)
+}

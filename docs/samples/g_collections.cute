@@ -1,0 +1,34 @@
+fn main() {
+    var xs = [3, 1, 2]
+    xs.append(5)
+    xs.prepend(9)
+    print("size {xs.size()}, first {xs.first() ?? 0}, last {xs.last() ?? 0}")
+
+    let doubled = xs.map(|x| x * 2)
+    let evens = xs.filter(|x| x % 2 == 0)
+    print("doubled {doubled.size()}, evens {evens.size()}")
+
+    xs.sort(|a, b| a < b)
+    print("sorted in place: {xs.map(|x| "{x}").join(" ")}")
+    xs.removeIf(|x| x > 4)
+    print("after removeIf: {xs.map(|x| "{x}").join(" ")}")
+    print("value(10) is null: {xs.value(10) == null}")
+
+    var ages: [String: Int] = ["Ada": 36]
+    ages["Grace"] = 85
+    for key in ages.keys().sorted() {
+        print("{key} is {ages[key] ?? 0}")
+    }
+    print("has Linus: {ages.contains("Linus")}")
+
+    var seen: Set<Int> = []
+    seen.insert(4)
+    seen.insert(4)
+    print("set size {seen.size()}")
+
+    var total = 0
+    for i in 1..=4 {
+        total += i
+    }
+    print("total {total}")
+}

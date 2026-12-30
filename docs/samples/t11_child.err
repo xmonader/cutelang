@@ -1,0 +1,3 @@
+t11_child.cute:8:16: error: a `child` field can only hold an object created with `parent: self`
+  8 |         list = TaskList()
+    |                ^^^^^^^^^^

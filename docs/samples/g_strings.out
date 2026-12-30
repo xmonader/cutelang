@@ -1,0 +1,11 @@
+Hello, Ada! 3 letters
+roses
+  are red
+(\d+)-(\d+)
+padded|
+pieces: 4
+----------
+07
+ff
+a/b
+true true false

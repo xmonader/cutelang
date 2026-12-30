@@ -1,0 +1,31 @@
+import Qt.Sql
+
+fn work() {
+    var db = QSqlDatabase.addDatabase("QSQLITE", "tasks")
+    db.setDatabaseName(":memory:")
+    if !db.open() {
+        print(db.lastError().text())
+        return
+    }
+    var query = QSqlQuery(db)
+    query.exec("create table task(id integer primary key, title text, done integer)")
+    query.prepare("insert into task(title, done) values(?, ?)")
+    query.addBindValue("buy milk")
+    query.addBindValue(0)
+    query.exec()
+    query.addBindValue("write report")
+    query.addBindValue(1)
+    query.exec()
+
+    query.exec("select title, done from task order by id")
+    while query.next() {
+        print("{query.value(0).toString()} done={query.value(1).toInt()}")
+    }
+}
+
+fn main() {
+    let app = QCoreApplication([])
+    work()
+    QSqlDatabase.removeDatabase("tasks")
+    print("connections left: {QSqlDatabase.connectionNames().size()}")
+}

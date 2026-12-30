@@ -1,0 +1,34 @@
+fn twice(f: fn(Int) -> Int, x: Int) -> Int {
+    f(f(x))
+}
+
+fn square(n: Int) -> Int {
+    n * n
+}
+
+struct Counter {
+    var total: Int = 0
+}
+
+class Ops {
+    let table: [String: fn(Int) -> Int]
+    init() {
+        table = ["sq": square, "inc": |n| n + 1]
+    }
+}
+
+fn main() {
+    let base = 10
+    let addBase = |n: Int| n + base
+    print("addBase {addBase(5)}")
+    print("twice square {twice(square, 3)}")
+    print("twice closure {twice(addBase, 0)}")
+
+    let ops = Ops()
+    print("sq 7 = {ops.table["sq"]!(7)}")
+    print("inc 7 = {ops.table["inc"]!(7)}")
+
+    let scale: fn(Int) -> Int = |n| n * 3
+    print("scale 4 = {scale(4)}")
+    print("last square {[1, 2, 3].map(square).last() ?? 0}")
+}

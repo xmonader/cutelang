@@ -1,0 +1,9 @@
+object Item: QObject {
+    prop name: String = ""
+}
+
+fn main() {
+    var kept: Item? = null
+    kept = Item(name: "kept")
+    print("{kept?.name}")
+}

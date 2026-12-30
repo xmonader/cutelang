@@ -1,0 +1,10 @@
+size 5, first 9, last 5
+doubled 5, evens 1
+sorted in place: 1 2 3 5 9
+after removeIf: 1 2 3
+value(10) is null: true
+Ada is 36
+Grace is 85
+has Linus: false
+set size 1
+total 10

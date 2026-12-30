@@ -1,0 +1,9 @@
+// Exercise: a function that shouts.
+fn shout(text: String) -> String {
+    text.toUpper() + "!"
+}
+
+fn main() {
+    print(shout("buy milk"))
+    print(shout("done"))
+}

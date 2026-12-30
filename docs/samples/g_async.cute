@@ -1,0 +1,25 @@
+async fn fetchLater(name: String, ms: Int) -> String {
+    await sleep(ms)
+    "{name} ready"
+}
+
+object Job: QObject {
+    signal done()
+
+    fn start() {
+        QTimer.singleShot(0, self, || done())
+    }
+}
+
+async fn main() {
+    let first = await fetchLater("first", 20)
+    print(first)
+
+    let job = Job()
+    job.start()
+    await job.done
+    print("job finished")
+
+    let names = [await fetchLater("a", 1), await fetchLater("b", 1)]
+    print(names.join(", "))
+}

@@ -1,0 +1,5 @@
+// Exercise: print two lines, one after the other.
+fn main() {
+    print("Hello from Cute")
+    print("Second line")
+}

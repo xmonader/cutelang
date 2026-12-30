@@ -1,0 +1,14 @@
+// Exercise: a function that counts the finished tasks.
+struct Task {
+    title: String
+    done: Bool = false
+}
+
+fn countDone(tasks: [Task]) -> Int {
+    tasks.filter(|t| t.done).size()
+}
+
+fn main() {
+    let tasks = [Task(title: "buy milk", done: true), Task(title: "call Sam"), Task(title: "write report", done: true)]
+    print("{countDone(tasks)} of {tasks.size()} done")
+}

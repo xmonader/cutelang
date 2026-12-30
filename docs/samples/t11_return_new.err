@@ -1,0 +1,3 @@
+t11_return_new.cute:6:5: error: returns a borrowed reference to a new object, which is deleted at the end of its scope
+  6 |     TaskList()
+    |     ^^^^^^^^^^
