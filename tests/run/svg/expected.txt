@@ -1,0 +1,11 @@
+valid true size 20x10
+exists true false
+whole #ff0000 #0000ff
+right only #0000ff #0000ff
+broken false
+widget #ff0000 #0000ff true
+items #ff0000 #0000ff
+written true 25
+green #00ff00 #000000
+child is valid true
+children 1

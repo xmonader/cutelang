@@ -1,0 +1,15 @@
+# Ownership in Qt SVG Widgets that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+
+# The parameter is not named `parent`, but it is the parent item.
+QGraphicsSvgItem.init.parentItem @parent
+
+# The item keeps the pointer and does not watch it: a renderer that is deleted
+# first makes the next paint read freed memory. Passing one therefore gives it
+# up, so no Cute owner deletes it. A renderer without a QObject parent stays
+# until the program ends; give it a parent that outlives the items.
+QGraphicsSvgItem.setSharedRenderer.renderer @nonnull @transfer
+
+# The widget makes it in its constructor.
+QSvgWidget.renderer.return @nonnull
+QGraphicsSvgItem.renderer.return @nonnull

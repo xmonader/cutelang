@@ -1,0 +1,8 @@
+// An item cannot be told to share no renderer: Qt would read it when it paints.
+
+import Qt.SvgWidgets
+
+fn main(args: [String]) {
+    let item = QGraphicsSvgItem()
+    item.setSharedRenderer(null) // error: null
+}

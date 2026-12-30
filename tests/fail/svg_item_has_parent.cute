@@ -1,0 +1,9 @@
+// The parent item owns an item that is made with one.
+
+import Qt.SvgWidgets
+
+fn make(above: QGraphicsSvgItem) -> owned QGraphicsSvgItem {
+    QGraphicsSvgItem(parentItem: above) // error: owned
+}
+
+fn main(args: [String]) {}
