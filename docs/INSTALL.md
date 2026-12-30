@@ -4,19 +4,18 @@
 the CMake package into one prefix. A CMake project then finds Cute with
 `-DCMAKE_PREFIX_PATH=<prefix>` and needs nothing from the source folder.
 
-Only Linux with Qt 6.10.2 has been tested. The commands in this file were run
-on Ubuntu 26.04 with the packages named below. A command that needs root is
-marked "not run", and so is one that would write into a home folder.
+Only Linux with Qt 6.10.2 has been tested (Ubuntu 26.04). Windows, macOS and
+other versions of Qt have not been tried.
 
 ## What you need
 
-| Tool | Version here | Debian or Ubuntu package |
+| Tool | Version | Debian or Ubuntu package |
 |------|--------------|--------------------------|
-| Rust, with cargo | rustc and cargo 1.96.1 from rustup | none: rustup. The distribution's `cargo` package (1.93.1 here) was not tried. |
-| CMake | 3.21 or newer; 4.2.3 here | `cmake` |
+| Rust, with cargo | rustc and cargo 1.96.1; older ones not tried | none: install it with rustup |
+| CMake | 3.21 or newer; tested with 4.2.3 | `cmake` |
 | Ninja | 1.13.2 | `ninja-build` (the commands below use `-G Ninja`) |
 | C++20 compiler | g++ 15.2 | `g++` |
-| Qt | 6.5 or newer; 6.10.2 here | `qt6-base-dev` (Core, Gui, Widgets; `moc` is in `qt6-base-dev-tools`) |
+| Qt | 6.5 or newer; tested with 6.10.2 | `qt6-base-dev` (Core, Gui, Widgets; `moc` is in `qt6-base-dev-tools`) |
 | Qt Quick | same as Qt | `qt6-declarative-dev`, needed only for QML apps such as `apps/habits` |
 | libclang | 21 | `libclang-21-dev`, needed only for `make bindings` |
 
@@ -25,8 +24,6 @@ committed bindings describe Qt 6.10.2.
 
 QCoro is needed only by programs with `async fn`. When CMake does not find an
 installed QCoro, it downloads a pinned release and builds it.
-
-Packages on this machine were checked with `apt-cache policy` and `dpkg -S`.
 
 ## Build
 
@@ -40,12 +37,15 @@ downloads the crates listed in `Cargo.lock` the first time.
 ## Install
 
 ```
-sudo make install                 # not run here: needs root
-make install PREFIX=$HOME/.local  # not run here: writes into a home folder
+make install PREFIX=$HOME/.local   # for you alone, no root needed
+sudo make install                  # for everyone, in /usr/local
 ```
 
 The default prefix is `/usr/local`. `make install` does not build, so run
-`make build` first as your own user, then install as root.
+`make build` first as your own user. Installing a newer version over an older
+one also removes the files that the newer one no longer has.
+
+To type `cutec` without its path, `$HOME/.local/bin` has to be in your `PATH`.
 
 | Path under the prefix | What it is |
 |-----------------------|------------|
@@ -61,22 +61,16 @@ The default prefix is `/usr/local`. `make install` does not build, so run
 files first:
 
 ```
-make install DESTDIR=/path/to/stage PREFIX=/opt/cute   # not run here, see below
+make install DESTDIR=/path/to/stage PREFIX=/opt/cute
 ```
 
 The files then sit in `/path/to/stage/opt/cute`. Point CMake at that folder,
 `-DCMAKE_PREFIX_PATH=/path/to/stage/opt/cute`.
 
-The two commands with a home or stage folder above were not run. In their
-place, folders under the worktree's `build/` received `make install
-PREFIX=<worktree>/build/doc-prefix` and `make install
-DESTDIR=<worktree>/build/doc-stage PREFIX=/opt/cute`. The counter program
-below built against each of them.
-
 ## Uninstall
 
 ```
-make uninstall PREFIX=$HOME/.local   # not run here: writes into a home folder
+make uninstall PREFIX=$HOME/.local
 ```
 
 Uninstall removes the files listed in the manifest, then the directories of
@@ -132,15 +126,13 @@ target_link_libraries(counter PRIVATE Qt6::Widgets)
 Configure, build and run it:
 
 ```
-cmake -G Ninja -B build -DCMAKE_PREFIX_PATH=$HOME/.local   # not run here: home prefix
+cmake -G Ninja -B build -DCMAKE_PREFIX_PATH=$HOME/.local
 cmake --build build
 ./build/counter
 ```
 
-The build that was run used `-DCMAKE_PREFIX_PATH=<worktree>/build/doc-prefix`,
-the install that `make install PREFIX=...` wrote. Without a display, set
-`QT_QPA_PLATFORM=offscreen`. With that setting the program ran until a
-3-second `timeout` stopped it, and it did not exit with an error.
+For a prefix that CMake searches by itself, such as `/usr/local`, leave
+`-DCMAKE_PREFIX_PATH` out.
 
 ## Check the install
 
@@ -156,5 +148,5 @@ too.
 
 ## License
 
-Cute is under the MIT license, see `LICENSE`. Qt and QCoro have their own
+Cute is under the MIT license, see [LICENSE](../LICENSE). Qt and QCoro have their own
 licenses; the README says what they are.
