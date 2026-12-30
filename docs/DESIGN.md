@@ -195,17 +195,40 @@ The rule: generated code reads through `const` only.
 - `+=` on a `String`, a list or a `QByteArray` appends to the target. The target
   is read before the value is computed, as with `x = x + y`: when computing the
   value runs code, `cute::append_to` appends in place only if that code left the
-  target alone. A `prop` is still set to a new value, which copies the old one.
+  target alone. `s = s + x` for a variable or field `s` is compiled as
+  `s += x`. `x.p += y` on a `prop` of the program's own appends to what the
+  object stores and emits the change signal (`cute_add_p`), except when `y` runs
+  code, which could set `p`: then the old value is copied, `y` added and the
+  setter called.
 
-A `const` method of a struct is called on a copy of an element or field when the
-method can reach something that others see (an object, a class, a function
-value), since it may then replace what it was called on. An element read by `?.`
-is copied when the arguments run code.
+A method of a `struct` runs on a reference to the element, entry or field it is
+called on, which is safe only while that storage stays. `deletes.rs` decides per
+method name whether a body, or anything it calls, can change what is outside its
+own struct: it deletes (see "A method that deletes the object it runs on"), or
+writes to a field or list reached through a reference. Such a method, `const` or
+not, is called on a copy when others can reach its receiver (`lower/places.rs`):
+`cute::on_copy` puts the copy back into the same place, and a place that is gone
+stops the program. A receiver that only the caller can reach, a local variable or
+`self` of a struct, is left in place unless an argument is a closure or reads it.
+An element read by `?.` is copied when the arguments run code.
 
-A `?.` call that changes its receiver reaches a list element to change it. It
-reads a map entry, so no entry is put in and the change is lost, and the same
-holds after a second `?.`. Making those changes stick needs a rule for places
-behind `?.`, which the language does not have yet.
+The copy shares the struct's lists and texts until one of them changes, so such a
+method that appends to a list of its own struct copies that list: the call takes
+time in proportion to the struct, not to the container the struct is in. A call
+on a struct is matched with the method of that struct; calls inside bodies are
+matched by name, so a struct method that calls `add` copies when any `add` of
+the module writes elsewhere. Measured with 1,000,000 calls on a list of 1,000,000 elements:
+32 ms in place, 39 ms on a copy of a struct with one short list, 7 ms in place and
+1.5 s on a copy when the calls go to 1,000 elements that each grow to 1,000.
+
+Letting go of a value can run a `deinit`, which can change the container that is
+letting go. Assignments to storage that others reach move the old value out first
+(`cute::put`), and removing calls keep what they remove until they are done
+(`cute::remove_at`, `cute::remove_held`, `cute::clear_held`), without a copy of
+the container.
+
+A `?.` call that changes its receiver emits one `if` for each step that can find
+nothing and then changes the value in place, as `!` does.
 
 Parameters stay values (`QList<T> xs`), not `const T &`. A copy of a Qt
 container is a pointer and a reference count, and the function keeps what it was
@@ -320,6 +343,10 @@ through C++ keep the check, and all references to one item share the record:
   ties it to the new owner, also for references made before. Qt ignores an item
   that is already in a widget without saying so, which is why adding one does
   not tie it to the receiver.
+  It also ignores an item for a place that does not exist (a negative row, a
+  row past the end of an insert, a cell outside a table) or, in a
+  `QFormLayout`, one that is taken. Cute gave the item away, so the call deletes
+  it (`Dropping::refuses`, `refused_by_layout`).
 - `takeAt` of the box, grid, form and stacked layouts gives an `owned
   QLayoutItem?`, so a result that is dropped deletes the item. A nested layout
   is such an item and also a QObject: once another layout has become its Qt
@@ -341,8 +368,11 @@ through C++ keep the check, and all references to one item share the record:
   header setters, `removeWidget`) is wrapped in a `cute::Dropping`. It lists the
   items the receiver holds before the call and after it, and marks those that
   are no longer there as deleted. The other items are not affected. This reads
-  every cell, so it costs time in proportion to the size of the table, model or
-  layout, and only in a program that has an item recorded.
+  every cell, so it costs time in proportion to the size of the table or model,
+  and only in a program that has an item recorded. `removeWidget` and
+  `QFormLayout.removeRow` name what goes, and only that is looked for; what is
+  left of their cost is Qt's own, which searches the layout on every call
+  (16,000 widgets removed one by one: 1.4 s).
 
 Lists, sets, maps and generic classes are checked the same way. The element
 type of `[T]` is `cute::Checked<T>`, that of `[T?]` and `[weak T?]` is
@@ -364,8 +394,7 @@ Known holes, where a deleted object can be used without a message:
 
 - An item that Qt created is deleted while its owner lives by something other
   than a `clear()` or `@drops` call written in Cute: the layout item of a widget
-  that is destroyed, a row removed through the model of a `QTableWidget` or by
-  Qt itself, `delete` in C++. So is one deleted by such a call when it is made
+  that is destroyed, a row Qt removes by itself, `delete` in C++. So is one deleted by such a call when it is made
   through a connection or closure.
 - Such a deleted item leaves its record behind. If Qt puts a new item at that
   address and it reaches Cute other than from a lending method (a signal, say),
@@ -376,7 +405,7 @@ Known holes, where a deleted object can be used without a message:
 - An item that C++ code of the program moves without a binding Cute knows about
   stays tied to the old owner.
 - An item that was taken out or passed to another object is not checked until it
-  is lent again, also when Qt refused it.
+  is lent again.
 - An object from a factory such as `clone()` has a token, which only Cute's own
   deletion marks dead. Qt deleting it after a transfer is noticed only if a
   lending method returned it and its owner goes.
@@ -393,25 +422,23 @@ Known holes, where a deleted object can be used without a message:
 - A list passed to Qt is a copy of plain pointers. A deleted object in it stops
   the program before the call for `[T]` and is null for `[T?]`; an object that
   Qt itself deletes during the call is not noticed.
-- A local closure that captures a reference and is called after an `await`.
+- A local closure that captures a reference and is called after an `await` is
+  not refused as a direct use is. It is checked like any other use, so what the
+  checks above miss stays.
 - A generic class whose methods compare elements may be used with a function
   type: two function values are then equal when they are the same value.
 - A cycle of stored closures that is longer than one statement, or goes through
   `let me = self`, is not detected and leaks.
-- A closure, `async fn`, slot, invokable method or override of a Qt method that
-  returns an object which a `deinit` deletes as it returns.
-- A method of a `struct` that deletes what holds the struct (a field of an
-  object, an element of a list) and then uses its own fields. So can an `init`
-  that deletes what it is building.
+- A slot, invokable method or override of a Qt method that returns an object
+  which a `deinit` deletes as it returns. A closure checks its result where it
+  is used, and an `async fn` as it ends (`cute::Returning`).
 - What an object owns goes while its fields are there. A field of a `class`
   instance, interface or function type that is not nullable reads as nothing
   during that time, after it went, and using it then crashes without a message.
   Only a `deinit` that the object set off itself, reaching back through a
   `weak` reference, can see that.
-- An object that a Qt call was given to take over, and that Qt then refused
-  (an item that is already in a widget, `setItem` outside the table), has no
-  owner left and leaks. So does a widget added to a layout that no widget ever
-  gets, and an item that `removeItem` hands back after a helper had passed it
+- A widget added to a layout that no widget ever gets has no owner and leaks.
+  So does an item that `removeItem` hands back after a helper had passed it
   on.
 
 ### A method that deletes the object it runs on
@@ -634,8 +661,15 @@ A coroutine whose object was deleted while it waited is ended by an exception,
 caller that awaits, so the whole chain unwinds and its frames are freed. Until
 this existed the frames stayed suspended and were never freed (measured: 1,000
 stopped pairs kept 2,000 locals and 8.8 MB). No code of the program catches it;
-destructors run, and with them `deinit`. A coroutine that waits for a signal of
-a deleted object is still never resumed, and keeps its frame.
+destructors run, and with them `deinit`.
+
+A wait for a signal would not end when its sender is deleted, or when an object
+of the function is deleted and the signal never comes. `cute::UntilDeleted`
+connects to `destroyed` of the sender and of each object in the function's
+`Guard`, and ends the coroutine from there. What stays: a function whose object
+went while it awaits another `async` function keeps its frame until that one
+ends, because a QCoro task cannot be cancelled. A callee that works on the same
+object stops itself, and the caller with it.
 
 `async fn main` runs on the application that `cute::run_async` creates, and a
 construction of an application class lowers to `cute::application<T>()`, which

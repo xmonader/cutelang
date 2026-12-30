@@ -1,0 +1,30 @@
+// The `deinit` of a field of an object runs while the widget that holds the
+// object is destroyed, when the object has none of its own.
+import Qt.Widgets
+
+class K {
+    var at: weak QListWidget? = null
+    deinit {
+        if let a = at {
+            a.addItem("n")
+            print("count {a.count}")
+        } else {
+            print("gone")
+        }
+    }
+}
+
+object Note: QObject {
+    var k: K = K()
+}
+
+fn main() {
+    let app = QApplication([])
+    {
+        let w = QListWidget()
+        w.addItem("a")
+        let n = Note(parent: w)
+        n.k.at = w
+    }
+    print("end")
+}

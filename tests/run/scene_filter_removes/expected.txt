@@ -1,0 +1,13 @@
+remove
+filter first
+drop
+filter first
+unfilter
+filter first
+put back
+filter first
+remove self
+filter first
+nothing
+filter first
+filter second

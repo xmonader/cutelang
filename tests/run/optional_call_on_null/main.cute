@@ -1,0 +1,9 @@
+// `?.` on a null object skips the call, also when an argument runs code.
+import Qt.Widgets
+class H { var t: weak QTreeWidget? = null }
+fn main() {
+    let app = QApplication([])
+    let h = H()
+    h.t?.addTopLevelItem(QTreeWidgetItem(["a"]))
+    print("skipped")
+}

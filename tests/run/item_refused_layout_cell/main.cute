@@ -1,0 +1,13 @@
+// A layout given to a cell that is taken is deleted by the call.
+import Qt.Widgets
+import Qt.Gui
+fn main() {
+    let app = QApplication([])
+    let keep = QStandardItem("k")
+    let form = QWidget()
+    let lay = QFormLayout(form)
+    lay.addRow("a", QLineEdit())
+    let other = QVBoxLayout()
+    lay.setItem(0, QFormLayout.FieldRole, other)
+    print("end")
+}

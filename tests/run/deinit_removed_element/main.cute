@@ -1,0 +1,84 @@
+// Removing the last reference to an instance runs its `deinit`, which may
+// change the list or map it was removed from. The container is whole by then.
+
+class K {
+    let c: C
+    var armed: Bool = true
+
+    init(c: C) {
+        self.c = c
+    }
+
+    deinit {
+        if armed {
+            c.ks.clear()
+            c.m.clear()
+            c.rows.clear()
+            for i in 0..50 {
+                let k = K(c)
+                k.armed = false
+                c.ks.append(k)
+                c.m[i] = k
+                c.rows.append(Row())
+            }
+        }
+    }
+}
+
+struct Row {
+    var k: K? = null
+    var names: [String] = ["n"]
+
+    fn drop() {
+        k = null
+        names.append("d")
+    }
+}
+
+class C {
+    var ks: [K] = []
+    var m: [Int: K] = [:]
+    var rows: [Row] = []
+}
+
+fn fresh() -> C {
+    let c = C()
+    c.ks.append(K(c))
+    c.m[100] = K(c)
+    c.rows.append(Row(k: K(c)))
+    return c
+}
+
+fn main() {
+    let a = fresh()
+    a.ks.clear()
+    print("clear {a.ks.size()}")
+
+    let b = fresh()
+    b.ks.removeAt(0)
+    print("removeAt {b.ks.size()}")
+
+    let c = fresh()
+    c.ks.removeAll(c.ks[0])
+    print("removeAll {c.ks.size()}")
+
+    let d = fresh()
+    d.m.remove(100)
+    print("map remove {d.m.size()}")
+
+    let e = fresh()
+    e.m.insert(100, K(e))
+    print("map insert {e.m.size()}")
+
+    let f = fresh()
+    f.m.clear()
+    print("map clear {f.m.size()}")
+
+    let g = fresh()
+    g.rows[0] = Row()
+    print("assign {g.rows.size()} {g.rows[0].names.size()}")
+
+    let h = fresh()
+    h.rows[0].drop()
+    print("method {h.rows.size()} {h.rows[0].names.size()}")
+}

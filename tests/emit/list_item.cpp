@@ -12,9 +12,10 @@ Row::Row(QString label, qint64 id_2) : cute::Enroll<Row>(static_cast<void *>(thi
 
 Row::~Row() {
     cute::leaving(this);
+    const cute::Dying cute_dying(this);
 #line 9 "list_item.cute"
     cute::print(QStringLiteral("gone ") + cute::str(this->id));
-#line 18 "list_item.cute.cpp"
+#line 19 "list_item.cute.cpp"
 }
 
 static void cute_main() {
@@ -43,7 +44,7 @@ static void cute_main() {
         }
 #line 16 "list_item.cute"
     }
-#line 47 "list_item.cute.cpp"
+#line 48 "list_item.cute.cpp"
 }
 
 int main(int argc, char **argv) {

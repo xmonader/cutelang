@@ -1,0 +1,40 @@
+// Appending written as `s = s + x` and to a property gives what `+` gives, and
+// a property tells of each change, but not of adding nothing.
+object Log: QObject {
+    prop text: String = ""
+    prop lines: [String] = []
+    var changes: Int = 0
+
+    init() {
+        on textChanged {
+            changes += 1
+        }
+    }
+
+    fn mark() -> String {
+        text = "new"
+        return "!"
+    }
+}
+
+fn main() {
+    var s = "a"
+    s = s + s
+    s = s + "b" + s
+    print(s)
+    var all = [1]
+    all = all + all
+    all = all + [2] + [3]
+    print("{all.size()} {all[2]} {all[3]}")
+    let log = Log()
+    log.text += "one"
+    log.text = log.text + log.text
+    log.text += ""
+    print("{log.text} {log.changes}")
+    log.lines += ["x"]
+    log.lines += log.lines
+    print("{log.lines.size()} {log.lines[1]}")
+    // What is added changes the property: the old value is added to.
+    log.text += log.mark()
+    print("{log.text} {log.changes}")
+}

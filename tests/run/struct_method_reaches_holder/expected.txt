@@ -1,0 +1,11 @@
+element 50 2 1
+const 2 20
+entry 51 2
+field 2
+element of a field 2
+element of an element 2 50
+own 50 2
+closure 40 2
+interface 30 3
+static 5
+prop 1 2

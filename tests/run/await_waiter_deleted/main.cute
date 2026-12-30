@@ -1,0 +1,57 @@
+// An object that is deleted while it waits for a signal of another object,
+// which lives on and never emits it: the function stops and what it held is
+// freed, as when the sender is deleted.
+interface Ringer {
+    signal rang(times: Int32)
+}
+
+object Bell: QObject, Ringer {
+    signal rang(times: Int32)
+
+    fn ring() {
+        rang(1)
+    }
+}
+
+object Held: QObject {
+    var what: String = ""
+
+    deinit {
+        print("freed {what}")
+    }
+}
+
+object Listener: QObject {
+    async fn direct(bell: Bell) {
+        let held = Held(what: "direct")
+        await bell.rang
+        print("not reached {held.what}")
+    }
+
+    async fn throughInterface(bell: Ringer) {
+        let held = Held(what: "interface")
+        let times = await bell.rang
+        print("not reached {held.what} {times}")
+    }
+
+    async fn outer(bell: Bell) {
+        let held = Held(what: "outer")
+        await direct(bell)
+        print("not reached {held.what}")
+    }
+}
+
+async fn main() {
+    let bell = Bell()
+    {
+        let listener = Listener()
+        listener.direct(bell)
+        listener.throughInterface(bell)
+        listener.outer(bell)
+    }
+    await sleep(50)
+    print("end")
+    bell.ring()
+    await sleep(50)
+    print("done")
+}

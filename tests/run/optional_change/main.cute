@@ -1,0 +1,64 @@
+// A change made through `?.` is kept: the value is changed where it is.
+
+struct Box {
+    var names: [String] = []
+
+    fn add(name: String) -> Int {
+        names.append(name)
+        return names.size()
+    }
+}
+
+class Node {
+    var xs: [Int]? = [1]
+    var boxes: [Box] = []
+    var one: Box? = Box()
+    var next: Node? = null
+}
+
+object O: QObject {
+    prop names: [String] = []
+}
+
+fn say(n: Int) -> Int {
+    print("argument {n}")
+    return n
+}
+
+fn main() {
+    var m: [String: [Int]] = ["k": [1]]
+    m["k"]?.append(say(2))
+    m["absent"]?.append(say(3))
+    print("map {m.size()} {m["k"]!.size()}")
+
+    var o: Node? = Node()
+    o?.xs?.append(say(4))
+    o?.boxes?.append(Box())
+    print("chain {o!.xs!.size()} {o!.boxes.size()}")
+
+    o?.next?.xs?.append(say(5))
+    o!.next = Node()
+    o?.next?.xs?.append(6)
+    print("deeper {o!.next!.xs!.size()}")
+
+    let n = o?.one?.add("a")
+    print("result {n ?? 0} {o!.one!.names.size()}")
+
+    let owner = O()
+    let p: O? = owner
+    p?.names?.append("b")
+    print("property {p!.names.size()}")
+
+    var nested: [String: [String: [Int]]] = ["a": ["b": []]]
+    nested["a"]!["b"]?.append(7)
+    print("nested {nested["a"]!["b"]!.size()}")
+
+    var list: [[Int]?] = [[1], null]
+    list[0]?.append(2)
+    list[1]?.append(say(8))
+    print("list {list[0]!.size()}")
+
+    var text: String? = "a"
+    text?.append("b")
+    print("text {text!}")
+}

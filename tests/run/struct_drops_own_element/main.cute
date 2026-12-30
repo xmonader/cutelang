@@ -1,0 +1,53 @@
+// A method of a struct lets go of what its own list holds, whose `deinit`
+// empties and refills the list the struct is in.
+class K {
+    let c: C
+    var armed: Bool = true
+    init(c: C) { self.c = c }
+    deinit {
+        if armed {
+            c.ps.clear()
+            for i in 0..80 { c.ps.append(P()) }
+        }
+    }
+}
+
+struct P {
+    var ks: [K] = []
+    var m: [Int: K] = [:]
+    var tags: [String] = ["a"]
+
+    fn go() {
+        ks.clear()
+        tags.append("z")
+    }
+
+    fn drop_one() {
+        ks.removeAll(ks[0])
+        tags.append("z")
+    }
+
+    fn drop_entry() {
+        m.remove(1)
+        tags.append("z")
+    }
+}
+
+class C {
+    var ps: [P] = [P()]
+}
+
+fn main() {
+    let a = C()
+    a.ps[0].ks.append(K(a))
+    a.ps[0].go()
+    print("{a.ps.size()} {a.ps[0].tags.size()}")
+    let b = C()
+    b.ps[0].ks.append(K(b))
+    b.ps[0].drop_one()
+    print("{b.ps.size()}")
+    let d = C()
+    d.ps[0].m[1] = K(d)
+    d.ps[0].drop_entry()
+    print("{d.ps.size()}")
+}

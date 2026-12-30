@@ -21,6 +21,7 @@ mod closures;
 mod generics;
 mod jobs;
 mod owned;
+mod places;
 mod testing;
 
 use closures::{Expected, Stored, Want};
@@ -233,6 +234,9 @@ pub struct Ctx {
     pub gives_ret: bool,
     /// The C++ function returns a borrowed object as a checked reference.
     pub checked_ret: bool,
+    /// An `async` body hands out a plain pointer while a local of it can still
+    /// delete the object, so it declares a `cute::Returning`.
+    pub returning: bool,
     /// The C++ function returns containers with plain pointers.
     pub raw_ret: bool,
     pub is_async: bool,
@@ -245,6 +249,8 @@ pub struct Ctx {
     /// The body of a method or handler that can check whether `self` is still
     /// there, which `self` as `SELF` stands for until `frame_self` decides.
     pub running: bool,
+    /// The body of an object's `init`, which can delete what it builds.
+    pub building: bool,
     /// A handler that Qt does not disconnect when `self` goes: it holds `self`
     /// as a checked reference, `cute_self`.
     pub self_checked: bool,
@@ -399,9 +405,15 @@ pub struct Lowerer<'a> {
     pub uses_jobs: bool,
     /// That of each body by name, and those that may have to check `self`.
     pub bodies: Vec<(String, Acts)>,
+    /// The methods of structs once more, as `Struct.method`: which method a
+    /// call on a struct reaches is known, where a bare name stands for all.
+    pub struct_bodies: Vec<(String, Acts)>,
     pub frames: Vec<Framed>,
     /// Spill the arguments too when one of them has effects.
     hold_args: bool,
+    /// The span of the call that is a whole statement, whose result nothing
+    /// reads.
+    discarded: Option<Span>,
     /// What keeps the elements alive that the next closure is given.
     elements: Option<Borrow>,
     /// The one place where `super.init` may stand, and what it was given.
@@ -499,7 +511,7 @@ fn is_value(ty: &Ty) -> bool {
 }
 
 /// The types whose `+=` adds to the buffer they have.
-fn grows_in_place(ty: &Ty) -> bool {
+pub(crate) fn grows_in_place(ty: &Ty) -> bool {
     matches!(ty, Ty::String | Ty::List(_)) && !ty.owns_elements() || matches!(ty, Ty::Struct(n) if n == "QByteArray")
 }
 
@@ -633,8 +645,10 @@ impl<'a> Lowerer<'a> {
             awaited: None,
             acts: Acts::default(),
             bodies: Vec::new(),
+            struct_bodies: Vec::new(),
             frames: Vec::new(),
             hold_args: false,
+            discarded: None,
             elements: None,
             member_of_self: false,
             this_uses: 0,
@@ -811,7 +825,7 @@ impl<'a> Lowerer<'a> {
                 let name = t.object().unwrap_or_default().to_string();
                 format!("cute::Owned<{}>", self.use_type(&name))
             }
-            Ty::Weak(n) if self.sym.is_qobject(n) => format!("QPointer<{}>", self.use_type(n)),
+            Ty::Weak(n) if self.sym.is_qobject(n) => format!("cute::Seen<{}>", self.use_type(n)),
             Ty::Weak(n) => format!("cute::Weak<{}>", self.use_type(n)),
             Ty::WeakClass(t) => match &**t {
                 Ty::Class(n, args) => format!("std::weak_ptr<{}>", self.cpp_class(n, args)),
@@ -1916,7 +1930,7 @@ impl<'a> Lowerer<'a> {
         let Some(at) = stored else {
             return match () {
                 _ if self.ctx.self_checked => "cute_self.get()",
-                _ if self.ctx.running => SELF,
+                _ if self.ctx.running || self.ctx.building => SELF,
                 _ if interface => "cute_this",
                 _ => "this",
             };
@@ -2348,7 +2362,9 @@ impl<'a> Lowerer<'a> {
     /// its owner is deleted right there, which the name it went by shows.
     fn discard(&mut self, e: &Expr) -> bool {
         let outer = self.removes.take();
+        self.discarded = matches!(e.kind, ExprKind::Call(..)).then_some(e.span);
         let diverges = self.into(e, Sink::Discard);
+        self.discarded = None;
         let removes = std::mem::replace(&mut self.removes, outer);
         if let Some((at, name, call)) = removes {
             // Only a call that is the statement, and not through `?.`.
@@ -2835,6 +2851,19 @@ impl<'a> Lowerer<'a> {
                     .any(|v| v.part_of.is_some() && Some(&*v.cname) == moved);
                 let is_name = |c: &&str| !is_reference && is_word(c);
                 let code = moved.filter(is_name).unwrap_or(plain_literal(&val.code));
+                // What a `deinit` of a local can delete as the body ends is
+                // looked at again then.
+                let code = match ty.object().map(str::to_string) {
+                    Some(object)
+                        if self.ctx.is_async && !self.ctx.in_closure && !ty.is_owner() && self.locals_run_code() =>
+                    {
+                        self.ctx.returning = true;
+                        let class = self.use_type(&object);
+                        format!("cute_returning.keep(static_cast<{class} *>({code}))")
+                    }
+                    _ => code.to_string(),
+                };
+                let code = code.as_str();
                 if self.ctx.is_async && !val.code.starts_with("std::move(") && !self.ends_here(code, limit) {
                     self.emit(format!("{word} cute::returned({code});"));
                 } else {
@@ -3794,19 +3823,22 @@ impl<'a> Lowerer<'a> {
                 );
                 None
             }
-            Target::Prop { recv, field } => {
-                let tmp = self.fresh();
-                let mut get = format!("{recv}{}()", field.getter);
-                let mut new = tmp.clone();
-                if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
-                    get = self.checked_from_qt(get, &field.ty);
-                    new = self.plain_for_qt(new, &field.ty);
-                }
-                self.emit(format!("auto {tmp} = {get};"));
-                let set = format!("{recv}{}({new});", field.setter.clone().unwrap_or_default());
-                Some((tmp, field.ty.clone(), vec![set]))
-            }
+            Target::Prop { recv, field } => Some(self.property_copy(recv, &field)),
         }
+    }
+
+    /// A copy of a property in a local, and the statements that set it back.
+    fn property_copy(&mut self, recv: String, field: &Field) -> (String, Ty, Vec<String>) {
+        let tmp = self.fresh();
+        let mut get = format!("{recv}{}()", field.getter);
+        let mut new = tmp.clone();
+        if self.sym.types.get(&field.owner).is_some_and(|t| t.is_extern) {
+            get = self.checked_from_qt(get, &field.ty);
+            new = self.plain_for_qt(new, &field.ty);
+        }
+        self.emit(format!("auto {tmp} = {get};"));
+        let set = format!("{recv}{}({new});", field.setter.clone().unwrap_or_default());
+        (tmp, field.ty.clone(), vec![set])
     }
 
     /// What to write instead, when a `child` field of type `ty` is given an
@@ -3847,7 +3879,50 @@ impl<'a> Lowerer<'a> {
         (unmarked && takes_self).then_some(class.as_str())
     }
 
+    /// `rest` when `value` is `target + rest` for a variable or field `target`
+    /// that grows in place: written out, `s = s + x` is `s += x`.
+    fn appended(&mut self, target: &Expr, value: &Expr) -> Option<Expr> {
+        let plain = match &target.kind {
+            ExprKind::Ident(..) => true,
+            ExprKind::Member {
+                obj, optional: false, ..
+            } => matches!(obj.kind, ExprKind::Ident(..) | ExprKind::SelfExpr),
+            _ => false,
+        };
+        // `s + a + b` is `(s + a) + b`.
+        let (mut first, mut rest) = (value, Vec::new());
+        while let ExprKind::Binary("+", left, right) = &first.kind {
+            rest.push(right.as_ref());
+            first = left;
+        }
+        if !plain || rest.is_empty() || expr_text(first) != expr_text(target) {
+            return None;
+        }
+        let ty = self.probe(target);
+        if !grows_in_place(&ty) || self.probe(value) != ty {
+            return None;
+        }
+        // Only texts and lists all the way may be joined among themselves first.
+        if rest.len() > 1 && rest.iter().any(|r| self.probe(r) != ty) {
+            return None;
+        }
+        let mut sum = rest.pop()?.clone();
+        while let Some(next) = rest.pop() {
+            let span = sum.span.to(next.span);
+            sum = Expr {
+                kind: ExprKind::Binary("+", Box::new(sum), Box::new(next.clone())),
+                span,
+            };
+        }
+        Some(sum)
+    }
+
     fn assign(&mut self, target: &Expr, op: &str, value: &Expr) -> bool {
+        if op == "=" {
+            if let Some(rest) = self.appended(target, value) {
+                return self.assign(target, "+=", &rest);
+            }
+        }
         // Tells `m_x = X(parent: self)` apart from storing a stranger.
         let child_field = self
             .own_field(target)
@@ -3859,6 +3934,8 @@ impl<'a> Lowerer<'a> {
             self.expr(value, None);
             return false;
         };
+        // Some other value's storage, which a caller may be working on.
+        self.acts.writes |= self.local_root(target).is_none();
         let place = match place {
             Target::Element {
                 list,
@@ -3898,10 +3975,26 @@ impl<'a> Lowerer<'a> {
         // `+=` on a text or a list grows the buffer that is there, where `+`
         // would copy it first. A property is set to a new value either way.
         let grows = op == "+=" && matches!(place, Target::Place { .. }) && grows_in_place(&ty);
+        // A property of the program's own appends to what it stores and tells
+        // of the change, where reading it first would share the buffer and copy
+        // it. Code in the value that could change the property rules it out.
+        let adds = match &place {
+            Target::Prop { field, .. } => {
+                op == "+="
+                    && !runs_code
+                    && grows_in_place(&ty)
+                    && self
+                        .sym
+                        .types
+                        .get(&field.owner)
+                        .is_some_and(|t| !t.is_extern && t.kind == TypeKind::Object)
+            }
+            _ => false,
+        };
         // For `grows`: what is added, and what the target was before computing
         // that ran code which may have changed it.
         let (mut added, mut before) = (String::new(), None);
-        if op == "=" {
+        if op == "=" || adds {
             self.buf.extend(setup);
         } else {
             let current = match &place {
@@ -4014,8 +4107,21 @@ impl<'a> Lowerer<'a> {
                 if val.code == code {
                     val.code = format!("cute::id({code})");
                 }
-                self.emit(format!("{code} = {};", plain_literal(&val.code)));
+                // A `deinit` of what is replaced may free the storage.
+                if op == "=" && self.drop_runs_code(&ty, &mut HashSet::new()) && self.local_root(target).is_none() {
+                    self.emit(format!("cute::put({code}) = {};", plain_literal(&val.code)));
+                } else {
+                    self.emit(format!("{code} = {};", plain_literal(&val.code)));
+                }
                 self.buf.extend(after);
+            }
+            Target::Prop { recv, field } if adds && val.ty != Ty::Error => {
+                self.acts.direct = true;
+                let added = match reads_reference(&val.code) {
+                    true => format!("cute::value_of({})", val.code),
+                    false => plain_literal(&val.code).to_string(),
+                };
+                self.emit(format!("{recv}cute_add_{}({added});", field.name));
             }
             Target::Prop { recv, field } => {
                 let setter = field.setter.clone().unwrap_or_default();
@@ -5728,10 +5834,12 @@ impl<'a> Lowerer<'a> {
 
     /// What `co_await` is given for one emission of a signal of `sender`.
     fn wait_for(&mut self, sender: &str, signal: &Signal, ty: &Ty) -> String {
+        // The wait ends when one of the objects the function works on goes.
+        let guard = if self.ctx.guarded { ", cute_guard" } else { "" };
         if !self.sym.is_interface(&signal.owner) {
             let class = self.use_type(&signal.owner);
             let reference = self.signal_ref(&signal.owner, &signal.name, &class);
-            return format!("cute::wait({sender}, {reference})");
+            return format!("cute::wait({sender}, {reference}{guard})");
         }
         // Through an interface the object connects the slot itself. The copy
         // keeps an object that the value took over until it has emitted.
@@ -5742,7 +5850,7 @@ impl<'a> Lowerer<'a> {
         let name = &signal.name;
         format!(
             "cute::emission<{cpp}>({sender}->cute_object(), [cute_s = {sender}](auto cute_slot) \
-             {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }})"
+             {{ return cute_s->cute_on_{name}(cute_s->cute_object(), cute_slot); }}{guard})"
         )
     }
 
@@ -5772,6 +5880,12 @@ impl<'a> Lowerer<'a> {
             out = format!("std::move({out})");
         }
         Val::new(out, ty)
+    }
+
+    /// Whether a variable in scope runs code of the program when it ends.
+    fn locals_run_code(&self) -> bool {
+        let mut vars = self.scopes.iter().flat_map(|s| &s.vars);
+        vars.any(|v| self.drop_runs_code(&v.ty, &mut HashSet::new()))
     }
 
     fn check_guard(&mut self) {
@@ -6070,14 +6184,12 @@ impl<'a> Lowerer<'a> {
                     return self.scope_call(&scope, name, args, span);
                 }
                 if *optional {
-                    // A list element that the method changes is reached to be
-                    // changed. A map entry is read, as a copy.
                     let value = self.probe(obj).non_null().filter(is_value);
                     let class = value.and_then(|t| self.member_owner(&t).0);
-                    self.to_change = matches!(obj.kind, ExprKind::Index { .. })
-                        && class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len()));
+                    if class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len())) {
+                        return self.optional_change(obj, name, args, span);
+                    }
                     let recv = self.expr(obj, None);
-                    self.to_change = false;
                     if recv.ty == Ty::Error {
                         return recv;
                     }
@@ -6659,36 +6771,7 @@ impl<'a> Lowerer<'a> {
             let (class, _) = self.member_owner(&ty);
             if class.is_some_and(|c| self.sym.changes_receiver(&c, &name.text, args.len())) {
                 self.roll_back(before);
-                let Some((code, ty, after)) = self.place(obj) else {
-                    return Val::error();
-                };
-                let is_own = match &ty {
-                    Ty::Struct(n) => self.sym.types.get(n).is_some_and(|t| !t.is_extern),
-                    _ => true,
-                };
-                let recv = Val::place(code, ty);
-                // The arguments run before the value is reached, which they
-                // may delete along with its owner.
-                self.hold_args = args.iter().any(|a| may_have_effects(&a.value));
-                let result = self.method_call(recv, obj, name, args, span);
-                self.hold_args = false;
-                if is_own && !is_place(obj) && result.ty == Ty::Unit {
-                    return self.fail("this changes a temporary copy; keep it in a `var` first", obj.span);
-                }
-                if after.is_empty() || result.ty == Ty::Error {
-                    return result;
-                }
-                // Write the changed copy back through the property setter.
-                let result = if result.ty == Ty::Unit {
-                    self.emit(format!("{};", result.code));
-                    Val::new("", Ty::Unit)
-                } else {
-                    let tmp = self.fresh();
-                    self.emit(format!("auto {tmp} = {};", result.code));
-                    Val::new(tmp, result.ty)
-                };
-                self.buf.extend(after);
-                return result;
+                return self.change_value(obj, name, args, span);
             }
         }
         self.buf.extend(setup);
@@ -6744,6 +6827,9 @@ impl<'a> Lowerer<'a> {
         // A copy refers to the same object, or keeps the same instance alive.
         let refers = inner.is_some_and(|t| matches!(t, Ty::Object(_) | Ty::Class(..) | Ty::Interface(_)))
             || matches!(&recv.ty, Ty::Owned(_));
+        // For a nullable object: what reads it at the call, and stops there
+        // if the arguments deleted it.
+        let mut checked = None;
         if acts && refers {
             if let Ty::Owned(t) = recv.ty.clone() {
                 recv = self.coerce(recv, &t, obj.span);
@@ -6752,8 +6838,9 @@ impl<'a> Lowerer<'a> {
                 // Checked at the call: a nullable object would be read as a
                 // pointer before the arguments run.
                 Some(object @ Ty::Object(_)) if self.is_guarded(&recv.ty) => {
-                    let (tmp, cpp) = (self.fresh(), self.cpp_local(&object));
+                    let (tmp, cpp) = (self.fresh(), self.cpp_local(&object.optional()));
                     self.emit(format!("{cpp} {tmp} = {};", recv.code));
+                    checked = Some(format!("{tmp}.value()"));
                     recv.code = tmp;
                 }
                 _ => self.spill(&mut recv),
@@ -6767,10 +6854,10 @@ impl<'a> Lowerer<'a> {
         }
         // A value may be changed by the method, so it is reached again after
         // the arguments, and checked.
-        let again = (acts && !refers && (recv.lvalue || changed)).then(|| {
+        let again = checked.or((acts && !refers && (recv.lvalue || changed)).then(|| {
             let what = self.null_message(obj, obj.span);
             format!("cute::unwrap({}, {what})", recv.code)
-        });
+        }));
         let out = self.optional_chain(recv, obj, |s, mut inner| {
             if let Some(again) = again {
                 inner.code = again;
@@ -6868,6 +6955,14 @@ impl<'a> Lowerer<'a> {
             }
         }
         let is_reference = recv.ty.object().is_some() || matches!(recv.ty, Ty::Class(..));
+        if is_value(&recv.ty)
+            && !matches!(obj.kind, ExprKind::SelfExpr)
+            && is_place(obj)
+            && self.sym.changes_receiver(&class, &name.text, args.len())
+            && self.local_root(obj).is_none()
+        {
+            self.acts.writes = true;
+        }
         let grows = matches!(name.text.as_str(), "append" | "prepend" | "reserve");
         let methods = self.sym.methods_of(&class, &name.text);
         if methods.is_empty() {
@@ -6937,7 +7032,26 @@ impl<'a> Lowerer<'a> {
                 return val;
             }
         }
-        if let Some(func) = methods[0].call.clone() {
+        // Removing what may run a `deinit` changes more than the container, also
+        // one that is a field of `self` in a struct.
+        let container = matches!(recv.ty, Ty::List(_) | Ty::Map(..) | Ty::Set(_));
+        let drops = container
+            && !methods.iter().all(|m| m.is_const)
+            && !matches!(name.text.as_str(), "append" | "prepend" | "reserve")
+            && self.drop_runs_code(&recv.ty, &mut HashSet::new());
+        self.acts.direct |= drops;
+        // The methods of Qt that would run it in the middle of their work.
+        let held = match name.text.as_str() {
+            "clear" => Some("cute::clear_held"),
+            "remove" => Some("cute::remove_held"),
+            "removeAll" => Some("cute::remove_all_held"),
+            "removeOne" => Some("cute::remove_one_held"),
+            _ => None,
+        };
+        let held = held
+            .filter(|_| drops && self.local_root(obj).is_none_or(|root| root == "self"))
+            .map(str::to_string);
+        if let Some(func) = methods[0].call.clone().or(held) {
             let m = methods[0].clone();
             self.mark_call(crate::background::callee_mark(self.sym, &m, &name.text));
             self.effects += usize::from(!m.is_const || m.acts);
@@ -6960,7 +7074,7 @@ impl<'a> Lowerer<'a> {
             }
             return self.read(Val::new(code, ret));
         }
-        let receiver = self.own_receiver(&recv, &methods);
+        let receiver = self.own_receiver(&recv, obj, &name.text, args, &methods);
         let val = self.invoke(receiver.dot(), &methods, &name.text, args, &*map, name.span, span);
         if self.sym.owns(&recv.ty) {
             // The result may be something the receiver owns.
@@ -6976,46 +7090,6 @@ impl<'a> Lowerer<'a> {
             }
         }
         val
-    }
-
-    /// The value a `const` method of a struct works on. The method may change
-    /// the list or the field it is called in, through an object or a function
-    /// that it can reach, and must go on seeing the value it was called on.
-    fn own_receiver(&self, recv: &Val, methods: &[Rc<Method>]) -> Val {
-        let mut out = recv.clone();
-        let reads = methods.iter().all(|m| !m.is_extern && m.is_const && !m.is_static);
-        if !matches!(recv.ty, Ty::Struct(_)) || !reads || self.is_fixed(recv) {
-            return out;
-        }
-        let mut params = methods.iter().flat_map(|m| &m.params);
-        let mut seen = HashSet::new();
-        if self.reaches_shared(&recv.ty, &mut seen) || params.any(|p| self.reaches_shared(&p.ty, &mut seen)) {
-            out.code = format!("cute::value_of({})", recv.code);
-            out.atom = true;
-        }
-        out
-    }
-
-    /// Whether through a value of this type something can be changed that
-    /// others see.
-    fn reaches_shared(&self, ty: &Ty, seen: &mut HashSet<String>) -> bool {
-        match ty {
-            Ty::Object(_) | Ty::Weak(_) | Ty::WeakClass(_) | Ty::Owned(_) => true,
-            Ty::Class(..) | Ty::Interface(_) | Ty::Fn(_) | Ty::LocalFn(_) | Ty::Param(_) => true,
-            Ty::List(t) | Ty::Set(t) | Ty::Optional(t) => self.reaches_shared(t, seen),
-            Ty::Map(a, b) | Ty::Result(a, b) => self.reaches_shared(a, seen) || self.reaches_shared(b, seen),
-            Ty::Struct(name) => {
-                let own = self.sym.types.get(name).filter(|t| !t.is_extern);
-                seen.insert(name.clone())
-                    && own.is_some_and(|t| t.fields.iter().any(|f| self.reaches_shared(&f.ty, seen)))
-            }
-            Ty::Enum(name) => {
-                let own = self.sym.enums.get(name).filter(|e| !e.is_extern);
-                let mut fields = own.into_iter().flat_map(|e| &e.cases).flat_map(|c| &c.fields);
-                seen.insert(name.clone()) && fields.any(|(_, t)| self.reaches_shared(t, seen))
-            }
-            _ => false,
-        }
     }
 
     /// A container or generic class may hold on to the objects it was given.
@@ -7268,6 +7342,12 @@ impl<'a> Lowerer<'a> {
         let ret = map(&method.ret);
         let recv = self.read_receiver(recv, &method, &ret);
         let mut code = self.extern_call(&recv, &cpp, &join_codes(&vals), &method, &ret);
+        // Qt's way up to what may be deleting this object.
+        let up = ["parent", "parentWidget", "window", "nativeParentWidget"];
+        if method.is_extern && up.contains(&name) && ret.object().is_some_and(|o| self.sym.is_qobject(o)) {
+            let check = if ret.non_null().is_some() { "here" } else { "there" };
+            code = format!("cute::{check}({code})");
+        }
         if method.view {
             code = format!("cute::owned_text({code})");
         }
@@ -7489,6 +7569,9 @@ impl<'a> Lowerer<'a> {
             {
                 let args = args.replace("cute::moving(", "cute::moving_into(cute::pointer(cute_r), ");
                 around(format!("return cute_r->{name}({args});"))
+            }
+            _ if name == "removeSceneEventFilter" && method.owner == "QGraphicsItem" => {
+                around(format!("cute::remove_filter(cute::pointer(cute_r), {args});"))
             }
             _ => plain,
         };

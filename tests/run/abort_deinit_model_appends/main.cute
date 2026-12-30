@@ -1,0 +1,22 @@
+// A `deinit` that appends to the model during `removeRow`.
+import Qt.Gui
+
+object Row: QStandardItem {
+    weak var owner: QStandardItemModel? = null
+    init(model: QStandardItemModel) {
+        super.init("r")
+        self.owner = model
+    }
+    deinit {
+        if let m = owner {
+            if m.rowCount() < 40 { for i in 0..40 { m.appendRow(QStandardItem("n")) } }
+        }
+    }
+}
+
+fn main() {
+    let m = QStandardItemModel()
+    for i in 0..4 { m.appendRow(Row(m)) }
+    m.removeRow(0)
+    print("done {m.rowCount()}")
+}

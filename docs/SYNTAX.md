@@ -847,7 +847,13 @@ object that a value takes over and that holds that value again.
   after construction (`Node(name: "a", parent: root)`).
 - Optional access: `a?.b`, `a ?? b`, force unwrap `a!` (aborts with a message
   when null). `?.` covers the one member or call after it, so a longer chain
-  writes it at every step: `a?.name?.size()`.
+  writes it at every step: `a?.name?.size()`. A call through `?.` that changes a
+  value (`config?.paths?.append(p)`, `byName["x"]?.append(1)`) changes it where it
+  is, so it needs a `var` or a field, and does nothing when a step finds nothing.
+  Its arguments are not computed then. A change whose only trace would be in a
+  temporary is an error: `list().append(x)`, a statement such as
+  `list().removeOne(x)`, or a setter of a Qt value that a method returned
+  (`item.font().setBold(true)`: take the font, change it and set it back).
 - Errors: `Ok(v)`, `Err(e)`, `e?` (return the `Err` early), `e else { v }`. A
   `Result<Unit, E>` is made with `Ok()` or `Err(e)`, and matched with `Ok()` or
   `Ok(_)`. `r.isOk()` and `r.isErr()` ask which one it is; `!` does not unwrap
@@ -881,6 +887,14 @@ object that a value takes over and that holds that value again.
   cache. A method of a `struct` changes the value when it assigns to a field,
   changes a field through a method, or calls such a method of its own. Only the
   other methods can be called on a `let`.
+- A method that changes a struct works on the list element, map entry or field it
+  is called on. When the method can change something outside its own struct (it
+  writes through an object or class, calls a function value, emits a signal, or
+  calls something that does), it works on a copy, which is put back into the same
+  index, key or field when it returns. A program that reads the element meanwhile
+  sees the value from before the call, and a change it makes to that element
+  meanwhile is replaced by the method's result. If the index, key or object is
+  gone by then, the program stops.
 - `Int` arithmetic wraps around on overflow.
 - There are no bit operators on `Int` (`|` and `&` are for Qt flags), no `<<`
   and no `>>`: use `*`, `/` and `%`. Text is repeated with `repeated` and padded
@@ -1465,8 +1479,9 @@ program. A stream is kept in a handle: `await background numbers(1)` is refused.
 A `Sink` is only a parameter: it can be passed on and captured by a local
 closure, never stored, returned or kept in a variable.
 
-A function that waits for a signal of an object that is deleted stops there, as
-it does when one of the objects it works on goes, and what it holds is freed.
+A function that waits for a signal stops there when the sender is deleted, and
+when one of the objects it works on is, also if the signal would never come.
+What it holds is freed then.
 
 `Job<R>` is the type of a handle, for a field or a parameter. A program that
 declares a type of this name has its own instead. Handles stay on the main
@@ -1499,6 +1514,28 @@ signals between objects that the job made; `print`, `abs`, `min`, `max`, `Int`,
 `Float`, `Ok`, `Err`; the methods of lists, sets, maps and ranges; the methods
 of `String` that only read it, and most that change it; and what the bindings
 mark.
+
+`QDirIterator` is not safe there, because Qt's documentation says nothing about
+it. A job walks a tree of directories with `QDir.entryInfoList`, and does not
+follow links to directories:
+
+```
+fn files(root: String) -> [String] {
+    var found: [String] = []
+    var waiting = [root]
+    while !waiting.isEmpty() && !cancelled() {
+        let dir = QDir(waiting.takeLast()!)
+        for entry in dir.entryInfoList(QDir.Files | QDir.Dirs | QDir.NoDotAndDotDot, QDir.Name) {
+            if !entry.isDir() {
+                found.append(entry.fileName())
+            } else if !entry.isSymLink() {
+                waiting.append(entry.absoluteFilePath())
+            }
+        }
+    }
+    found
+}
+```
 
 The bindings mark a type `@background` when a job may create it and call its
 non-static methods, `@sendable` when a copy may also go to another thread, a

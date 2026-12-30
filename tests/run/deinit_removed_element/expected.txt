@@ -1,0 +1,8 @@
+clear 150
+removeAt 150
+removeAll 150
+map remove 50
+map insert 50
+map clear 50
+assign 50 1
+method 50 1

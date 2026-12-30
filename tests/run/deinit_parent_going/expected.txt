@@ -1,0 +1,7 @@
+whole
+panel: false false
+note: false false
+child of a window
+note: false false
+by itself
+note: true true

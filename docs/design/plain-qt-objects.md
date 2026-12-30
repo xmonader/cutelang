@@ -607,10 +607,22 @@ What was built differs from the text above in these places.
   returns false marks nothing as deleted.
 - An override of `QLayout.addItem` counts the item as taken when it returns, so
   that it can pass the item on.
-- Two faults of Qt are not stopped. An event filter that removes the item it
-  is watching and returns `false` crashes Qt 6.10, as the same C++ does. A
-  `deinit` that runs while the widget holding it is destroyed still sees that
-  widget through a `weak` reference, which was so before for child objects.
+- Qt walks its list of the filters of an item while it calls them. A
+  `sceneEventFilter` that takes itself or the watched item off that list, by
+  removing an item or with `removeSceneEventFilter`, ends the walk: `cute::Filtering`
+  makes it return `true`, so later filters are not asked and the item does not get
+  the event. C++ of the program that does the same is not seen.
+- While the `deinit` of an object runs because its parent deletes what it holds,
+  that parent, and each one above it that does the same, reads as deleted:
+  through a `weak` reference and through `parent`, `parentWidget`, `window` and
+  `nativeParentWidget` (`cute::Dying`, `cute::Seen`). Qt's `QPointer` would
+  still give the pointer to a widget whose own class is already destroyed. A
+  handler of `destroyed` and a method of Qt that gives an ancestor by another
+  name are not covered.
+  Nor is the `deinit` of a class instance held by a child that has no `deinit`
+  of its own: a `weak QWidget` there still reads the widget whose children are
+  being deleted, which is still a `QWidget` then, though no longer of its
+  subclass, and reads as deleted through a reference of the subclass.
 - The diagram turns on mouse tracking in its view. The group of items it had
   before turned it on by accident.
 

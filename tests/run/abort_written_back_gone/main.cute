@@ -1,0 +1,20 @@
+// The element is gone when the changed copy is to be put back.
+struct P {
+    var tags: [String] = []
+
+    fn empty(c: C) {
+        c.ps.clear()
+        tags.append("z")
+        print("{tags.size()}")
+    }
+}
+
+class C {
+    var ps: [P] = [P()]
+}
+
+fn main() {
+    let c = C()
+    c.ps[0].empty(c)
+    print("never")
+}

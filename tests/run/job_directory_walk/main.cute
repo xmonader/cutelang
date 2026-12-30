@@ -1,0 +1,35 @@
+// Walking a directory tree in a job, with `QDir.entryInfoList`.
+import Qt.Core
+
+fn files(root: String) -> [String] {
+    var found: [String] = []
+    var waiting = [root]
+    while !waiting.isEmpty() && !cancelled() {
+        let dir = QDir(waiting.takeLast()!)
+        for entry in dir.entryInfoList(QDir.Files | QDir.Dirs | QDir.NoDotAndDotDot, QDir.Name) {
+            if !entry.isDir() {
+                found.append(entry.fileName())
+            } else if !entry.isSymLink() {
+                waiting.append(entry.absoluteFilePath())
+            }
+        }
+    }
+    found
+}
+
+fn write(path: String) {
+    let file = QFile(path)
+    file.open(QIODevice.WriteOnly)
+}
+
+async fn main() {
+    let dir = QTemporaryDir()
+    let root = dir.path()
+    QDir(root).mkpath("a/b")
+    write("{root}/top")
+    write("{root}/a/one")
+    write("{root}/a/b/two")
+    for name in await background files(root) {
+        print(name)
+    }
+}

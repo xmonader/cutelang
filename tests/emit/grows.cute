@@ -1,0 +1,27 @@
+// `s = s + x` is `s += x`: what `s` holds is not copied first. A property
+// appends to what it stores.
+object Log: QObject {
+    prop text: String = ""
+    prop lines: [String] = []
+    var buffer: String = ""
+
+    fn add(line: String) {
+        buffer = buffer + line
+        self.buffer = self.buffer + line + "\n"
+        text += line
+        text = text + line
+        lines += [line]
+    }
+}
+
+fn main() {
+    var s = ""
+    s = s + "a"
+    var all: [Int] = []
+    all = all + [1]
+    let log = Log()
+    log.add(s)
+    log.text += "b"
+    print("{s} {log.text}")
+    print("{all.size()}")
+}

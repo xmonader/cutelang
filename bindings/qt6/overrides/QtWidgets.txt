@@ -385,5 +385,8 @@ QTreeWidget.addTopLevelItem @drops
 QTreeWidget.addTopLevelItems @drops
 QTreeWidget.insertTopLevelItem @drops
 QTreeWidget.insertTopLevelItems @drops
+QTreeWidgetItem.insertChild @drops
+QTreeWidgetItem.insertChildren @drops
+QFormLayout.setItem @drops
 QTableWidget.insertRow @drops
 QTableWidget.insertColumn @drops

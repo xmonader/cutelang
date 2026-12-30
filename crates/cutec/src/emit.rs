@@ -9,7 +9,8 @@ use crate::deletes::{self, Framed};
 use crate::diag::Diagnostic;
 use crate::generics::{self, Body, Kind, Need};
 use crate::lower::{
-    case_name, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT, FUNCTIONS, LINE_MARK,
+    case_name, grows_in_place, held_by_parent, new_object, plain_literal, quote, Lowerer, CONSTANTS, EMPTY_TEXT,
+    FUNCTIONS, LINE_MARK,
 };
 use crate::modules::{self, Facts};
 use crate::qml::{self, Interface, View};
@@ -109,6 +110,7 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
     let mut launches = Vec::new();
     let mut bodies = Vec::new();
     let mut app_bodies = Vec::new();
+    let (mut struct_bodies, mut app_struct_bodies) = (Vec::new(), Vec::new());
     let mut units = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let mut em = Emitter {
@@ -164,6 +166,10 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             app_bodies.extend(em.lw.bodies.iter().cloned());
         }
         bodies.append(&mut em.lw.bodies);
+        if !is_test {
+            app_struct_bodies.extend(em.lw.struct_bodies.iter().cloned());
+        }
+        struct_bodies.append(&mut em.lw.struct_bodies);
         units.push(Unit {
             em,
             decl_headers,
@@ -177,6 +183,11 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
         .extend(jobs.into_iter().map(|(at, message)| Diagnostic::new(message, at)));
     let foreign = foreign_calls(sym, programs, &virtuals);
     let deleting = deletes::can_delete(&bodies, foreign.clone());
+    // What a struct method does is also told apart by the struct.
+    struct_bodies.extend(bodies.iter().cloned());
+    app_struct_bodies.extend(app_bodies.iter().cloned());
+    let touching = deletes::can_touch(&struct_bodies, foreign.clone());
+    let app_touching = deletes::can_touch(&app_struct_bodies, foreign.clone());
     let known: HashSet<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
     // A file of the program is compiled without the tests, and comes out the
     // same beside them: what they can do to it is in `foreign`.
@@ -193,6 +204,13 @@ pub fn emit_module(sym: &Symbols, programs: &[Program], checked: bool) -> (Check
             .iter()
             .map(|f| deletes::may_delete(&f.acts, deleting, known))
             .collect();
+        let (touching, all) = match is_test_unit(i) {
+            true => (&touching, &struct_bodies),
+            false => (&app_touching, &app_struct_bodies),
+        };
+        let all: HashSet<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
+        deletes::choose(&mut unit.em.defs, touching, &all);
+        deletes::choose(&mut unit.em.templates, touching, &all);
         deletes::resolve(&mut unit.em.defs, &frames, &checks);
         deletes::resolve(&mut unit.em.templates, &frames, &checks);
     }
@@ -2083,6 +2101,16 @@ impl<'a> Emitter<'a> {
             } else {
                 IN_ITEM
             };
+            if item && m.name.text == "sceneEventFilter" {
+                let watched = plist.first().and_then(|p| p.rsplit(' ').next());
+                let watched = watched.unwrap_or_default();
+                body.insert(
+                    0,
+                    format!("const cute::Filtering<QGraphicsItem> cute_filtering(this, {watched});"),
+                );
+                body.insert(1, "return cute_filtering.end([&]() -> bool {".into());
+                body.push("}());".into());
+            }
             body.insert(0, line.into());
         }
         self.define(t, head, body);
@@ -2239,28 +2267,47 @@ impl<'a> Emitter<'a> {
         } else {
             Vec::new()
         };
-        // `init` and `deinit` cannot delete what they are building or ending.
+        // A `deinit` cannot delete what it is ending, and nothing has an
+        // instance whose `init` runs. An object may have a parent already.
         let kind = self.lw.ctx.self_ty.as_ref().map(|t| self.sym.types[t].kind);
+        let building = self.lw.ctx.in_init && kind == Some(TypeKind::Object);
         let in_method = matches!(kind, Some(TypeKind::Object | TypeKind::Class | TypeKind::Interface))
             && !self.lw.ctx.in_init
             && !self.lw.ctx.in_deinit;
         self.lw.ctx.running = in_method;
+        // Names `self` through the check, without the rest of what a method does.
+        self.lw.ctx.building = building;
         let around = std::mem::take(&mut self.lw.acts);
         let mut lines = self.lw.body(body, end);
         self.lw.ctx.running = false;
         let acts = std::mem::replace(&mut self.lw.acts, around);
-        self.lw.bodies.push((std::mem::take(&mut self.body_name), acts.clone()));
-        if in_method {
+        let body_name = std::mem::take(&mut self.body_name);
+        if let Some(t) = self
+            .lw
+            .ctx
+            .self_ty
+            .as_ref()
+            .filter(|t| self.sym.types[*t].kind == TypeKind::Struct)
+        {
+            self.lw.struct_bodies.push((format!("{t}.{body_name}"), acts.clone()));
+        }
+        self.lw.bodies.push((body_name, acts.clone()));
+        self.lw.ctx.building = false;
+        if in_method || building {
             let this = if kind == Some(TypeKind::Interface) {
                 "cute_this"
             } else {
                 "this"
             };
             deletes::wrap(&mut lines, self.lw.frames.len());
-            self.lw.frames.push(Framed { acts, this });
+            self.lw.frames.push(Framed { acts, this, building });
         }
         self.lw.ctx.guarded = false;
         lines.splice(0..0, guards);
+        if std::mem::take(&mut self.lw.ctx.returning) {
+            // First, so that it ends after the other locals.
+            lines.insert(0, "cute::Returning cute_returning;".into());
+        }
         let mut params = self.lw.finish_params();
         for (text, info) in params.iter_mut().zip(infos) {
             // Callers pass a plain pointer; the body checks it when it is used.
@@ -2957,6 +3004,10 @@ impl<'a> Emitter<'a> {
         }
         let name = decl_name(&t.name.text);
         let class = qualified(t);
+        // What the `deinit` and the fields do must not reach what deletes this.
+        if t.deinit.is_some() {
+            lines.insert(0, "const cute::Dying cute_dying(this);".into());
+        }
         if ends_early {
             lines.insert(0, "this->cute_ended = true;".into());
             self.define(t, format!("void {class}::cute_end() {{"), lines);
@@ -3081,6 +3132,9 @@ impl<'a> Emitter<'a> {
             let out = if p.is_private { &mut private } else { &mut lines };
             out.push(format!("{ty} {}() const {{ return m_{}{read}; }}", p.getter, p.name));
             out.push(format!("void {setter}({ty} value);"));
+            if grows_in_place(&p.ty) {
+                out.push(format!("void cute_add_{}(const {ty} &cute_added);", p.name));
+            }
             let converted = in_qml && !self.qml.hidden.contains(&(t.name.text.clone(), p.name.clone()));
             if let Some(view) = qml::stored_view(&p.ty).filter(|_| converted) {
                 let qt = view_type(view);
@@ -3535,6 +3589,17 @@ impl<'a> Emitter<'a> {
                     format!("Q_EMIT {}();", p.notify.clone().unwrap_or_default()),
                 ],
             );
+            if grows_in_place(&p.ty) {
+                self.define(
+                    t,
+                    format!("void {name}::cute_add_{}(const {ty} &cute_added) {{", p.name),
+                    vec![
+                        "if (cute_added.isEmpty()) return;".to_string(),
+                        format!("m_{} += cute_added;", p.name),
+                        format!("Q_EMIT {}();", p.notify.clone().unwrap_or_default()),
+                    ],
+                );
+            }
         }
         for m in &t.methods {
             self.method_body(t, m);

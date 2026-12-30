@@ -1,0 +1,122 @@
+// A method of a struct that changes it, called where the method itself can
+// empty what holds the struct: it works on a copy, put back into the same place.
+
+interface Wiper {
+    fn wipe()
+}
+
+struct P {
+    var tags: [String] = ["a"]
+    var sub: [P] = []
+
+    fn refill(c: C) {
+        c.ps.clear()
+        for i in 0..50 { c.ps.append(P()) }
+        tags.append("z")
+    }
+
+    fn refillMap(c: C) {
+        c.map.clear()
+        for i in 0..50 { c.map["k{i}"] = P() }
+        c.map["a"] = P()
+        tags.append("m")
+    }
+
+    fn replaceField(c: C) {
+        c.one = P(tags: [])
+        tags.append("f")
+    }
+
+    fn size(c: C) -> Int {
+        c.ps.clear()
+        for i in 0..20 { c.ps.append(P(tags: [])) }
+        return tags.size()
+    }
+
+    fn viaClosure(f: fn()) {
+        f()
+        tags.append("q")
+    }
+
+    fn viaInterface(w: Wiper) {
+        w.wipe()
+        tags.append("i")
+    }
+
+    fn viaStatic() {
+        QCoreApplication.processEvents()
+        tags.append("e")
+    }
+
+    fn plain() {
+        tags.append("p")
+    }
+}
+
+class C {
+    var ps: [P] = [P()]
+    var map: [String: P] = ["a": P()]
+    var one: P? = P()
+    var two: P = P(sub: [P()])
+    var nested: [[P]] = [[P()]]
+
+    fn own() {
+        ps[0].refill(self)
+    }
+}
+
+object W: QObject, Wiper {
+    var c: C? = null
+    fn wipe() {
+        c!.ps.clear()
+        for i in 0..30 { c!.ps.append(P()) }
+    }
+}
+
+object O: QObject {
+    prop rows: [P] = [P()]
+}
+
+fn main() {
+    let c = C()
+    c.ps[0].refill(c)
+    print("element {c.ps.size()} {c.ps[0].tags.size()} {c.ps[1].tags.size()}")
+    print("const {c.ps[0].size(c)} {c.ps.size()}")
+
+    c.map["a"]!.refillMap(c)
+    print("entry {c.map.size()} {c.map["a"]!.tags.size()}")
+
+    c.one!.replaceField(c)
+    print("field {c.one!.tags.size()}")
+
+    c.two.sub[0].refill(c)
+    print("element of a field {c.two.sub[0].tags.size()}")
+
+    c.ps.clear()
+    c.ps.append(P())
+    c.nested[0][0].refill(c)
+    print("element of an element {c.nested[0][0].tags.size()} {c.ps.size()}")
+
+    c.own()
+    print("own {c.ps.size()} {c.ps[0].tags.size()}")
+
+    var local = [P()]
+    local[0].viaClosure(|| {
+        local.clear()
+        for i in 0..40 { local.append(P(tags: [])) }
+    })
+    print("closure {local.size()} {local[0].tags.size()}")
+
+    let w = W()
+    w.c = c
+    c.ps[0].viaInterface(w)
+    print("interface {c.ps.size()} {c.ps[0].tags.size()}")
+
+    c.ps[0].viaStatic()
+    c.ps[0].plain()
+    print("static {c.ps[0].tags.size()}")
+
+    let o = O()
+    o.rows[0].viaClosure(|| { o.rows = [] })
+    print("prop {o.rows.size()} {o.rows[0].tags.size()}")
+}
