@@ -50,6 +50,21 @@ fn generate(path: String) -> Bool {
     painter.end()
 }
 
+// The generator writes to its device when its painter ends and does not
+// notice that the device is deleted, so it stays while the generator lives.
+fn intoBuffer() {
+    let generator = QSvgGenerator()
+    if true {
+        let buffer = QBuffer()
+        buffer.open(QIODevice.WriteOnly)
+        generator.setOutputDevice(buffer)
+    }
+    let painter = QPainter(generator)
+    painter.drawLine(0, 0, 5, 5)
+    painter.end()
+    print("written after {generator.outputDevice()?.isOpen() ?? false}")
+}
+
 fn main(args: [String]) {
     let app = QApplication(args)
     let renderer = QSvgRenderer(Drawing.toUtf8())
@@ -91,4 +106,5 @@ fn main(args: [String]) {
     print("green {pixel(render(written), 5)} {pixel(render(written), 15)}")
     childOf(first, path)
     print("children {first.childItems().size()}")
+    intoBuffer()
 }

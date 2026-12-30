@@ -33,7 +33,7 @@ extern object QSvgGenerator: QPaintDevice {
     @const fn fileName() -> String
     fn setFileName(@ref fileName: String)
     @const fn outputDevice() -> QIODevice?
-    fn setOutputDevice(outputDevice: QIODevice?)
+    fn setOutputDevice(@uses outputDevice: QIODevice?)
     fn setResolution(dpi: Int32)
     @const fn resolution() -> Int32
     @const fn svgVersion() -> QSvgGenerator.SvgVersion
