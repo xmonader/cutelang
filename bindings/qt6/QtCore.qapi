@@ -5305,8 +5305,8 @@ extern struct QCborParserError {
 extern object QCborStreamReader {
     init()
     init(@ref data: QByteArray)
-    init(device: QIODevice?)
-    fn setDevice(device: QIODevice?)
+    init(@uses device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn addData(@ref data: QByteArray)
     fn reparse()
@@ -5363,8 +5363,8 @@ extern object QCborStreamReader {
 
 @cpp(header: "QtCore/QCborStreamWriter")
 extern object QCborStreamWriter {
-    init(device: QIODevice?)
-    fn setDevice(device: QIODevice?)
+    init(@uses device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn append(u: UInt64)
     fn append(i: Int)
@@ -5844,10 +5844,10 @@ extern object QCryptographicHash {
 @cpp(header: "QtCore/QDataStream")
 extern object QDataStream: QIODeviceBase {
     init()
-    init(arg1: QIODevice?)
+    init(@uses arg1: QIODevice?)
     @implicit init(@ref arg1: QByteArray)
     @const fn device() -> QIODevice?
-    fn setDevice(arg1: QIODevice?)
+    fn setDevice(@uses arg1: QIODevice?)
     @const fn atEnd() -> Bool
     @const fn status() -> QDataStream.Status
     fn setStatus(status: QDataStream.Status)
@@ -8991,7 +8991,7 @@ extern struct QTextBoundaryFinder {
 @cpp(header: "QtCore/QTextStream") @background
 extern object QTextStream: QIODeviceBase {
     init()
-    init(device: QIODevice?)
+    init(@uses device: QIODevice?)
     init(@ref array: QByteArray, @optional openMode: QIODeviceBase.OpenMode)
     fn setEncoding(encoding: QStringConverter.Encoding)
     @const fn encoding() -> QStringConverter.Encoding
@@ -9001,7 +9001,7 @@ extern object QTextStream: QIODeviceBase {
     @const fn generateByteOrderMark() -> Bool
     fn setLocale(@ref locale: QLocale)
     @const fn locale() -> QLocale
-    fn setDevice(device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     @const fn status() -> QTextStream.Status
     fn setStatus(status: QTextStream.Status)
@@ -9667,9 +9667,9 @@ extern struct QXmlStreamNotationDeclaration {
 @cpp(header: "QtCore/QXmlStreamReader")
 extern object QXmlStreamReader {
     init()
-    init(device: QIODevice?)
+    init(@uses device: QIODevice?)
     init(data: String)
-    fn setDevice(device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn addData(data: String)
     fn clear()
@@ -9730,8 +9730,8 @@ extern object QXmlStreamReader {
 @cpp(header: "QtCore/QXmlStreamWriter")
 extern object QXmlStreamWriter {
     init()
-    init(device: QIODevice?)
-    fn setDevice(device: QIODevice?)
+    init(@uses device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn setAutoFormatting(arg1: Bool)
     @const fn autoFormatting() -> Bool

@@ -124,3 +124,18 @@ QUndoCommand.mergeWith @virtual
 QUndoCommand.mergeWith @const_cast
 QUndoStack.push @drops
 QUndoStack.clear @drops
+
+# These read or write a device that they do not watch: its owner does not delete
+# it while one of them lives.
+QImageReader.init.device @uses
+QImageReader.setDevice.device @uses
+QImageWriter.init.device @uses
+QImageWriter.setDevice.device @uses
+QMovie.init.device @uses
+QMovie.setDevice.device @uses
+QTextDocumentWriter.init.device @uses
+QTextDocumentWriter.setDevice.device @uses
+QImageIOHandler.setDevice.device @uses
+QPdfWriter.init.device @uses
+QPainter.init.arg1 @uses
+QPainter.begin.arg1 @uses

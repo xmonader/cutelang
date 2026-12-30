@@ -86,3 +86,18 @@ QUrl.setHost.host @nullable
 QUrl.setQuery.query @nullable
 QUrl.setFragment.fragment @nullable
 QUrlQuery.addQueryItem.value @nullable
+
+# These read or write a device that they do not watch: its owner does not delete
+# it while one of them lives.
+QTextStream.init.device @uses
+QTextStream.setDevice.device @uses
+QXmlStreamReader.init.device @uses
+QXmlStreamReader.setDevice.device @uses
+QXmlStreamWriter.init.device @uses
+QXmlStreamWriter.setDevice.device @uses
+QCborStreamReader.init.device @uses
+QCborStreamReader.setDevice.device @uses
+QCborStreamWriter.init.device @uses
+QCborStreamWriter.setDevice.device @uses
+QDataStream.init.arg1 @uses
+QDataStream.setDevice.arg1 @uses

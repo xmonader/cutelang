@@ -3891,7 +3891,7 @@ extern struct QImage {
 @cpp(header: "QtGui/QImageIOHandler") @abstract @unmapped_pure("read")
 extern object QImageIOHandler {
     init()
-    fn setDevice(device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     @const fn setFormat(@ref format: QByteArray)
     @const fn format() -> QByteArray
@@ -3921,7 +3921,7 @@ extern object QImageIOPlugin: QObject {
 @cpp(header: "QtGui/QImageReader") @background
 extern object QImageReader {
     init()
-    init(device: QIODevice?, @optional @ref format: QByteArray)
+    init(@uses device: QIODevice?, @optional @ref format: QByteArray)
     init(@ref fileName: String, @optional @ref format: QByteArray)
     fn setFormat(@ref format: QByteArray)
     @const fn format() -> QByteArray
@@ -3929,7 +3929,7 @@ extern object QImageReader {
     @const fn autoDetectImageFormat() -> Bool
     @main fn setDecideFormatFromContent(ignored: Bool)
     @const fn decideFormatFromContent() -> Bool
-    fn setDevice(device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn setFileName(@ref fileName: String)
     @const fn fileName() -> String
@@ -3978,11 +3978,11 @@ extern object QImageReader {
 @cpp(header: "QtGui/QImageWriter") @background
 extern object QImageWriter {
     init()
-    init(device: QIODevice?, @ref format: QByteArray)
+    init(@uses device: QIODevice?, @ref format: QByteArray)
     init(@ref fileName: String, @optional @ref format: QByteArray)
     fn setFormat(@ref format: QByteArray)
     @const fn format() -> QByteArray
-    fn setDevice(device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn setFileName(@ref fileName: String)
     @const fn fileName() -> String
@@ -4239,7 +4239,7 @@ extern object QMoveEvent: QEvent {
 @cpp(header: "QtGui/QMovie")
 extern object QMovie: QObject {
     init(@parent parent: QObject? = null)
-    init(device: QIODevice?, @optional @ref format: QByteArray, @parent parent: QObject? = null)
+    init(@uses device: QIODevice?, @optional @ref format: QByteArray, @parent parent: QObject? = null)
     init(@ref fileName: String, @optional @ref format: QByteArray, @parent parent: QObject? = null)
     prop speed: Int32
     prop cacheMode: QMovie.CacheMode
@@ -4251,7 +4251,7 @@ extern object QMovie: QObject {
     signal finished()
     signal frameChanged(frameNumber: Int32)
     @static fn supportedFormats() -> [QByteArray]
-    fn setDevice(device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn setFileName(@ref fileName: String)
     @const fn fileName() -> String
@@ -4775,9 +4775,9 @@ extern object QPaintEvent: QEvent {
 @cpp(header: "QtGui/QPainter") @background
 extern object QPainter {
     init()
-    init(arg1: QPaintDevice?)
+    init(@uses arg1: QPaintDevice?)
     @const fn device() -> QPaintDevice?
-    fn begin(arg1: QPaintDevice?) -> Bool
+    fn begin(@uses arg1: QPaintDevice?) -> Bool
     fn end() -> Bool
     @const fn isActive() -> Bool
     fn setCompositionMode(mode: QPainter.CompositionMode)
@@ -5149,7 +5149,7 @@ extern struct QPdfOutputIntent {
 @cpp(header: "QtGui/QPdfWriter") @also("QPagedPaintDevice")
 extern object QPdfWriter: QObject {
     init(@ref filename: String)
-    init(device: QIODevice?)
+    init(@uses device: QIODevice?)
     fn setPdfVersion(version: QPagedPaintDevice.PdfVersion)
     @const fn pdfVersion() -> QPagedPaintDevice.PdfVersion
     @const fn title() -> String
@@ -6443,11 +6443,11 @@ extern struct QTextDocumentFragment {
 @cpp(header: "QtGui/QTextDocumentWriter")
 extern object QTextDocumentWriter {
     init()
-    init(device: QIODevice?, @ref format: QByteArray)
+    init(@uses device: QIODevice?, @ref format: QByteArray)
     init(@ref fileName: String, @optional @ref format: QByteArray)
     fn setFormat(@ref format: QByteArray)
     @const fn format() -> QByteArray
-    fn setDevice(device: QIODevice?)
+    fn setDevice(@uses device: QIODevice?)
     @const fn device() -> QIODevice?
     fn setFileName(@ref fileName: String)
     @const fn fileName() -> String
