@@ -2843,7 +2843,8 @@ impl<'a> Lowerer<'a> {
                     if let Some(object) = ty.object().map(str::to_string) {
                         self.uses_qml_runtime = true;
                         let class = self.use_type(&object);
-                        self.emit(format!("return cute::keep<{class}>({});", val.code));
+                        let code = self.watched_return(&ty, &val.code);
+                        self.emit(format!("return cute::keep<{class}>({code});"));
                         return true;
                     }
                 }
@@ -2855,18 +2856,7 @@ impl<'a> Lowerer<'a> {
                     .any(|v| v.part_of.is_some() && Some(&*v.cname) == moved);
                 let is_name = |c: &&str| !is_reference && is_word(c);
                 let code = moved.filter(is_name).unwrap_or(plain_literal(&val.code));
-                // What a `deinit` of a local can delete as the body ends is
-                // looked at again then.
-                let code = match ty.object().map(str::to_string) {
-                    Some(object)
-                        if self.ctx.is_async && !self.ctx.in_closure && !ty.is_owner() && self.locals_run_code() =>
-                    {
-                        self.ctx.returning = true;
-                        let class = self.use_type(&object);
-                        format!("cute_returning.keep(static_cast<{class} *>({code}))")
-                    }
-                    _ => code.to_string(),
-                };
+                let code = self.watched_return(&ty, code);
                 let code = code.as_str();
                 if self.ctx.is_async && !val.code.starts_with("std::move(") && !self.ends_here(code, limit) {
                     self.emit(format!("{word} cute::returned({code});"));
@@ -5919,6 +5909,22 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Whether a variable in scope runs code of the program when it ends.
+    /// The object `code` as it leaves a body. A result that is a plain pointer
+    /// (an `async fn`, a slot, an invokable, an override) is not checked by the
+    /// caller, so what a `deinit` of a local can delete as the body ends is
+    /// looked at again then. A closure checks its result where it is used.
+    fn watched_return(&mut self, ty: &Ty, code: &str) -> String {
+        let plain = self.ctx.is_async || !self.ctx.checked_ret;
+        match ty.object().map(str::to_string) {
+            Some(object) if plain && !self.ctx.in_closure && !ty.is_owner() && self.locals_run_code() => {
+                self.ctx.returning = true;
+                let class = self.use_type(&object);
+                format!("cute_returning.keep(static_cast<{class} *>({code}))")
+            }
+            _ => code.to_string(),
+        }
+    }
+
     fn locals_run_code(&self) -> bool {
         let mut vars = self.scopes.iter().flat_map(|s| &s.vars);
         vars.any(|v| self.drop_runs_code(&v.ty, &mut HashSet::new()))

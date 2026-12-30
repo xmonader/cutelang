@@ -314,7 +314,11 @@ References are therefore checked at run time: a local or parameter is a
 `cute::Checked<T>`, and using it after the object is gone stops the program with
 a message. A nullable one is a `cute::Weak<T>` and reads as null. Functions of
 the module return these too, so an object that is deleted with a local of the
-function is noticed by the caller. For a QObject the check is a `QPointer`.
+function is noticed by the caller. A closure checks its result where it is used.
+An `async fn`, a slot, an invokable method and an override of a Qt method return
+a plain pointer; they check it once their locals are gone, so a `deinit` that
+deletes the result as the body ends stops the program there
+(`cute::Returning`). For a QObject the check is a `QPointer`.
 
 Other objects, such as `QListWidgetItem`, carry a liveness token. Cute creates
 them as `cute::Tracked<T>`, a subclass whose destructor marks the token dead,
@@ -432,9 +436,6 @@ Known holes, where a deleted object can be used without a message:
   type: two function values are then equal when they are the same value.
 - A cycle of stored closures that is longer than one statement, or goes through
   `let me = self`, is not detected and leaks.
-- A slot, invokable method or override of a Qt method that returns an object
-  which a `deinit` deletes as it returns. A closure checks its result where it
-  is used, and an `async fn` as it ends (`cute::Returning`).
 - What an object owns goes while its fields are there. A field of a `class`
   instance, interface or function type that is not nullable reads as nothing
   during that time, after it went, and using it then crashes without a message.

@@ -61,28 +61,6 @@ private:
     QList<QPointer<const QObject>> objects_;
 };
 
-/// The plain pointer an `async fn` returns can be deleted by a `deinit` as the
-/// body ends. Declared first in the body, so this looks after all of them.
-class Returning {
-public:
-    Returning() = default;
-    Returning(const Returning &) = delete;
-    Returning &operator=(const Returning &) = delete;
-    ~Returning() {
-        if (there_ && !there_()) fail("used a borrowed object that was already deleted");
-    }
-    template <class T> T *keep(T *object) {
-        if (object != nullptr) {
-            const Checked<T> held(object);
-            there_ = [held] { return held.alive(); };
-        }
-        return object;
-    }
-
-private:
-    std::function<bool()> there_;
-};
-
 /// The result of an `async` generic function whose `T` may be an object: the
 /// plain pointer, as other functions return it.
 template <class T> struct Plain {

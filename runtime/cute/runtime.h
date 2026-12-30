@@ -2603,6 +2603,29 @@ private:
     Watch watch_;
 };
 
+/// The plain pointer that an `async fn`, a slot, an invokable or an override
+/// returns can be deleted by a `deinit` as the body ends. Declared first in the
+/// body, so this looks after all of them.
+class Returning {
+public:
+    Returning() = default;
+    Returning(const Returning &) = delete;
+    Returning &operator=(const Returning &) = delete;
+    ~Returning() {
+        if (there_ && !there_()) fail("used a borrowed object that was already deleted");
+    }
+    template <class T> T *keep(T *object) {
+        if (object != nullptr) {
+            const Checked<T> held(object);
+            there_ = [held] { return held.alive(); };
+        }
+        return object;
+    }
+
+private:
+    std::function<bool()> there_;
+};
+
 /// A callable that passes only the first `N` arguments on to `f`, for a
 /// handler that takes fewer than its signal sends.
 template <std::size_t N, class F> auto first_args(F f) {
