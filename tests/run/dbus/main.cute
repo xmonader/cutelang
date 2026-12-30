@@ -1,0 +1,76 @@
+// A method of an object called over a peer-to-peer D-Bus connection, both ends
+// in this program, so that no bus daemon is needed.
+
+import Qt.DBus
+
+object Greeter: QObject {
+    prop calls: Int = 0
+
+    slot fn greet(name: String) -> String {
+        calls += 1
+        "hello, {name}"
+    }
+}
+
+class State {
+    var connected: Bool = false
+    var answers: [String] = []
+}
+
+fn waitFor(done: fn() -> Bool) {
+    var timer = QElapsedTimer()
+    timer.start()
+    while !done() && timer.elapsed() < 5000 {
+        QCoreApplication.processEvents()
+    }
+}
+
+fn ask(connection: QDBusConnection, name: String, state: State) {
+    var message = QDBusMessage.createMethodCall("", "/greeter", "", "greet")
+    message.setArguments([QVariant(name)])
+    let watcher = QDBusPendingCallWatcher(connection.asyncCall(message))
+    on watcher.finished(done) {
+        state.answers.append(done.reply().arguments().first()?.toString() ?? done.error().message())
+    }
+    waitFor(|| !state.answers.isEmpty())
+    print(state.answers.join(", "))
+    state.answers.clear()
+}
+
+// The connection keeps the object's address only, and forgets it when the
+// object goes, at the end of this function.
+fn register(connection: QDBusConnection) {
+    var peer = connection
+    let short = Greeter()
+    print("registered {peer.registerObject("/short", short, QDBusConnection.ExportAllSlots)}")
+}
+
+fn main(args: [String]) {
+    let app = QCoreApplication(args)
+    let server = QDBusServer()
+    print("server {server.isConnected()}")
+    let greeter = Greeter()
+    let state = State()
+    on server.newConnection(connection) in greeter {
+        var peer = connection
+        peer.registerObject("/greeter", greeter, QDBusConnection.ExportAllSlots)
+        register(connection)
+        print("gone {peer.objectRegisteredAt("/short") == null}")
+        state.connected = true
+    }
+    let client = QDBusConnection.connectToPeer(server.address(), "client")
+    waitFor(|| state.connected)
+    print("client {client.isConnected()}")
+    ask(client, "Ada", state)
+    ask(client, "Grace", state)
+    print("calls {greeter.calls}")
+
+    var missing = QDBusMessage.createMethodCall("", "/greeter", "", "absent")
+    let pending = client.asyncCall(missing)
+    waitFor(|| pending.isFinished())
+    print("absent {pending.isError()} {pending.error().type() == QDBusError.UnknownMethod}")
+
+    let path = QDBusObjectPath("/a/b")
+    print("path {QVariant(path).toDBusObjectPath().path()}")
+    QDBusConnection.disconnectFromPeer("client")
+}

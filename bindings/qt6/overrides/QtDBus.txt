@@ -1,0 +1,8 @@
+# Ownership and nullability in Qt D-Bus that the headers do not state.
+# Format: see crates/cute-bindgen/src/overrides.rs.
+#
+# A connection does not own the objects registered on it: it forgets one that
+# is deleted. So no rule moves them.
+
+# The watcher hands itself to the handler of its own signal.
+QDBusPendingCallWatcher.finished.self_ @nonnull

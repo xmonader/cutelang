@@ -1,5 +1,5 @@
 // A module of Qt that is not bound.
 
-import Qt.Charts // error: unknown Qt module `Qt.Charts`: the modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml`, `Qt.Quick`, `Qt.Sql`, `Qt.Svg`, `Qt.SvgWidgets`, `Qt.PrintSupport`, `Qt.Xml`, `Qt.QuickControls2`, `Qt.QuickWidgets`, `Qt.UiTools`
+import Qt.Charts // error: unknown Qt module `Qt.Charts`: the modules are `Qt.Core`, `Qt.Gui`, `Qt.Widgets`, `Qt.Network`, `Qt.Qml`, `Qt.Quick`, `Qt.Sql`, `Qt.Svg`, `Qt.SvgWidgets`, `Qt.PrintSupport`, `Qt.Xml`, `Qt.QuickControls2`, `Qt.QuickWidgets`, `Qt.UiTools`, `Qt.DBus`
 
 fn main() {}

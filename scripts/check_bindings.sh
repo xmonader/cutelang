@@ -46,7 +46,7 @@ import json, pathlib, re, sys
 
 bindings, metatypes, headers = map(pathlib.Path, sys.argv[1:])
 failed = False
-for module in ["Core", "Gui", "Widgets", "Network", "Qml", "Quick", "Sql", "Svg", "SvgWidgets", "PrintSupport", "Xml", "QuickControls2", "QuickWidgets", "UiTools"]:
+for module in ["Core", "Gui", "Widgets", "Network", "Qml", "Quick", "Sql", "Svg", "SvgWidgets", "PrintSupport", "Xml", "QuickControls2", "QuickWidgets", "UiTools", "DBus"]:
     if not list(metatypes.glob(f"qt6{module.lower()}_*metatypes.json")) or not (headers / f"Qt{module}").is_dir():
         print(f"skip Qt{module}: it is not installed")
         continue
