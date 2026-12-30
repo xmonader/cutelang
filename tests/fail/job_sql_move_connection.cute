@@ -1,0 +1,8 @@
+import Qt.Sql
+fn job(name: String) -> Bool {
+    var db = QSqlDatabase.addDatabase("QSQLITE", name)
+    db.moveToThread(null)
+}
+async fn main() {
+    print("{await background job("reader")}") // error: `job` cannot run in the background: it calls `QSqlDatabase.moveToThread`, which is not marked safe there
+}

@@ -53,16 +53,211 @@ fn cleanedMessage(text: String) -> String {
     out
 }
 
-/// The values of a body that are credentials by their name, in JSON or a form.
-private fn cleanedText(text: String) -> String {
-    var out = text
-    out.replace(QRegularExpression(
-        r"""("[^"]*(?:password|passwd|secret|token|api_?key)[^"]*"\s*:\s*)"(?!\{\{)(?:[^"\\]|\\.)*""" + "\"",
-        QRegularExpression.CaseInsensitiveOption), "\\1\"\"")
-    out.replace(QRegularExpression(
-        r"((?:^|&)[^=&\s{}]*(?:password|passwd|secret|token|api_?key)[^=&\s{}]*=)(?!\{\{)[^&\s]*",
-        QRegularExpression.CaseInsensitiveOption), "\\1")
+/// A password or token that is typed into a request as it is.
+struct Typed {
+    /// Where it stands, for a question.
+    place: String = ""
+    /// What a variable for it would be called.
+    name: String = ""
+    value: String = ""
+    /// It is written the way an address holds it.
+    inAddress: Bool = false
+}
+
+private fn variableName(text: String) -> String {
+    var name = text.toLower()
+    name.replace(QRegularExpression(r"[^a-z0-9_.\-]+"), "_")
+    if name.isEmpty() { "secret" } else { name }
+}
+
+/// Text next to a variable is a secret of its own when it has a letter or a
+/// digit; `whole` is a value without any variable.
+private fn taken(segment: String, whole: Bool, found: Typed, take: fn(Typed) -> String) -> String {
+    if segment.isEmpty() || (!whole && !segment.contains(QRegularExpression(r"[\p{L}\p{N}]"))) { return segment }
+    var one = found
+    one.value = segment
+    take(one)
+}
+
+/// The value with what is typed in it replaced by what `take` gives for it. A
+/// leading "Bearer " and the variables stay.
+private fn lifted(value: String, found: Typed, take: fn(Typed) -> String) -> String {
+    if onlyVariables(value) { return value }
+    let scheme = QRegularExpression(r"\A\s*(?:bearer|basic|token)\s+", QRegularExpression.CaseInsensitiveOption)
+    var out = scheme.match(value).captured(0)
+    let rest = value.mid(out.size())
+    var matches = QRegularExpression(r"\{\{[^{}]*\}\}").globalMatch(rest)
+    var done = 0
+    while matches.hasNext() {
+        let variable = matches.next()
+        out.append(taken(rest.mid(done, variable.capturedStart() - done), false, found, take))
+        out.append(variable.captured(0))
+        done = variable.capturedEnd()
+    }
+    out.append(taken(rest.mid(done), done == 0, found, take))
     out
+}
+
+/// The password before the host, or all that stands there, and the credential
+/// fields of the query.
+private fn liftedAddress(address: String, take: fn(Typed) -> String) -> String {
+    var out = address
+    let before = QRegularExpression(r"\A(?:[A-Za-z][A-Za-z0-9+.\-]*://)?([^/?#]*)@").match(out)
+    if before.hasMatch() {
+        let user = before.captured(1)
+        let from = user.indexOf(":") + 1
+        let password = lifted(user.mid(from), Typed("the address", "password", "", true), take)
+        out = out.left(before.capturedStart(1) + from) + password + out.mid(before.capturedEnd(1))
+    }
+    let question = out.indexOf("?")
+    if question < 0 { return out }
+    var query = out.mid(question + 1)
+    var fragment = ""
+    let hash = query.indexOf("#")
+    if hash >= 0 {
+        fragment = query.mid(hash)
+        query = query.left(hash)
+    }
+    var pieces: [String] = []
+    for piece in query.split("&") {
+        let equals = piece.indexOf("=")
+        let name = piece.left(equals)
+        if equals < 0 || !isCredentialName(name) {
+            pieces.append(piece)
+            continue
+        }
+        let found = Typed("the query field \"{name}\"", variableName(name), "", true)
+        pieces.append(name + "=" + lifted(piece.mid(equals + 1), found, take))
+    }
+    out.left(question + 1) + pieces.join("&") + fragment
+}
+
+/// The matches of `pattern` hold a field name in group 1 and its value in 2.
+private fn liftedMatches(text: String, pattern: String, take: fn(Typed) -> String) -> String {
+    var matches = QRegularExpression(pattern, QRegularExpression.CaseInsensitiveOption).globalMatch(text)
+    var out = ""
+    var done = 0
+    while matches.hasNext() {
+        let match_ = matches.next()
+        let name = match_.captured(1)
+        let found = Typed("the body field \"{name}\"", variableName(name), "")
+        out.append(text.mid(done, match_.capturedStart(2) - done))
+        out.append(lifted(match_.captured(2), found, take))
+        done = match_.capturedEnd(2)
+    }
+    out.append(text.mid(done))
+    out
+}
+
+/// The values of a body that are credentials by their name, in JSON or a form.
+private fn liftedText(text: String, take: fn(Typed) -> String) -> String {
+    let json = liftedMatches(text,
+        "\"([^\"]*(?:password|passwd|secret|token|api_?key)[^\"]*)\"" + r"\s*:\s*" + "\"" + r"((?:[^\x22\\]|\\.)*)\x22",
+        take)
+    liftedMatches(json,
+        r"(?:^|&)([^=&\s{}]*(?:password|passwd|secret|token|api_?key)[^=&\s{}]*)=((?:\{\{[^{}]*\}\}|[^&\s])*)",
+        take)
+}
+
+private fn credentialPairs(pairs: [Pair], kind: String, take: fn(Typed) -> String) -> [Pair] {
+    var out: [Pair] = []
+    for p in pairs {
+        if !isCredentialName(p.name) {
+            out.append(p)
+            continue
+        }
+        var variable = variableName(p.name)
+        let lower = p.value.toLower()
+        if variable == "authorization" && (lower.startsWith("bearer ") || lower.startsWith("token ")) {
+            variable = "token"
+        }
+        let found = Typed("the {kind} \"{p.name}\"", variable, "")
+        out.append(Pair(p.name, lifted(p.value, found, take), p.enabled))
+    }
+    out
+}
+
+/// The request with each password and token that is typed into it replaced by
+/// what `take` gives for it. Only what a file of the request holds is looked at.
+fn mapCredentials(request: Request, take: fn(Typed) -> String) -> Request {
+    var r = request
+    r.url = liftedAddress(r.url, take)
+    r.params = credentialPairs(r.params, "query field", take)
+    r.headers = credentialPairs(r.headers, "header", take)
+    if r.auth != AuthKind.NoAuth {
+        let found = if r.auth == AuthKind.Bearer {
+            Typed("the token", "token", "")
+        } else {
+            Typed("the password", "password", "")
+        }
+        r.password = lifted(r.password, found, take)
+    }
+    match r.body {
+        BodyKind.TextBody => r.text = liftedText(r.text, take)
+        BodyKind.JsonBody => r.text = liftedText(r.text, take)
+        BodyKind.FormBody => r.fields = credentialPairs(r.fields, "form field", take)
+        BodyKind.MultipartBody => {
+            var parts: [Part] = []
+            for p in r.parts {
+                if p.isFile || !isCredentialName(p.name) {
+                    parts.append(p)
+                    continue
+                }
+                let found = Typed("the form field \"{p.name}\"", variableName(p.name), "")
+                parts.append(Part(p.name, lifted(p.value, found, take), false, p.enabled))
+            }
+            r.parts = parts
+        }
+        BodyKind.FileBody => {}
+        BodyKind.NoBody => {}
+    }
+    r
+}
+
+private class Collected {
+    var list: [Typed] = []
+
+    fn keep(found: Typed) -> String {
+        list.append(found)
+        found.value
+    }
+}
+
+/// The passwords and tokens that a file of the request would hold as they are.
+fn typedCredentials(request: Request) -> [Typed] {
+    let collected = Collected()
+    mapCredentials(request, |found| collected.keep(found))
+    collected.list
+}
+
+/// Makes secret variables of `environment` for typed values. One value gets one
+/// variable.
+class Keeper {
+    var environment: Environment
+
+    init(environment: Environment) { self.environment = environment }
+
+    /// The `{{name}}` that takes the place of the value.
+    fn take(found: Typed) -> String {
+        let value = if found.inAddress {
+            String.fromUtf8(QByteArray.fromPercentEncoding(found.value.toUtf8()))
+        } else {
+            found.value
+        }
+        for v in environment.variables {
+            if v.secret && v.value == value { return "\{\{{v.name}\}\}" }
+        }
+        var names = environment.unlisted
+        for v in environment.variables { names.append(v.name) }
+        var name = found.name
+        var number = 1
+        while names.contains(name) {
+            number += 1
+            name = "{found.name}-{number}"
+        }
+        environment.variables.append(Variable(name, value, true))
+        "\{\{{name}\}\}"
+    }
 }
 
 fn withoutCredentials(request: Request, secrets: Secrets) -> Request {
@@ -79,23 +274,38 @@ fn withoutCredentials(request: Request, secrets: Secrets) -> Request {
         }
     })
     if !onlyVariables(r.password) { r.password = "" }
-    r.text = cleanedText(r.text)
+    r.text = liftedText(r.text, |found| "")
+    r
+}
+
+/// The request with `change` made to every text in it.
+fn mapped(request: Request, change: fn(String) -> String) -> Request {
+    var r = request
+    r.name = change(r.name)
+    r.url = change(r.url)
+    r.user = change(r.user)
+    r.password = change(r.password)
+    r.text = change(r.text)
+    r.file = change(r.file)
+    var params: [Pair] = []
+    for p in r.params { params.append(Pair(change(p.name), change(p.value), p.enabled)) }
+    r.params = params
+    var headers: [Pair] = []
+    for p in r.headers { headers.append(Pair(change(p.name), change(p.value), p.enabled)) }
+    r.headers = headers
+    var fields: [Pair] = []
+    for p in r.fields { fields.append(Pair(change(p.name), change(p.value), p.enabled)) }
+    r.fields = fields
+    var parts: [Part] = []
+    for p in r.parts { parts.append(Part(change(p.name), change(p.value), p.isFile, p.enabled)) }
+    r.parts = parts
+    var checks: [Check] = []
+    for c in r.checks { checks.append(Check(c.kind, change(c.target), c.op, change(c.expected))) }
+    r.checks = checks
     r
 }
 
 /// Every secret value that was typed in literally is written as its variable.
 fn scrubbed(request: Request, secrets: Secrets) -> Request {
-    var r = request
-    r.name = secrets.scrub(r.name)
-    r.url = secrets.scrub(r.url)
-    r.params = r.params.map(|p| Pair(secrets.scrub(p.name), secrets.scrub(p.value), p.enabled))
-    r.headers = r.headers.map(|p| Pair(secrets.scrub(p.name), secrets.scrub(p.value), p.enabled))
-    r.user = secrets.scrub(r.user)
-    r.password = secrets.scrub(r.password)
-    r.text = secrets.scrub(r.text)
-    r.fields = r.fields.map(|p| Pair(secrets.scrub(p.name), secrets.scrub(p.value), p.enabled))
-    r.parts = r.parts.map(|p| Part(secrets.scrub(p.name), secrets.scrub(p.value), p.isFile, p.enabled))
-    r.file = secrets.scrub(r.file)
-    r.checks = r.checks.map(|c| Check(c.kind, secrets.scrub(c.target), c.op, secrets.scrub(c.expected)))
-    r
+    mapped(request, |text| secrets.scrub(text))
 }

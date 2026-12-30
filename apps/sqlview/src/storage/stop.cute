@@ -1,0 +1,41 @@
+// Asks running work to stop. The request is a statement on a small connection
+// of its own, which SQLite's functions of `interrupt.cpp` pass on to the
+// connection that works.
+
+import Qt.Sql
+
+class StopSignal {
+    private var connection: String = ""
+
+    init() {
+        connection = "sqlview-stop-" + QUuid.createUuid().toString()
+        var db = QSqlDatabase.addDatabase("QSQLITE", connection)
+        db.setDatabaseName(":memory:")
+        db.open()
+    }
+
+    deinit {
+        close()
+        QSqlDatabase.removeDatabase(connection)
+    }
+
+    private fn close() {
+        var db = QSqlDatabase.database(connection, false)
+        db.close()
+    }
+
+    private fn call(function: String, token: Int) -> Bool {
+        var query = QSqlQuery(QSqlDatabase.database(connection, false))
+        query.prepare("SELECT {function}(?)")
+        query.addBindValue(QVariant(token))
+        query.exec()
+    }
+
+    /// False when the program's SQLite cannot be stopped from here.
+    fn request(token: Int) -> Bool { call("sqlview_stop", token) }
+
+    fn forget(token: Int) -> Bool { call("sqlview_forget", token) }
+}
+
+/// A name for a connection that no other connection of the program has.
+fn newConnectionName() -> String { "sqlview-" + QUuid.createUuid().toString() }

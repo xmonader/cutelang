@@ -1,0 +1,5 @@
+import Qt.Sql
+fn job(name: String) -> QSqlDatabase { QSqlDatabase.addDatabase("QSQLITE", name) }
+async fn main() {
+    let db = await background job("reader") // error: the result of `job` cannot leave the background: `QSqlDatabase` is a Qt value that is not marked safe there
+}

@@ -1,6 +1,8 @@
 // What is the user's own and not part of a collection: secret values, the
 // history and the open tabs. The folder and its files can only be read by the
-// user. Environments are here too, because half of each is secret.
+// user. Environments are here too, because half of each is secret. Passwords
+// and tokens typed into an open tab are in secrets.json under "session", and
+// session.json holds a mark in their place.
 
 let largestEnvironmentFile: Int = 1048576
 let historyLimit: Int = 200
@@ -8,6 +10,24 @@ private let largestHistory: Int = 8388608
 /// A body longer than this is not kept in the history.
 private let historyBody: Int = 100000
 private let largestSession: Int = 209715200
+
+private fn readSecretsFile(path: String) -> Result<QJsonObject, String> {
+    let bytes = readFile(path, largestEnvironmentFile * 4)?
+    if let content = bytes {
+        var error = QJsonParseError()
+        let document = QJsonDocument.fromJson(content, error)
+        if !document.isObject() { return Err(setAside(path, "it is damaged", true)) }
+        return Ok(document.object())
+    }
+    Ok(QJsonObject())
+}
+
+private fn writeSecretsFile(path: String, secrets: QJsonObject) -> Result<Unit, String> {
+    let bytes = QJsonDocument(secrets).toJson()
+    // A larger one could not be read again.
+    if bytes.size() > largestEnvironmentFile * 4 { return Err("{path}: too much to keep") }
+    writeFile(path, bytes, true)
+}
 
 struct Environments {
     list: [Environment] = []
@@ -31,21 +51,10 @@ class EnvironmentStore {
     /// with an environment of the same name keep apart.
     private fn keyOf(name: String) -> String { "{workspace}\n{name}" }
 
-    private fn readSecrets() -> Result<QJsonObject, String> {
-        let bytes = readFile(secretsPath(), largestEnvironmentFile * 4)?
-        if let content = bytes {
-            var error = QJsonParseError()
-            let document = QJsonDocument.fromJson(content, error)
-            if !document.isObject() { return Err(setAside(secretsPath(), "it is damaged", true)) }
-            return Ok(document.object())
-        }
-        Ok(QJsonObject())
-    }
-
     fn load() -> Environments {
         var out = Environments()
         var secrets = QJsonObject()
-        match readSecrets() {
+        match readSecretsFile(secretsPath()) {
             Ok(found) => secrets = found
             Err(why) => out.problems.append(why)
         }
@@ -101,7 +110,7 @@ class EnvironmentStore {
         if renamed && QFile.exists(pathOf(environment.name)) {
             return Err("there is an environment called {environment.name} already")
         }
-        var secrets = readSecrets()?
+        var secrets = readSecretsFile(secretsPath())?
         var own = QJsonObject()
         // The user was not shown these, so has not taken them out either.
         let stored = secrets.value(keyOf(before)).toObject()
@@ -129,7 +138,7 @@ class EnvironmentStore {
         // The secrets first: the other file never holds one, so nothing is
         // exposed if the second write fails.
         privateFolder(folder)?
-        writeFile(secretsPath(), QJsonDocument(secrets).toJson(), true)?
+        writeSecretsFile(secretsPath(), secrets)?
         var root = QJsonObject()
         root.insert("variables", QJsonValue(variables))
         writeFile(pathOf(environment.name), QJsonDocument(root).toJson())?
@@ -146,10 +155,10 @@ class EnvironmentStore {
 
     fn remove(name: String) -> Result<Unit, String> {
         if !within(QFileInfo(pathOf(name)).path(), workspace) { return Err("a link leads out of the workspace") }
-        var secrets = readSecrets()?
+        var secrets = readSecretsFile(secretsPath())?
         if secrets.contains(keyOf(name)) {
             secrets.remove(keyOf(name))
-            writeFile(secretsPath(), QJsonDocument(secrets).toJson(), true)?
+            writeSecretsFile(secretsPath(), secrets)?
         }
         if !QFile.remove(pathOf(name)) { return Err("{pathOf(name)}: it cannot be deleted") }
         Ok()
@@ -271,6 +280,37 @@ struct LoadedSession {
     keep: Bool = false
 }
 
+/// Puts a mark where a password or token is typed and keeps the values by mark.
+/// A value that was kept before has the same mark again.
+private class Marks {
+    var before: QJsonObject
+    var used: QJsonObject = QJsonObject()
+    var added: Bool = false
+    private var ids: [String: String] = [:]
+
+    init(before: QJsonObject) {
+        self.before = before
+        for id in before.keys() { ids[before.value(id).toString()] = id }
+    }
+
+    fn take(found: Typed) -> String {
+        if !ids.contains(found.value) {
+            ids[found.value] = QUuid.createUuid().toString(QUuid.Id128)
+            added = true
+        }
+        let id = ids[found.value] ?? ""
+        used.insert(id, QJsonValue(found.value))
+        "\u{1}{id}\u{1}"
+    }
+}
+
+private let mark: String = r"\x01[0-9a-f]{32}\x01"
+
+/// Whether a mark is left in the request, for which no value was found.
+private fn isMarked(request: Request) -> Bool {
+    String.fromUtf8(requestJson(request)).contains(QRegularExpression(r"\\u0001[0-9a-f]{32}\\u0001"))
+}
+
 class SessionStore {
     var folder: String
 
@@ -291,13 +331,41 @@ class SessionStore {
                         return out
                     }
                     let root = document.object()
+                    var values = QJsonObject()
+                    var unread = ""
+                    match readSecretsFile(secretsPath()) {
+                        Ok(secrets) => values = secrets.value("session").toObject()
+                        Err(why) => unread = why
+                    }
                     out.session.current = root.value("current").toInteger()
                     out.session.environment = root.value("environment").toString()
                     for item in root.value("tabs").toArray() {
                         let o = item.toObject()
                         match requestFrom(o.value("request").toObject()) {
-                            Ok(request) => out.session.drafts.append(Draft(request, o.value("path").toString(),
-                                o.value("stamp").toString(), o.value("changed").toBool()))
+                            Ok(read) => {
+                                var request = mapped(read, |text| {
+                                    var full = text
+                                    for id in values.keys() { full.replace("\u{1}{id}\u{1}", values.value(id).toString()) }
+                                    full
+                                })
+                                if isMarked(request) {
+                                    out.problem = if unread.isEmpty() {
+                                        "{secretsPath()}: passwords of the open tabs are missing from it"
+                                    } else {
+                                        unread
+                                    }
+                                    // The marks are of use once the file can be read again.
+                                    out.keep = !unread.isEmpty()
+                                    let found = QRegularExpression(mark)
+                                    request = mapped(request, |text| {
+                                        var left = text
+                                        left.remove(found)
+                                        left
+                                    })
+                                }
+                                out.session.drafts.append(Draft(request, o.value("path").toString(),
+                                    o.value("stamp").toString(), o.value("changed").toBool()))
+                            }
                             Err(why) => {
                                 out.problem = setAside(path(), "a tab cannot be read: {why}", true)
                                 out.keep = !out.problem.contains(".bad")
@@ -314,11 +382,26 @@ class SessionStore {
         out
     }
 
+    private fn secretsPath() -> String { folder + "/secrets.json" }
+
+    /// secrets.json is written before the tabs with the old values and the new
+    /// ones, and after them without the old: whenever the program ends, each
+    /// mark in session.json has its value.
     fn save(session: Session) -> Result<Unit, String> {
+        privateFolder(folder)?
+        var secrets = QJsonObject()
+        var unread = ""
+        match readSecretsFile(secretsPath()) {
+            Ok(found) => secrets = found
+            Err(why) => unread = why
+        }
+        let before = secrets.value("session").toObject()
+        let marks = Marks(before)
         var tabs = QJsonArray()
         for draft in session.drafts {
             var o = QJsonObject()
-            o.insert("request", QJsonValue(requestObject(draft.request)))
+            let request = mapCredentials(draft.request, |found| marks.take(found))
+            o.insert("request", QJsonValue(requestObject(request)))
             if !draft.path.isEmpty() {
                 o.insert("path", QJsonValue(draft.path))
                 o.insert("stamp", QJsonValue(draft.stamp))
@@ -326,11 +409,26 @@ class SessionStore {
             if draft.changed { o.insert("changed", QJsonValue(true)) }
             tabs.append(QJsonValue(o))
         }
+        if !unread.isEmpty() && !marks.used.isEmpty() { return Err(unread) }
+        if marks.added {
+            var both = before
+            for id in marks.used.keys() { both.insert(id, marks.used.value(id)) }
+            secrets.insert("session", QJsonValue(both))
+            writeSecretsFile(secretsPath(), secrets)?
+        }
         var root = QJsonObject()
         root.insert("current", QJsonValue(session.current))
         root.insert("environment", QJsonValue(session.environment))
         root.insert("tabs", QJsonValue(tabs))
-        privateFolder(folder)?
-        writeFile(path(), QJsonDocument(root).toJson(), true)
+        writeFile(path(), QJsonDocument(root).toJson(), true)?
+        if marks.added || marks.used.keys() != before.keys() {
+            if marks.used.isEmpty() {
+                secrets.remove("session")
+            } else {
+                secrets.insert("session", QJsonValue(marks.used))
+            }
+            writeSecretsFile(secretsPath(), secrets)?
+        }
+        Ok()
     }
 }

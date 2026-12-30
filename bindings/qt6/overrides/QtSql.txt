@@ -16,3 +16,23 @@ QSqlQuery.init.r @transfer
 QSqlDriver.createResult @owned
 QSqlDriverCreatorBase.createObject @owned
 QSqlDriverPlugin.create @owned
+
+# What a job may use. Qt allows a connection, and the queries on it, only on the
+# thread that opened it. None of these is `@sendable`, so neither can reach or
+# leave a job: each job adds, uses and removes its own connection.
+QSqlDatabase @background
+QSqlQuery @background
+QSqlError @background
+QSqlRecord @background
+# Adding a name that is in use, or removing one, deletes the driver at once,
+# under a query that another thread is running on it. Qt locks its list of
+# connections and nothing else. So these calls go through cute/sql.h, which
+# stops a job that touches a name it did not add, and anyone else who touches a
+# name that a job added. `database(name)` stays out: a job has no use for a
+# connection it did not add.
+QSqlDatabase.addDatabase @background @named_in_job @cpp(header: "cute/sql.h") @call("cute::sql::add")
+QSqlDatabase.removeDatabase @background @cpp(header: "cute/sql.h") @call("cute::sql::remove")
+# Adds a name too. Only the main thread calls it.
+QSqlDatabase.cloneDatabase @cpp(header: "cute/sql.h") @call("cute::sql::clone")
+# Would hand a connection to another thread.
+QSqlDatabase.moveToThread @main

@@ -8,6 +8,7 @@ class FakePrompts: Prompts {
     var long: String = ""
     var yes: Bool = true
     var choice: Unsaved = Unsaved.Discard
+    var secret: SecretChoice = SecretChoice.Keep
     var told: [String] = []
     var asked: [String] = []
 
@@ -36,6 +37,11 @@ class FakePrompts: Prompts {
     }
 
     fn inform(title: String, message: String) { told.append(message) }
+
+    fn secretChoice(title: String, question: String) -> SecretChoice {
+        asked.append(question)
+        secret
+    }
 }
 
 struct Folders {
@@ -87,4 +93,35 @@ test fn saved(space: Workspace, path: String, r: Request, stamp: String = "") ->
             ""
         }
     }
+}
+
+/// Every file below `folder` with what it holds, to look for what must not be
+/// there.
+test fn everything(folder: String) -> [String: String] {
+    var out: [String: String] = [:]
+    var waiting: [String] = [folder]
+    while !waiting.isEmpty() {
+        let dir = QDir(waiting.takeAt(0))
+        for info in dir.entryInfoList(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.Hidden) {
+            if info.isDir() {
+                waiting.append(info.filePath())
+            } else {
+                let file = QFile(info.filePath())
+                assert file.open(QIODevice.ReadOnly)
+                out[info.filePath()] = String.fromUtf8(file.readAll())
+            }
+        }
+    }
+    out
+}
+
+/// Sends what the current tab holds and waits for the views of the answer.
+test async fn sendAndWait(tab: RequestTab) {
+    let spy = Test.spy(tab.response.prepared)
+    Test.click(tab.sendButton)
+    for i in 0..3000 {
+        if spy.count > 0 { return }
+        await sleep(5)
+    }
+    assert false, "no response: {tab.response.summary.text}"
 }

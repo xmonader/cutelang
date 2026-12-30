@@ -101,3 +101,8 @@ QCborStreamWriter.init.device @uses
 QCborStreamWriter.setDevice.device @uses
 QDataStream.init.arg1 @uses
 QDataStream.setDevice.arg1 @uses
+
+# A job reads and binds SQL values, which Qt SQL gives only as `QVariant`
+# (`QSqlQuery.value`, `addBindValue`). Reentrant; it may hold an object pointer,
+# so it is not `@sendable` and never crosses.
+QVariant @background

@@ -1,0 +1,24 @@
+// Two jobs started together with one name: one of them gets it, the other is
+// stopped, whichever comes first.
+
+import Qt.Sql
+
+fn work() -> Int {
+    var db = QSqlDatabase.addDatabase("QSQLITE", "both")
+    db.setDatabaseName(":memory:")
+    db.open()
+    var query = QSqlQuery(db)
+    query.exec("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<100000) SELECT x FROM c")
+    var rows = 0
+    while query.next() { rows += 1 }
+    rows
+}
+
+async fn main() {
+    let app = QCoreApplication([])
+    let first = background work()
+    let second = background work()
+    let a = await first
+    let b = await second
+    print("{a ?? 0} {b ?? 0}")
+}

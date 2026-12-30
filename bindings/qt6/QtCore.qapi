@@ -9441,7 +9441,7 @@ extern object QVLABaseBase {
     @const fn empty() -> Bool
 }
 
-@cpp(header: "QtCore/QVariant") @eq
+@cpp(header: "QtCore/QVariant") @eq @background
 extern struct QVariant {
     init()
     init(type: QMetaType)

@@ -11,6 +11,8 @@ A browser and editor for SQLite files, written in Cute on Qt Widgets and Qt SQL.
   (Ctrl+S), which writes everything in one transaction or nothing at all.
 - Runs SQL with highlighting, history, several statements, run of the selection, a
   Stop button, the place of an error, the query plan, and export of the result.
+- Reads and writes beside the window, shows what runs and for how long, and stops it
+  on **Cancel** (Esc).
 - Imports CSV into a table or a new table, and exports the filtered rows as CSV.
 - Makes databases and tables, and runs SQLite's integrity check.
 
@@ -31,7 +33,8 @@ QT_QPA_PLATFORM=offscreen SQLVIEW_ROWS=5000000 SQLVIEW_LARGE_DIR=$PWD/../../buil
 ```
 
 The CMake project also builds alone with `-DCMAKE_PREFIX_PATH=<repository>/cmake`. It
-needs the Qt modules Widgets and Sql and Qt's SQLite driver.
+needs the Qt modules Widgets and Sql, Qt's SQLite driver, QCoro, and the SQLite
+library with its header (`libsqlite3-dev`), which must be the one the driver uses.
 
 ## Keys
 
@@ -44,7 +47,7 @@ needs the Qt modules Widgets and Sql and Qt's SQLite driver.
 | Ctrl+0 | set the selected cells to NULL |
 | Ctrl+Ins, Ctrl+Del, Ctrl+Z | add a row, delete rows, revert rows |
 | Ctrl+S | apply the changes |
-| Ctrl+Return, Ctrl+E, Esc | run, explain, stop |
+| Ctrl+Return, Ctrl+E, Esc | run, explain, cancel what runs |
 
 ## How values are shown and kept
 
@@ -72,6 +75,10 @@ holds when a trigger rewrites the value you set.
   SQLite's `immutable` flag for that reason; when another program starts writing, the
   connection is opened again normally at the next read.
 - A writing connection is opened for one change and closed again.
+- Every piece of work has its own connection, made and removed on the thread that
+  does it.
+- A stopped write leaves nothing behind: SQLite rolls the statement back, and with it
+  the transaction it is in. Statements that had finished outside a transaction stay.
 - Rows are addressed by row number or primary key. A view, a virtual table and a table
   without either are read only.
 - Before writing, every changed row is read again inside the write lock and compared
@@ -80,35 +87,62 @@ holds when a trigger rewrites the value you set.
 - A journal left by a program that died is undone only after you agree, because
   that writes to the file.
 - A statement that writes is read to its last row even past the row limit, so that a
-  commit that fails is reported. Stop takes effect before the next statement then.
+  commit that fails is reported.
 - An export never replaces the open database or its journal files.
 - Names are quoted and values are bound as parameters.
 - `trusted_schema` is off, so views and triggers cannot call unsafe functions, and
   extension loading stays off. Foreign keys are enforced, including their cascades.
 
-## What blocks the window
+## Long work
 
-Every statement runs on the interface thread, behind the `Store` interface. Stop (Esc)
-takes effect between statements and every 256 rows. One statement that works for a long
-time before its first row (a sort, an aggregate, a large write) cannot be interrupted,
-and the window does not repaint until it is done. Queries show at most 10,000 rows.
+Opening, reading a page, counting, running SQL, explaining, applying changes, making a
+table, checking integrity, reading a CSV file, importing and both exports run as
+background jobs. While one runs for more than 150 ms the foot of the window shows its
+name, the time so far and a **Cancel** button. The editor, the menus, the tabs and the
+rows on the screen stay usable.
 
-Measured on the development machine with 5,000,000 rows of four columns (245 MB), one
-run, g++ Release build:
+- One piece of work runs at a time: a script, an import, an export, applying changes,
+  and so on. Asking for another says which one is running.
+- Tables can be browsed beside work that only reads. While something writes, no other
+  table or page is read and no cell is edited, and the view is read again afterwards.
+- A click on another table, sort or filter drops the read before it. Its answer is
+  never shown.
+- Opening another file or closing the window asks before it stops work other than
+  browsing.
+
+Cancel reaches SQLite through a progress handler and a busy handler of its own
+(`src/storage/interrupt.cpp`), because `QSqlDriver::cancelQuery` does nothing for
+SQLite. Measured on the development machine with 5,000,000 rows, g++ Release build,
+from the click until the window was idle:
+
+| Stopped | Time |
+|---------|------|
+| a sort or an aggregate with no row yet, after 0.2 s and 1.5 s | 2 to 12 ms |
+| the integrity check | 6 ms |
+| `CREATE INDEX` | 51 ms |
+| an `UPDATE` of every row, which is rolled back | 91 ms after 0.2 s, 275 ms after 1.5 s |
+| a wait for a lock another program holds | 3 ms |
+
+What Cancel cannot interrupt: one step of SQLite that takes long by itself (a function
+over a value of hundreds of megabytes), the writing of a commit that has begun, the
+undoing of another program's unfinished change on opening, and a disk that does not
+answer. With a Qt whose SQLite is not the system's library (Qt's own builds bundle one),
+Cancel has no effect until the statement ends.
+
+Page reads with the same 5,000,000 rows, one run:
 
 | Step | Time |
 |------|------|
-| open and show the first page (counts the rows) | 81 ms |
-| jump to the end | under 1 ms |
-| sort by an indexed column: first page, last page, middle | 1 ms, 1 ms, 60 ms |
-| sort by an unindexed column: first page, last page, middle | 0.3 s, 0.3 s, 2.5 s |
-| filter by part of a text (scans the table) | 0.3 s |
-| filter by a number in an indexed column | under 1 ms |
-| export all rows as CSV (Stop works while it runs) | 9.4 s |
-| peak memory of the process | 53 MB |
+| open and show the first page (counts the rows) | about 100 ms |
+| sort by an indexed column: first page, middle | under 10 ms, 70 ms |
+| sort by an unindexed column: first page, middle | 0.3 s, 2.5 s |
+| filter by part of a text (scans the table) | 0.35 s |
+| export all rows as CSV | 10 to 16 s |
+| peak memory of the process | 55 MB |
 
 A page near the end is read backwards from the end, so it costs what the first page
-does. A page in the middle costs a walk over half of the rows.
+does. A page in the middle costs a walk over half of the rows. Queries show at most
+10,000 rows.
 
 ## Limits
 
@@ -136,9 +170,9 @@ does. A page in the middle costs a walk over half of the rows.
 | Folder | Holds |
 |--------|-------|
 | `src/domain` | values, schema, SQL text, filters and paging, pending changes, CSV; no database, no widgets |
-| `src/storage` | the `Store` interface, the SQLite implementation, writing edits, CSV files, history |
-| `src/ui` | the window, the data and query pages, models, dialogs |
-| `test` | domain, storage on real files, the window through its widgets, the large table |
+| `src/storage` | the SQLite implementation, the background jobs, stopping them, writing edits, CSV files, history |
+| `src/ui` | the window, the data and query pages, the running indicator, models, dialogs |
+| `test` | domain, storage on real files, the window through its widgets, work in the background, the large table |
 
 History and the unsent text of the editor are kept in `history.json` in the
 application's data folder.

@@ -1,0 +1,15 @@
+// The name a job added stays its own: the main thread cannot take it either.
+
+import Qt.Sql
+
+fn work() -> Bool {
+    let db = QSqlDatabase.addDatabase("QSQLITE", "theirs")
+    true
+}
+
+async fn main() {
+    let app = QCoreApplication([])
+    if await background work() { print("the job added it") }
+    QSqlDatabase.removeDatabase("theirs")
+    print("removed")
+}

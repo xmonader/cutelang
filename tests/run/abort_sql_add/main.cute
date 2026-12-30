@@ -1,0 +1,15 @@
+// Adding a name that is in use removes the connection that has it.
+
+import Qt.Sql
+
+fn take(name: String) -> Bool {
+    let db = QSqlDatabase.addDatabase("QSQLITE", name)
+    true
+}
+
+async fn main() {
+    let app = QCoreApplication([])
+    let db = QSqlDatabase.addDatabase("QSQLITE", "shared")
+    print("added")
+    print("{await background take("shared")}")
+}

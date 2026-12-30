@@ -27,7 +27,7 @@ fn main(args: [String]) -> Int {
         path = args[i]
         i += 1
     }
-    let window = MainWindow(SqliteStore(), DialogPrompts(), historyPath())
+    let window = MainWindow(DialogPrompts(), historyPath())
     window.show()
     if !path.isEmpty() {
         window.openPath(path)

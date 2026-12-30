@@ -1,0 +1,164 @@
+// The work on a database that runs off the interface thread. Qt allows a
+// connection only on the thread that made it, so each job makes its own, and
+// the connection is gone when the job ends. Only values go in and come out.
+
+/// Which database a job works on, and how it is told to stop.
+struct Ticket {
+    file: String = ""
+    // A name no other connection of the program has.
+    connection: String = ""
+    // Stop requests name this number.
+    token: Int = 0
+    // How long a locked file is waited for, in milliseconds.
+    busyWait: Int = 2000
+}
+
+/// What opening or creating gave.
+struct Opened {
+    // The absolute path of the open database, empty when it could not be opened.
+    file: String = ""
+    objects: [SchemaObject] = []
+    // Why it could not be opened, or why its objects could not be read.
+    problem: String = ""
+    // Another program left a change that only writing can undo.
+    needsRecovery: Bool = false
+}
+
+/// One page of a table.
+struct PageData {
+    info: TableInfo = TableInfo()
+    rows: [Row] = []
+    total: Int = 0
+    // The request that was answered, its offset within the rows there are.
+    request: PageRequest = PageRequest()
+}
+
+private fn connected(at: Ticket) -> Result<SqliteStore, String> {
+    let store = SqliteStore(at.connection, at.busyWait, at.token)
+    store.open(at.file)?
+    Ok(store)
+}
+
+private fn listed(store: SqliteStore) -> Opened {
+    var opened = Opened(store.path())
+    match store.schema() {
+        Ok(found) => {
+            opened.objects = found
+        }
+        Err(reason) => {
+            opened.problem = reason
+        }
+    }
+    opened
+}
+
+/// Opens the database and reads its objects. With `recover`, first undoes the
+/// change that another program did not finish, which writes.
+@background
+fn openJob(at: Ticket, recover: Bool) -> Opened {
+    let store = SqliteStore(at.connection, at.busyWait, at.token)
+    let result = if recover { store.recover(at.file) } else { store.open(at.file) }
+    if let reason = failureOf(result) {
+        return Opened("", [], reason, !recover && store.needsRecovery(at.file))
+    }
+    listed(store)
+}
+
+@background
+fn createJob(at: Ticket) -> Opened {
+    let store = SqliteStore(at.connection, at.busyWait, at.token)
+    let result = store.create(at.file)
+    if let reason = failureOf(result) {
+        return Opened("", [], reason)
+    }
+    listed(store)
+}
+
+@background
+fn schemaJob(at: Ticket) -> Opened {
+    match connected(at) {
+        Ok(store) => listed(store)
+        Err(reason) => Opened("", [], reason)
+    }
+}
+
+/// A page of the table. `known` and `total` spare reading the columns and
+/// counting the rows again; a `total` below 0 counts.
+@background
+fn pageJob(at: Ticket, table: String, request: PageRequest, known: TableInfo?, total: Int) -> Result<PageData, String> {
+    let store = connected(at)?
+    var page = PageData()
+    if let info = known {
+        page.info = info
+    } else {
+        page.info = store.tableInfo(table)?
+    }
+    page.total = if total < 0 { store.count(page.info, request.filters)? } else { total }
+    page.request = request
+    page.request.offset = max(min(request.offset, page.total - 1), 0)
+    page.rows = store.rows(page.info, page.request, page.total)?
+    Ok(page)
+}
+
+@background
+fn scriptJob(at: Ticket, script: String, limit: Int) -> ScriptReport {
+    match connected(at) {
+        Ok(store) => store.execute(script, limit, || !store.halted())
+        Err(reason) => ScriptReport([reason], failed: true)
+    }
+}
+
+@background
+fn planJob(at: Ticket, statement: String) -> Result<[PlanStep], String> {
+    let store = connected(at)?
+    store.plan(statement)
+}
+
+@background
+fn integrityJob(at: Ticket) -> Result<[String], String> {
+    let store = connected(at)?
+    store.checkIntegrity()
+}
+
+@background
+fn applyJob(at: Ticket, table: TableInfo, pending: [RowChange], added: [NewRow]) -> Result<ApplyReport, ApplyError> {
+    match connected(at) {
+        Ok(store) => {
+            let changes = ChangeSet()
+            changes.restore(pending, added)
+            store.apply(table, changes)
+        }
+        Err(reason) => Err(ApplyError.Failed(reason))
+    }
+}
+
+@background
+fn rowJob(at: Ticket, table: TableInfo, key: [Value]) -> Result<Row?, String> {
+    let store = connected(at)?
+    store.row(table, key)
+}
+
+@background
+fn createTableJob(at: Ticket, definition: TableDefinition) -> Result<Unit, String> {
+    let store = connected(at)?
+    store.createTable(definition)
+}
+
+@background
+fn exportJob(at: Ticket, table: TableInfo, request: PageRequest, path: String) -> Result<Int, String> {
+    let store = connected(at)?
+    store.exportTable(table, request, path, || !store.halted())
+}
+
+@background
+fn resultExportJob(columns: [String], rows: [[Value]], path: String) -> Result<Int, String> { writeRows(path, columns, rows) }
+
+/// Reads a CSV file to show what is in it. Cancelling the job stops it.
+@background
+fn previewJob(file: String, header: Bool) -> Result<ImportPreview, String> { previewCsv(file, header, || !cancelled()) }
+
+@background
+fn importJob(at: Ticket, options: ImportOptions) -> Result<Int, String> {
+    let store = connected(at)?
+    store.importCsv(options, || !store.halted())
+}

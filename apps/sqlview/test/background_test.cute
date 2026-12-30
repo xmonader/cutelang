@@ -1,0 +1,389 @@
+// Long work runs beside the window: it shows what runs, stops at once, and
+// leaves alone what it did not finish. Every statement here either never ends
+// or is stopped long before it would.
+
+import Qt.Widgets
+import Qt.Sql
+
+// Never returns a row: an aggregate over numbers without end.
+let endless: String = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c"
+// Sorts without end before it has a first row.
+let endlessSort: String = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 2000000000) SELECT x FROM c ORDER BY x % 977, x"
+// Writes without end.
+let endlessWrite: String = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) INSERT INTO goods(name) SELECT 'n' FROM c"
+
+test fn start(r: Rig, script: String) {
+    r.window!.tabs.setCurrentIndex(2)
+    r.window!.query.editor.setPlainText(script)
+    Test.click(r.window!.query.runButton)
+}
+
+test "a statement with no first row leaves the window usable and stops at once" {
+    for script in [endless, endlessSort] {
+        let r = rig()
+        let w = r.window!
+        start(r, script)
+        let timer = QTimer(parent: w)
+        timer.setInterval(10)
+        let ticks = Test.spy(timer.timeout)
+        timer.start()
+        pump(600)
+        assert ticks.count > 20, "the event loop ran only {ticks.count} times in 600 ms"
+        assert w.activity.isVisible() && w.activity.bar.isVisible()
+        assert w.activity.label.text.startsWith("Running query... 0."), w.activity.label.text
+        pump(600)
+        assert w.activity.label.text.startsWith("Running query... 1."), w.activity.label.text
+        // The editor takes text while the statement runs.
+        Test.type(w.query.editor, "-- note")
+        assert w.query.editor.toPlainText().contains("-- note")
+        assert !w.query.runButton.isEnabled() && w.query.stopButton.isEnabled()
+        let ms = pressCancel(w)
+        print("cancelled after {ms} ms: {script.left(60)}")
+        assert ms < 500, "took {ms} ms"
+        assert !w.activity.isVisible() && w.query.runButton.isEnabled()
+        assert w.statusBar().currentMessage() == "Cancelled"
+        assert w.query.log.toPlainText().contains("Statement 1: stopped before it finished"), w.query.log.toPlainText()
+        w.close()
+    }
+}
+
+test "work that ends at once is not announced" {
+    let r = rig()
+    let w = r.window!
+    start(r, "select 1")
+    assert w.activity.running() && !w.activity.isVisible()
+    settle(w)
+    assert !w.activity.isVisible() && w.query.results.rowCount() == 1
+}
+
+test "a stopped write changes nothing and a transaction is rolled back" {
+    let r = rig()
+    let w = r.window!
+    start(r, "update goods set stock = 1 where id = 1;\n{endlessWrite};\nupdate goods set stock = 3")
+    pump(400)
+    assert pressCancel(w) < 500
+    let log = w.query.log.toPlainText()
+    assert log.contains("Statement 2: stopped before it finished; it changed nothing"), log
+    assert stored(r, "select count(*) from goods") == [Value.Integer(3)]
+    assert stored(r, "select stock from goods order by id") == [Value.Integer(1), Value.Integer(0), Value.Integer(7)]
+    assert !QFileInfo(r.path + "-journal").exists()
+
+    start(r, "begin;\nupdate goods set stock = 100;\n{endlessWrite};\ncommit")
+    pump(400)
+    assert pressCancel(w) < 500
+    assert w.query.log.toPlainText().contains("transaction was rolled back"), w.query.log.toPlainText()
+    assert stored(r, "select stock from goods order by id") == [Value.Integer(1), Value.Integer(0), Value.Integer(7)]
+
+    // A statement that returns the rows it writes is stopped as a whole.
+    start(r, "{endlessWrite} returning id")
+    pump(400)
+    assert pressCancel(w) < 500
+    assert stored(r, "select count(*) from goods") == [Value.Integer(3)]
+}
+
+test "waiting for a lock is stopped at once" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    settle(w)
+    let before = bytesOf(r.path)
+    var held = QSqlDatabase.addDatabase("QSQLITE", "holder")
+    held.setDatabaseName(r.path)
+    assert held.open()
+    var lock = QSqlQuery(held)
+    assert lock.exec("BEGIN EXCLUSIVE")
+    start(r, "select * from goods")
+    pump(300)
+    assert w.activity.running(), "waits for the lock"
+    let ms = pressCancel(w)
+    print("cancelled a wait for a lock after {ms} ms")
+    assert ms < 500, "took {ms} ms"
+
+    // Without a cancel the wait ends with the reason.
+    start(r, "select * from goods")
+    settle(w)
+    assert w.query.log.toPlainText().contains("another program has the database locked"), w.query.log.toPlainText()
+
+    // Opening waits for the lock too.
+    w.openPath(r.path)
+    pump(300)
+    assert w.activity.label.text.startsWith("Opening test.db"), w.activity.label.text
+    assert pressCancel(w) < 500
+    assert w.statusBar().currentMessage() == "Stopped. No database is open."
+    assert w.file.isEmpty() && w.objects.isEmpty()
+    assert lock.exec("ROLLBACK")
+    lock.finish()
+    held.close()
+    assert bytesOf(r.path) == before
+}
+
+test "changes wait for a lock and keep the edits when stopped" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    settle(w)
+    typeInCell(r, 0, 1, "mine")
+    var held = QSqlDatabase.addDatabase("QSQLITE", "holder2")
+    held.setDatabaseName(r.path)
+    assert held.open()
+    var lock = QSqlQuery(held)
+    assert lock.exec("BEGIN EXCLUSIVE")
+    w.applyAction.trigger()
+    pump(300)
+    assert w.activity.label.text.startsWith("Writing changes")
+    assert !w.data.model.canEdit(1, 1), "no edits while writing"
+    w.selectObject("staff")
+    pump(100)
+    assert w.data.tableName() == "goods", "nothing is read for the window while writing"
+    assert pressCancel(w) < 500
+    assert w.pendingCount() == 1 && w.data.model.canEdit(1, 1)
+    assert r.answers.errors.isEmpty(), r.answers.errors.join("; ")
+    assert lock.exec("ROLLBACK")
+    lock.finish()
+    held.close()
+    assert stored(r, "select name from goods where id = 1") == [Value.Text("bread")]
+    w.applyAction.trigger()
+    settle(w)
+    assert stored(r, "select name from goods where id = 1") == [Value.Text("mine")]
+}
+
+let slow: String = shop + """
+    CREATE VIEW forever AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) AS n FROM c;
+    """
+
+test "a read that the user leaves behind is stopped and its answer ignored" {
+    let r = rig(slow)
+    let w = r.window!
+    w.selectObject("forever")
+    pump(300)
+    assert w.activity.label.text.startsWith("Reading forever"), w.activity.label.text
+    var clock = QElapsedTimer()
+    clock.start()
+    w.selectObject("staff")
+    settle(w)
+    assert clock.elapsed() < 500
+    assert w.data.tableName() == "staff" && w.data.model.info.name == "staff"
+
+    // Stop leaves the table unread and says so; F5 reads it again.
+    w.selectObject("forever")
+    pump(300)
+    assert pressCancel(w) < 500
+    assert !w.data.loaded() && w.data.note.text.contains("was stopped"), w.data.note.text
+
+    // Opening another file does not ask about a read.
+    w.selectObject("goods")
+    w.selectObject("forever")
+    pump(200)
+    r.answers.yes = false
+    w.openPath(database("CREATE TABLE other(a)", "other.db"))
+    settle(w)
+    assert w.data.tableName() == "other" && r.answers.questions.isEmpty()
+}
+
+test "stopping a sort keeps the rows and the header as before" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    settle(w)
+    // The lock makes the sort wait long enough to be stopped.
+    var held = QSqlDatabase.addDatabase("QSQLITE", "holder3")
+    held.setDatabaseName(r.path)
+    assert held.open()
+    var lock = QSqlQuery(held)
+    assert lock.exec("BEGIN EXCLUSIVE")
+    w.data.sortBy(1)
+    pump(300)
+    assert pressCancel(w) < 500
+    assert lock.exec("ROLLBACK")
+    lock.finish()
+    held.close()
+    assert w.data.request.sortColumn == -1
+    assert !w.data.table.horizontalHeader().isSortIndicatorShown()
+    assert r.cell(0, 1) == Value.Text("bread")
+    assert w.statusBar().currentMessage().startsWith("Stopped.")
+}
+
+test "one piece of work at a time, and browsing beside one that only reads" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    settle(w)
+    start(r, endless)
+    pump(200)
+    w.checkIntegrity()
+    assert w.statusBar().currentMessage().contains("Running query is still running"), w.statusBar().currentMessage()
+    w.selectObject("staff")
+    pump(300)
+    assert w.data.model.info.name == "staff", "read while the statement runs"
+    assert w.activity.label.text.startsWith("Running query")
+    w.selectObject("goods")
+    pump(300)
+
+    // An edit made meanwhile stays, and waits to be written.
+    typeInCell(r, 0, 1, "rye")
+    assert w.pendingCount() == 1 && !w.applyAction.isEnabled()
+    w.apply()
+    pump(100)
+    assert stored(r, "select name from goods where id = 1") == [Value.Text("bread")]
+    pressCancel(w)
+    assert w.pendingCount() == 1 && w.applyAction.isEnabled()
+    assert r.cell(0, 1) == Value.Text("rye")
+    w.applyAction.trigger()
+    settle(w)
+    assert stored(r, "select name from goods where id = 1") == [Value.Text("rye")]
+}
+
+test "opening another file or closing while work runs asks first" {
+    let r = rig()
+    let w = r.window!
+    let other = database("CREATE TABLE other(a)", "other.db")
+    start(r, endless)
+    pump(200)
+    r.answers.yes = false
+    w.openPath(other)
+    assert !w.close()
+    pump(100)
+    assert r.answers.questions.size() == 2 && r.answers.questions[0].contains("Running query is still running")
+    assert w.activity.running() && w.file == r.path && w.isVisible()
+
+    r.answers.yes = true
+    w.openPath(other)
+    settle(w)
+    assert w.data.tableName() == "other", w.data.tableName()
+
+    w.openPath(r.path)
+    settle(w)
+    start(r, endless)
+    pump(200)
+    assert !w.close(), "closes once the statement has stopped"
+    var clock = QElapsedTimer()
+    clock.start()
+    while w.isVisible() && clock.elapsed() < 2000 {
+        QCoreApplication.processEvents()
+    }
+    assert !w.isVisible() && !w.activity.running()
+}
+
+test "an error in the middle of a script ends it there" {
+    let r = rig()
+    let w = r.window!
+    start(r, "update goods set stock = 1;\nselect * from nowhere;\nupdate goods set stock = 2")
+    settle(w)
+    assert w.query.log.toPlainText().contains("line 2"), w.query.log.toPlainText()
+    assert w.statusBar().currentMessage() == "Failed"
+    assert stored(r, "select distinct stock from goods") == [Value.Integer(1)]
+    assert !w.activity.running() && w.query.runButton.isEnabled() && w.data.model.canEdit(0, 1)
+}
+
+test "a stopped import writes nothing and a stopped export leaves the old file" {
+    let r = rig("CREATE TABLE t(a, b)")
+    let w = r.window!
+    r.answers.csv = many(400000)
+    r.answers.importInto = "t"
+    w.importCsv()
+    pump(300)
+    assert w.activity.label.text.startsWith("Importing many.csv"), w.activity.label.text
+    var ms = pressCancel(w)
+    print("cancelled an import after {ms} ms")
+    assert ms < 500, "took {ms} ms"
+    assert w.statusBar().currentMessage() == "Stopped. Nothing was imported.", w.statusBar().currentMessage()
+    assert stored(r, "select count(*) from t") == [Value.Integer(0)]
+
+    assert !opened(r.path).execute("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 600000) INSERT INTO t SELECT x, 'a line of text' FROM c", 1, || true).failed
+    w.selectObject("t")
+    w.reloadAll()
+    settle(w)
+    r.answers.csv = Test.tempDir() + "/out.csv"
+    write(r.answers.csv, "old contents")
+    w.exportTable()
+    pump(60)
+    assert w.activity.running(), "the export is faster than the test"
+    ms = pressCancel(w)
+    print("cancelled an export after {ms} ms")
+    assert ms < 500, "took {ms} ms"
+    assert bytesOf(r.answers.csv) == hexOf("old contents".toUtf8())
+    assert r.answers.errors.isEmpty(), r.answers.errors.join("; ")
+}
+
+test "the import dialog reads the file beside the window" {
+    let file = many(400000)
+    let dialog = ImportDialog(file, ["t"], "t")
+    dialog.show()
+    pump(200)
+    assert dialog.reading() && dialog.busy.isVisible()
+    assert dialog.note.text.startsWith("Reading the file"), dialog.note.text
+    assert !dialog.buttons.button(QDialogButtonBox.Ok)!.isEnabled()
+    var clock = QElapsedTimer()
+    clock.start()
+    Test.click(dialog.buttons.button(QDialogButtonBox.Cancel)!)
+    assert clock.elapsed() < 200 && !dialog.reading()
+
+    let small = ImportDialog(many(1000), ["t"], "t")
+    clock.restart()
+    while small.reading() && clock.elapsed() < 5000 {
+        QCoreApplication.processEvents()
+    }
+    assert small.sample.rowCount == 20 && small.buttons.button(QDialogButtonBox.Ok)!.isEnabled()
+}
+
+test "views cannot stop other work" {
+    let store = opened(database("CREATE TABLE t(a); CREATE VIEW v AS SELECT sqlview_stop(1) AS s"))
+    let report = store.execute("select * from v", 10, || true)
+    assert report.failed, "a view called sqlview_stop"
+}
+
+test "nothing is edited while the objects are read again" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    settle(w)
+    var held = QSqlDatabase.addDatabase("QSQLITE", "holder4")
+    held.setDatabaseName(r.path)
+    assert held.open()
+    var lock = QSqlQuery(held)
+    assert lock.exec("BEGIN EXCLUSIVE")
+    w.reloadAll()
+    pump(100)
+    // Showing the objects again forgets the table, so an edit made now would go.
+    assert w.activity.running() && !w.data.model.canEdit(0, 1)
+    assert lock.exec("ROLLBACK")
+    lock.finish()
+    held.close()
+    settle(w)
+    assert w.data.model.canEdit(0, 1) && w.data.tableName() == "goods"
+}
+
+test "an edit made while the written table is read again is asked about too" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    settle(w)
+    typeInCell(r, 0, 1, "rye")
+    let added = Test.spy(w.data.model.edited)
+    on w.activity.changed {
+        // The page is read again after the write; the user types once more.
+        if w.activity.label.text.startsWith("Reading goods") && added.count == 0 {
+            w.data.model.setValueAt(1, 1, Value.Text("oat milk"))
+        }
+    }
+    r.answers.pendingChoice = PendingChoice.ApplyThem
+    w.selectObject("staff")
+    settle(w)
+    assert r.answers.asked == 2, "asked {r.answers.asked} times"
+    assert w.data.tableName() == "staff"
+    assert stored(r, "select name from goods order by id") == [Value.Text("rye"), Value.Text("oat milk"), Value.Text("eggs")]
+}
+
+test "of two clicks on a header only the last one is shown" {
+    let r = rig()
+    let w = r.window!
+    w.selectObject("goods")
+    settle(w)
+    w.data.sortBy(1)
+    w.data.sortBy(1)
+    settle(w)
+    assert w.data.request.sortColumn == 1 && w.data.request.descending
+    assert w.data.table.horizontalHeader().isSortIndicatorShown()
+    assert r.cell(0, 1) == Value.Text("milk")
+    assert w.statusBar().currentMessage() != "Stopped. The rows shown are from before."
+}

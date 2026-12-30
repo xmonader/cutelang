@@ -5,6 +5,9 @@ import Qt.Widgets
 
 enum Unsaved { Save, Discard, Cancel }
 
+/// What to do with a password or token that was typed into a request.
+enum SecretChoice { Keep, AsIs, Cancel }
+
 interface Prompts {
     /// Empty when the user gave up.
     fn openFile(title: String) -> String
@@ -15,6 +18,7 @@ interface Prompts {
     fn confirm(title: String, question: String) -> Bool
     fn unsaved(title: String, question: String) -> Unsaved
     fn inform(title: String, message: String)
+    fn secretChoice(title: String, question: String) -> SecretChoice
 }
 
 private fn ask(title: String, text: String, buttons: QMessageBox.StandardButtons,
@@ -68,5 +72,21 @@ class DialogPrompts: Prompts {
 
     fn inform(title: String, message: String) {
         ask(title, message, QMessageBox.Ok, QMessageBox.Ok)
+    }
+
+    fn secretChoice(title: String, question: String) -> SecretChoice {
+        let box = QMessageBox()
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(question)
+        let keep = box.addButton("Keep as a secret", QMessageBox.AcceptRole)
+        let asIs = box.addButton("Save as it is", QMessageBox.DestructiveRole)
+        let cancel = box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() == keep { return SecretChoice.Keep }
+        if box.clickedButton() == asIs { return SecretChoice.AsIs }
+        SecretChoice.Cancel
     }
 }

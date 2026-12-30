@@ -1,0 +1,31 @@
+// What stays allowed: a job adds, uses and removes its connection, adds the
+// name again, a later job uses the name that was removed, and so does the main
+// thread.
+
+import Qt.Sql
+
+fn once(name: String) -> Int {
+    var db = QSqlDatabase.addDatabase("QSQLITE", name)
+    db.setDatabaseName(":memory:")
+    db.open()
+    var query = QSqlQuery(db)
+    query.exec("SELECT 1")
+    if query.next() { query.value(0).toInt() } else { 0 }
+}
+
+fn work(name: String, times: Int) -> Int {
+    var total = 0
+    for i in 0..times {
+        total += once(name)
+        QSqlDatabase.removeDatabase(name)
+    }
+    total
+}
+
+async fn main() {
+    let app = QCoreApplication([])
+    print("first {await background work("same", 2)}")
+    print("second {await background work("same", 1)}")
+    print("main {once("same")}")
+    QSqlDatabase.removeDatabase("same")
+}

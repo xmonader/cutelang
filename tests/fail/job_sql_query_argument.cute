@@ -1,0 +1,6 @@
+import Qt.Sql
+fn job(query: QSqlQuery) -> Int { 0 }
+async fn main() {
+    var query = QSqlQuery()
+    print("{await background job(query)}") // error: `query` cannot go to the background: a `QSqlQuery` is a Qt value that is not marked safe there
+}

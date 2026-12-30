@@ -13,6 +13,7 @@ test fn run(r: Rig, script: String) {
 test "a PRAGMA that writes asks before the edits are left" {
     let r = rig()
     r.window!.selectObject("goods")
+    settle(r.window!)
     typeInCell(r, 0, 1, "rye bread")
     run(r, "PRAGMA user_version = 5")
     assert r.answers.asked == 1
@@ -106,17 +107,19 @@ test "a WAL database shows what another program wrote on the next read" {
     assert rowsOf(store, "t").map(|r| r.cells[0]) == [Value.Text("new"), Value.Text("more")]
 }
 
-test "typing the old value over another program's change is an edit" {
+async test "typing the old value over another program's change is an edit" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 3, "11")
     assert !opened(r.path).execute("update goods set name = 'theirs' where id = 1", 1, || true).failed
     w.data.reload()
+    settle(w)
     typeInCell(r, 0, 1, "bread")
     assert w.data.model.isEdited(0, 1)
     r.answers.yes = true
-    assert w.apply()
+    assert await w.apply()
     assert stored(r, "select name from goods where id = 1") == [Value.Text("bread")]
 }
 
@@ -149,12 +152,17 @@ test "cancelling a file question after edits loses nothing" {
     let r = rig()
     let w = r.window!
     w.selectObject("goods")
+    settle(w)
     typeInCell(r, 0, 1, "x")
     r.answers.pendingChoice = PendingChoice.DiscardThem
     w.exportTable()
+    settle(w)
     w.importCsv()
+    settle(w)
     w.newDatabase()
+    settle(w)
     w.newTable()
+    settle(w)
     assert w.pendingCount() == 1 && r.answers.asked == 0
 }
 
@@ -198,18 +206,19 @@ test fn spill(path: String, copy: String) {
     assert query.exec("ROLLBACK")
 }
 
-test "an unfinished change of a dead writer is undone only on request" {
+async test "an unfinished change of a dead writer is undone only on request" {
     let path = killedWriter()
     let before = bytesOf(path)
     let answers = Answers()
     answers.yes = false
-    let w = MainWindow(SqliteStore(), answers, "")
+    let w = MainWindow(answers, "")
     w.show()
-    assert !w.openPath(path)
+    assert !await w.openPath(path)
     assert answers.questions.size() == 1 && bytesOf(path) == before
     assert QFileInfo.exists(path + "-journal")
     answers.yes = true
-    assert w.openPath(path)
+    assert await w.openPath(path)
+    settle(w)
     assert w.data.model.valueAt(0, 0) == Value.Integer(1)
     assert !QFileInfo.exists(path + "-journal")
 }

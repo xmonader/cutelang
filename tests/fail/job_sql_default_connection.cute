@@ -1,0 +1,8 @@
+import Qt.Sql
+fn job() -> Bool {
+    let db = QSqlDatabase.addDatabase("QSQLITE")
+    true
+}
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `QSqlDatabase.addDatabase` without a connection name, which replaces the default connection
+}
