@@ -617,23 +617,49 @@ test fn expected(diff: FileDiff, target: String, picked: [Bool], reverse: Bool) 
             ends.append(ended[next])
             next += 1
         }
-        for i in 0..hunk.lines.size() {
-            let line = hunk.lines[i]
-            let chosen = picked[at]
-            at += 1
-            if line.kind == "\\" {
-                continue
+        var i = 0
+        while i < hunk.lines.size() {
+            // A line of context, or a run of removed and added lines.
+            var removed: [Int] = []
+            var added: [Int] = []
+            var run: [Int] = []
+            while i < hunk.lines.size() && hunk.lines[i].kind != " " {
+                if hunk.lines[i].kind == "-" {
+                    removed.append(i)
+                } else if hunk.lines[i].kind == "+" {
+                    added.append(i)
+                }
+                i += 1
             }
-            let inTarget = line.kind == " " || (line.kind == "-") != reverse
-            if inTarget {
-                next += 1
+            // Only a note about a missing line end may have been passed.
+            if removed.isEmpty() && added.isEmpty() && i < hunk.lines.size() {
+                run.append(i)
+                i += 1
             }
-            let keep = line.kind == " " || (inTarget != chosen)
-            if keep {
-                out.append(line.text)
-                ends.append((hunk.lines.value(i + 1)?.kind ?? "") != "\\")
+            // Removed and added lines are taken in pairs.
+            for n in 0..max(removed.size(), added.size()) {
+                if n < removed.size() {
+                    run.append(removed[n])
+                }
+                if n < added.size() {
+                    run.append(added[n])
+                }
+            }
+            for j in run {
+                let line = hunk.lines[j]
+                let chosen = picked[at + j]
+                let inTarget = line.kind == " " || (line.kind == "-") != reverse
+                if inTarget {
+                    next += 1
+                }
+                let keep = line.kind == " " || (inTarget != chosen)
+                if keep {
+                    out.append(line.text)
+                    ends.append((hunk.lines.value(j + 1)?.kind ?? "") != "\\")
+                }
             }
         }
+        at += hunk.lines.size()
     }
     while next < whole.size() {
         out.append(whole[next])
@@ -698,4 +724,82 @@ test fn expected(diff: FileDiff, target: String, picked: [Bool], reverse: Bool) 
         done += 1
     }
     assert done > 80, "{done}"
+}
+
+// ----- one pair of neighbouring changed lines -----
+
+// Stages, unstages and discards `wanted` of the change from `old` to `new`:
+// `staged` is the index after staging them, `reverted` what unstaging leaves in
+// the index and discarding leaves in the file. Doing the same to the rest then
+// gives exactly the other side.
+test async fn separately(old: String, new: String, wanted: [String], staged: String, reverted: String) {
+    for deed in [Deed.Stage, Deed.Unstage, Deed.Discard] {
+        let repo = await edited("f", old, new)
+        if deed == Deed.Unstage {
+            await git(repo, ["add", "f"])
+        }
+        await doLines(repo, deed, "f", wanted)
+        if deed == Deed.Stage {
+            await holds(repo, "f", staged, new)
+        } else if deed == Deed.Unstage {
+            await holds(repo, "f", reverted, new)
+        } else {
+            await holds(repo, "f", old, reverted)
+        }
+        let rest = await shownDiff(repo, deed, "f")
+        var all: [Bool] = []
+        for hunk in rest.hunks {
+            all.append(hunk.lines.map(|line| true))
+        }
+        let why = await applied(repo, deed, rest, all)
+        assert why.isEmpty(), why
+        if deed == Deed.Stage {
+            await holds(repo, "f", new, new)
+        } else if deed == Deed.Unstage {
+            await holds(repo, "f", old, new)
+        } else {
+            await holds(repo, "f", old, old)
+        }
+    }
+}
+
+async test "one pair of three changed lines" {
+    let old = "x\na\nb\nc\ny\n"
+    let new = "x\nA\nB\nC\ny\n"
+    await separately(old, new, ["-a", "+A"], "x\nA\nb\nc\ny\n", "x\na\nB\nC\ny\n")
+    await separately(old, new, ["-b", "+B"], "x\na\nB\nc\ny\n", "x\nA\nb\nC\ny\n")
+    await separately(old, new, ["-c", "+C"], "x\na\nb\nC\ny\n", "x\nA\nB\nc\ny\n")
+    await separately(old, new, ["-a", "+A", "-c", "+C"], "x\nA\nb\nC\ny\n", "x\na\nB\nc\ny\n")
+}
+
+async test "pairs where more lines were added than removed, and the other way" {
+    let two = "x\na\nb\ny\n"
+    let three = "x\nA\nB\nC\ny\n"
+    await separately(two, three, ["-a", "+A"], "x\nA\nb\ny\n", "x\na\nB\nC\ny\n")
+    await separately(two, three, ["-b", "+B"], "x\na\nB\ny\n", "x\nA\nb\nC\ny\n")
+    await separately(two, three, ["+C"], "x\na\nb\nC\ny\n", "x\nA\nB\ny\n")
+    await separately(three, two, ["-A", "+a"], "x\na\nB\nC\ny\n", "x\nA\nb\ny\n")
+    await separately(three, two, ["-B", "+b"], "x\nA\nb\nC\ny\n", "x\na\nB\ny\n")
+    await separately(three, two, ["-C"], "x\nA\nB\ny\n", "x\na\nb\nC\ny\n")
+}
+
+async test "pairs at an end of a file without a line end" {
+    // The old side has none.
+    await separately("x\na\nb", "x\nA\nB\n", ["-a", "+A"], "x\nA\nb", "x\na\nB\n")
+    await separately("x\na\nb", "x\nA\nB\n", ["-b", "+B"], "x\na\nB\n", "x\nA\nb")
+    // The new side has none.
+    await separately("x\na\nb\n", "x\nA\nB", ["-a", "+A"], "x\nA\nb\n", "x\na\nB")
+    await separately("x\na\nb\n", "x\nA\nB", ["-b", "+B"], "x\na\nB", "x\nA\nb\n")
+    // Neither has.
+    await separately("x\na\nb", "x\nA\nB", ["-a", "+A"], "x\nA\nb", "x\na\nB")
+    await separately("x\na\nb", "x\nA\nB", ["-b", "+B"], "x\na\nB", "x\nA\nb")
+    // The last line of the shorter side ends up before lines of the longer.
+    await separately("a\nb", "A\nB\nC\n", ["-b", "+B"], "a\nB\n", "A\nb\nC\n")
+    await separately("a\nb\nc\n", "A\nB", ["-b", "+B"], "a\nB\nc\n", "A\nb\n")
+    await separately("a\nb\nc\n", "A\nB", ["-c"], "a\nb\n", "A\nB\nc\n")
+}
+
+async test "one pair of a CRLF file" {
+    await separately("x\r\na\r\nb\r\ny\r\n", "x\r\nA\r\nB\r\ny\r\n", ["-a\r", "+A\r"],
+        "x\r\nA\r\nb\r\ny\r\n", "x\r\na\r\nB\r\ny\r\n")
 }

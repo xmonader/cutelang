@@ -35,6 +35,53 @@ private struct Row {
     line: Int = -1
 }
 
+// The text of a diff. Ctrl+click is told apart from the clicks that move the
+// cursor, which it must not do.
+object DiffText: QPlainTextEdit {
+    signal toggled(row: Int)
+    signal clicked()
+    private var choosing: Bool = false
+
+    private fn press(event: QMouseEvent) -> Bool {
+        if event.button() != Qt.LeftButton {
+            return false
+        }
+        choosing = (event.modifiers() & Qt.ControlModifier) != Qt.NoModifier
+        if choosing {
+            toggled(cursorForPosition(event.position().toPoint()).blockNumber())
+        } else {
+            clicked()
+        }
+        choosing
+    }
+
+    override fn mousePressEvent(event: QMouseEvent) {
+        if !press(event) {
+            super.mousePressEvent(event)
+        }
+    }
+
+    override fn mouseDoubleClickEvent(event: QMouseEvent) {
+        if !press(event) {
+            super.mouseDoubleClickEvent(event)
+        }
+    }
+
+    override fn mouseMoveEvent(event: QMouseEvent) {
+        if !choosing {
+            super.mouseMoveEvent(event)
+        }
+    }
+
+    override fn mouseReleaseEvent(event: QMouseEvent) {
+        if choosing {
+            choosing = false
+        } else {
+            super.mouseReleaseEvent(event)
+        }
+    }
+}
+
 private fn setUpEditor(edit: QPlainTextEdit) {
     edit.setReadOnly(true)
     edit.setLineWrapMode(QPlainTextEdit.NoWrap)
@@ -79,9 +126,9 @@ object DiffView: QWidget {
     child var unstageHunk: QPushButton
     child var discardHunk: QPushButton
     child var stack: QStackedWidget
-    child var unified: QPlainTextEdit
-    child var oldSide: QPlainTextEdit
-    child var newSide: QPlainTextEdit
+    child var unified: DiffText
+    child var oldSide: DiffText
+    child var newSide: DiffText
     var diff: FileDiff? = null
     var mode: HunkMode = HunkMode.ReadOnly
     var message: String = ""
@@ -94,6 +141,8 @@ object DiffView: QWidget {
     private var oldLines: [Int] = []
     private var newLines: [Int] = []
     private var rendering: Bool = false
+    // Lines chosen one by one, by their places among all lines.
+    private var separate: [Int] = []
 
     signal stageRequested(pick: LinePick)
     signal unstageRequested(pick: LinePick)
@@ -108,11 +157,11 @@ object DiffView: QWidget {
         title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         bar.addWidget(title, 1)
         stageHunk = QPushButton("Stage hunk", parent: self)
-        stageHunk.setToolTip("Stage the selected lines, or else the hunk the cursor is in (S)")
+        stageHunk.setToolTip("Stage the chosen lines, or else the hunk the cursor is in (S). Ctrl+click or Space chooses single lines.")
         unstageHunk = QPushButton("Unstage hunk", parent: self)
-        unstageHunk.setToolTip("Unstage the selected lines, or else the hunk the cursor is in (U)")
+        unstageHunk.setToolTip("Unstage the chosen lines, or else the hunk the cursor is in (U). Ctrl+click or Space chooses single lines.")
         discardHunk = QPushButton("Discard hunk...", parent: self)
-        discardHunk.setToolTip("Throw away the selected lines, or else the hunk the cursor is in. Asks first.")
+        discardHunk.setToolTip("Throw away the chosen lines, or else the hunk the cursor is in. Asks first.")
         sideBySide = QCheckBox("Side by side", parent: self)
         sideBySide.setToolTip("Old on the left, new on the right (Ctrl+D)")
         sideBySide.setShortcut(QKeySequence("Ctrl+D"))
@@ -122,13 +171,13 @@ object DiffView: QWidget {
         bar.addWidget(sideBySide)
         outer.addLayout(bar)
         stack = QStackedWidget(parent: self)
-        unified = QPlainTextEdit(parent: self)
+        unified = DiffText(parent: self)
         setUpEditor(unified)
         stack.addWidget(unified)
         let both = QSplitter(parent: self)
-        oldSide = QPlainTextEdit(parent: self)
+        oldSide = DiffText(parent: self)
         setUpEditor(oldSide)
-        newSide = QPlainTextEdit(parent: self)
+        newSide = DiffText(parent: self)
         setUpEditor(newSide)
         both.addWidget(oldSide)
         both.addWidget(newSide)
@@ -139,10 +188,25 @@ object DiffView: QWidget {
         on discardHunk.clicked { discardRequested(pick()) }
         on sideBySide.toggled(on) {
             stack.setCurrentIndex(if on { 1 } else { 0 })
-            clearSelection(unified)
-            clearSelection(oldSide)
-            clearSelection(newSide)
+            clearSelections()
             updateButtons()
+        }
+        on unified.toggled(row) { toggle(unifiedLines.value(row) ?? -1) }
+        on oldSide.toggled(row) { toggle(oldLines.value(row) ?? -1) }
+        on newSide.toggled(row) { toggle(newLines.value(row) ?? -1) }
+        on unified.clicked { forget() }
+        on oldSide.clicked { forget() }
+        on newSide.clicked { forget() }
+        for edit in [unified, oldSide, newSide] {
+            let space = QShortcut(QKeySequence("Space"), edit)
+            space.setContext(Qt.WidgetShortcut)
+            on space.activated { toggleAtCursor() }
+            let escape = QShortcut(QKeySequence("Esc"), edit)
+            escape.setContext(Qt.WidgetShortcut)
+            on escape.activated {
+                clearSelections()
+                forget()
+            }
         }
         on unified.selectionChanged { updateButtons() }
         // One side at a time: what is chosen is what is seen as chosen.
@@ -216,6 +280,64 @@ object DiffView: QWidget {
         }
     }
 
+    private fn clearSelections() {
+        clearSelection(unified)
+        clearSelection(oldSide)
+        clearSelection(newSide)
+    }
+
+    // The lines that the selections touch.
+    private fn selectedLines() -> [Int] {
+        if sideBySide.isChecked() {
+            var found = selectedIn(oldSide, oldLines)
+            found.append(selectedIn(newSide, newLines))
+            return found
+        }
+        selectedIn(unified, unifiedLines)
+    }
+
+    private fn forget() {
+        if !separate.isEmpty() {
+            separate.clear()
+            updateButtons()
+        }
+    }
+
+    // Adds or removes one line. What is selected joins the choice first, and a
+    // line that was selected stays in it.
+    private fn toggle(line: Int) {
+        if !(diff?.linesApply() ?? false) {
+            return
+        }
+        let selection = selectedLines()
+        for one in selection {
+            if !separate.contains(one) {
+                separate.append(one)
+            }
+        }
+        if line >= 0 && !selection.contains(line) {
+            if separate.contains(line) {
+                separate.removeOne(line)
+            } else {
+                separate.append(line)
+            }
+        }
+        clearSelections()
+        updateButtons()
+    }
+
+    private fn toggleAtCursor() {
+        let edit = if !sideBySide.isChecked() {
+            unified
+        } else if newSide.hasFocus() {
+            newSide
+        } else {
+            oldSide
+        }
+        let lines = if edit == unified { unifiedLines } else if edit == newSide { newLines } else { oldLines }
+        toggle(lines.value(edit.textCursor().blockNumber()) ?? -1)
+    }
+
     private fn selected(edit: QPlainTextEdit, other: QPlainTextEdit) {
         if rendering {
             return
@@ -260,13 +382,8 @@ object DiffView: QWidget {
             return LinePick(picked: [])
         }
         if file!.linesApply() {
-            var chosen: [Int] = []
-            if sideBySide.isChecked() {
-                chosen = selectedIn(oldSide, oldLines)
-                chosen.append(selectedIn(newSide, newLines))
-            } else {
-                chosen = selectedIn(unified, unifiedLines)
-            }
+            var chosen = selectedLines()
+            chosen.append(separate)
             if !chosen.isEmpty() {
                 var picked = file!.hunkPick(-1)
                 for line in chosen {
@@ -340,6 +457,7 @@ object DiffView: QWidget {
 
     private fn render() {
         rendering = true
+        separate.clear()
         let lines = Columns()
         if let file = diff {
             if file.binary {

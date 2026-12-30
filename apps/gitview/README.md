@@ -52,7 +52,9 @@ repository in a folder.
 | Ctrl+F | search the history |
 | Ctrl+S, Ctrl+U | stage, unstage the chosen files |
 | Shift+arrows, Shift+click | select lines of the diff |
-| S, U | stage, unstage the selected lines, or the hunk under the cursor |
+| S, U | stage, unstage the chosen lines, or the hunk under the cursor |
+| Space, Ctrl+click | in the diff: add or remove one line of the choice |
+| Escape | in the diff: clear the choice |
 | Ctrl+D | diff side by side |
 | Ctrl+Return | commit |
 | Ctrl+B | new branch |
@@ -68,6 +70,16 @@ whole, and is tinted over its width. The buttons then say how many: "Stage 3
 lines". Without such a line in the selection they act on the hunk under the
 cursor. Side by side, a selection is on one side only: the left chooses removed
 lines, the right added ones.
+
+Lines that do not follow each other are chosen one by one: Ctrl+click on a
+line, or Space with the cursor on it, adds or removes it, in both views and on
+both sides. What is selected at that moment joins the choice. A click without
+Ctrl or Escape clears it.
+
+Removed lines followed by added lines are taken as pairs: the first added line
+stands for the first removed one, and so on. So of two neighbouring changed
+lines, choosing the removed and the added line of the first stages that change
+alone, in its place.
 
 The lines that are not chosen stay as they are where the change goes. So
 staging only the added line of a changed line keeps the old line in the index

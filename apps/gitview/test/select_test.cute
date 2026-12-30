@@ -284,3 +284,115 @@ async test "control characters in a line do not move the rows" {
     await settle(shown.window)
     assert (await git(repo, ["show", ":f"])) == "a\nb\nlast\n"
 }
+
+// ----- lines chosen one by one -----
+
+// Two neighbouring lines, both changed.
+test async fn neighbours() -> TestRepo {
+    let repo = await newRepo()
+    repo.write("f", "x\na\nb\ny\n")
+    await commitAll(repo, "base")
+    repo.write("f", "x\nA\nB\ny\n")
+    repo
+}
+
+test fn clickRow(edit: QPlainTextEdit, text: String, keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+    let point = at(edit, rowOf(edit, text), 1)
+    Test.mousePress(edit.viewport(), point, Qt.LeftButton, keys)
+    Test.mouseRelease(edit.viewport(), point, Qt.LeftButton, keys)
+}
+
+test fn goTo(edit: QPlainTextEdit, text: String) {
+    edit.setFocus()
+    Test.key(edit, Qt.Key_Home, Qt.ControlModifier)
+    for _ in 0..rowOf(edit, text) {
+        Test.key(edit, Qt.Key_Down)
+    }
+}
+
+async test "Ctrl+click chooses separate lines in the unified view" {
+    let repo = await neighbours()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    let edit = view.unified
+    clickRow(edit, "-a", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    clickRow(edit, "+A", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    assert edit.extraSelections().size() == 2
+    assert !edit.textCursor().hasSelection()
+    // Again takes it out, a line of context changes nothing.
+    clickRow(edit, "+A", Qt.ControlModifier)
+    clickRow(edit, " x", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    // A plain click and Escape forget the choice.
+    clickRow(edit, "+B")
+    assert view.stageHunk.text == "Stage hunk" && edit.extraSelections().isEmpty()
+    clickRow(edit, "-a", Qt.ControlModifier)
+    edit.setFocus()
+    Test.key(edit, Qt.Key_Escape)
+    assert view.stageHunk.text == "Stage hunk" && edit.extraSelections().isEmpty()
+    // What is selected belongs to it: -b by dragging, then +B.
+    drag(edit, "-b", "-b")
+    clickRow(edit, "+B", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    Test.key(edit, Qt.Key_Escape)
+    clickRow(edit, "-a", Qt.ControlModifier)
+    clickRow(edit, "+A", Qt.ControlModifier)
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\nA\nb\ny\n"
+}
+
+async test "Space chooses separate lines in the unified view" {
+    let repo = await neighbours()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    let edit = view.unified
+    goTo(edit, "-b")
+    Test.key(edit, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    Test.key(edit, Qt.Key_Down)
+    Test.key(edit, Qt.Key_Down)
+    Test.key(edit, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    Test.key(edit, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    Test.key(edit, Qt.Key_Space)
+    Test.key(edit, Qt.Key_S)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\na\nB\ny\n"
+}
+
+async test "side by side, lines of both sides are chosen one by one" {
+    let repo = await neighbours()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    view.sideBySide.click()
+    clickRow(view.oldSide, " a", Qt.ControlModifier)
+    clickRow(view.newSide, " A", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    assert view.oldSide.extraSelections().size() == 1 && view.newSide.extraSelections().size() == 1
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\nA\nb\ny\n"
+
+    // The same with the keyboard: what is left is b and B.
+    goTo(view.oldSide, " b")
+    Test.key(view.oldSide, Qt.Key_Space)
+    goTo(view.newSide, " B")
+    Test.key(view.newSide, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    clickRow(view.newSide, " x")
+    assert view.stageHunk.text.startsWith("Stage hunk"), view.stageHunk.text
+    goTo(view.oldSide, " b")
+    Test.key(view.oldSide, Qt.Key_Space)
+    goTo(view.newSide, " B")
+    Test.key(view.newSide, Qt.Key_Space)
+    Test.key(view.newSide, Qt.Key_S)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\nA\nB\ny\n"
+}

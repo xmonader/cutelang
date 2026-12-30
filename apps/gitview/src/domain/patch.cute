@@ -12,6 +12,47 @@ private struct Entry {
     ends: Bool = true
     inTarget: Bool = false
     inResult: Bool = false
+    // "-", "+" or " ", and whether the line was chosen.
+    kind: String = " "
+    chosen: Bool = false
+}
+
+// A block is removed lines followed by added ones. When some of its lines are
+// left unchosen, the i-th added line stands with the i-th removed one, so that
+// one changed line can be taken and its neighbour left. Both sides keep their
+// order: only how removed and added lines interleave differs.
+private fn paired(block: [Entry]) -> [Entry] {
+    if block.filter(|entry| !entry.chosen).isEmpty() {
+        return block
+    }
+    let removed = block.filter(|entry| entry.kind == "-")
+    let added = block.filter(|entry| entry.kind == "+")
+    var out: [Entry] = []
+    for i in 0..max(removed.size(), added.size()) {
+        if i < removed.size() {
+            out.append(removed[i])
+        }
+        if i < added.size() {
+            out.append(added[i])
+        }
+    }
+    out
+}
+
+private fn inPairs(lines: [Entry]) -> [Entry] {
+    var out: [Entry] = []
+    var block: [Entry] = []
+    for entry in lines {
+        if entry.kind == " " {
+            out.append(paired(block))
+            block.clear()
+            out.append(entry)
+        } else {
+            block.append(entry)
+        }
+    }
+    out.append(paired(block))
+    out
 }
 
 private struct Piece {
@@ -47,7 +88,7 @@ private fn entries(hunk: Hunk, picked: [Bool], first: Int, reverse: Bool) -> [En
             }
             continue
         }
-        var entry = Entry(body: line.mid(1))
+        var entry = Entry(body: line.mid(1), kind: kind, chosen: chosen)
         if kind == " " {
             entry.inTarget = true
             entry.inResult = true
@@ -61,7 +102,7 @@ private fn entries(hunk: Hunk, picked: [Bool], first: Int, reverse: Bool) -> [En
     }
     // Lines that are on neither side go only now: the note about a missing
     // line end belongs to the line written before it, whichever that was.
-    found.filter(|entry| entry.inTarget || entry.inResult)
+    inPairs(found).filter(|entry| entry.inTarget || entry.inResult)
 }
 
 private fn written(mark: String, entry: Entry, ends: Bool) -> QByteArray {
