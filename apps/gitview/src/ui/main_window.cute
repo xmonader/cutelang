@@ -28,6 +28,8 @@ object MainWindow: QMainWindow {
     child var stashAction: QAction
     child var stashAllAction: QAction
     child var abortAction: QAction
+    child var continueAction: QAction
+    child var forcePushAction: QAction
     child var blameAction: QAction
     var blameShown: Int = 0
     private var closing: Bool = false
@@ -97,6 +99,9 @@ object MainWindow: QMainWindow {
         stashAction = QAction("&Stash changes...", parent: self)
         stashAllAction = QAction("Stash changes and &new files...", parent: self)
         abortAction = QAction("&Abort the merge...", parent: self)
+        continueAction = QAction("C&ontinue the rebase", parent: self)
+        forcePushAction = QAction("&Force push...", parent: self)
+        forcePushAction.setToolTip("Replace the branch on the remote with yours. Asks first.")
         blameAction = QAction("&Blame the file of the commit", parent: self)
         blameAction.setShortcut(QKeySequence("Ctrl+Shift+B"))
         let quit = QAction("&Quit", parent: self)
@@ -125,11 +130,13 @@ object MainWindow: QMainWindow {
         branch.addSeparator()
         branch.addAction(stashAction)
         branch.addAction(stashAllAction)
+        branch.addAction(continueAction)
         branch.addAction(abortAction)
         let remote = menuBar().addMenu("Re&mote")
         remote.addAction(fetchAction)
         remote.addAction(pullAction)
         remote.addAction(pushAction)
+        remote.addAction(forcePushAction)
         let bar = addToolBar("Main")
         bar.setMovable(false)
         bar.addAction(openAction)
@@ -157,6 +164,8 @@ object MainWindow: QMainWindow {
         on fetchAction.triggered { fetch() }
         on pullAction.triggered { pull() }
         on pushAction.triggered { push() }
+        on forcePushAction.triggered { forcePush() }
+        on continueAction.triggered { resume() }
         on newBranchAction.triggered { newBranch("") }
         on renameBranchAction.triggered { renameBranch(branchToActOn()) }
         on deleteBranchAction.triggered { deleteBranch(refs.chosenBranch()) }
@@ -183,9 +192,9 @@ object MainWindow: QMainWindow {
         on changes.stageRequested(entries) { stage(entries) }
         on changes.unstageRequested(entries) { unstage(entries) }
         on changes.discardRequested(entries) { discard(entries) }
-        on changes.stageHunkRequested(diff, index) { stageHunk(diff, index) }
-        on changes.unstageHunkRequested(diff, index) { unstageHunk(diff, index) }
-        on changes.discardHunkRequested(diff, index) { discardHunk(diff, index) }
+        on changes.stageLinesRequested(diff, pick, source) { stageLines(diff, pick, source) }
+        on changes.unstageLinesRequested(diff, pick) { unstageLines(diff, pick) }
+        on changes.discardLinesRequested(diff, pick, source) { discardLines(diff, pick, source) }
         on changes.commitRequested(text, amend) { commit(text, amend) }
         on changes.blameRequested(path, revision) { blame(path, revision) }
 
@@ -251,8 +260,8 @@ object MainWindow: QMainWindow {
         if !status.upstream.isEmpty() {
             text += ", {status.ahead} ahead, {status.behind} behind {status.upstream}"
         }
-        if session.merging {
-            text += " - merge in progress"
+        if session.merging || !session.stopped.isEmpty() {
+            text += " - {if session.merging { "merge" } else { session.stopped }} in progress"
             let left = status.conflicts().size()
             if left > 0 {
                 text += ", {left} conflicts"
@@ -273,7 +282,12 @@ object MainWindow: QMainWindow {
             one.setEnabled(ready)
         }
         openAction.setEnabled(free)
-        abortAction.setEnabled(ready && session.merging)
+        let stopped = session.stopped
+        abortAction.setEnabled(ready && (session.merging || !stopped.isEmpty()))
+        abortAction.text = "&Abort the {if stopped.isEmpty() { "merge" } else { stopped }}..."
+        continueAction.setEnabled(ready && !stopped.isEmpty())
+        continueAction.text = "C&ontinue the {if stopped.isEmpty() { "rebase" } else { stopped }}"
+        forcePushAction.setEnabled(ready)
         blameAction.setEnabled(open)
         progressBar.setVisible(!free)
         cancelButton.setVisible(!free)
@@ -390,25 +404,32 @@ object MainWindow: QMainWindow {
         })
     }
 
-    async fn stageHunk(diff: FileDiff, index: Int) {
-        let patch = diff.patchFor(index, false)
-        await run("Stage hunk", |repo, job| await repo.applyPatch(patch, true, false, job))
+    async fn stageLines(diff: FileDiff, pick: LinePick, source: DiffSource) {
+        let what = if pick.lines { "Stage lines" } else { "Stage hunk" }
+        await run(what, |repo, job| await repo.applyLines(source, diff, pick.picked, true, false, job))
     }
 
-    async fn unstageHunk(diff: FileDiff, index: Int) {
-        let patch = diff.patchFor(index, true)
-        await run("Unstage hunk", |repo, job| await repo.applyPatch(patch, true, true, job))
+    async fn unstageLines(diff: FileDiff, pick: LinePick) {
+        let what = if pick.lines { "Unstage lines" } else { "Unstage hunk" }
+        await run(what, |repo, job| await repo.applyLines(DiffSource.Staged, diff, pick.picked, true, true, job))
     }
 
-    async fn discardHunk(diff: FileDiff, index: Int) {
-        let lines = diff.hunks[index].lines.filter(|l| l.kind == "+" || l.kind == "-").size()
-        let yes = await dialogs.confirm("Discard hunk", "This throws away {lines} changed line(s) in {diff.change.name()}. It cannot be undone.", "Discard")
+    async fn discardLines(diff: FileDiff, pick: LinePick, source: DiffSource) {
+        let count = diff.chosen(pick.picked)
+        if count.total() == 0 {
+            return
+        }
+        let what = if pick.lines { "Discard lines" } else { "Discard hunk" }
+        let name = diff.change.name()
+        var text = "This throws away {count.total()} changed line(s) in {name}: {count.added} added line(s) are removed, {count.removed} removed line(s) come back. It cannot be undone."
+        if source == DiffSource.Untracked && count.added == diff.additions() {
+            text = "{name} is deleted from the disk, all {count.added} line(s) of it. Git has no copy. It cannot be undone."
+        }
+        let yes = await dialogs.confirm(what, text, "Discard")
         if !yes {
             return
         }
-        // Git refuses the patch when those lines have changed since.
-        let patch = diff.patchFor(index, true)
-        await run("Discard hunk", |repo, job| await repo.applyPatch(patch, false, true, job))
+        await run(what, |repo, job| await repo.applyLines(source, diff, pick.picked, false, true, job))
     }
 
     async fn commit(text: String, amend: Bool) {
@@ -565,7 +586,22 @@ object MainWindow: QMainWindow {
         }
     }
 
+    async fn resume() {
+        let operation = session.stopped
+        if !operation.isEmpty() {
+            await run("Continue the {operation}", |repo, job| await repo.resume(operation, job))
+        }
+    }
+
     async fn abortMerge() {
+        let operation = session.stopped
+        if !operation.isEmpty() {
+            let sure = await dialogs.confirm("Abort the {operation}", "This returns to the state before the {operation}. Resolutions you made in the files are lost, and commits it has made so far are undone.", "Abort the {operation}")
+            if sure {
+                await run("Abort the {operation}", |repo, job| await repo.abort(operation, job))
+            }
+            return
+        }
         let yes = await dialogs.confirm("Abort the merge", "This returns to the state before the merge. Resolutions you made in the files are lost.", "Abort the merge")
         if yes {
             await run("Abort merge", |repo, job| await repo.abortMerge(job))
@@ -595,6 +631,45 @@ object MainWindow: QMainWindow {
                     showError("Pull did not work", reason)
                 }
             }
+        }
+    }
+
+    async fn forcePush() {
+        let status = session.status
+        if status.isDetached() || status.isUnborn() {
+            showError("Force push did not work", "No branch is checked out.")
+            return
+        }
+        let repo = session.repository
+        if repo == null {
+            return
+        }
+        let job = Job()
+        session.track(job)
+        let found = await repo!.upstreamOf(status.branch, job)
+        session.untrack(job)
+        let branch = status.branch
+        var target = Upstream()
+        match found {
+            Ok(upstream) => { target = upstream }
+            Err(reason) => {
+                showError("Force push did not work", reason)
+                return
+            }
+        }
+        let lost = if target.dropped == 0 {
+            "No commit of {target.name()} is lost: all of them are in {branch}."
+        } else {
+            "{target.dropped} commit(s) that are on {target.name()} and not in {branch} are removed from it."
+        }
+        let yes = await dialogs.confirm("Force push", "Replace the branch {target.branch.mid("refs/heads/".size())} on the remote {target.remote} with your {branch}?\n\n{lost}\n\nThe push is refused if it has changed there since it was last fetched.", "Force push")
+        if !yes {
+            return
+        }
+        let chosen = target
+        let ok = await run("Force push", |repo, job| await repo.forcePush(chosen, job))
+        if ok {
+            statusBar().showMessage("Pushed {branch} to {target.name()}.", 8000)
         }
     }
 

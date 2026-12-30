@@ -75,12 +75,24 @@ private fn textPath(lines: [Line], style: Style) -> QPainterPath {
     path
 }
 
+// The lines of a label, written as text: a PDF then holds them as text.
+private fn writeLines(painter: QPainter, lines: [Line], style: Style) {
+    if !lines.isEmpty() {
+        painter.setFont(fontOf(style))
+        painter.setPen(QPen(QColor(style.ink)))
+        for line in lines {
+            painter.drawText(QPointF(line.x, line.y), line.text)
+        }
+    }
+}
+
 // One shape of the document. `show` is a method of every item, so what brings
 // it up to date is `present`.
 object ShapeItem: QGraphicsItem {
     private var element: Shape
     private var outline: QPainterPath = QPainterPath()
     private var words: QPainterPath = QPainterPath()
+    private var lines: [Line] = []
     private var bounds: QRectF = QRectF()
 
     init(element: Shape, measure: FontMeasure) {
@@ -107,11 +119,15 @@ object ShapeItem: QGraphicsItem {
         let local = QRectF(0.0, 0.0, next.w, next.h)
         outline = outlineOf(next.kind, local)
         words = QPainterPath()
+        lines = []
         if !next.text.isEmpty() && !next.style.ink.isEmpty() {
-            words = textPath(labelLines(next.text, next.style, local, measure), next.style)
+            lines = labelLines(next.text, next.style, local, measure)
+            words = textPath(lines, next.style)
         }
         let half = max(next.style.width, 1.0) / 2.0
         bounds = outline.boundingRect().united(words.boundingRect()).adjusted(-half, -half, half, half)
+        setTransformOriginPoint(next.w / 2.0, next.h / 2.0)
+        setRotation(next.angle)
         setPos(next.x, next.y)
         setZValue(Float(next.z))
         update()
@@ -123,9 +139,7 @@ object ShapeItem: QGraphicsItem {
         painter.setPen(penOf(element.style))
         painter.setBrush(brushOf(element.style.fill))
         painter.drawPath(outline)
-        if !words.isEmpty() {
-            painter.fillPath(words, brushOf(element.style.ink))
-        }
+        writeLines(painter, lines, element.style)
     }
 }
 
@@ -137,6 +151,7 @@ object ConnectorItem: QGraphicsItem {
     private var heads: QPainterPath = QPainterPath()
     private var patch: QPainterPath = QPainterPath()
     private var words: QPainterPath = QPainterPath()
+    private var written: [Line] = []
     private var bounds: QRectF = QRectF()
     // Where the points were when the paths were made.
     private var drawnAt: [QPointF] = []
@@ -179,12 +194,14 @@ object ConnectorItem: QGraphicsItem {
         }
         patch = QPainterPath()
         words = QPainterPath()
+        written = []
         let box = connectorLabelBox(through)
         if let back = labelBack(labelLines(next.text, next.style, box, measure), next.style, measure) {
             patch = outlineOf(ShapeKind.Rectangle, back)
         }
         if !next.text.isEmpty() && !next.style.ink.isEmpty() {
-            words = textPath(labelLines(next.text, next.style, box, measure), next.style)
+            written = labelLines(next.text, next.style, box, measure)
+            words = textPath(written, next.style)
         }
         let half = max(next.style.width, 1.0) / 2.0
         let drawn = line.boundingRect().united(heads.boundingRect())
@@ -206,9 +223,7 @@ object ConnectorItem: QGraphicsItem {
         if !patch.isEmpty() {
             painter.fillPath(patch, QBrush(QColor("#ffffff")))
         }
-        if !words.isEmpty() {
-            painter.fillPath(words, brushOf(element.style.ink))
-        }
+        writeLines(painter, written, element.style)
     }
 }
 
@@ -227,6 +242,13 @@ object Mirror: QObject {
         on editor.changed(ids) {
             for id in ids {
                 update(id)
+            }
+            // A shape that moved may be in the way of any of these, or not
+            // any more.
+            for c in editor.doc.connectors.values() {
+                if c.route == Route.Around {
+                    update(c.id)
+                }
             }
         }
         on editor.replaced {

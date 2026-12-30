@@ -15,6 +15,7 @@ object StylePanel: QWidget {
     child var fontSize: QSpinBox
     child var bold: QCheckBox
     child var italic: QCheckBox
+    child var angle: QDoubleSpinBox
     child var route: QComboBox
     child var startArrow: QCheckBox
     child var endArrow: QCheckBox
@@ -37,6 +38,7 @@ object StylePanel: QWidget {
         fontSize = QSpinBox(parent: self)
         bold = QCheckBox("Bold", parent: self)
         italic = QCheckBox("Italic", parent: self)
+        angle = QDoubleSpinBox(parent: self)
         route = QComboBox(parent: self)
         startArrow = QCheckBox("Arrow at start", parent: self)
         endArrow = QCheckBox("Arrow at end", parent: self)
@@ -48,8 +50,16 @@ object StylePanel: QWidget {
         // A typed number counts once, when it is complete.
         lineWidth.setKeyboardTracking(false)
         fontSize.setKeyboardTracking(false)
+        // Turning left may be typed as a negative number.
+        angle.setRange(-360.0, 360.0)
+        angle.setDecimals(1)
+        angle.setSingleStep(15.0)
+        angle.setSuffix("\u{B0}")
+        angle.setKeyboardTracking(false)
+        angle.setToolTip("Degrees clockwise. Several shapes turn together about their middle.")
         route.addItem("Straight")
         route.addItem("Right angles")
+        route.addItem("Around shapes")
         // Buttons take no focus from the canvas, so that keys keep working.
         fillButton.setFocusPolicy(Qt.NoFocus)
         lineButton.setFocusPolicy(Qt.NoFocus)
@@ -75,6 +85,7 @@ object StylePanel: QWidget {
 
     private fn lay() {
         let form = QFormLayout()
+        form.addRow("Angle", angle)
         form.addRow("Fill", pair(fillButton, noFill))
         form.addRow("Line", pair(lineButton, noLine))
         form.addRow("Line width", lineWidth)
@@ -160,10 +171,16 @@ object StylePanel: QWidget {
                 next
             })
         }
+        on angle.valueChanged(value) {
+            if !showing {
+                acting()
+                editor?.setAngle(value)
+            }
+        }
         on route.currentIndexChanged(index) {
             if !showing {
                 acting()
-                editor?.setRoute(if index == 1 { Route.Elbow } else { Route.Straight })
+                editor?.setRoute([Route.Straight, Route.Elbow, Route.Around][index])
             }
         }
         on startArrow.toggled(on_) {
@@ -184,6 +201,7 @@ object StylePanel: QWidget {
     fn commit() {
         lineWidth.interpretText()
         fontSize.interpretText()
+        angle.interpretText()
     }
 
     // The style shown: that of the first selected element, else of new shapes.
@@ -235,6 +253,9 @@ object StylePanel: QWidget {
             fontSize.value = style.fontSize
             bold.checked = style.bold
             italic.checked = style.italic
+            let turnable = e.selectedShapes()
+            angle.enabled = !turnable.isEmpty()
+            angle.value = if turnable.isEmpty() { 0.0 } else { turnable[0].angle }
             var line: Connector? = null
             for id in e.selectedIds() {
                 if let c = e.doc.connectors[id] {
@@ -242,7 +263,11 @@ object StylePanel: QWidget {
                     break
                 }
             }
-            route.setCurrentIndex(if (line?.route ?? e.route) == Route.Elbow { 1 } else { 0 })
+            route.setCurrentIndex(match line?.route ?? e.route {
+                Route.Straight => 0
+                Route.Elbow => 1
+                Route.Around => 2
+            })
             startArrow.checked = line?.startArrow ?? false
             endArrow.checked = line?.endArrow ?? true
             startArrow.enabled = line != null

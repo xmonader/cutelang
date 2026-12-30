@@ -1,0 +1,249 @@
+// A patch of only the chosen lines of a diff, for `git apply`.
+//
+// The diff was made between an old side and a new side. The patch is applied to
+// one of them, the target: the old side to add the chosen lines to it (stage),
+// the new side to take them away from it (unstage, discard). The patch always
+// reads forwards: it turns the target into what is wanted.
+
+// One line as the target has it, as the result has it, or both.
+private struct Entry {
+    // The bytes of the line, with its line end if it has one.
+    body: QByteArray
+    ends: Bool = true
+    inTarget: Bool = false
+    inResult: Bool = false
+    // "-", "+" or " ", and whether the line was chosen.
+    kind: String = " "
+    chosen: Bool = false
+}
+
+// A block is removed lines followed by added ones. When some of its lines are
+// left unchosen, the i-th added line stands with the i-th removed one, so that
+// one changed line can be taken and its neighbour left. Both sides keep their
+// order: only how removed and added lines interleave differs.
+private fn paired(block: [Entry]) -> [Entry] {
+    if block.filter(|entry| !entry.chosen).isEmpty() {
+        return block
+    }
+    let removed = block.filter(|entry| entry.kind == "-")
+    let added = block.filter(|entry| entry.kind == "+")
+    var out: [Entry] = []
+    for i in 0..max(removed.size(), added.size()) {
+        if i < removed.size() {
+            out.append(removed[i])
+        }
+        if i < added.size() {
+            out.append(added[i])
+        }
+    }
+    out
+}
+
+private fn inPairs(lines: [Entry]) -> [Entry] {
+    var out: [Entry] = []
+    var block: [Entry] = []
+    for entry in lines {
+        if entry.kind == " " {
+            out.append(paired(block))
+            block.clear()
+            out.append(entry)
+        } else {
+            block.append(entry)
+        }
+    }
+    out.append(paired(block))
+    out
+}
+
+private struct Piece {
+    text: QByteArray = QByteArray()
+    targetCount: Int = 0
+    resultCount: Int = 0
+    changed: Bool = false
+}
+
+// The lines of one hunk, each with what the choice makes of it. `first` is the
+// place of its first line among the lines of all hunks.
+private fn entries(hunk: Hunk, picked: [Bool], first: Int, reverse: Bool) -> [Entry] {
+    var found: [Entry] = []
+    let newline = "\n".toUtf8()
+    let data = hunk.bytes
+    var position = data.indexOf(newline) + 1
+    var at = first
+    while position > 0 && position < data.size() {
+        let end = data.indexOf(newline, position)
+        let next = if end < 0 { data.size() } else { end + 1 }
+        let line = data.sliced(position, next - position)
+        position = next
+        let kind = hunk.lines.value(at - first)?.kind ?? ""
+        let chosen = picked.value(at) ?? false
+        at += 1
+        if kind == "\\" {
+            // About the line before: it has no line end.
+            if !found.isEmpty() {
+                var last = found[found.size() - 1]
+                last.body.chop(1)
+                last.ends = false
+                found[found.size() - 1] = last
+            }
+            continue
+        }
+        var entry = Entry(body: line.mid(1), kind: kind, chosen: chosen)
+        if kind == " " {
+            entry.inTarget = true
+            entry.inResult = true
+        } else {
+            // The side that the target is has this line or not. A chosen line
+            // changes sides; any other stays as it is.
+            entry.inTarget = (kind == "-") != reverse
+            entry.inResult = entry.inTarget != chosen
+        }
+        found.append(entry)
+    }
+    // Lines that are on neither side go only now: the note about a missing
+    // line end belongs to the line written before it, whichever that was.
+    inPairs(found).filter(|entry| entry.inTarget || entry.inResult)
+}
+
+private fn written(mark: String, entry: Entry, ends: Bool) -> QByteArray {
+    var out = mark.toUtf8()
+    out.append(entry.body)
+    if !entry.ends {
+        out.append(if ends { "\n" } else { "\n\\ No newline at end of file\n" }.toUtf8())
+    }
+    out
+}
+
+private fn piece(lines: [Entry]) -> Piece {
+    var out = Piece()
+    var lastInResult = -1
+    for i in 0..lines.size() {
+        if lines[i].inResult {
+            lastInResult = i
+        }
+    }
+    for i in 0..lines.size() {
+        let entry = lines[i]
+        // A line that had no line end gets one when lines now follow it.
+        let gains = !entry.ends && entry.inResult && i < lastInResult
+        if entry.inTarget {
+            out.targetCount += 1
+        }
+        if entry.inResult {
+            out.resultCount += 1
+        }
+        if entry.inTarget && entry.inResult && !gains {
+            out.text.append(written(" ", entry, false))
+            continue
+        }
+        out.changed = true
+        if entry.inTarget {
+            out.text.append(written("-", entry, false))
+        }
+        if entry.inResult {
+            out.text.append(written("+", entry, gains))
+        }
+    }
+    out
+}
+
+// What the lines "--- " and "+++ " of git's header name, and the file's mode
+// when the header says that the file is new or gone.
+private struct Names {
+    old: QByteArray = QByteArray()
+    new: QByteArray = QByteArray()
+    mode: QByteArray = QByteArray()
+}
+
+private fn names(header: QByteArray) -> Names {
+    var found = Names(mode: "100644".toUtf8())
+    for line in splitBytes(header, "\n".toUtf8()) {
+        if line.startsWith("--- ".toUtf8()) {
+            found.old = line.mid(4)
+        } else if line.startsWith("+++ ".toUtf8()) {
+            found.new = line.mid(4)
+        } else if line.startsWith("new file mode ".toUtf8()) {
+            found.mode = line.mid(14)
+        } else if line.startsWith("deleted file mode ".toUtf8()) {
+            found.mode = line.mid(18)
+        }
+    }
+    found
+}
+
+// "b/name" as "a/name", or the other way; git quotes some names.
+private fn onSide(name: QByteArray, side: String) -> QByteArray {
+    let quoted = name.startsWith("\"".toUtf8())
+    var out = if quoted { "\"".toUtf8() } else { QByteArray() }
+    out.append("{side}/".toUtf8())
+    out.append(name.mid(if quoted { 3 } else { 2 }))
+    out
+}
+
+// The "diff --git" line wants the names without the tab that marks their end.
+private fn bare(name: QByteArray) -> QByteArray {
+    if name.endsWith("\t".toUtf8()) { name.first(name.size() - 1) } else { name }
+}
+
+// The header of the patch. A file that is renamed keeps its new name. A change
+// of the mode is left out: it is staged with the whole file.
+private fn patchHeader(header: QByteArray, targetExists: Bool, resultExists: Bool) -> QByteArray {
+    let found = names(header)
+    let nothing = "/dev/null".toUtf8()
+    let name = if found.new == nothing || found.new.isEmpty() { onSide(found.old, "b") } else { found.new }
+    let before = onSide(name, "a")
+    var out = "diff --git ".toUtf8()
+    out.append(bare(before))
+    out.append(" ".toUtf8())
+    out.append(bare(name))
+    out.append("\n".toUtf8())
+    if !targetExists || !resultExists {
+        out.append(if resultExists { "new file mode " } else { "deleted file mode " }.toUtf8())
+        out.append(found.mode)
+        out.append("\n".toUtf8())
+    }
+    out.append("--- ".toUtf8())
+    out.append(if targetExists { before } else { nothing })
+    out.append("\n+++ ".toUtf8())
+    out.append(if resultExists { name } else { nothing })
+    out.append("\n".toUtf8())
+    out
+}
+
+// `picked` has one flag for each line of each hunk, see `FileDiff.hunkPick`.
+// `reverse` means the target is the new side of the diff. Null when no added or
+// removed line is chosen.
+fn partialPatch(file: FileDiff, picked: [Bool], reverse: Bool) -> QByteArray? {
+    let chosen = file.chosen(picked)
+    if chosen.total() == 0 {
+        return null
+    }
+    let everything = chosen.added == file.additions() && chosen.removed == file.removals()
+    // The file is missing on one side of a new or a deleted file. It goes away
+    // only when every one of its lines does.
+    let status = file.change.status
+    let targetExists = if reverse { status != "D" } else { status != "A" }
+    let resultExists = !(everything && status == (if reverse { "A" } else { "D" }))
+    var patch = patchHeader(file.header, targetExists, resultExists)
+    var first = 0
+    // By how many lines the hunks before have moved what follows.
+    var moved = 0
+    for hunk in file.hunks {
+        let made = piece(entries(hunk, picked, first, reverse))
+        first += hunk.lines.size()
+        if !made.changed {
+            continue
+        }
+        let range = hunkRange(hunk.header)
+        let start = if reverse { range.newStart } else { range.oldStart }
+        // A side without lines is named by the line before it.
+        let index = if made.targetCount == 0 { start } else { start - 1 }
+        let oldStart = if made.targetCount == 0 { index } else { index + 1 }
+        let there = index + moved
+        let newStart = if made.resultCount == 0 { there } else { there + 1 }
+        patch.append("@@ -{oldStart},{made.targetCount} +{newStart},{made.resultCount} @@\n".toUtf8())
+        patch.append(made.text)
+        moved += made.resultCount - made.targetCount
+    }
+    patch
+}

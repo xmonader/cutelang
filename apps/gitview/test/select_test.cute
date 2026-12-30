@@ -1,0 +1,398 @@
+// Lines chosen in the diff with the mouse and the keyboard, through the real
+// window, and what the buttons then do to the repository.
+
+import Qt.Widgets
+
+setup { isolateGit() }
+
+// A file with a changed, an added and a removed line, all in one hunk.
+test async fn small() -> TestRepo {
+    let repo = await newRepo()
+    repo.write("f", "one\ntwo\nthree\nfour\nfive\n")
+    await commitAll(repo, "base")
+    repo.write("f", "one\nTWO\nthree\nextra\nfive\n")
+    repo
+}
+
+object Shown: QObject {
+    owned var window: MainWindow = MainWindow(ProcessRunner())
+}
+
+test async fn settle(window: MainWindow) {
+    await sleep(10)
+    await until(|| window.session.busy.isEmpty() && window.session.isIdle() && !window.history.model.loading)
+    await sleep(10)
+    await until(|| window.session.isIdle())
+}
+
+test async fn onChanges(shown: Shown, repo: TestRepo, file: String = "f") -> ChangesPage {
+    let w = shown.window
+    w.show()
+    w.activateWindow()
+    await w.openFolder(repo.dir)
+    await settle(w)
+    w.tabs.setCurrentWidget(w.changes)
+    choose(w.changes.unstaged, file)
+    await settle(w)
+    w.changes
+}
+
+test fn choose(list: QListWidget, name: String) {
+    for i in 0..list.count {
+        if list.item(i)!.text().endsWith(" " + name) {
+            list.clearSelection()
+            list.setCurrentRow(i)
+            list.item(i)!.setSelected(true)
+            return
+        }
+    }
+    assert false, "no file {name}"
+}
+
+// The row of the view that ends with `text`.
+test fn rowOf(edit: QPlainTextEdit, text: String) -> Int {
+    let rows = edit.toPlainText().split("\n")
+    for i in 0..rows.size() {
+        if rows[i].endsWith(text) {
+            return i
+        }
+    }
+    assert false, "no row ends with {text} in\n{edit.toPlainText()}"
+    -1
+}
+
+// A point in the row, `x` pixels in from its start.
+test fn at(edit: QPlainTextEdit, row: Int, x: Int) -> QPoint {
+    var cursor = edit.textCursor()
+    var copy = cursor
+    copy.setPosition(edit.document().findBlockByNumber(row).position())
+    let rect = edit.cursorRect(copy)
+    QPoint(rect.x() + x, rect.center().y())
+}
+
+test fn drag(edit: QPlainTextEdit, from: String, to: String) {
+    let start = at(edit, rowOf(edit, from), 1)
+    let end = at(edit, rowOf(edit, to), 60)
+    Test.mousePress(edit.viewport(), start)
+    Test.mouseMove(edit.viewport(), end)
+    Test.mouseRelease(edit.viewport(), end)
+}
+
+test async fn confirmation(window: MainWindow, button: String) -> String {
+    await until(|| window.dialogs.shown?.isVisible() ?? false)
+    let box = (window.dialogs.shown! as? QMessageBox)!
+    let text = box.text
+    for one in box.buttons() {
+        var label = one.text
+        label.replace("&", "")
+        if label == button {
+            Test.click(one)
+            await sleep(10)
+            return text
+        }
+    }
+    assert false, "no button {button}"
+    text
+}
+
+async test "lines dragged over with the mouse are staged, and only those" {
+    let repo = await small()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    assert view.stageHunk.text == "Stage hunk"
+    assert view.discardHunk.text == "Discard hunk..."
+    drag(view.unified, "+TWO", "+extra")
+    // +TWO, three, -four, +extra: three changed lines, the context does not count.
+    assert view.stageHunk.text == "Stage 3 lines", view.stageHunk.text
+    assert view.discardHunk.text == "Discard 3 lines..."
+    // The three lines are marked over their whole width, and no other.
+    assert view.unified.extraSelections().size() == 3
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "one\ntwo\nTWO\nthree\nextra\nfive\n"
+    assert repo.read("f") == "one\nTWO\nthree\nextra\nfive\n"
+    assert view.unified.extraSelections().isEmpty()
+    // Nothing is selected in the diff that is shown now.
+    assert view.stageHunk.text == "Stage hunk"
+
+    choose(page.staged, "f")
+    await settle(shown.window)
+    drag(view.unified, "+extra", "+extra")
+    assert view.unstageHunk.text == "Unstage 1 line", view.unstageHunk.text
+    Test.click(view.unstageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "one\ntwo\nTWO\nthree\nfive\n"
+}
+
+async test "a click and a Shift click select the lines between, S stages them" {
+    let repo = await small()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    let edit = view.unified
+    Test.mousePress(edit.viewport(), at(edit, rowOf(edit, "-two"), 1))
+    Test.mouseRelease(edit.viewport(), at(edit, rowOf(edit, "-two"), 1))
+    assert view.stageHunk.text == "Stage hunk"
+    let end = at(edit, rowOf(edit, "+TWO"), 60)
+    Test.mousePress(edit.viewport(), end, Qt.LeftButton, Qt.ShiftModifier)
+    Test.mouseRelease(edit.viewport(), end, Qt.LeftButton, Qt.ShiftModifier)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    edit.setFocus()
+    Test.key(edit, Qt.Key_S)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "one\nTWO\nthree\nfour\nfive\n"
+}
+
+async test "the keyboard alone: arrows with Shift, then S and U" {
+    let repo = await small()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    let edit = view.unified
+    edit.setFocus()
+    Test.key(edit, Qt.Key_Home, Qt.ControlModifier)
+    for _ in 0..rowOf(edit, "-four") {
+        Test.key(edit, Qt.Key_Down)
+    }
+    // One step down reaches the start of the next row, which does not count.
+    Test.key(edit, Qt.Key_Down, Qt.ShiftModifier)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    Test.key(edit, Qt.Key_S)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "one\ntwo\nthree\nfive\n"
+    // The cursor stays near where it was, for the next line.
+    assert edit.textCursor().blockNumber() > 2, "{edit.textCursor().blockNumber()}"
+
+    choose(page.staged, "f")
+    await settle(shown.window)
+    edit.setFocus()
+    Test.key(edit, Qt.Key_Home, Qt.ControlModifier)
+    for _ in 0..rowOf(edit, "-four") {
+        Test.key(edit, Qt.Key_Down)
+    }
+    Test.key(edit, Qt.Key_End, Qt.ShiftModifier)
+    assert view.unstageHunk.text == "Unstage 1 line", view.unstageHunk.text
+    Test.key(edit, Qt.Key_U)
+    await settle(shown.window)
+    assert (await git(repo, ["diff", "--cached"])).isEmpty()
+}
+
+async test "side by side, one side is chosen at a time" {
+    let repo = await small()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    view.sideBySide.click()
+    drag(view.oldSide, "two", "two")
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    drag(view.newSide, "TWO", "extra")
+    assert !view.oldSide.textCursor().hasSelection()
+    // Only the new side: the two added lines, not the removed ones.
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "one\ntwo\nTWO\nthree\nfour\nextra\nfive\n"
+    // Turning the other view on forgets what was selected.
+    drag(view.newSide, "TWO", "TWO")
+    view.sideBySide.click()
+    view.sideBySide.click()
+    assert !view.newSide.textCursor().hasSelection()
+    assert view.stageHunk.text.startsWith("Stage hunk")
+}
+
+async test "discarding chosen lines asks, and keeps everything when cancelled" {
+    let repo = await small()
+    let before = repo.read("f")
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    drag(view.unified, "+extra", "+extra")
+    Test.click(view.discardHunk)
+    let text = await confirmation(shown.window, "Cancel")
+    assert text.contains("1 changed line(s) in f") && text.contains("cannot be undone"), text
+    await settle(shown.window)
+    assert repo.read("f") == before
+    Test.click(view.discardHunk)
+    await confirmation(shown.window, "Discard")
+    await settle(shown.window)
+    assert repo.read("f") == "one\nTWO\nthree\nfive\n"
+    assert (await git(repo, ["diff", "--cached"])).isEmpty()
+
+    // Written while the question is open: refused, nothing is lost.
+    drag(view.unified, "+TWO", "+TWO")
+    Test.click(view.discardHunk)
+    await until(|| shown.window.dialogs.shown?.isVisible() ?? false)
+    repo.write("f", "written meanwhile\none\nTWO\nthree\nfive\n")
+    await confirmation(shown.window, "Discard")
+    let why = await confirmation(shown.window, "OK")
+    assert why.contains("has changed since its diff was shown"), why
+    await settle(shown.window)
+    assert repo.read("f") == "written meanwhile\none\nTWO\nthree\nfive\n"
+    // The view shows the new content now.
+    assert view.unified.toPlainText().contains("+written meanwhile")
+}
+
+async test "lines of a new file are staged and discarded" {
+    let repo = await small()
+    repo.write("new ü file", "alpha\nbeta\ngamma\n")
+    let shown = Shown()
+    let page = await onChanges(shown, repo, "new ü file")
+    let view = page.diffView
+    assert view.stageHunk.isVisible() && view.discardHunk.isVisible()
+    assert !view.unstageHunk.isVisible()
+    drag(view.unified, "+beta", "+beta")
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":new ü file"])) == "beta\n"
+
+    repo.write("other", "x\ny\n")
+    shown.window.session.refresh()
+    await settle(shown.window)
+    choose(page.unstaged, "other")
+    await settle(shown.window)
+    Test.click(view.discardHunk)
+    let text = await confirmation(shown.window, "Discard")
+    assert text.contains("deleted from the disk"), text
+    await settle(shown.window)
+    assert !repo.exists("other")
+}
+
+async test "a selection stays when the folder is read again" {
+    let repo = await small()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    drag(view.unified, "+extra", "+extra")
+    repo.write("unrelated", "u\n")
+    await shown.window.session.refresh()
+    await settle(shown.window)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+}
+
+async test "control characters in a line do not move the rows" {
+    let repo = await newRepo()
+    repo.write("f", "a\nb\n")
+    await commitAll(repo, "base")
+    repo.write("f", "a\r1\u{2028}2\u{2029}3\nb\nlast\n")
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    drag(view.unified, "+last", "+last")
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "a\nb\nlast\n"
+}
+
+// ----- lines chosen one by one -----
+
+// Two neighbouring lines, both changed.
+test async fn neighbours() -> TestRepo {
+    let repo = await newRepo()
+    repo.write("f", "x\na\nb\ny\n")
+    await commitAll(repo, "base")
+    repo.write("f", "x\nA\nB\ny\n")
+    repo
+}
+
+test fn clickRow(edit: QPlainTextEdit, text: String, keys: Qt.KeyboardModifiers = Qt.NoModifier) {
+    let point = at(edit, rowOf(edit, text), 1)
+    Test.mousePress(edit.viewport(), point, Qt.LeftButton, keys)
+    Test.mouseRelease(edit.viewport(), point, Qt.LeftButton, keys)
+}
+
+test fn goTo(edit: QPlainTextEdit, text: String) {
+    edit.setFocus()
+    Test.key(edit, Qt.Key_Home, Qt.ControlModifier)
+    for _ in 0..rowOf(edit, text) {
+        Test.key(edit, Qt.Key_Down)
+    }
+}
+
+async test "Ctrl+click chooses separate lines in the unified view" {
+    let repo = await neighbours()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    let edit = view.unified
+    clickRow(edit, "-a", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    clickRow(edit, "+A", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    assert edit.extraSelections().size() == 2
+    assert !edit.textCursor().hasSelection()
+    // Again takes it out, a line of context changes nothing.
+    clickRow(edit, "+A", Qt.ControlModifier)
+    clickRow(edit, " x", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    // A plain click and Escape forget the choice.
+    clickRow(edit, "+B")
+    assert view.stageHunk.text == "Stage hunk" && edit.extraSelections().isEmpty()
+    clickRow(edit, "-a", Qt.ControlModifier)
+    edit.setFocus()
+    Test.key(edit, Qt.Key_Escape)
+    assert view.stageHunk.text == "Stage hunk" && edit.extraSelections().isEmpty()
+    // What is selected belongs to it: -b by dragging, then +B.
+    drag(edit, "-b", "-b")
+    clickRow(edit, "+B", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    Test.key(edit, Qt.Key_Escape)
+    clickRow(edit, "-a", Qt.ControlModifier)
+    clickRow(edit, "+A", Qt.ControlModifier)
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\nA\nb\ny\n"
+}
+
+async test "Space chooses separate lines in the unified view" {
+    let repo = await neighbours()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    let edit = view.unified
+    goTo(edit, "-b")
+    Test.key(edit, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    Test.key(edit, Qt.Key_Down)
+    Test.key(edit, Qt.Key_Down)
+    Test.key(edit, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    Test.key(edit, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 1 line", view.stageHunk.text
+    Test.key(edit, Qt.Key_Space)
+    Test.key(edit, Qt.Key_S)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\na\nB\ny\n"
+}
+
+async test "side by side, lines of both sides are chosen one by one" {
+    let repo = await neighbours()
+    let shown = Shown()
+    let page = await onChanges(shown, repo)
+    let view = page.diffView
+    view.sideBySide.click()
+    clickRow(view.oldSide, " a", Qt.ControlModifier)
+    clickRow(view.newSide, " A", Qt.ControlModifier)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    assert view.oldSide.extraSelections().size() == 1 && view.newSide.extraSelections().size() == 1
+    Test.click(view.stageHunk)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\nA\nb\ny\n"
+
+    // The same with the keyboard: what is left is b and B.
+    goTo(view.oldSide, " b")
+    Test.key(view.oldSide, Qt.Key_Space)
+    goTo(view.newSide, " B")
+    Test.key(view.newSide, Qt.Key_Space)
+    assert view.stageHunk.text == "Stage 2 lines", view.stageHunk.text
+    clickRow(view.newSide, " x")
+    assert view.stageHunk.text.startsWith("Stage hunk"), view.stageHunk.text
+    goTo(view.oldSide, " b")
+    Test.key(view.oldSide, Qt.Key_Space)
+    goTo(view.newSide, " B")
+    Test.key(view.newSide, Qt.Key_Space)
+    Test.key(view.newSide, Qt.Key_S)
+    await settle(shown.window)
+    assert (await git(repo, ["show", ":f"])) == "x\nA\nB\ny\n"
+}

@@ -1,15 +1,23 @@
 // The file format, also used for the clipboard. Both come from strangers, so
 // everything is checked before any of it is used.
 //
-//   {"format": "cute-diagram", "version": 1,
+//   {"format": "cute-diagram", "version": 1 or 2,
 //    "page": {"width", "height"},
-//    "shapes": [{"id", "kind", "x", "y", "w", "h", "text", "style", "group", "z"}],
+//    "shapes": [{"id", "kind", "x", "y", "w", "h", "text", "style", "group", "z",
+//                "angle" (only when turned)}],
 //    "connectors": [{"id", "from", "to", "route", "startArrow", "endArrow",
 //                    "text", "style", "group", "z"}],
 //    "groups": [{"id", "parent"}]}
+//
+// Version 2 is written when a shape is turned or a connector goes around
+// shapes (route "around"), so that a program which knows only version 1 refuses
+// the file instead of showing it otherwise and saving it so. Every other
+// diagram is still written as version 1.
 
 let formatName: String = "cute-diagram"
-let formatVersion: Int = 1
+let formatVersion: Int = 2
+// What is written when nothing needs the newer one.
+let plainVersion: Int = 1
 
 let mostElements: Int = 20000
 let mostText: Int = 10000
@@ -116,6 +124,14 @@ fn allKinds() -> [ShapeKind] {
     [ShapeKind.Rectangle, ShapeKind.Rounded, ShapeKind.Ellipse, ShapeKind.Diamond, ShapeKind.Text, ShapeKind.Note]
 }
 
+private fn routeName(route: Route) -> String {
+    match route {
+        Route.Straight => "straight"
+        Route.Elbow => "elbow"
+        Route.Around => "around"
+    }
+}
+
 private fn styleJson(s: Style) -> QJsonObject {
     var o = QJsonObject()
     o.insert("fill", s.fill)
@@ -131,6 +147,7 @@ private fn styleJson(s: Style) -> QJsonObject {
 
 fn toJson(content: Content) -> QByteArray {
     var shapes = QJsonArray()
+    var version = plainVersion
     for s in content.shapes {
         var o = QJsonObject()
         o.insert("id", s.id)
@@ -143,6 +160,10 @@ fn toJson(content: Content) -> QByteArray {
         o.insert("style", styleJson(s.style))
         o.insert("group", s.group)
         o.insert("z", s.z)
+        if s.angle != 0.0 {
+            o.insert("angle", s.angle)
+            version = formatVersion
+        }
         shapes.append(o)
     }
     var connectors = QJsonArray()
@@ -151,7 +172,10 @@ fn toJson(content: Content) -> QByteArray {
         o.insert("id", c.id)
         o.insert("from", c.from)
         o.insert("to", c.to)
-        o.insert("route", if c.route == Route.Elbow { "elbow" } else { "straight" })
+        o.insert("route", routeName(c.route))
+        if c.route == Route.Around {
+            version = formatVersion
+        }
         o.insert("startArrow", c.startArrow)
         o.insert("endArrow", c.endArrow)
         o.insert("text", c.text)
@@ -172,7 +196,7 @@ fn toJson(content: Content) -> QByteArray {
     page.insert("height", content.page.height)
     var root = QJsonObject()
     root.insert("format", formatName)
-    root.insert("version", formatVersion)
+    root.insert("version", version)
     root.insert("page", page)
     root.insert("shapes", shapes)
     root.insert("connectors", connectors)
@@ -253,19 +277,27 @@ private fn shapeFrom(o: QJsonObject) -> Result<Shape, String> {
     let name = textIn(o, "kind")?
     if let kind = kindNamed(name) {
         let far = mostCoordinate
+        var angle = 0.0
+        if o.contains("angle") {
+            angle = normalDegrees(numberIn(o, "angle", -360.0, 360.0)?)
+        }
         return Ok(Shape(wholeIn(o, "id", 1, mostId)?, kind, numberIn(o, "x", -far, far)?, numberIn(o, "y", -far, far)?,
             numberIn(o, "w", smallestSide, far)?, numberIn(o, "h", smallestSide, far)?, textIn(o, "text")?,
-            styleFrom(o)?, wholeIn(o, "group", 0, mostId)?, wholeIn(o, "z", -mostId, mostId)?))
+            styleFrom(o)?, wholeIn(o, "group", 0, mostId)?, wholeIn(o, "z", -mostId, mostId)?, angle))
     }
     Err("there is no shape called \"{name.left(40)}\"")
 }
 
 private fn connectorFrom(o: QJsonObject) -> Result<Connector, String> {
     let name = textIn(o, "route")?
-    if name != "straight" && name != "elbow" {
+    var route = Route.Straight
+    if name == "elbow" {
+        route = Route.Elbow
+    } else if name == "around" {
+        route = Route.Around
+    } else if name != "straight" {
         return Err("there is no route called \"{name.left(40)}\"")
     }
-    let route = if name == "elbow" { Route.Elbow } else { Route.Straight }
     Ok(Connector(wholeIn(o, "id", 1, mostId)?, wholeIn(o, "from", 1, mostId)?, wholeIn(o, "to", 1, mostId)?, route,
         flagIn(o, "startArrow")?, flagIn(o, "endArrow")?, textIn(o, "text")?, styleFrom(o)?,
         wholeIn(o, "group", 0, mostId)?, wholeIn(o, "z", -mostId, mostId)?))
@@ -308,7 +340,7 @@ fn fromJson(bytes: QByteArray, most: Int = mostBytes) -> Result<Content, String>
     if version > formatVersion {
         return Err("it was written by a newer version of this program (file version {version})")
     }
-    if version != formatVersion {
+    if version < plainVersion {
         return Err("its version number is missing or unknown")
     }
     var content = Content()

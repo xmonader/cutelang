@@ -15,6 +15,7 @@ cute_target_sources(gitview
     src/domain/log.cute
     src/domain/graph.cute
     src/domain/diff.cute
+    src/domain/patch.cute
     src/domain/blame.cute
     src/git/runner.cute
     src/git/commands.cute
@@ -37,5 +38,8 @@ cute_add_test(gitview TARGET gitview FILES
     test/parse_test.cute)
 cute_add_test(gitview TARGET gitview HELPERS test/repos.cute FILES
     test/git_test.cute
+    test/lines_test.cute
     test/session_test.cute
-    test/window_test.cute)
+    test/window_test.cute
+    test/select_test.cute
+    test/remote_test.cute)

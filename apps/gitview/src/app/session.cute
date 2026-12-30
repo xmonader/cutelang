@@ -12,6 +12,8 @@ object Session: QObject {
     var stashes: [Stash] = []
     var remotes: [String] = []
     var merging: Bool = false
+    // The rebase, cherry-pick, revert or am that stopped, or empty.
+    var stopped: String = ""
     // The name of the change that is running, or empty.
     var busy: String = ""
     private var gitDir: String = ""
@@ -118,6 +120,7 @@ object Session: QObject {
         stashes = []
         remotes = []
         merging = false
+        stopped = ""
         signature = ""
         let watched = watcher.directories()
         if !watched.isEmpty() {
@@ -157,6 +160,7 @@ object Session: QObject {
             stashes = newStashes else { [] }
             remotes = newRemotes else { [] }
             merging = newMerging
+            stopped = stoppedOperation(gitDir)
             watch()
             loaded()
             let next = historySignature()

@@ -290,26 +290,26 @@ async test "hunks are staged, unstaged and discarded one at a time" {
     assert diff.hunks.size() == 3
     assert diff.hunksApply()
 
-    ok(await repository.applyPatch(diff.patchFor(1, false), true, false, Job()))
+    ok(await repository.applyLines(DiffSource.Unstaged, diff, diff.hunkPick(1), true, false, Job()))
     assert (await git(repo, ["show", ":f"])).contains("middle changed")
     assert !(await git(repo, ["show", ":f"])).contains("second changed")
 
     file = entry(await statusOf(repository), "f")
     let staged = await diffOf(repository, DiffSource.Staged, file)
     assert staged.hunks.size() == 1
-    ok(await repository.applyPatch(staged.patchFor(0, true), true, true, Job()))
+    ok(await repository.applyLines(DiffSource.Staged, staged, staged.hunkPick(0), true, true, Job()))
     assert !(await git(repo, ["show", ":f"])).contains("middle changed")
 
     diff = await diffOf(repository, DiffSource.Unstaged, file)
     // The last line has no line break, and stays that way.
-    ok(await repository.applyPatch(diff.patchFor(2, true), false, true, Job()))
+    ok(await repository.applyLines(DiffSource.Unstaged, diff, diff.hunkPick(2), false, true, Job()))
     let now = repo.read("f")
     assert now.contains("second changed\r\n")
     assert now.contains("middle changed")
     assert now.endsWith("line 40")
 
     // A patch of a hunk that is gone is refused and changes nothing.
-    let again = failure(await repository.applyPatch(diff.patchFor(2, true), false, true, Job()))
+    let again = failure(await repository.applyLines(DiffSource.Unstaged, diff, diff.hunkPick(2), false, true, Job()))
     assert !again.isEmpty()
     assert repo.read("f") == now
 }
@@ -586,7 +586,7 @@ async test "reading runs no program that the repository names" {
     let status = await statusOf(repository)
     let diff = await diffOf(repository, DiffSource.Unstaged, entry(status, "f.dat"))
     assert diff.additions() == 1
-    ok(await repository.applyPatch(diff.patchFor(0, false), true, false, Job()))
+    ok(await repository.applyLines(DiffSource.Unstaged, diff, diff.hunkPick(0), true, false, Job()))
     let commits = await historyOf(repository)
     match await repository.commitFiles(commits[0].sha, "", Job()) {
         Ok(files) => { let _ = await repository.diff(DiffSource.OfCommit(commits[0].sha, ""), files[0], Job()) }
@@ -634,16 +634,16 @@ async test "a hunk lands on its own block in text that repeats" {
     var diff = await diffOf(repository, DiffSource.Unstaged, file)
     assert diff.hunks.size() == 3
 
-    ok(await repository.applyPatch(diff.patchFor(2, false), true, false, Job()))
+    ok(await repository.applyLines(DiffSource.Unstaged, diff, diff.hunkPick(2), true, false, Job()))
     assert (await git(repo, ["show", ":f"])) == blocks([3], 0), "staged into the third function"
 
     file = entry(await statusOf(repository), "f")
     let staged = await diffOf(repository, DiffSource.Staged, file)
-    ok(await repository.applyPatch(staged.patchFor(0, true), true, true, Job()))
+    ok(await repository.applyLines(DiffSource.Staged, staged, staged.hunkPick(0), true, true, Job()))
     assert (await git(repo, ["show", ":f"])) == blocks([], 0)
 
     diff = await diffOf(repository, DiffSource.Unstaged, file)
-    ok(await repository.applyPatch(diff.patchFor(2, true), false, true, Job()))
+    ok(await repository.applyLines(DiffSource.Unstaged, diff, diff.hunkPick(2), false, true, Job()))
     assert repo.read("f") == blocks([2], 8), "discarded in the third function"
 }
 

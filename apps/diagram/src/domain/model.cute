@@ -12,6 +12,8 @@ enum ShapeKind {
 enum Route {
     Straight
     Elbow
+    // In right angles, around the shapes in the way.
+    Around
 }
 
 // Colours are "#rrggbb", or "" for none.
@@ -37,7 +39,10 @@ struct Shape {
     style: Style = Style()
     group: Int = 0
     z: Int = 0
+    // Degrees clockwise about the middle of the box, from 0 up to 360.
+    angle: Float = 0.0
 
+    // The box before it is turned. What is drawn is `outerRect(shape)`.
     fn rect() -> QRectF { QRectF(x, y, w, h) }
 }
 
@@ -68,6 +73,9 @@ class Document {
     var groups: [Int: Int] = [:]
     var links: [Int: Set<Int>] = [:]
     var nextId: Int = 1
+    // The ways found around shapes, by connector. Looking for one takes long,
+    // and every click and repaint asks; any change of a shape empties it.
+    var routes: [Int: [QPointF]] = [:]
 
     fn newId() -> Int {
         let id = nextId
@@ -76,11 +84,13 @@ class Document {
     }
 
     fn setShape(shape: Shape) {
+        routes.clear()
         shapes[shape.id] = shape
         nextId = max(nextId, shape.id + 1)
     }
 
     fn removeShape(id: Int) {
+        routes.clear()
         shapes.remove(id)
     }
 
@@ -93,6 +103,7 @@ class Document {
     }
 
     fn removeConnector(id: Int) {
+        routes.remove(id)
         if let old = connectors[id] {
             unlink(old.from, id)
             unlink(old.to, id)

@@ -33,9 +33,16 @@ repository in a folder.
 - A commit with its message, files and diff, unified or side by side. A merge
   is compared with its first parent.
 - The working tree: staged and unstaged files; stage, unstage and discard by
-  file and by hunk; commit and amend.
+  file, by hunk and by line; commit and amend.
 - Branches (create, switch, rename, delete), check out a remote branch or a
   commit, stash (push, apply, pop, drop), fetch, pull, push, abort a merge.
+- Force push (Remote menu): the question names the branch, the remote and how
+  many commits the remote loses. Git is given the commit the branch was at
+  there when last fetched (`--force-with-lease`), so the push is refused when
+  someone else has pushed since.
+- A rebase, cherry-pick, revert or `git am` that stopped is named under the
+  window, and can be continued or aborted (Branch menu). Continuing commits
+  with the message git proposes.
 - Blame of a file, from the changes or from a commit (right click a file).
 
 | Key | Action |
@@ -44,13 +51,48 @@ repository in a folder.
 | Ctrl+1, Ctrl+2 | history, changes |
 | Ctrl+F | search the history |
 | Ctrl+S, Ctrl+U | stage, unstage the chosen files |
-| S, U | stage, unstage the hunk under the cursor |
+| Shift+arrows, Shift+click | select lines of the diff |
+| S, U | stage, unstage the chosen lines, or the hunk under the cursor |
+| Space, Ctrl+click | in the diff: add or remove one line of the choice |
+| Escape | in the diff: clear the choice |
 | Ctrl+D | diff side by side |
 | Ctrl+Return | commit |
 | Ctrl+B | new branch |
 | Ctrl+Shift+F, L, P | fetch, pull, push |
 | Ctrl+Shift+B | blame the chosen file of a commit |
 | Esc | stop the running change |
+
+## Choosing lines
+
+Drag over lines of the diff, or select them with Shift and the arrow keys or a
+click. Every added or removed line that the selection touches counts, as a
+whole, and is tinted over its width. The buttons then say how many: "Stage 3
+lines". Without such a line in the selection they act on the hunk under the
+cursor. Side by side, a selection is on one side only: the left chooses removed
+lines, the right added ones.
+
+Lines that do not follow each other are chosen one by one: Ctrl+click on a
+line, or Space with the cursor on it, adds or removes it, in both views and on
+both sides. What is selected at that moment joins the choice. A click without
+Ctrl or Escape clears it.
+
+Removed lines followed by added lines are taken as pairs: the first added line
+stands for the first removed one, and so on. So of two neighbouring changed
+lines, choosing the removed and the added line of the first stages that change
+alone, in its place.
+
+The lines that are not chosen stay as they are where the change goes. So
+staging only the added line of a changed line keeps the old line in the index
+and adds the new one after it. A line that had no line end gets one when a line
+now follows it. This works for changed, new, deleted and renamed files, not for
+links, submodules, binary files or a diff that was cut off. The diff shows a
+file as git would store it, after line end conversion and clean filters, and
+that is what is staged. Discarding lines of a converted file writes the whole
+file back through the same conversion.
+
+Before the change is made the diff is read again. If it is not the one that was
+shown, because the file or the index changed, nothing is done and a message
+says so. Git would otherwise look for the lines elsewhere in the file.
 
 Everything that loses work asks first, says what is lost, and has Cancel as the
 default. What was asked about is checked again before it is done: a file that
@@ -79,8 +121,8 @@ folder's `.git/config` or `.git/hooks` asks for them. A clone does not bring
 either; a folder that was copied or unpacked from somewhere does.
 
 - Clean, smudge and process filters named in `.gitattributes`: already when the
-  status or a diff is read.
-- Hooks: on commit (`pre-commit`, `prepare-commit-msg`, `commit-msg`,
+  status or a diff is read, and again when lines or hunks are discarded.
+- Hooks: on continuing a stopped operation, on commit (`pre-commit`, `prepare-commit-msg`, `commit-msg`,
   `post-commit`), push (`pre-push`), switch, merge and pull, and others.
 - On fetch, pull and push: `core.sshCommand`, credential helpers, remote
   helpers. On a merge: merge drivers. On a signed commit: the gpg program.
@@ -94,10 +136,10 @@ helper.
 - File names that are not UTF-8 are listed, diffed, staged, unstaged and
   discarded. They cannot be blamed, and a new one cannot be previewed, because
   Qt passes process arguments as text.
-- Hunks can be staged only for a modified file, not for a new, deleted or
-  renamed one. There is no staging of single lines.
-- A rebase or cherry-pick that stopped is not shown as such. There is no force
-  push.
+- A change of the file mode is staged only with the whole file.
+- A rebase cannot be started here, only continued or aborted, and a commit of
+  it cannot be skipped.
+- Force push replaces the branch the current one follows, no other.
 - A change made outside is noticed when git's folder changes. An edit of a
   file in the working tree is seen when the window gets the focus or on F5.
 - Cancel and closing end `git`. A program that a hook or ssh started may go on.

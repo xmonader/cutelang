@@ -1,0 +1,336 @@
+// A connector in right angles that goes around the shapes between its ends.
+//
+// The way is looked for on the lines that run along the edges of the shapes
+// nearby, a little outside them: the shortest way, each bend counting as some
+// length. The same diagram always gives the same way. When there is no way, or
+// too many shapes to go around, the plain right angle route is used.
+
+// How far from a shape the way keeps.
+let routeGap: Float = 12.0
+// What a bend costs, as length.
+private let bendCost: Float = 30.0
+// Shapes farther than this from the two ends are not looked at.
+private let routeReach: Float = 300.0
+// With more shapes than this nearby, the search would take too long.
+let mostAvoided: Int = 60
+
+// A side a connector can leave by: the point on the outline, the point clear
+// of the shape, and whether the step between them is level.
+// Numbers and not points: cutec writes a hash for a struct that does not
+// compile when a field is a QPointF, which Qt cannot hash.
+private struct Exit {
+    onX: Float
+    onY: Float
+    clearX: Float
+    clearY: Float
+    level: Bool
+
+    fn on () -> QPointF { QPointF(onX, onY) }
+    fn clear() -> QPointF { QPointF(clearX, clearY) }
+}
+
+private fn grown(r: QRectF, by: Float) -> QRectF { r.adjusted(-by, -by, by, by) }
+
+private fn within(r: QRectF, p: QPointF) -> Bool {
+    p.x() > r.x() && p.x() < r.x() + r.width() && p.y() > r.y() && p.y() < r.y() + r.height()
+}
+
+private fn exitsOf(shape: Shape, walls: [QRectF]) -> [Exit] {
+    let box = grown(outerRect(shape), routeGap)
+    var found: [Exit] = []
+    let sides = [QPointF(1.0, 0.0), QPointF(0.0, 1.0), QPointF(-1.0, 0.0), QPointF(0.0, -1.0)]
+    for side in sides {
+        let on = sideOf(shape, side.x(), side.y())
+        let level = side.y() == 0.0
+        let clear = if level {
+            QPointF(if side.x() > 0.0 { box.x() + box.width() } else { box.x() }, on.y())
+        } else {
+            QPointF(on.x(), if side.y() > 0.0 { box.y() + box.height() } else { box.y() })
+        }
+        if walls.filter(|wall| within(wall, clear)).isEmpty() {
+            found.append(Exit(on.x(), on.y(), clear.x(), clear.y(), level))
+        }
+    }
+    found
+}
+
+// The sorted values without those that are all but equal.
+private fn distinct(values: [Float]) -> [Float] {
+    var sorted = values
+    sorted.sort(|a, b| a < b)
+    var kept: [Float] = []
+    for v in sorted {
+        if kept.isEmpty() || v - kept[kept.size() - 1] > 0.0005 {
+            kept.append(v)
+        }
+    }
+    kept
+}
+
+private fn indexIn(values: [Float], v: Float) -> Int {
+    var low = 0
+    var high = values.size() - 1
+    while low < high {
+        let middle = (low + high) / 2
+        if values[middle] < v - 0.0005 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    low
+}
+
+private struct Reached {
+    cost: Float
+    state: Int
+}
+
+private fn earlier(a: Reached, b: Reached) -> Bool { a.cost < b.cost || (a.cost == b.cost && a.state < b.state) }
+
+// The states to look at next, the cheapest first.
+private class Queue {
+    var items: [Reached] = []
+
+    fn add(item: Reached) {
+        items.append(item)
+        var at = items.size() - 1
+        while at > 0 && earlier(items[at], items[(at - 1) / 2]) {
+            items.swapItemsAt(at, (at - 1) / 2)
+            at = (at - 1) / 2
+        }
+    }
+
+    fn take() -> Reached {
+        let first = items[0]
+        items[0] = items[items.size() - 1]
+        items.removeLast()
+        var at = 0
+        while true {
+            var least = at
+            for child in [at * 2 + 1, at * 2 + 2] {
+                if child < items.size() && earlier(items[child], items[least]) {
+                    least = child
+                }
+            }
+            if least == at {
+                break
+            }
+            items.swapItemsAt(at, least)
+            at = least
+        }
+        first
+    }
+}
+
+// The lines of the search and which of the steps between them a shape blocks.
+// A state is a crossing and whether it was reached level (even) or upright.
+private class Lattice {
+    var xs: [Float] = []
+    var ys: [Float] = []
+    private var shutLevel: [Bool] = []
+    private var shutUpright: [Bool] = []
+
+    init(walls: [QRectF], xs: [Float], ys: [Float]) {
+        self.xs = distinct(xs)
+        self.ys = distinct(ys)
+        for _ in 0..self.xs.size() * self.ys.size() {
+            shutLevel.append(false)
+            shutUpright.append(false)
+        }
+        for wall in walls {
+            shut(wall)
+        }
+    }
+
+    // Marks the steps that run through the inside of `wall`.
+    private fn shut(wall: QRectF) {
+        let left = indexIn(xs, wall.x())
+        let right = indexIn(xs, wall.x() + wall.width())
+        let top = indexIn(ys, wall.y())
+        let bottom = indexIn(ys, wall.y() + wall.height())
+        for j in top + 1..bottom {
+            for i in left..right {
+                shutLevel[j * xs.size() + i] = true
+            }
+        }
+        for j in top..bottom {
+            for i in left + 1..right {
+                shutUpright[j * xs.size() + i] = true
+            }
+        }
+    }
+
+    fn node(p: QPointF) -> Int { indexIn(ys, p.y()) * xs.size() + indexIn(xs, p.x()) }
+
+    fn point(node: Int) -> QPointF { QPointF(xs[node % xs.size()], ys[node / xs.size()]) }
+
+    // The crossing one step from `node` in direction 0 to 3 (right, down,
+    // left, up), or -1.
+    fn step(node: Int, way: Int) -> Int {
+        let width = xs.size()
+        let i = node % width
+        let j = node / width
+        if way == 0 {
+            return if i + 1 < width && !shutLevel[node] { node + 1 } else { -1 }
+        }
+        if way == 2 {
+            return if i > 0 && !shutLevel[node - 1] { node - 1 } else { -1 }
+        }
+        if way == 1 {
+            return if j + 1 < ys.size() && !shutUpright[node] { node + width } else { -1 }
+        }
+        if j > 0 && !shutUpright[node - width] { node - width } else { -1 }
+    }
+
+    fn states() -> Int { xs.size() * ys.size() * 2 }
+}
+
+// Drops the points that lie on a straight run.
+private fn bends(points: [QPointF]) -> [QPointF] {
+    var kept: [QPointF] = []
+    for p in points {
+        if !kept.isEmpty() && distance(kept[kept.size() - 1], p) <= 0.001 {
+            continue
+        }
+        let n = kept.size()
+        if n >= 2 {
+            let a = kept[n - 2]
+            let b = kept[n - 1]
+            let level = fabs(a.y() - b.y()) < 0.001 && fabs(b.y() - p.y()) < 0.001
+            let upright = fabs(a.x() - b.x()) < 0.001 && fabs(b.x() - p.x()) < 0.001
+            if level || upright {
+                kept[n - 1] = p
+                continue
+            }
+        }
+        kept.append(p)
+    }
+    kept
+}
+
+private fn search(lattice: Lattice, starts: [Exit], ends: [Exit]) -> [QPointF] {
+    var cost: [Float] = []
+    var before: [Int] = []
+    var origin: [Int] = []
+    for _ in 0..lattice.states() {
+        cost.append(-1.0)
+        before.append(-1)
+        origin.append(-1)
+    }
+    let queue = Queue()
+    for i in 0..starts.size() {
+        let exit = starts[i]
+        let state = lattice.node(exit.clear()) * 2 + (if exit.level { 0 } else { 1 })
+        let length = distance(exit.on(), exit.clear())
+        if cost[state] < 0.0 || length < cost[state] {
+            cost[state] = length
+            origin[state] = i
+            queue.add(Reached(length, state))
+        }
+    }
+    let goals = ends.map(|exit| lattice.node(exit.clear()))
+    var best = -1.0
+    var last = -1
+    var into = -1
+    while !queue.items.isEmpty() {
+        let next = queue.take()
+        if best >= 0.0 && next.cost >= best {
+            break
+        }
+        let state = next.state
+        if next.cost > cost[state] {
+            continue
+        }
+        let node = state / 2
+        for i in 0..ends.size() {
+            if goals[i] == node {
+                let turns = if ends[i].level == (state % 2 == 0) { 0.0 } else { bendCost }
+                let total = next.cost + distance(ends[i].clear(), ends[i].on()) + turns
+                if best < 0.0 || total < best {
+                    best = total
+                    last = state
+                    into = i
+                }
+            }
+        }
+        for way in 0..4 {
+            let other = lattice.step(node, way)
+            if other < 0 {
+                continue
+            }
+            let axis = way % 2
+            let turns = if axis == state % 2 { 0.0 } else { bendCost }
+            let reached = next.cost + distance(lattice.point(node), lattice.point(other)) + turns
+            let there = other * 2 + axis
+            if cost[there] < 0.0 || reached < cost[there] - 0.000001 {
+                cost[there] = reached
+                before[there] = state
+                origin[there] = origin[state]
+                queue.add(Reached(reached, there))
+            }
+        }
+    }
+    if last < 0 {
+        return []
+    }
+    var path: [QPointF] = [ends[into].on(), ends[into].clear()]
+    var at = last
+    while at >= 0 {
+        path.append(lattice.point(at / 2))
+        at = before[at]
+    }
+    path.append(starts[origin[last]].clear())
+    path.append(starts[origin[last]].on())
+    var forward: [QPointF] = []
+    var i = path.size() - 1
+    while i >= 0 {
+        forward.append(path[i])
+        i -= 1
+    }
+    bends(forward)
+}
+
+// The points of the way from `from` to `to` around the other shapes of `doc`.
+fn routeAround(doc: Document, from: Shape, to: Shape) -> [QPointF] {
+    let first = outerRect(from)
+    let second = outerRect(to)
+    let near = grown(joined(joined(null, first), second), routeReach)
+    var others: [Shape] = []
+    for s in doc.shapes.values() {
+        if s.id == from.id || s.id == to.id {
+            continue
+        }
+        let box = outerRect(s)
+        // A shape that an end lies inside is a background, not an obstacle.
+        if overlaps(near, box) && !encloses(box, first) && !encloses(box, second) {
+            others.append(s)
+        }
+    }
+    if others.size() > mostAvoided {
+        return routePoints(Route.Elbow, from, to)
+    }
+    // The order of a hash must not decide between two ways of one length.
+    others.sort(|a, b| a.id < b.id)
+    var walls = others.map(|s| grown(outerRect(s), routeGap))
+    let starts = exitsOf(from, walls)
+    let ends = exitsOf(to, walls)
+    walls.append(grown(first, routeGap))
+    walls.append(grown(second, routeGap))
+    var xs: [Float] = [(centre(first).x() + centre(second).x()) / 2.0]
+    var ys: [Float] = [(centre(first).y() + centre(second).y()) / 2.0]
+    for wall in walls {
+        xs.append([wall.x(), wall.x() + wall.width()])
+        ys.append([wall.y(), wall.y() + wall.height()])
+    }
+    for exit in starts {
+        xs.append(exit.clearX)
+        ys.append(exit.clearY)
+    }
+    for exit in ends {
+        xs.append(exit.clearX)
+        ys.append(exit.clearY)
+    }
+    let way = search(Lattice(walls, xs, ys), starts, ends)
+    if way.size() < 2 { routePoints(Route.Elbow, from, to) } else { way }
+}
