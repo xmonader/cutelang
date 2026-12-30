@@ -13,6 +13,11 @@ tracker found are fixed. Struct methods that can reach what holds them work on a
 last four apps are fixed, and generated code no longer copies lists and strings when it only reads them.
 Classes over Qt classes that are not QObjects (graphics, list, tree, table and standard items, undo commands) are done:
 docs/design/plain-qt-objects.md, with the differences at its end. `make leaks` runs the leak check.
+Qt modules: Core, Gui, Widgets, Network, Qml, Quick, Sql, Svg, SvgWidgets, PrintSupport, Xml,
+QuickControls2, QuickWidgets, UiTools, DBus, OpenGL, OpenGLWidgets and Help. All but Core may be
+missing: `cute-bindgen` and `tests/run` (a `modules` file per program) then say what they leave out.
+`cute-bindgen --report` lists what has no binding. Multimedia, Charts, WebSockets, SerialPort and
+PDF development files were not installed, so they have no bindings.
 An object used by one statement only is deleted at the end of that statement (`temporaries` in lower.rs).
 Known gaps: an override in an unknown importer, or one Qt calls from inside another of its methods, is not checked for deletion.
 Items that Qt created are watched against the object that lent them (`@lends` in bindings overrides); limits in DESIGN.md.
