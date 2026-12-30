@@ -20,15 +20,29 @@
 # `target_link_libraries` and `qt_add_qml_module`.
 # -DCUTE_CHECKED=ON adds run-time checks for deleted objects and narrowing.
 
-set(CUTE_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/..")
-set(CUTE_RUNTIME_DIR "${CUTE_SOURCE_DIR}/runtime")
-set(CUTE_BINDINGS_DIR "${CUTE_SOURCE_DIR}/bindings/qt6")
+# This file is either in the source tree, as cmake/CuteConfig.cmake, or in an
+# install, as <prefix>/lib/cmake/Cute/CuteConfig.cmake. `make install` writes
+# share/cute/install-manifest.txt, which only an install has.
+get_filename_component(_cute_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+if(EXISTS "${_cute_prefix}/share/cute/install-manifest.txt")
+  set(CUTE_RUNTIME_DIR "${_cute_prefix}/include")
+  set(CUTE_BINDINGS_DIR "${_cute_prefix}/share/cute/bindings/qt6")
+  set(_cute_installed_compiler "${_cute_prefix}/bin/cutec")
+else()
+  set(CUTE_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/..")
+  set(CUTE_RUNTIME_DIR "${CUTE_SOURCE_DIR}/runtime")
+  set(CUTE_BINDINGS_DIR "${CUTE_SOURCE_DIR}/bindings/qt6")
+  set(_cute_installed_compiler "")
+endif()
 option(CUTE_CHECKED "Compile Cute code with run-time checks" OFF)
 option(CUTE_PRECOMPILE_HEADERS "Precompile cute/runtime.h for programs of four files or more" ON)
 
-# Prefer the release compiler, fall back to the debug build.
+# The installed compiler, else the release compiler of the source tree, else
+# its debug build.
 if(NOT CUTE_COMPILER)
-  if(EXISTS "${CUTE_SOURCE_DIR}/target/release/cutec")
+  if(_cute_installed_compiler)
+    set(CUTE_COMPILER "${_cute_installed_compiler}")
+  elseif(EXISTS "${CUTE_SOURCE_DIR}/target/release/cutec")
     set(CUTE_COMPILER "${CUTE_SOURCE_DIR}/target/release/cutec")
   else()
     set(CUTE_COMPILER "${CUTE_SOURCE_DIR}/target/debug/cutec")
