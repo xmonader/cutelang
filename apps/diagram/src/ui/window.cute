@@ -38,6 +38,21 @@ enum Recovered {
     Nothing
 }
 
+// A button of the tool bar whose shape can be dragged onto the page. A button
+// that was pressed gets the release wherever the pointer is by then.
+object ShapeButton: QToolButton {
+    signal released(at: QPoint)
+
+    override fn mouseReleaseEvent(event: QMouseEvent) {
+        let left = event.button() == Qt.LeftButton
+        let at = event.globalPosition().toPoint()
+        super.mouseReleaseEvent(event)
+        if left {
+            released(at)
+        }
+    }
+}
+
 object DiagramWindow: QMainWindow {
     var services: Services
     child var editor: Editor
@@ -63,6 +78,8 @@ object DiagramWindow: QMainWindow {
     var path: String = ""
     // How many pastes of the same text there were, to step each one aside.
     private var pasted: Int = 0
+    private weak var toolBar: QToolBar? = null
+    private var draggable: [weak ShapeButton?] = []
     private var lastPasted: String = ""
     // The file as it was when last read or written here.
     private var seen: String = ""
@@ -267,7 +284,26 @@ object DiagramWindow: QMainWindow {
         action.shortcut = QKeySequence(keys)
         action.toolTip = "{tip} ({keys})"
         group.addAction(action)
-        bar.addAction(action)
+        // A shape can also be dragged from its button onto the page.
+        // A shape can also be dragged from its button onto the page.
+        var shape: ShapeKind? = null
+        match tool {
+            Tool.Add(kind) => shape = kind
+            _ => {}
+        }
+        if let kind = shape {
+            let button = ShapeButton(parent: bar)
+            button.setDefaultAction(action)
+            button.autoRaise = true
+            button.setFocusPolicy(Qt.NoFocus)
+            on button.released(at) { dropped(kind, at) }
+            bar.addWidget(button)
+            draggable.append(button)
+            // The key works with the tool bar hidden too.
+            addAction(action)
+        } else {
+            bar.addAction(action)
+        }
         on action.triggered {
             canvas.finishText()
             canvas.setTool(tool)
@@ -276,6 +312,7 @@ object DiagramWindow: QMainWindow {
 
     private fn makeToolBar() {
         let bar = addToolBar("Tools")
+        toolBar = bar
         bar.setObjectName("tools")
         bar.setMovable(false)
         let group = QActionGroup(self)
@@ -288,6 +325,37 @@ object DiagramWindow: QMainWindow {
         toolAction(bar, group, diamondTool, Tool.Add(ShapeKind.Diamond), "D", "Click or drag to add a diamond")
         toolAction(bar, group, textTool, Tool.Add(ShapeKind.Text), "T", "Click or drag to add text")
         toolAction(bar, group, noteTool, Tool.Add(ShapeKind.Note), "N", "Click or drag to add a note")
+        // The menu for what does not fit leaves out widgets added like the
+        // shape buttons, so the window gets no narrower than the bar.
+        bar.setMinimumWidth(bar.sizeHint.width())
+    }
+
+    // The button of the tool bar that stands for `action`.
+    fn buttonOf(action: QAction) -> QWidget? {
+        for one in draggable {
+            if let button = one {
+                if button.defaultAction() == action {
+                    return button
+                }
+            }
+        }
+        toolBar?.widgetForAction(action)
+    }
+
+    // Puts a shape where a drag from its button ended, if that is on the page.
+    private fn dropped(kind: ShapeKind, where: QPoint) {
+        let view = canvas.viewport()
+        let at = view.mapFromGlobal(where)
+        if !view.rect.contains(at) {
+            return
+        }
+        canvas.finishAll()
+        let size = editor.defaultSize(kind)
+        let middle = canvas.mapToScene(at)
+        let grid = if editor.rules.useGrid { editor.rules.grid } else { 0.0 }
+        editor.addShape(kind, QRectF(toGrid(middle.x() - size.width() / 2.0, grid),
+            toGrid(middle.y() - size.height() / 2.0, grid), size.width(), size.height()))
+        canvas.setTool(Tool.Select)
     }
 
     private fn actionFor(tool: Tool) -> QAction {

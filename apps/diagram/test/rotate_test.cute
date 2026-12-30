@@ -533,3 +533,64 @@ test "the panel routes a connector around, and the drawing follows a moved shape
     assert w.mirror.boundsOf(line)!.height() < 20.0
     inStep(w)
 }
+
+// ----- the PDF's text and dragging a shape from the tool bar -----
+
+test fn contentsOf(path: String) -> QByteArray {
+    let file = QFile(path)
+    assert file.open(QIODevice.ReadOnly), path
+    file.readAll()
+}
+
+test "a PDF holds the labels as text" {
+    let r = rig()
+    let w = r.open()
+    let id = bar(w)
+    w.editor.setText(id, "searchable")
+    let path = r.folder + "/text.pdf"
+    match exportPdf(w.mirror.scene, w.editor.doc.page, path) {
+        Ok() => {}
+        Err(reason) => assert false, reason
+    }
+    // A font with its table back to characters: text, not outlines.
+    assert contentsOf(path).indexOf("/ToUnicode".toUtf8()) >= 0
+}
+
+// Press on `button`, release at a place of the canvas, as the mouse does it.
+test fn dragFrom(button: QWidget, w: DiagramWindow, at: QPointF) {
+    let target = w.canvas.viewport().mapToGlobal(w.canvas.mapFromScene(at))
+    let there = button.mapFromGlobal(target)
+    Test.mousePress(button)
+    Test.mouseMove(button, there)
+    Test.mouseRelease(button, there)
+}
+
+test "a shape is dragged from the tool bar onto the page" {
+    let r = rig()
+    let w = r.open()
+    let button = w.buttonOf(w.ellipseTool)!
+    // Every button stays in reach in a window made as narrow as it goes.
+    w.resize(100, 600)
+    QCoreApplication.processEvents()
+    assert w.buttonOf(w.noteTool)!.isVisible(), "{w.width}"
+    w.resize(1200, 800)
+    QCoreApplication.processEvents()
+    dragFrom(button, w, QPointF(300.0, 200.0))
+    assert w.editor.doc.shapes.size() == 1
+    let s = w.editor.doc.shapes.values()[0]
+    assert s.kind == ShapeKind.Ellipse
+    assert nearPoint(centre(s.rect()), 300.0, 200.0, 10.0), "{s.x} {s.y}"
+    assert w.canvas.tool == Tool.Select
+    ctrl(w, Qt.Key_Z)
+    assert w.editor.doc.shapes.isEmpty()
+    // A plain click still only picks the tool, and a release elsewhere on the
+    // window adds nothing.
+    Test.click(button)
+    assert w.canvas.tool == Tool.Add(ShapeKind.Ellipse) && w.editor.doc.shapes.isEmpty()
+    Test.mousePress(button)
+    Test.mouseRelease(button, QPoint(-5, -5))
+    assert w.editor.doc.shapes.isEmpty()
+    let pointer = w.buttonOf(w.connectTool)!
+    dragFrom(pointer, w, QPointF(300.0, 200.0))
+    assert w.editor.doc.shapes.isEmpty()
+}

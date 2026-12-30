@@ -12,7 +12,7 @@ its way, with an arrow head at either end and an optional label.
 
 | To | Do |
 |---|---|
-| add a shape | pick a tool (R, U, E, D, T, N), then click or drag on the page; or Insert (Ctrl+1 to Ctrl+6) |
+| add a shape | pick a tool (R, U, E, D, T, N), then click or drag on the page; drag its tool bar button onto the page; or Insert (Ctrl+1 to Ctrl+6) |
 | connect | the Connect tool (C), drag from shape to shape; or select shapes and press Ctrl+K |
 | select | click; Ctrl or Shift click adds; drag on empty space for a rubber band; Ctrl+A |
 | move | drag, or the arrow keys (Shift: a grid step). Alt while dragging turns snapping off |
@@ -58,10 +58,10 @@ another window or program has changed asks first.
   when any shape changes: one with 60 shapes to avoid takes about 13 ms in a
   Release build, so hundreds of them make dragging slow.
 - Only one shape at a time is resized. Connector labels stay level.
-- Shapes cannot be dragged from the tool bar onto the page; a tool is picked
-  first.
 - Images cannot be placed, and SVG or other formats cannot be imported.
-- A PDF page holds the text as outlines, so it cannot be searched or copied.
+- A PDF holds labels as text, SVG as text elements. A copied label comes out
+  line by line, as it is wrapped on the page, and the label of a turned shape
+  can come out in pieces.
 - A picture larger than 8192 pixels on a side is scaled down.
 - A diagram whose file would pass 32 MB is not saved; the message says so.
 - A label holds 10,000 characters and shows at most 200 lines.
