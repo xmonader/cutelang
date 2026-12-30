@@ -1,7 +1,9 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CUTEC := $(ROOT)/target/release/cutec
 
-.PHONY: background leaks build test test-install lint examples testing bindings check-bindings variants docs-test verify clean install uninstall
+PORT ?= 8000
+
+.PHONY: site site-check site-serve background leaks build test test-install lint examples testing bindings check-bindings variants docs-test verify clean install uninstall
 
 PREFIX ?= /usr/local
 DESTDIR ?=
@@ -69,6 +71,22 @@ docs-test: build
 
 verify: test check-bindings examples testing variants background leaks test-install docs-test
 
+# The website, from site/content to site/out. Needs pandoc 3.
+site:
+	python3 $(ROOT)/site/build.py
+
+# Compiles the Cute code on the website with the built cutec. To run the
+# programs too: python3 site/check.py --run --runner 'CMD {file}'.
+site-check: build
+	python3 $(ROOT)/site/check.py --cutec $(CUTEC)
+
+# The website under the same prefix as the published one.
+site-serve:
+	python3 $(ROOT)/site/build.py --out $(ROOT)/build/serve/cutelang
+	@echo "http://127.0.0.1:$(PORT)/cutelang/"
+	python3 -m http.server --bind 127.0.0.1 --directory $(ROOT)/build/serve $(PORT)
+
 clean:
+	rm -rf $(ROOT)/site/out
 	cd $(ROOT) && cargo clean
 	rm -rf $(ROOT)/build
