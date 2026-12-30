@@ -46,8 +46,10 @@ fn rule(api: &mut Api, path: &str, attrs: &[&str]) -> bool {
         let Some(removed) = api.classes.remove(class) else {
             return false;
         };
-        api.skipped
-            .insert((removed.module, format!("class {}", removed.cpp)), "override rule @skip".into());
+        api.skipped.insert(
+            (removed.module, format!("class {}", removed.cpp)),
+            "override rule @skip".into(),
+        );
         return true;
     }
     let Some(class) = api.classes.get_mut(class) else {
