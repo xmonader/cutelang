@@ -8,6 +8,8 @@
 set -euo pipefail
 
 MANIFEST=share/cute/install-manifest.txt
+TMPLIST="$(mktemp)"
+trap 'rm -f -- "$TMPLIST"' EXIT
 
 fail() {
   echo "install: $*" >&2
@@ -36,8 +38,14 @@ install_files() {
       "$root"/cmake/CuteTestDiscover.cmake "$root"/cmake/modules/*.cmake; do
     copy "$src" "lib/cmake/Cute/${src#"$root"/cmake/}" 644
   done
-  mkdir -p -- "$dest/share/cute"
-  printf '%s\n' "${rels[@]}" > "$dest/$MANIFEST"
+  # What an earlier version installed and this one no longer has.
+  if [ -f "$dest/$MANIFEST" ]; then
+    while IFS= read -r rel; do
+      [[ " ${rels[*]} " == *" $rel "* ]] || rm -f -- "$dest/$rel"
+    done < "$dest/$MANIFEST"
+  fi
+  printf '%s\n' "${rels[@]}" > "$TMPLIST"
+  install -D -m 644 -- "$TMPLIST" "$dest/$MANIFEST"
 }
 
 uninstall_files() {

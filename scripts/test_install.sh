@@ -38,6 +38,13 @@ for rel in bin/cutec include/cute/runtime.h share/cute/bindings/qt6/Cute.qapi \
   [ -e "$DEST/$rel" ] || fail "install did not put $rel in $DEST"
 done
 
+echo "== installing again removes what an earlier version had and this one has not"
+touch "$DEST/include/cute/old_part.h"
+echo include/cute/old_part.h >> "$DEST/share/cute/install-manifest.txt"
+make --no-print-directory -C "$ROOT" install DESTDIR="$STAGE" PREFIX="$PREFIX" \
+  > "$WORK/again.log" 2>&1 || { tail -20 "$WORK/again.log"; fail "make install, again"; }
+[ ! -e "$DEST/include/cute/old_part.h" ] || fail "a file of an earlier version stayed"
+
 echo "== installed text files name no path of the source folder"
 hits="$(grep -rIl -F -- "$ROOT" "$DEST" || true)"
 [ -z "$hits" ] || fail "installed text files refer to $ROOT: $hits"
