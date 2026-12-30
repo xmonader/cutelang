@@ -464,3 +464,26 @@ test "a tab with only a check or a method is worth keeping" {
     r.checks = [Check()]
     assert !isBlank(r)
 }
+
+test "what is typed into a request is found, and variables are not" {
+    var r = Request()
+    r.url = "https://ghp_only@h/p?sig=\{\{a\}\}-tail9&q=1"
+    r.auth = AuthKind.NoAuth
+    r.password = "not-written-without-auth"
+    r.headers = [Pair("Authorization", "Token abc123"), Pair("Accept", "text/plain"), Pair("Cookie", "")]
+    r.body = BodyKind.JsonBody
+    r.text = r"""{"password": "a\"b", "client_secret": "{{s}}", "name": "ann"}"""
+    let found = typedCredentials(r)
+    assert found.map(|f| f.value) == ["ghp_only", "-tail9", "abc123", r"""a\"b"""], found.map(|f| f.value).join(" ")
+    assert found.map(|f| f.name) == ["password", "sig", "token", "password"], found.map(|f| f.name).join(" ")
+    let keeper = Keeper(Environment("e"))
+    let named = mapCredentials(r, |f| keeper.take(f))
+    assert named.url == "https://\{\{password\}\}@h/p?sig=\{\{a\}\}\{\{sig\}\}&q=1", named.url
+    assert named.headers[0].value == "Token \{\{token\}\}", named.headers[0].value
+    assert named.text == r"""{"password": "{{password-2}}", "client_secret": "{{s}}", "name": "ann"}""", named.text
+    assert typedCredentials(named).isEmpty()
+    r.text = "password=\{\{a b\}\}&token=&api_key=k1"
+    r.url = "h"
+    r.headers = []
+    assert typedCredentials(r).map(|f| f.value) == ["k1"]
+}

@@ -44,6 +44,8 @@ object RequestTab: QWidget {
     child var badCertificate: QCheckBox
     child var response: ResponsePanel
     child var split: QSplitter
+    /// Says where typed passwords are kept, while there is one.
+    child var secretNote: QLabel
 
     owned var exchange: Exchange? = null
     private var loading: Bool = false
@@ -164,6 +166,11 @@ object RequestTab: QWidget {
         split.setStretchFactor(0, 2)
         split.setStretchFactor(1, 3)
         split.setChildrenCollapsible(false)
+        secretNote = QLabel("A password or token typed here is kept for this tab in secrets.json, " +
+                "which only you can read. It is not encrypted.", parent: self)
+        secretNote.setWordWrap(true)
+        secretNote.setVisible(false)
+        column.addWidget(secretNote)
         column.addWidget(split, 1)
         showAuth()
         saved = requestJson(collect())
@@ -196,8 +203,13 @@ object RequestTab: QWidget {
     on timeout.valueChanged(value) { note() }
     on follow.toggled(on) { note() }
 
+    private fn showSecretNote() { secretNote.setVisible(!typedCredentials(collect()).isEmpty()) }
+
     private fn note() {
-        if !loading { edited() }
+        if !loading {
+            showSecretNote()
+            edited()
+        }
     }
 
     /// Text and JSON share one editor.
@@ -249,6 +261,7 @@ object RequestTab: QWidget {
         follow.setChecked(request.follow)
         showAuth()
         loading = false
+        showSecretNote()
     }
 
     /// What the widgets hold. What the chosen kinds do not use is left out.

@@ -2,37 +2,6 @@
 
 import Qt.Widgets
 
-/// Sends what the current tab holds and waits for the views of the answer.
-test async fn sendAndWait(tab: RequestTab) {
-    let spy = Test.spy(tab.response.prepared)
-    Test.click(tab.sendButton)
-    for i in 0..3000 {
-        if spy.count > 0 { return }
-        await sleep(5)
-    }
-    assert false, "no response: {tab.response.summary.text}"
-}
-
-/// Every file below `folder` with what it holds, to look for what must not be
-/// there.
-test fn everything(folder: String) -> [String: String] {
-    var out: [String: String] = [:]
-    var waiting: [String] = [folder]
-    while !waiting.isEmpty() {
-        let dir = QDir(waiting.takeAt(0))
-        for info in dir.entryInfoList(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.Hidden) {
-            if info.isDir() {
-                waiting.append(info.filePath())
-            } else {
-                let file = QFile(info.filePath())
-                assert file.open(QIODevice.ReadOnly)
-                out[info.filePath()] = String.fromUtf8(file.readAll())
-            }
-        }
-    }
-    out
-}
-
 /// An environment with a host and a secret token, saved through the dialog.
 test fn addEnvironment(window: MainWindow, prompts: FakePrompts, server: Server) {
     let dialog = window.environmentDialog()

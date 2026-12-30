@@ -38,4 +38,5 @@ cute_add_test(httpclient TARGET httpclient HELPERS test/server.cute test/fakes.c
     test/domain_test.cute
     test/network_test.cute
     test/storage_test.cute
-    test/window_test.cute)
+    test/window_test.cute
+    test/secrets_test.cute)
