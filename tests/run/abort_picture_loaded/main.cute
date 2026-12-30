@@ -1,0 +1,13 @@
+// `load` gives a picture other data in place.
+
+import Qt.Widgets
+
+fn main() {
+    let app = QApplication([])
+    let painter = QPainter()
+    var img = QImage(20, 20, QImage.Format_ARGB32)
+    print("begun {painter.begin(img)}")
+    img.load("/nonexistent.png")
+    painter.drawLine(0, 0, 15, 15)
+    painter.end()
+}

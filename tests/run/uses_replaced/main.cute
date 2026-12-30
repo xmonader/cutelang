@@ -1,0 +1,33 @@
+// A device that a writer or reader no longer uses is deleted at once, also after
+// `deleteLater`; one that is still used stays.
+
+import Qt.Gui
+object Dev: QBuffer { prop tag: String = ""
+    init(tag: String) { super.init()
+        self.tag = tag
+        open(QIODevice.ReadWrite) }
+    deinit { print("gone {tag}") } }
+fn give(w: QXmlStreamWriter, tag: String) { let d = Dev(tag)
+    w.setDevice(d)
+    w.writeStartElement(tag) }
+fn main() { let app = QGuiApplication([])
+    let w = QXmlStreamWriter()
+    give(w, "one")
+    give(w, "two")
+    print("after two")
+    w.setDevice(null)
+    print("after null")
+    give(w, "three")
+    let own = Dev("own")
+    w.setDevice(own)
+    w.setDevice(own)
+    let r = QImageReader(own)
+    own.deleteLater()
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+    print("still {r.canRead()}")
+    w.setDevice(null)
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+    print("reader has it {r.canRead()}")
+    r.setDevice(null)
+    QCoreApplication.sendPostedEvents(null, QEvent.DeferredDelete)
+    print("end") }

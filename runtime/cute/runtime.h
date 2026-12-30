@@ -19,6 +19,7 @@
 #include <QtCore/QString>
 #ifdef QT_GUI_LIB
 #include <QtGui/QPaintDevice>
+#include <QtGui/QPaintEngine>
 #include <QtGui/QStandardItemModel>
 #endif
 
@@ -422,9 +423,9 @@ struct Enrolled {};
 
 /// Who was given an object that they go on using and that Qt does not watch,
 /// as a print dialog is given its printer. An owner of such an object does not
-/// delete it while a user lives, but hands it to that user. A QObject user says
-/// when it is destroyed; any other is said to be `gone` by whoever deletes it.
-/// Never destroyed, as the registry.
+/// delete it while a user lives and uses it, but hands it to that user. A
+/// QObject user says when it is destroyed; any other is said to be `gone` by
+/// whoever deletes it. Never destroyed, as the registry.
 class CUTE_ONE_PER_PROCESS Uses {
 public:
     static Uses &instance() {
@@ -432,19 +433,51 @@ public:
         return *uses;
     }
 
-    /// `user` is where the whole object starts, unless it is a QObject.
+    /// `user` is where the whole object starts; `object` is the same one when
+    /// it is a QObject.
     void add(const void *used, QObject *object, const void *user) {
-        const std::uintptr_t key = unseen(used);
-        const std::uintptr_t plain = object == nullptr ? unseen(user) : 0;
-        const std::lock_guard<std::mutex> lock(mutex_);
-        auto [it, end] = entries_.equal_range(key);
-        while (it != end) {
-            if (it->second.plain == plain && it->second.object.data() == object) return;
-            // Users that are gone do not pile up under an object that stays.
-            it = it->second.plain == 0 && it->second.object.isNull() ? entries_.erase(it) : std::next(it);
+        bool watch = false;
+        // Deleted after the lock is released, which deleting takes again.
+        User stale;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::uintptr_t key = unseen(user);
+            auto found = users_.find(key);
+            if (found != users_.end() && found->second.is_gone()) {
+                stale = take(found);
+                found = users_.end();
+            }
+            if (found == users_.end()) {
+                found = users_.emplace(key, User{object, object != nullptr, {}, {}}).first;
+                watch = object != nullptr;
+            }
+            std::vector<std::uintptr_t> &all = found->second.used;
+            if (std::find(all.begin(), all.end(), unseen(used)) == all.end()) {
+                all.push_back(unseen(used));
+                entries_.emplace(unseen(used), key);
+            }
+            count_ = entries_.size();
         }
-        entries_.emplace(key, Entry{object, plain});
-        if (plain != 0) users_[plain].used.push_back(key);
+        if (watch) QObject::connect(object, &QObject::destroyed, [user] { instance().gone(user); });
+    }
+
+    /// `user` was given `used`, or null, in place of what it used before, which
+    /// is deleted now if it was handed to `user`.
+    void only(const void *used, const void *user) {
+        if (count_ == 0) return;
+        std::vector<Kept> released;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = users_.find(unseen(user));
+        if (found == users_.end()) return;
+        const std::uintptr_t key = unseen(used);
+        for (const std::uintptr_t other : found->second.used) {
+            if (other != key) forget(other, found->first);
+        }
+        std::erase_if(found->second.used, [key](std::uintptr_t other) { return other != key; });
+        for (Kept &kept : found->second.kept) {
+            if (kept.used != key) released.push_back(std::move(kept));
+        }
+        std::erase_if(found->second.kept, [key](const Kept &kept) { return kept.used != key; });
         count_ = entries_.size();
     }
 
@@ -452,46 +485,39 @@ public:
     /// without calling it, when there is none and `used` can be deleted.
     template <class Make> bool defer(const void *used, Make &&make) {
         if (count_ == 0) return false;
-        QObject *object = nullptr;
-        std::uintptr_t plain = 0;
+        const std::uintptr_t key = unseen(used);
+        std::uintptr_t user = 0;
+        std::vector<User> stale;
         {
             const std::lock_guard<std::mutex> lock(mutex_);
-            auto [it, end] = entries_.equal_range(unseen(used));
-            while (it != end && object == nullptr && plain == 0) {
-                object = it->second.object.data();
-                plain = it->second.plain;
-                it = object == nullptr && plain == 0 ? entries_.erase(it) : std::next(it);
+            for (auto it = entries_.find(key); it != entries_.end() && user == 0; it = entries_.find(key)) {
+                const auto found = users_.find(it->second);
+                // One whose signals are blocked goes without a word.
+                if (found->second.is_gone()) {
+                    stale.push_back(take(found));
+                } else {
+                    user = it->second;
+                }
             }
             count_ = entries_.size();
         }
-        if (object != nullptr) {
-            QObject::connect(object, &QObject::destroyed, [owner = make()]() mutable { owner.reset(); });
-            return true;
-        }
-        if (plain == 0) return false;
+        if (user == 0) return false;
         std::shared_ptr<void> owner = make();
         const std::lock_guard<std::mutex> lock(mutex_);
-        const auto user = users_.find(plain);
+        const auto found = users_.find(user);
         // Otherwise `owner` goes after the lock, and asks again.
-        if (user != users_.end()) user->second.kept.push_back(std::move(owner));
+        if (found != users_.end()) found->second.kept.push_back(Kept{key, std::move(owner)});
         return true;
     }
 
-    /// The object at `user`, not a QObject, has been destroyed: what it kept is
-    /// deleted now.
+    /// The object at `user` has been destroyed: what it kept is deleted now.
     void gone(const void *user) {
         if (count_ == 0) return;
         // Deleted after the lock is released, which deleting takes again.
         User released;
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto found = users_.find(unseen(user));
-        if (found == users_.end()) return;
-        released = std::move(found->second);
-        users_.erase(found);
-        for (const std::uintptr_t key : released.used) {
-            auto [it, end] = entries_.equal_range(key);
-            while (it != end) it = it->second.plain == unseen(user) ? entries_.erase(it) : std::next(it);
-        }
+        if (found != users_.end()) released = take(found);
         count_ = entries_.size();
     }
 
@@ -499,18 +525,38 @@ public:
     std::size_t size() const { return count_; }
 
 private:
-    struct Entry {
-        QPointer<QObject> object;
-        std::uintptr_t plain;
+    struct Kept {
+        std::uintptr_t used;
+        std::shared_ptr<void> owner;
     };
     struct User {
+        QPointer<QObject> object;
+        bool is_object = false;
         std::vector<std::uintptr_t> used;
-        std::vector<std::shared_ptr<void>> kept;
+        std::vector<Kept> kept;
+
+        bool is_gone() const { return is_object && object.isNull(); }
     };
+    using Users = std::unordered_map<std::uintptr_t, User>;
+
+    /// With the lock held: `user` does not use `used` any more.
+    void forget(std::uintptr_t used, std::uintptr_t user) {
+        auto [it, end] = entries_.equal_range(used);
+        while (it != end) it = it->second == user ? entries_.erase(it) : std::next(it);
+    }
+
+    /// With the lock held: takes the user and all it uses out.
+    User take(Users::iterator found) {
+        for (const std::uintptr_t used : found->second.used) forget(used, found->first);
+        User taken = std::move(found->second);
+        users_.erase(found);
+        return taken;
+    }
 
     std::mutex mutex_;
-    std::unordered_multimap<std::uintptr_t, Entry> entries_;
-    std::unordered_map<std::uintptr_t, User> users_;
+    /// From what is used to its users.
+    std::unordered_multimap<std::uintptr_t, std::uintptr_t> entries_;
+    Users users_;
     /// Lets programs without such objects skip the lock.
     std::atomic<std::size_t> count_{0};
 };
@@ -528,12 +574,38 @@ template <class T> const void *used_at(const T *object) {
 template <class User, class Used> User *uses(User *user, Used *used) {
     if (user != nullptr && used != nullptr) {
         if constexpr (std::is_base_of_v<QObject, User>) {
-            Uses::instance().add(used_at(used), user, nullptr);
+            Uses::instance().add(used_at(used), user, used_at(user));
         } else {
             Uses::instance().add(used_at(used), nullptr, used_at(user));
         }
     }
     return user;
+}
+
+/// `call` gives `used` to `user` in place of what it was given before. A call
+/// that returns false has changed nothing.
+template <class User, class Used, class Call> auto uses_now(User *user, Used *used, Call &&call) {
+    uses(user, used);
+    const void *now = used == nullptr ? nullptr : used_at(used);
+    if constexpr (std::is_void_v<decltype(call())>) {
+        call();
+        Uses::instance().only(now, used_at(user));
+    } else {
+        auto result = call();
+        if (result) Uses::instance().only(now, used_at(user));
+        return result;
+    }
+}
+
+/// `deleteLater()` that the program asks for: later still when another object
+/// goes on using this one.
+inline void delete_later(QObject *object) {
+    const auto again = [object] {
+        return std::shared_ptr<void>(nullptr, [left = QPointer<QObject>(object)](void *) {
+            if (left != nullptr) delete_later(left);
+        });
+    };
+    if (!Uses::instance().defer(used_at(object), again)) object->deleteLater();
 }
 
 /// Liveness of one object that is not a QObject.
@@ -2364,6 +2436,36 @@ public:
 private:
     const Picture &picture_;
 };
+
+/// Around a call or an assignment that changes the picture at `picture_` in
+/// place. A painter that paints on it keeps the engine of the data that it
+/// began with, which goes when the picture gets other data.
+template <class Picture> class Repainted {
+public:
+    explicit Repainted(const Picture &picture) : picture_(picture) {}
+    Repainted(const Repainted &) = delete;
+    Repainted &operator=(const Repainted &) = delete;
+    ~Repainted() {
+        const QPaintDevice &device = picture_;
+        if (!device.paintingActive()) return;
+        const QPaintEngine *const engine = device.paintEngine();
+        if (engine == nullptr || !engine->isActive()) {
+            fail("a picture gets new content while a painter is painting on it: call `end` on the painter first");
+        }
+    }
+
+private:
+    const Picture &picture_;
+};
+
+/// After an assignment to `picture`.
+template <class Picture> void repainted(const Picture &picture) {
+    if constexpr (requires { picture.has_value(); }) {
+        if (picture) repainted(*picture);
+    } else {
+        const Repainted<Picture> check(picture);
+    }
+}
 #endif
 
 // ----- object ownership -----

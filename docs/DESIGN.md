@@ -439,8 +439,8 @@ stays:
   not refused as a direct use is, since it is checked like any other use. What
   the checks above miss stays.
 - A cycle of instances that the compiler does not see (through a list, a
-  method that stores its parameter, several functions or a field that is no
-  closure) leaks, as with any reference counting. A `--checked` build counts the
+  method that stores its parameter, several functions, two branches that run in
+  different rounds of a loop or a field that is no closure) leaks, as with any reference counting. A `--checked` build counts the
   instances of each `class` and names what is left when `main` returns.
 - A function whose object is deleted while it awaits another `async` function
   keeps its frame until that one ends, because a QCoro task cannot be cancelled.
@@ -452,14 +452,15 @@ stays:
 - An argument that Qt keeps as a plain pointer and does not watch is tracked
   only where the binding marks it `@uses`: the devices of streams, readers,
   writers, movies and painters, and the printer of a print dialog or preview.
-  The owner of such an argument does not delete it while the object that was
-  given it lives. A picture that is a value (`QImage`, `QPixmap`, `QPicture`)
-  cannot be kept that way: the program stops with a message when one that is a
-  variable, a parameter, a name of a loop or pattern or a field of an object
-  goes away while a painter is painting on it. Still not tracked: a device or printer that a Qt object
-  deletes, such as the printer of another dialog; a picture that is a field of
-  a `struct`; and a picture that is assigned a new value while a painter is
-  painting on it.
+  Neither its owner nor `deleteLater()` deletes such an argument while the
+  object that was given it lives and has not been given another. A picture that
+  is a value (`QImage`, `QPixmap`, `QPicture`) cannot be kept that way: the
+  program stops with a message when one that is a variable, a parameter, a name
+  of a loop or pattern or a field of an object goes away while a painter is
+  painting on it, and when it is assigned or gets other data in place, as by
+  `load`. Still not tracked: a device or printer that a Qt object deletes, such
+  as the printer of another dialog; and a picture that is a field of a `struct`
+  that goes away or is assigned as a whole.
 - Where Qt keeps such a pointer to something it is handed, the argument is
   taken over instead (`@transfer`): the shared renderer of `QGraphicsSvgItem`,
   the added shader of `QOpenGLShaderProgram`, the share context of

@@ -1,0 +1,9 @@
+gone one
+after two
+gone two
+after null
+gone three
+still false
+reader has it false
+gone own
+end

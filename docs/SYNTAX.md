@@ -1409,7 +1409,7 @@ it was given, and the device stays until that object is gone. A painter on a
 picture that is a value (`QImage`, `QPixmap`, `QPicture`) needs the picture to
 stay: declare the picture before the painter, or call `end` on the painter
 first. The program stops with a message when a picture goes while it is being
-painted on. Do not assign a new value to a picture that is being painted on.
+painted on, and when it is assigned a new value or loaded again meanwhile.
 
 **Finding a child.** `w.findChild<QPushButton>("ok")` looks among the children
 of a QObject, and among theirs, for one of that class with that object name, and

@@ -1,0 +1,25 @@
+// Painting on the printer that a preview hands to its handler.
+
+import Qt.PrintSupport
+
+object Doc: QObject {
+    owned let printer: QPrinter = QPrinter()
+
+    fn preview() {
+        let dialog = QPrintPreviewDialog(printer)
+        on dialog.paintRequested(target) {
+            let painter = QPainter()
+            print("begun {painter.begin(target)}")
+            painter.drawText(10, 10, "page")
+            painter.end()
+        }
+        dialog.show()
+    }
+}
+
+fn main() {
+    let app = QApplication([])
+    let doc = Doc()
+    doc.preview()
+    print("end")
+}

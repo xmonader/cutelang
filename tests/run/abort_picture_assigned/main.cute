@@ -1,0 +1,10 @@
+// A painter keeps the data that the picture had when it began.
+
+import Qt.Widgets
+fn main() { let app = QApplication([])
+    let p = QPainter()
+    var img = QImage(20, 20, QImage.Format_ARGB32)
+    p.begin(img)
+    img = QImage(4, 4, QImage.Format_ARGB32)
+    p.drawLine(0, 0, 3, 3)
+    print("no") }

@@ -1,0 +1,14 @@
+class Node {
+    var f: fn() -> Int = || 0
+    var n: Int = 1
+}
+
+// The first may run, and then the second does too.
+fn main() {
+    let a = Node()
+    let b = Node()
+    if a.n == 1 {
+        a.f = || b.n
+    }
+    b.f = || a.n // error: would keep each other's instances alive forever
+}

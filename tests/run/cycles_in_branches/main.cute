@@ -1,0 +1,19 @@
+// Assignments of which only one runs make no cycle of instances.
+
+class Node { var f: fn() -> Int = || 0
+    var n: Int = 1 }
+fn early(flip: Bool) { let a = Node()
+    let b = Node()
+    if flip { a.f = || b.n
+        return }
+    b.f = || a.n
+    print("{b.f()}") }
+fn arms(k: Int) { let a = Node()
+    let b = Node()
+    match k { 0 => { a.f = || b.n }
+        _ => { b.f = || a.n } } }
+fn main() { early(true)
+    early(false)
+    arms(0)
+    arms(1)
+    print("end") }

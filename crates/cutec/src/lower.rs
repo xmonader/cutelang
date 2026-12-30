@@ -200,6 +200,28 @@ struct Hold {
     link: Link,
 }
 
+/// The branches of one `if` or `match`, of which one runs.
+struct Branches {
+    /// Where each stands, and whether nothing after it runs once it has.
+    arms: Vec<(Span, bool)>,
+}
+
+impl Branches {
+    /// Whether what stands at `a` rules out what stands at `b`, further down.
+    fn part(&self, a: Span, b: Span) -> bool {
+        let arm_of = |at: Span| {
+            let holds = |s: &Span| s.file == at.file && s.start <= at.start && at.end <= s.end;
+            self.arms.iter().position(|(s, _)| holds(s))
+        };
+        let end = self.arms.last().map_or(0, |(s, _)| s.end);
+        match (arm_of(a), arm_of(b)) {
+            (Some(i), Some(j)) => i != j,
+            (Some(i), None) => self.arms[i].1 && b.start >= end,
+            _ => false,
+        }
+    }
+}
+
 /// The assignment behind one `Hold`.
 #[derive(Clone)]
 pub struct Link {
@@ -433,6 +455,8 @@ pub struct Lowerer<'a> {
     /// field keeps alive, in the body being lowered.
     aliases: HashMap<Who, Who>,
     holds: Vec<Hold>,
+    /// The branches of each `if` and `match` of the body.
+    branches: Vec<Branches>,
     /// Instances whose function fields keep each other alive, and every
     /// assignment to a function field, which may end such a cycle.
     pub cycles: Vec<Cycle>,
@@ -683,6 +707,7 @@ impl<'a> Lowerer<'a> {
             bound_through: Vec::new(),
             aliases: HashMap::new(),
             holds: Vec::new(),
+            branches: Vec::new(),
             cycles: Vec::new(),
             fn_assigns: Vec::new(),
             child_moves: Vec::new(),
@@ -3142,12 +3167,15 @@ impl<'a> Lowerer<'a> {
         // The variable belongs to the `then` branch only.
         self.pop_scope();
         let after_then = (!diverges).then(|| self.flow());
+        let then_ends = diverges;
+        let mut else_ends = false;
         self.set_flow(Some(before));
         match otherwise {
             Some(e) => {
                 self.emit("} else {");
                 let ends = self.into(e, sink);
                 diverges &= ends;
+                else_ends = ends;
                 let after_else = (!ends).then(|| self.flow());
                 self.set_flow(join(after_then, after_else));
             }
@@ -3163,6 +3191,10 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.emit("}");
+        let split = otherwise.map_or(span.end, |e| e.span.start);
+        let mut arms = vec![(Span { end: split, ..span }, then_ends)];
+        arms.extend(otherwise.map(|e| (e.span, else_ends)));
+        self.branches.push(Branches { arms });
         diverges
     }
 
@@ -3249,6 +3281,7 @@ impl<'a> Lowerer<'a> {
         let mut diverges = exhaustive;
         let before = self.flow();
         let mut after = None;
+        let mut branches = Vec::new();
         for (i, (arm, pat)) in arms.iter().zip(&pats).enumerate() {
             let mut tests = Vec::new();
             let mut binds = Vec::new();
@@ -3295,6 +3328,7 @@ impl<'a> Lowerer<'a> {
             self.emit(format!("{LINE_MARK}{}", arm.body.span.start));
             let ends = self.into(&arm.body, sink);
             diverges &= ends;
+            branches.push((arm.body.span, ends));
             self.pop_scope();
             after = join(after, (!ends).then(|| self.flow()));
             self.set_flow(Some(before.clone()));
@@ -3304,6 +3338,7 @@ impl<'a> Lowerer<'a> {
                 break;
             }
         }
+        self.branches.push(Branches { arms: branches });
         if let Some((d, i)) = source {
             self.scopes[d].vars[i].matched = false;
         }
@@ -4195,6 +4230,9 @@ impl<'a> Lowerer<'a> {
                 } else {
                     self.emit(format!("{code} = {};", plain_literal(&val.code)));
                 }
+                if self.sym.is_picture(&ty) {
+                    self.emit(format!("cute::repainted({code});"));
+                }
                 self.buf.extend(after);
             }
             Target::Prop { recv, field } if adds && val.ty != Ty::Error => {
@@ -4353,6 +4391,8 @@ impl<'a> Lowerer<'a> {
     /// the assignment that comes last.
     fn find_cycles(&mut self) {
         let holds = std::mem::take(&mut self.holds);
+        let branches = std::mem::take(&mut self.branches);
+        let excluded = |a: &Link, b: &Link| branches.iter().any(|g| g.part(a.at, b.at) || g.part(b.at, a.at));
         for (i, last) in holds.iter().enumerate() {
             // The shortest way back from what is kept to the keeper.
             let mut ways: Vec<(Who, Vec<Link>)> = vec![(last.kept, vec![last.link.clone()])];
@@ -4365,6 +4405,10 @@ impl<'a> Lowerer<'a> {
                     break;
                 }
                 for hold in holds[..i].iter().filter(|h| h.keeper == at) {
+                    // Both never run, as in the two branches of an `if`.
+                    if links.iter().any(|l| excluded(l, &hold.link)) {
+                        continue;
+                    }
                     if !seen.contains(&hold.kept) {
                         seen.push(hold.kept);
                         let mut way = links.clone();
@@ -7864,14 +7908,26 @@ impl<'a> Lowerer<'a> {
     fn extern_call(&mut self, recv: &str, name: &str, args: &str, method: &Method, ret: &Ty) -> String {
         let plain = format!("{recv}{name}({args})");
         let Some(receiver) = recv.strip_suffix("->") else {
-            return plain;
+            // Such as `load`, which gives the picture other data.
+            let picture = recv.strip_suffix('.').filter(|_| !method.is_const && !method.is_static);
+            return match picture.filter(|_| self.sym.is_picture(&Ty::Struct(method.owner.clone()))) {
+                Some(picture) => format!(
+                    "[&](auto &cute_r) -> decltype(auto) {{ const cute::Repainted cute_check(cute_r); \
+                     return cute_r.{name}({args}); }}({picture})"
+                ),
+                None => plain,
+            };
         };
+        if method.owner == "QObject" && name == "deleteLater" {
+            return format!("cute::delete_later(cute::pointer({receiver}))");
+        }
         let around = |body: String| format!("[&](auto &&cute_r) {{ {body} }}({receiver})");
         // The only methods that keep what they are given take nothing else.
         if method.params.len() == 1 && method.params[0].uses {
             return format!(
-                "[](auto &&cute_r, auto *cute_a) {{ cute::uses(cute::pointer(cute_r), cute_a); \
-                 return cute_r->{name}(cute_a); }}({receiver}, {args})"
+                "[](auto &&cute_r, auto *cute_a) {{ return cute::uses_now(cute::pointer(cute_r), cute_a, \
+                 [&] {{ return cute_r->{name}(cute_a); }}); }}({receiver}, {})",
+                self.plain_pointer(args, &method.params[0].ty)
             );
         }
         let mut code = match method.loan {

@@ -1,0 +1,38 @@
+// What changes a picture without giving it other data is fine while a painter
+// paints on it, and everything is once the painter has ended.
+
+import Qt.Widgets
+struct Art { img: QImage = QImage(8, 8, QImage.Format_ARGB32) }
+fn main() { let app = QApplication([])
+    let p = QPainter()
+    var img = QImage(20, 20, QImage.Format_ARGB32)
+    img.fill(Qt.white)
+    p.begin(img)
+    p.fillRect(0, 0, 5, 5, Qt.red)
+    img.setPixelColor(10, 10, QColor(Qt.blue))
+    img.fill(Qt.green)
+    img.setText("a", "b")
+    p.fillRect(0, 0, 5, 5, Qt.red)
+    p.end()
+    print("{img.pixelColor(1, 1).name()} {img.pixelColor(10, 10).name()} {img.load("/nonexistent.png")} {img.isNull()}")
+    img = QImage(3, 3, QImage.Format_ARGB32)
+    var pix = QPixmap(5, 5)
+    p.begin(pix)
+    pix.fill(Qt.red)
+    p.end()
+    pix = QPixmap(2, 2)
+    var pic = QPicture()
+    p.begin(pic)
+    p.drawLine(0, 0, 4, 4)
+    p.end()
+    p.begin(img)
+    pic.play(p)
+    p.end()
+    var maybe: QImage? = null
+    maybe = QImage(4, 4, QImage.Format_ARGB32)
+    maybe?.fill(Qt.red)
+    maybe = null
+    var a = Art()
+    a.img.fill(Qt.red)
+    a.img = img
+    print("{a.img.width()} {pix.width()} end") }
