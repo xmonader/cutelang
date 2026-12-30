@@ -203,6 +203,14 @@ fn shapeContains(shape: Shape, at: QPointF) -> Bool {
 fn pointsOf(doc: Document, connector: Connector) -> [QPointF] {
     if let from = doc.shapes[connector.from] {
         if let to = doc.shapes[connector.to] {
+            if connector.route == Route.Around {
+                if let found = doc.routes[connector.id] {
+                    return found
+                }
+                let way = routeAround(doc, from, to)
+                doc.routes[connector.id] = way
+                return way
+            }
             return routePoints(connector.route, from, to)
         }
     }

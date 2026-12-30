@@ -413,3 +413,123 @@ test "PNG and PDF show the turned shape, and zoom to fit takes it in" {
     let bottom = w.canvas.mapFromScene(QPointF(box.x(), box.y() + box.height()))
     assert top.y() >= 0 && bottom.y() <= w.canvas.viewport().height(), "{top.y()} {bottom.y()}"
 }
+
+// ----- connectors around shapes -----
+
+// Whether a step of the way, level or upright, runs through the box.
+test fn crosses(a: QPointF, b: QPointF, box: QRectF) -> Bool {
+    let low = QPointF(min(a.x(), b.x()), min(a.y(), b.y()))
+    let high = QPointF(max(a.x(), b.x()), max(a.y(), b.y()))
+    low.x() < box.x() + box.width() && high.x() > box.x() && low.y() < box.y() + box.height() && high.y() > box.y()
+}
+
+test fn checkWay(e: Editor, line: Int) -> [QPointF] {
+    let c = e.doc.connectors[line]!
+    let way = pointsOf(e.doc, c)
+    for i in 1..way.size() {
+        assert near(way[i - 1].x(), way[i].x()) || near(way[i - 1].y(), way[i].y()), "step {i} is slanted"
+        for s in e.doc.shapes.values() {
+            if s.id != c.from && s.id != c.to {
+                assert !crosses(way[i - 1], way[i], outerRect(s)), "step {i} runs through shape {s.id}"
+            }
+        }
+    }
+    way
+}
+
+test fn around(e: Editor, line: Int) {
+    e.select([line])
+    e.setRoute(Route.Around)
+}
+
+test "a connector goes around the shapes in the way" {
+    let e = Editor()
+    let a = rectAt(e, 0.0, 0.0, 100.0, 60.0)
+    let b = rectAt(e, 500.0, 0.0, 100.0, 60.0)
+    let line = e.connect(a, b)
+    around(e, line)
+    // Nothing in the way: straight across.
+    assert checkWay(e, line) == [QPointF(100.0, 30.0), QPointF(500.0, 30.0)]
+    let wall = rectAt(e, 250.0, -100.0, 60.0, 260.0)
+    var way = checkWay(e, line)
+    assert way.size() >= 4, "{way.size()}"
+    // The same again gives the same.
+    e.doc.routes.clear()
+    assert checkWay(e, line) == way
+    // Moving the wall away makes it straight again; a turned wall is avoided.
+    e.select([wall])
+    e.nudge(0.0, 1000.0)
+    assert checkWay(e, line).size() == 2
+    e.nudge(0.0, -1000.0)
+    e.rotateBy(30.0)
+    way = checkWay(e, line)
+    assert way.size() >= 4
+    // Turned ends are left from their outlines.
+    e.select([a, b])
+    e.setAngle(45.0)
+    way = checkWay(e, line)
+    let from = e.doc.shapes[a]!
+    let mid = centre(from.rect())
+    let out = QPointF(way[0].x() + (way[0].x() - mid.x()) * 0.02, way[0].y() + (way[0].y() - mid.y()) * 0.02)
+    assert !shapeContains(from, out)
+}
+
+test "a background is not gone around, and too much to avoid falls back to right angles" {
+    let e = Editor()
+    rectAt(e, -100.0, -100.0, 900.0, 400.0)
+    let a = rectAt(e, 0.0, 0.0, 100.0, 60.0)
+    let b = rectAt(e, 500.0, 0.0, 100.0, 60.0)
+    let line = e.connect(a, b)
+    around(e, line)
+    assert pointsOf(e.doc, e.doc.connectors[line]!).size() == 2
+    for i in 0..mostAvoided + 1 {
+        rectAt(e, 150.0 + Float(i % 30) * 10.0, 100.0 + Float(i / 30) * 10.0, 5.0, 5.0)
+    }
+    let c = e.doc.connectors[line]!
+    assert pointsOf(e.doc, c) == routePoints(Route.Elbow, e.doc.shapes[a]!, e.doc.shapes[b]!)
+    // Ends that are boxed in have no way either.
+    let shut = Editor()
+    let in_ = rectAt(shut, 0.0, 0.0, 40.0, 40.0)
+    let out = rectAt(shut, 400.0, 0.0, 40.0, 40.0)
+    rectAt(shut, -30.0, -30.0, 100.0, 25.0)
+    rectAt(shut, -30.0, 45.0, 100.0, 25.0)
+    rectAt(shut, -30.0, -30.0, 25.0, 100.0)
+    rectAt(shut, 45.0, -30.0, 25.0, 100.0)
+    let l = shut.connect(in_, out)
+    around(shut, l)
+    assert pointsOf(shut.doc, shut.doc.connectors[l]!) == routePoints(Route.Elbow, shut.doc.shapes[in_]!, shut.doc.shapes[out]!)
+}
+
+test "the file keeps the route around shapes" {
+    let e = Editor()
+    let a = rectAt(e, 0.0, 0.0, 100.0, 60.0)
+    let b = rectAt(e, 500.0, 0.0, 100.0, 60.0)
+    around(e, e.connect(a, b))
+    let bytes = toJson(contentOf(e.doc))
+    assert versionOf(bytes) == 2
+    match fromJson(bytes) {
+        Ok(content) => assert content.connectors[0].route == Route.Around
+        Err(reason) => assert false, reason
+    }
+}
+
+test "the panel routes a connector around, and the drawing follows a moved shape" {
+    let r = rig()
+    let w = r.open()
+    let ids = twoBoxes(w)
+    let line = w.editor.connect(ids[0], ids[1])
+    w.panel.route.setCurrentIndex(2)
+    assert w.editor.doc.connectors[line]!.route == Route.Around
+    assert w.panel.route.currentText == "Around shapes"
+    assert w.mirror.boundsOf(line)!.height() < 20.0
+    // A shape dragged into the way: the line is drawn around it.
+    let wall = w.editor.addShape(ShapeKind.Rectangle, QRectF(280.0, 400.0, 60.0, 200.0))
+    w.editor.clearSelection()
+    drag(w, 310.0, 500.0, 310.0, 130.0)
+    assert w.editor.doc.shapes[wall]!.y < 100.0
+    let drawn = w.mirror.boundsOf(line)!
+    assert drawn.height() > 60.0, "{drawn.height()}"
+    ctrl(w, Qt.Key_Z)
+    assert w.mirror.boundsOf(line)!.height() < 20.0
+    inStep(w)
+}

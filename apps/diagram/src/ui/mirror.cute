@@ -230,6 +230,13 @@ object Mirror: QObject {
             for id in ids {
                 update(id)
             }
+            // A shape that moved may be in the way of any of these, or not
+            // any more.
+            for c in editor.doc.connectors.values() {
+                if c.route == Route.Around {
+                    update(c.id)
+                }
+            }
         }
         on editor.replaced {
             rebuild()

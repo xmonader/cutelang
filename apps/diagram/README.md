@@ -7,8 +7,8 @@ A diagram editor written in Cute, on Qt Widgets (`QGraphicsScene` and
 
 It draws rectangles, rounded rectangles, ellipses, diamonds, text and notes,
 joined by connectors that stay attached when a shape moves. A connector is
-straight or goes in right angles, with an arrow head at either end and an
-optional label.
+straight, goes in right angles, or goes in right angles around the shapes in
+its way, with an arrow head at either end and an optional label.
 
 | To | Do |
 |---|---|
@@ -49,8 +49,14 @@ another window or program has changed asks first.
 ## What it does not do
 
 - Connectors leave a shape where the line to the other shape crosses it (or at
-  the middle of a side for right angles). There are no chosen ports, no bend
-  points and no routing around shapes, so lines can cross or overlap.
+  the middle of a side for right angles). There are no chosen ports and no bend
+  points, so lines can cross or overlap.
+- A connector set to "Around shapes" keeps 12 units from shapes, not from other
+  connectors. It takes the plain right angle route when there is no way, or
+  when more than 60 shapes are within 300 units of its ends; a shape that one
+  end lies inside counts as background. Every such connector is routed again
+  when any shape changes: one with 60 shapes to avoid takes about 13 ms in a
+  Release build, so hundreds of them make dragging slow.
 - Only one shape at a time is resized. Connector labels stay level.
 - Shapes cannot be dragged from the tool bar onto the page; a tool is picked
   first.
@@ -63,8 +69,9 @@ another window or program has changed asks first.
 ## The file and older versions
 
 A diagram with a turned shape is written as version 2 of the format, with an
-`angle` on those shapes (degrees clockwise). Every other diagram is still
-version 1, the same as before. A version of the program from before rotation
+`angle` on those shapes (degrees clockwise), and so is one with a connector set
+to go around shapes (`"route": "around"`). Every other diagram is still version
+1, the same as before. A version of the program from before rotation
 refuses a version 2 file with "it was written by a newer version of this
 program", so it cannot show the shapes unturned and save the angles away. An
 angle that is not a number from -360 to 360 makes the file refused, like any

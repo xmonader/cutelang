@@ -59,6 +59,7 @@ object StylePanel: QWidget {
         angle.setToolTip("Degrees clockwise. Several shapes turn together about their middle.")
         route.addItem("Straight")
         route.addItem("Right angles")
+        route.addItem("Around shapes")
         // Buttons take no focus from the canvas, so that keys keep working.
         fillButton.setFocusPolicy(Qt.NoFocus)
         lineButton.setFocusPolicy(Qt.NoFocus)
@@ -179,7 +180,7 @@ object StylePanel: QWidget {
         on route.currentIndexChanged(index) {
             if !showing {
                 acting()
-                editor?.setRoute(if index == 1 { Route.Elbow } else { Route.Straight })
+                editor?.setRoute([Route.Straight, Route.Elbow, Route.Around][index])
             }
         }
         on startArrow.toggled(on_) {
@@ -262,7 +263,11 @@ object StylePanel: QWidget {
                     break
                 }
             }
-            route.setCurrentIndex(if (line?.route ?? e.route) == Route.Elbow { 1 } else { 0 })
+            route.setCurrentIndex(match line?.route ?? e.route {
+                Route.Straight => 0
+                Route.Elbow => 1
+                Route.Around => 2
+            })
             startArrow.checked = line?.startArrow ?? false
             endArrow.checked = line?.endArrow ?? true
             startArrow.enabled = line != null

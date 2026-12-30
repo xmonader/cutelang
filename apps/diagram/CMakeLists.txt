@@ -11,6 +11,7 @@ cute_target_sources(diagram
     src/domain/model.cute
     src/domain/edit.cute
     src/domain/geometry.cute
+    src/domain/routing.cute
     src/domain/snapping.cute
     src/domain/json.cute
     src/domain/editor.cute
