@@ -16,3 +16,17 @@ QSqlQuery.init.r @transfer
 QSqlDriver.createResult @owned
 QSqlDriverCreatorBase.createObject @owned
 QSqlDriverPlugin.create @owned
+
+# What a job may use. Qt allows a connection, and the queries on it, only on the
+# thread that opened it. None of these is `@sendable`, so neither can reach or
+# leave a job: each job adds, uses and removes its own connection.
+QSqlDatabase @background
+QSqlQuery @background
+QSqlError @background
+QSqlRecord @background
+# Statics: Qt documents both as thread-safe, the list of connections is locked.
+# `database(name)` stays out: a job has no use for a connection it did not add.
+QSqlDatabase.addDatabase @background
+QSqlDatabase.removeDatabase @background
+# Would hand a connection to another thread.
+QSqlDatabase.moveToThread @main

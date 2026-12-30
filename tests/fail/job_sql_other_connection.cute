@@ -1,0 +1,8 @@
+import Qt.Sql
+fn job() -> Bool {
+    let db = QSqlDatabase.database("main")
+    db.isOpen()
+}
+async fn main() {
+    print("{await background job()}") // error: `job` cannot run in the background: it calls `QSqlDatabase.database`, which is not marked safe there
+}

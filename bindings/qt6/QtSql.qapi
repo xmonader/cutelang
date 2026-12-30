@@ -120,7 +120,7 @@ extern enum QSqlTableModel.EditStrategy {
     OnManualSubmit
 }
 
-@cpp(header: "QtSql/QSqlDatabase")
+@cpp(header: "QtSql/QSqlDatabase") @background
 extern struct QSqlDatabase: QSqlDatabaseDefaultConnectionName {
     init()
     init(@ref type: String)
@@ -154,15 +154,15 @@ extern struct QSqlDatabase: QSqlDatabaseDefaultConnectionName {
     @const fn connectOptions() -> String
     @const fn connectionName() -> String
     fn setNumericalPrecisionPolicy(precisionPolicy: QSql.NumericalPrecisionPolicy)
-    fn moveToThread(targetThread: QThread?) -> Bool
+    @main fn moveToThread(targetThread: QThread?) -> Bool
     @const fn thread() -> QThread?
     @const fn driver() -> QSqlDriver?
-    @static fn addDatabase(@ref type: String, @optional @ref connectionName: String) -> QSqlDatabase
-    @static fn addDatabase(@transfer driver: QSqlDriver?, @optional @ref connectionName: String) -> QSqlDatabase
+    @static @background fn addDatabase(@ref type: String, @optional @ref connectionName: String) -> QSqlDatabase
+    @static @background fn addDatabase(@transfer driver: QSqlDriver?, @optional @ref connectionName: String) -> QSqlDatabase
     @static fn cloneDatabase(@ref other: QSqlDatabase, @ref connectionName: String) -> QSqlDatabase
     @static fn cloneDatabase(@ref other: String, @ref connectionName: String) -> QSqlDatabase
     @static fn database(@optional @ref connectionName: String, open: Bool = true) -> QSqlDatabase
-    @static fn removeDatabase(@ref connectionName: String)
+    @static @background fn removeDatabase(@ref connectionName: String)
     @static fn contains(@optional @ref connectionName: String) -> Bool
     @static fn drivers() -> [String]
     @static fn connectionNames() -> [String]
@@ -224,7 +224,7 @@ extern object QSqlDriverPlugin: QObject {
     @virtual @pure @owned fn create(@ref key: String) -> QSqlDriver?
 }
 
-@cpp(header: "QtSql/QSqlError") @eq
+@cpp(header: "QtSql/QSqlError") @eq @background
 extern struct QSqlError {
     @implicit init(@ref driverText: String = "", @ref databaseText: String = "", @optional type: QSqlError.ErrorType, @ref nativeErrorCode: String = "")
     @const fn driverText() -> String
@@ -282,7 +282,7 @@ extern struct QSqlIndex: QSqlRecord {
     fn setDescending(i: Int32, desc: Bool)
 }
 
-@cpp(header: "QtSql/QSqlQuery") @move_only
+@cpp(header: "QtSql/QSqlQuery") @move_only @background
 extern struct QSqlQuery {
     init(@transfer r: QSqlResult?)
     init(@ref query: String = "", @optional @ref db: QSqlDatabase)
@@ -366,7 +366,7 @@ extern object QSqlQueryModel: QAbstractTableModel {
     @protected fn setLastError(@ref error: QSqlError)
 }
 
-@cpp(header: "QtSql/QSqlRecord") @eq
+@cpp(header: "QtSql/QSqlRecord") @eq @background
 extern struct QSqlRecord {
     init()
     @const fn value(i: Int32) -> QVariant

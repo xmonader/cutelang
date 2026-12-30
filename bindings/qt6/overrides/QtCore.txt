@@ -86,3 +86,7 @@ QUrl.setHost.host @nullable
 QUrl.setQuery.query @nullable
 QUrl.setFragment.fragment @nullable
 QUrlQuery.addQueryItem.value @nullable
+# A job reads and binds SQL values, which Qt SQL gives only as `QVariant`
+# (`QSqlQuery.value`, `addBindValue`). Reentrant; it may hold an object pointer,
+# so it is not `@sendable` and never crosses.
+QVariant @background
