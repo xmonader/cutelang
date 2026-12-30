@@ -401,8 +401,8 @@ Known holes, where a deleted object can be used without a message:
 
 - An item that Qt created is deleted while its owner lives by something other
   than a `clear()` or `@drops` call written in Cute: the layout item of a widget
-  that is destroyed, a row Qt removes by itself, `delete` in C++. So is one deleted by such a call when it is made
-  through a connection or closure.
+  that is destroyed, a row Qt removes by itself, `delete` in C++. Qt gives no notice
+  of these. (A method taken as a value or connected to a signal does mark them.)
 - Such a deleted item leaves its record behind. If Qt puts a new item at that
   address and it reaches Cute other than from a lending method (a signal, say),
   it shares the record, and deleting or clearing the old owner while that
