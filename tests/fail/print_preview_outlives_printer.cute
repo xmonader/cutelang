@@ -1,0 +1,10 @@
+// A preview keeps the printer it was given, so it cannot leave its scope.
+
+import Qt.PrintSupport
+
+fn make(window: QWidget) -> QPrintPreviewWidget {
+    let printer = QPrinter()
+    QPrintPreviewWidget(printer, parent: window) // error: `printer`
+}
+
+fn main(args: [String]) {}

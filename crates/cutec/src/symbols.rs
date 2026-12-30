@@ -28,6 +28,7 @@ const MODULES: &[(&str, &str, &[&str])] = &[
     ("Qt.Sql", "QtSql", &["Qt.Core"]),
     ("Qt.Svg", "QtSvg", &["Qt.Gui"]),
     ("Qt.SvgWidgets", "QtSvgWidgets", &["Qt.Svg", "Qt.Widgets"]),
+    ("Qt.PrintSupport", "QtPrintSupport", &["Qt.Widgets"]),
 ];
 
 fn unknown_module(name: &str) -> String {

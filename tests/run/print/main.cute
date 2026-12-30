@@ -1,0 +1,78 @@
+// Two pages printed to a PDF file, a text document printed to another, and a
+// preview that asks for its page to be painted.
+
+import Qt.PrintSupport
+
+class Hits {
+    var asked: Int = 0
+    var gone: Bool = false
+}
+
+fn pdfPrinter(printer: QPrinter, path: String) {
+    printer.setOutputFormat(QPrinter.PdfFormat)
+    printer.setOutputFileName(path)
+}
+
+fn pages(path: String) -> String {
+    let file = QFile(path)
+    if !file.open(QFile.ReadOnly) { return "unreadable" }
+    let bytes = file.readAll()
+    let start = bytes.startsWith("%PDF-".toUtf8())
+    let two = bytes.contains("/Count 2".toUtf8())
+    let one = bytes.contains("/Count 1".toUtf8())
+    "pdf {start} one {one} two {two}"
+}
+
+fn twoPages(path: String) {
+    let printer = QPrinter()
+    pdfPrinter(printer, path)
+    let painter = QPainter(printer)
+    painter.fillRect(QRect(0, 0, 200, 200), QColor(Qt.red))
+    print("new page {printer.newPage()}")
+    painter.drawText(100, 100, "second")
+    painter.end()
+}
+
+fn document(path: String) {
+    let printer = QPrinter()
+    pdfPrinter(printer, path)
+    let text = QTextDocument()
+    text.setPlainText("a line of text")
+    text.print(printer)
+}
+
+// The dialog takes the tab, so it stays when this function's name for it ends.
+fn addTab(dialog: QPrintDialog, hits: Hits) {
+    let tab = QWidget()
+    tab.setWindowTitle("Extra")
+    on tab.destroyed { hits.gone = true }
+    dialog.setOptionTabs([tab])
+}
+
+fn main(args: [String]) {
+    let app = QApplication(args)
+    let folder = QTemporaryDir()
+    let first = folder.filePath("first.pdf")
+    twoPages(first)
+    print(pages(first))
+    let second = folder.filePath("second.pdf")
+    document(second)
+    print(pages(second))
+
+    let printer = QPrinter()
+    pdfPrinter(printer, folder.filePath("preview.pdf"))
+    let preview = QPrintPreviewWidget(printer)
+    let hits = Hits()
+    on preview.paintRequested(device) {
+        hits.asked += 1
+        let painter = QPainter(device)
+        painter.fillRect(QRect(0, 0, 100, 100), QColor(Qt.blue))
+        painter.end()
+    }
+    preview.updatePreview()
+    print("asked {hits.asked > 0} pages {preview.pageCount()}")
+
+    let dialog = QPrintDialog(printer)
+    addTab(dialog, hits)
+    print("dialog {dialog.printer().outputFileName() == printer.outputFileName()} {!hits.gone}")
+}

@@ -1,0 +1,5 @@
+new page true
+pdf true one false two true
+pdf true one true two false
+asked true pages 1
+dialog true true

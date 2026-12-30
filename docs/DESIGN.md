@@ -441,8 +441,9 @@ Known holes, where a deleted object can be used without a message:
   Only a `deinit` that the object set off itself, reaching back through a
   `weak` reference, can see that.
 - An argument that Qt keeps as a plain pointer and does not watch is not
-  tracked: the device of a `QTextStream` or `QSvgGenerator`. Deleting it first
-  makes the next use read freed memory. `QGraphicsSvgItem.setSharedRenderer`
+  tracked: the device of a `QTextStream` or `QSvgGenerator`, and the printer of
+  a print dialog or preview that leaves its function as an `owned` value without
+  a parent. Deleting it first makes the next use read freed memory. `QGraphicsSvgItem.setSharedRenderer`
   takes its renderer over instead (`@transfer`), so a renderer without a parent
   given to it is never deleted.
 - A widget added to a layout that no widget ever gets has no owner and leaks.
